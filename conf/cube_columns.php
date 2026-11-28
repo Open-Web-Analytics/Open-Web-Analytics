@@ -167,11 +167,12 @@ return [
         'description' => 'The ad of the visitor\'s first visit, from the visitor store.',
     ],
 
-    // Nullable, and no sentinel: an acquisition with no search terms is an
-    // ordinary absence, and past the store's retention it stays NULL rather
-    // than falling back to a later event.
+    // Nullable: an acquisition with no search terms is an ordinary absence,
+    // and one never captured is the sentinel, as for acq_ad. Ingest stores the
+    // tag, else the engine's terms (EventRawHandlers::writeVisitorAcquisition()).
     'acq_search_terms' => [ 'kind' => 'copy', 'from' => 'visitor.acq_search_terms', 'text' => true,
-        'description' => 'The search terms of the visitor\'s first visit, from the visitor store.' ],
+        'absent' => 'acquisition.missing',
+        'description' => 'The search terms of the visitor\'s first visit, from the visitor store: the tagged terms, else the terms the search engine that referred it put in its URL.' ],
 
     /*
      * The last non-direct touch within the Property's lookback: the session's

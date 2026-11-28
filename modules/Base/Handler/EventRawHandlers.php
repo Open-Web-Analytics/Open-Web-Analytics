@@ -1150,7 +1150,10 @@ class EventRawHandlers extends \OWA\Core\Observer {
             'acq_medium'       => $row['tagged_medium'],
             'acq_campaign'     => $row['tagged_campaign'],
             'acq_ad'           => $row['tagged_ad'],
-            'acq_search_terms' => $row['tagged_search_terms'],
+            // The tag, else what the referring engine put in its URL, as the
+            // cube reads a session's (Cube\SearchTermsStep).
+            'acq_search_terms' => $row['tagged_search_terms'] ?? \OWA\Module\Base\Classes\Cube\SearchTermsStep::fromReferrer(
+                (string) ( $row['referer_host'] ?? '' ), (string) ( $row['referer_query'] ?? '' ) ),
             'acq_referer_url'  => $row['referer_url'],
             'acq_referer_host' => $row['referer_host'],
         ];

@@ -1535,6 +1535,7 @@ final class CubeBuildTest extends TestCase
         // a value, not "unresolved" -- and the ad is an ordinary absence.
         $this->assertSame('(direct)', $row['acq_campaign']);
         $this->assertNull($row['acq_ad']);
+        $this->assertNull($row['acq_search_terms'], 'captured without terms: an ordinary absence');
         $this->assertNotSame($sentinel, $row['acq_campaign']);
 
         // The two that RESOLVE still do: no referring host is (direct) /
@@ -1599,10 +1600,35 @@ final class CubeBuildTest extends TestCase
         $this->assertSame($sentinel, $row['acq_medium']);
         $this->assertSame($sentinel, $row['acq_campaign']);
         $this->assertSame($sentinel, $row['acq_ad']);
+        $this->assertSame($sentinel, $row['acq_search_terms'],
+            'no acquisition is (unknown), as the other acquisition columns are');
+    }
 
-        // NULL and the sentinel are different statements, and the row makes
-        // both: nothing was observed, and nothing could be resolved.
-        $this->assertNull($row['acq_search_terms']);
+    /** An acquisition's search terms are stamped as stored, the engine's included. */
+    public function testAnAcquisitionsSearchTermsAreStamped(): void
+    {
+        $visitor = 7771000000000081;
+
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
+        $entity->setProperties([
+            'visitor_id'       => $visitor,
+            'site_id'          => self::SITE,
+            'acq_search_terms' => 'open web analytics',
+            'acq_referer_host' => 'yandex.ru',
+            'acq_ts'           => $this->t0,
+            'last_seen'        => (int) substr((string) $this->yyyymmdd, 0, 6),
+        ]);
+
+        $this->assertTrue($entity->create(), 'seeding an organic acquisition');
+
+        $this->seed('page_view', $visitor, 8881000000000081, $this->t0, ['page_path' => '/later']);
+
+        $this->rebuild();
+
+        $row = $this->built('page_view', $visitor, 8881000000000081, $this->t0);
+
+        $this->assertSame('open web analytics', $row['acq_search_terms']);
+        $this->assertSame('organic', $row['acq_medium']);
     }
 
     public function testAReferrerThatIsNotAUrlResolvesToDirect(): void

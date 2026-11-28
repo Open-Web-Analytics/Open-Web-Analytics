@@ -128,6 +128,14 @@ final class CubeStepTest extends TestCase
         $this->assertNull(SearchTermsStep::fromReferrer('www.aol.com', 'hl=en'));
     }
 
+    /** Cut to the column it is stored in, by characters. */
+    public function testTermsAreCutToTheColumnWidth(): void
+    {
+        $terms = SearchTermsStep::fromReferrer('yandex.ru', 'text=' . rawurlencode(str_repeat('ж', 300)));
+
+        $this->assertSame(SearchTermsStep::MAX_LENGTH, mb_strlen((string) $terms, 'UTF-8'));
+    }
+
     public function testItSelectsInSqlRatherThanInPhp(): void
     {
         // "every referral with a query string" would stream the partition

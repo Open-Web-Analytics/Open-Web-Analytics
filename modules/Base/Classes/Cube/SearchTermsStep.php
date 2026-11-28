@@ -31,6 +31,9 @@ namespace OWA\Module\Base\Classes\Cube;
  */
 class SearchTermsStep extends ComputeStep {
 
+    /** The width of search_terms and acq_search_terms, in characters. */
+    const MAX_LENGTH = 255;
+
     /** @var array<string, string>|null SiteLists::ranked(), loaded on first use */
     private $ranked = null;
 
@@ -129,7 +132,8 @@ class SearchTermsStep extends ComputeStep {
 
             if ( $terms !== '' ) {
 
-                return \OWA\Module\Base\Classes\V2Event::strip( $terms );
+                // Cut to the VARCHAR(255) both the cube and the visitor store hold it in.
+                return mb_substr( (string) \OWA\Module\Base\Classes\V2Event::strip( $terms ), 0, self::MAX_LENGTH, 'UTF-8' );
             }
         }
 
