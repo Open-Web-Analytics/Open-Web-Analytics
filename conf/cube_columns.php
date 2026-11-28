@@ -40,6 +40,8 @@
  *   is_engaged_session
  *            whether the session was engaged: ten seconds of engagement, two
  *            page views, or a goal event. Stamped on every row of it.
+ *   is_deepest_scroll
+ *            1 on the deepest scroll event of each page view.
  *   compute  PHP works it out; see Classes\Cube\ComputeStep.
  *
  * `absent` names the test that is true when the visitor's ACQUISITION was never
@@ -85,15 +87,16 @@ return [
         'description' => 'The ad the session was tagged with.' ],
 
     /*
-     * The tag, else what the engine put in its own query parameter -- which is
-     * PHP, because SQL has no percent-decode. Worth almost nothing by volume
+     * The tag, else what the engine put in its own query parameter, read from
+     * the session's first row and stamped on every row -- which is PHP, because
+     * SQL has no percent-decode. Worth almost nothing by volume
      * (0.075% of organic sessions across 2022-2026, and only yandex.ru still
      * does it at all) and built for the mechanism rather than the number.
      */
     'search_terms' => [
         'kind'  => 'compute',
         'class' => '\OWA\Module\Base\Classes\Cube\SearchTermsStep',
-        'description' => 'The session\'s tagged search terms, else the terms a search engine put in its referring URL. Empty when neither has them.',
+        'description' => 'The session\'s tagged search terms, else the terms the search engine that referred the session put in its URL, on every row of the session. Empty when neither has them.',
     ],
 
     // The session's landing page, copied from that same first event, so a
@@ -166,11 +169,12 @@ return [
         'description' => 'The ad of the visitor\'s first visit, from the visitor store.',
     ],
 
-    // Nullable, and no sentinel: an acquisition with no search terms is an
-    // ordinary absence, and past the store's retention it stays NULL rather
-    // than falling back to a later event.
+    // Nullable: an acquisition with no search terms is an ordinary absence,
+    // and one never captured is the sentinel, as for acq_ad. Ingest stores the
+    // tag, else the engine's terms (EventRawHandlers::writeVisitorAcquisition()).
     'acq_search_terms' => [ 'kind' => 'copy', 'from' => 'visitor.acq_search_terms', 'text' => true,
-        'description' => 'The search terms of the visitor\'s first visit, from the visitor store.' ],
+        'absent' => 'acquisition.missing',
+        'description' => 'The search terms of the visitor\'s first visit, from the visitor store: the tagged terms, else the terms the search engine that referred it put in its URL.' ],
 
     /*
      * The last non-direct touch within the Property's lookback: the session's
@@ -230,6 +234,18 @@ return [
         'description' => 'On a page view, the path of the page viewed before it in the session, or (entrance) on the first.' ],
     'next_page_path' => [ 'kind' => 'next_page',
         'description' => 'On a page view, the path of the page viewed after it in the session, or (exit) on the last once the session has closed.' ],
+
+    // The session's tags as collected, from its first event, on every row of it.
+    'session_tagged_source'   => [ 'kind' => 'copy', 'from' => 'session.tagged_source', 'text' => true,
+        'description' => 'The source the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
+    'session_tagged_medium'   => [ 'kind' => 'copy', 'from' => 'session.tagged_medium', 'text' => true,
+        'description' => 'The medium the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
+    'session_tagged_campaign' => [ 'kind' => 'copy', 'from' => 'session.tagged_campaign', 'text' => true,
+        'description' => 'The campaign the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
+
+    // The deepest scroll of each page view; see Classes\Cube\IsDeepestScrollStep.
+    'is_deepest_scroll' => [ 'kind' => 'is_deepest_scroll',
+        'description' => '1 on the deepest scroll event of each page view, otherwise 0. A page view shown again after it was hidden can send a second, deeper scroll; counted under this, each page view that scrolled counts once.' ],
 
     // When the build wrote this partition, in microseconds. Constant within
     // one, which is what lets a report say how fresh its answer is.

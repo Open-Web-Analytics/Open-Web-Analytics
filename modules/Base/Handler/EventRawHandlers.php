@@ -379,6 +379,9 @@ class EventRawHandlers extends \OWA\Core\Observer {
             // What a goal event is worth, set by Classes\GoalMarking: NULL on every other row.
             'value'    => $this->number( $event->get( 'value' ) ),
 
+            // The event type of the event that met the goal, set by Classes\GoalMarking: NULL on every other row.
+            'goal_trigger_event_name' => $this->text( $event->get( 'goal_trigger_event_name' ) ),
+
             /*
              * The order's own id, under the name v2 reports it by. Nothing
              * derived: it is the merchant's identifier and the only thing that
@@ -1227,7 +1230,10 @@ class EventRawHandlers extends \OWA\Core\Observer {
             'acq_medium'       => $row['tagged_medium'],
             'acq_campaign'     => $row['tagged_campaign'],
             'acq_ad'           => $row['tagged_ad'],
-            'acq_search_terms' => $row['tagged_search_terms'],
+            // The tag, else what the referring engine put in its URL, as the
+            // cube reads a session's (Cube\SearchTermsStep).
+            'acq_search_terms' => $row['tagged_search_terms'] ?? \OWA\Module\Base\Classes\Cube\SearchTermsStep::fromReferrer(
+                (string) ( $row['referer_host'] ?? '' ), (string) ( $row['referer_query'] ?? '' ) ),
             'acq_referer_url'  => $row['referer_url'],
             'acq_referer_host' => $row['referer_host'],
         ];

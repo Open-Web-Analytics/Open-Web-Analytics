@@ -537,6 +537,54 @@ final class GoalMarkingTest extends TestCase
         $this->assertNull( \OWA\Module\Base\Handler\EventRawHandlers::rowFor( $events[0] )['value'] );
     }
 
+    /* ---------------- the trigger ---------------- */
+
+    /**
+     * A goal event records the event type of the event that met it, and the
+     * event that met it records none.
+     */
+    public function testAGoalEventCarriesItsTriggersEventType(): void
+    {
+        $this->makeGoal( [ [ 'page_path', 'begins', '/thanks' ] ] );
+
+        $rows = array_map( [ \OWA\Module\Base\Handler\EventRawHandlers::class, 'rowFor' ],
+            $this->filter( $this->event( [ 'page_path' => '/thanks' ] ) ) );
+
+        $this->assertSame( 'Marking_probe', $rows[1]['event_type'] );
+        $this->assertSame( 'page_view', $rows[1]['goal_trigger_event_name'] );
+        $this->assertNull( $rows[0]['goal_trigger_event_name'], 'the trigger is not a goal event' );
+    }
+
+    /** A goal met by first_visit says so, which is what the cube leaves out of engagement. */
+    public function testAGoalMetByFirstVisitNamesIt(): void
+    {
+        $this->makeGoal( [ [ 'page_path', 'exact', '/landing' ] ],
+            [ 'trigger_event_type' => 'first_visit' ] );
+
+        $events = $this->filter( $this->event( [
+            'page_path'              => '/landing',
+            'is_new_visitor_created' => true,
+        ] ) );
+
+        $triggers = [];
+
+        foreach ( $events as $event ) {
+            $triggers[ $event->getEventType() ] = \OWA\Module\Base\Handler\EventRawHandlers::rowFor( $event )['goal_trigger_event_name'];
+        }
+
+        $this->assertSame( [ 'page_view' => null, 'first_visit' => null, 'Marking_probe' => 'first_visit' ], $triggers );
+    }
+
+    /** THE MARKING IS THE AUTHORITY: a trigger name arriving on an event is cleared. */
+    public function testATriggerNameOnAnIncomingEventIsCleared(): void
+    {
+        $this->makeGoal( [ [ 'page_path', 'begins', '/thanks' ] ] );
+
+        $events = $this->filter( $this->event( [ 'page_path' => '/pricing', 'goal_trigger_event_name' => 'session_start' ] ) );
+
+        $this->assertNull( \OWA\Module\Base\Handler\EventRawHandlers::rowFor( $events[0] )['goal_trigger_event_name'] );
+    }
+
     /* ---------------- helpers ---------------- */
 
     /** event name => is_goal_event, in the order the set holds them. */

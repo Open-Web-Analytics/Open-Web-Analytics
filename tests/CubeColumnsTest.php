@@ -92,16 +92,17 @@ final class CubeColumnsTest extends TestCase
             $columns->sessionSources());
     }
 
-    public function testTheShippedConfigReferencesSeventeenSessionValues(): void
+    public function testTheShippedConfigReferencesNineteenSessionValues(): void
     {
         $columns = new Columns();
         $columns->steps($this->derived());
 
         // In the order the definitions first reference them, which is why
-        // referer_host lands between the two tags source reads.
+        // referer_host lands between the two tags source reads. id and
+        // yyyymmdd key search_terms' value to the session's first row.
         $this->assertSame([
             'tagged_source', 'referer_host', 'tagged_medium', 'tagged_campaign',
-            'tagged_ad', 'tagged_search_terms', 'page_location', 'page_path',
+            'tagged_ad', 'tagged_search_terms', 'id', 'yyyymmdd', 'page_location', 'page_path',
             'page_query', 'page_title',
             // attributed_*: the stamped prior touch, and the
             // session's first ts that its window is measured from.

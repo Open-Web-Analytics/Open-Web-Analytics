@@ -562,6 +562,7 @@ final class MigrateMoreSourcesTest extends TestCase
         $this->assertSame(self::SESSION, (string) $goalEvents[0]['session_id']);
         $this->assertSame(1250, (int) $goalEvents[0]['value'], 'what v1 recorded it as worth, in cents');
         $this->assertSame('USD', $goalEvents[0]['currency']);
+        $this->assertSame('page_view', $goalEvents[0]['goal_trigger_event_name'], 'the event type of the row that met it');
         $this->assertSame(1, $progress['rows_written']);
         $this->assertEquals(['goal_not_located' => 1], $progress['refusals'], 'goal 2 no longer exists');
 
@@ -572,6 +573,7 @@ final class MigrateMoreSourcesTest extends TestCase
             && (string) $r['session_id'] === self::SESSION))[0];
         $this->assertSame($thanks_view['ts'], $goalEvents[0]['ts'], 'copied from the row that met it');
         $this->assertNull($thanks_view['value'], 'the page view that met it carries no value');
+        $this->assertNull($thanks_view['goal_trigger_event_name'], 'nor a trigger of its own');
 
         // A re-run stores nothing new and does not call the completed session unlocated.
         \OWA\Core\CoreAPI::dbSingleton()->query('DELETE FROM owa_migration_progress WHERE site_id = ? AND source = ?',

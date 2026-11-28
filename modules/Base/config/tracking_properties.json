@@ -1208,7 +1208,7 @@
         "data_type": "integer",
         "required": false,
         "callbacks": [],
-        "note": "The threshold passed, as a percentage: 25, 50, 75 or 90 by default. One event per threshold per page view, and EVERY threshold crossed is reported -- so counting scroll events grouped by the scrollDepth dimension reads as \"how many reached at least this far\", and a visitor who jumps straight to the bottom still counts at every level. The Scroll Depth report is that funnel, site-wide and by page.\nThe value is the MARK, not the exact depth: 95% reports as 90."
+        "note": "The deepest threshold passed, as a percentage: 25, 50, 75 or 90 by default. A page view sends one scroll event at the deepest threshold it reached, and another, deeper, when it is hidden, shown again and scrolled further. The cube flags the deepest of each page view (is_deepest_scroll), and the Scroll Depth report counts only those, so each page view that scrolled counts once, at the depth where it stopped, site-wide and by page.\nThe value is the MARK, not the exact depth: 95% reports as 90."
     },
     "search_term": {
         "description": "The site-search term from the results page's URL.",
@@ -1741,6 +1741,22 @@
         "required": false,
         "callbacks": [],
         "note": "Set by Classes\\GoalMarking on the goal event rows it adds: the definition's value when it is above 0, with `currency` set to the one the Property's reports are formatted in; else, when the event that met the definition is a purchase, its `revenue` and `currency`; else nothing. Every other row is NULL: the marking clears it on each event it is handed, and nothing a beacon sends can set it.\nNOT MATERIALIZED: a goal event is built from the event that met its definition, and that event's value is not its own.\n`from` names revenue, the one property it can be copied from. The definition's value is read from the definition, which no property describes."
+    },
+    "goal_trigger_event_name": {
+        "description": "On a goal event, the name of the event that met the goal. Set by OWA at ingest, on goal events only.",
+        "set_by": "event",
+        "from": [
+            "event_type"
+        ],
+        "column": "goal_trigger_event_name",
+        "events": [
+            "*"
+        ],
+        "materialize": false,
+        "data_type": "string",
+        "required": false,
+        "callbacks": [],
+        "note": "Set by Classes\\GoalMarking on the goal event rows it adds: the event_type of the event that met the definition. Migration\\GoalMigrator sets it on the goal events it makes of 1.x goal completions, from the migrated row that met the goal. Every other row is NULL: the marking clears it on each event it is handed, and nothing a beacon sends can set it.\nThe cube's is_engaged_session reads it: a goal event whose trigger is session_start or first_visit does not make its session engaged.\nNOT MATERIALIZED: a goal event is built from the event that met its definition, and that event's own trigger is not the goal event's."
     },
     "spam_score": {
         "description": "The beacon's spam score: the sum of the points of the spam rules it met, 0.0 when it met none. Set by OWA at ingest. A beacon whose score reaches the spam threshold is not stored.",

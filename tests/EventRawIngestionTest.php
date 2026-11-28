@@ -1554,6 +1554,30 @@ final class EventRawIngestionTest extends IngestionTestCase
     }
 
     /**
+     * AN UNTAGGED LANDING FROM A SEARCH ENGINE stores the engine's terms as the
+     * acquisition's, read as the cube reads a session's (Cube\SearchTermsStep).
+     */
+    public function testAnOrganicLandingStoresTheEnginesTerms(): void
+    {
+        $rows = $this->firePageView([
+            'page_url'      => 'https://owa-test-site/v2/found',
+            'page_location' => 'https://owa-test-site/v2/found',
+            'landing_url'   => 'https://owa-test-site/v2/found',
+            'HTTP_REFERER'  => 'https://yandex.ru/search/?text=open+web+analytics',
+        ]);
+
+        $this->assertArrayHasKey('first_visit', $rows, 'the fixture is a landing');
+
+        $row = (array) \OWA\Core\CoreAPI::dbSingleton()->get_row(sprintf(
+            'SELECT * FROM owa_visitor_acquisition WHERE visitor_id = %d',
+            (int) $rows['page_view']['visitor_id']));
+
+        $this->assertSame('open web analytics', $row['acq_search_terms']);
+        $this->assertSame('yandex.ru', $row['acq_referer_host']);
+        $this->assertNull($row['acq_source'], 'untagged');
+    }
+
+    /**
      * ANY OTHER EVENT WITH NOTHING GETS NO ROW. The tags ride the landing
      * alone, so a later event of the first session with neither tags nor a
      * referrer says nothing -- and a row written from it would block a tagged

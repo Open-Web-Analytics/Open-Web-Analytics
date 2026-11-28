@@ -42,6 +42,10 @@
             {
                 "dimension": "eventName",
                 "value": "scroll"
+            },
+            {
+                "dimension": "isDeepestScroll",
+                "value": "1"
             }
         ]
     }

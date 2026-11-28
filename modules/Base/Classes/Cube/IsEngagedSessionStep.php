@@ -8,9 +8,10 @@ namespace OWA\Module\Base\Classes\Cube;
  *
  *   - at least ENGAGED_MSEC of engagement time across its events;
  *   - at least ENGAGED_PAGE_VIEWS page views;
- *   - a goal event -- other than on a materialized event. A goal event
- *     triggered by session_start or first_visit marks a session that merely
- *     began, or belonged to a new visitor, and that is not engagement.
+ *   - a goal event, unless a materialized event met it: a goal event whose
+ *     goal_trigger_event_name is session_start or first_visit marks a session
+ *     that merely began, or belonged to a new visitor, and that is not
+ *     engagement.
  *
  * Stamped on EVERY row of the session, so engagedSessions is a distinct count
  * of session_id under a one-column condition and isEngagedSession groups like
