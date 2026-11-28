@@ -14,7 +14,7 @@ require_once __DIR__ . '/V1Schema.php';
  */
 final class MigrateRequestsTest extends TestCase
 {
-    private const SITE = 'mig-site-alice';
+    private const SITE = 'mig-site-shop';
 
     private const T = 1790000000;          // a second in the retained range
     private const DAY = 20260921;
@@ -35,7 +35,7 @@ final class MigrateRequestsTest extends TestCase
         // Only sites that still exist are migrated.
         \OWA\Core\CoreAPI::dbSingleton()->query(
             'INSERT INTO owa_site (id, site_id, domain, name) VALUES (?, ?, ?, ?)',
-            [\OWA\Core\Lib::setStringGuid(self::SITE), self::SITE, 'alice.example', 'Alice']);
+            [\OWA\Core\Lib::setStringGuid(self::SITE), self::SITE, 'shop.example', 'Shop']);
     }
 
     protected function tearDown(): void
@@ -91,7 +91,7 @@ final class MigrateRequestsTest extends TestCase
     /** One visit of three page views, two of them in the same second. */
     private function visit(): void
     {
-        $this->insert('document', ['id' => '101', 'url' => 'https://alice.example/pricing/?plan=pro',
+        $this->insert('document', ['id' => '101', 'url' => 'https://shop.example/pricing/?plan=pro',
             'page_title' => 'Pricing', 'page_type' => 'Product']);
         $this->insert('referer', ['id' => '201', 'url' => 'https://search.example/results?q=owa']);
         $this->insert('ua', ['id' => '301', 'ua' => 'Mozilla/5.0 (X11) Test', 'browser_type' => 'Chrome']);
@@ -105,7 +105,7 @@ final class MigrateRequestsTest extends TestCase
             'timestamp' => self::T - 86400, 'yyyymmdd' => self::DAY - 1]);
 
         $this->request('1790000000000000101', ['is_entry_page' => 1, 'is_new_visitor' => 1,
-            'user_name' => 'alice', 'cv1_name' => 'plan', 'cv1_value' => 'pro']);
+            'user_name' => 'owner', 'cv1_name' => 'plan', 'cv1_value' => 'pro']);
         $this->request('1790000000000000102', []);
         $this->request('1790000000000000103', ['timestamp' => self::T + 30]);
     }
@@ -157,7 +157,7 @@ final class MigrateRequestsTest extends TestCase
 
         // The entry request, by what only it carries: the order within one
         // second is the derived sub-second offset's.
-        $entry = array_values(array_filter($views, fn ($r) => $r['user_id'] === 'alice'))[0];
+        $entry = array_values(array_filter($views, fn ($r) => $r['user_id'] === 'owner'))[0];
 
         $this->assertCount(3, $views);
         $this->assertSame(self::VISITOR, (string) $entry['visitor_id']);
@@ -165,10 +165,10 @@ final class MigrateRequestsTest extends TestCase
         $this->assertSame(self::DAY, (int) $entry['yyyymmdd']);
         $this->assertSame(self::T, intdiv((int) $entry['ts'], 1000000));
 
-        $this->assertSame('https://alice.example/pricing/?plan=pro', $entry['page_location']);
+        $this->assertSame('https://shop.example/pricing/?plan=pro', $entry['page_location']);
         $this->assertSame('/pricing', $entry['page_path'], 'canonicalised as ingest does');
         $this->assertSame('plan=pro', $entry['page_query']);
-        $this->assertSame('alice.example', $entry['host']);
+        $this->assertSame('shop.example', $entry['host']);
         $this->assertSame('Pricing', $entry['page_title']);
         $this->assertSame('Product', $entry['content_group'], '1.x\'s page type is the content group');
         $this->assertSame('search.example', $entry['referer_host']);
@@ -182,7 +182,7 @@ final class MigrateRequestsTest extends TestCase
         $this->assertSame('Berkeley', $entry['city']);
         $this->assertSame('203.0.113.9', $entry['ip_address']);
         $this->assertSame('en-US', $entry['language']);
-        $this->assertSame('alice', $entry['user_id']);
+        $this->assertSame('owner', $entry['user_id']);
 
         $this->assertSame(1, (int) $entry['prior_sessions'], 'counted from v1 sessions (PRIOR), not v1\'s 3');
         $this->assertSame(self::T - 86400 * 10, (int) $entry['visitor_fsts']);
@@ -266,7 +266,7 @@ final class MigrateRequestsTest extends TestCase
     public function testPriorSessionsAreCountedPerSite(): void
     {
         $this->visit();
-        $this->insert('session', ['id' => '1790000000000000030', 'site_id' => 'mig-site-bob',
+        $this->insert('session', ['id' => '1790000000000000030', 'site_id' => 'mig-site-other',
             'visitor_id' => self::VISITOR, 'timestamp' => self::T - 3600, 'yyyymmdd' => self::DAY]);
 
         $this->migrator()->migrateSite(self::SITE);
@@ -525,7 +525,7 @@ final class MigrateRequestsTest extends TestCase
 
         $this->migrator()->migrateSite(self::SITE);
 
-        $entry = array_values(array_filter($this->rows(), fn ($r) => $r['user_id'] === 'alice'))[0];
+        $entry = array_values(array_filter($this->rows(), fn ($r) => $r['user_id'] === 'owner'))[0];
 
         $this->assertSame('Café & "Bar" – Tom\'s', $entry['page_title']);
         $this->assertSame('Q&A', $entry['content_group']);
@@ -541,7 +541,7 @@ final class MigrateRequestsTest extends TestCase
 
         $this->migrator()->migrateSite(self::SITE);
 
-        $entry = array_values(array_filter($this->rows(), fn ($r) => $r['user_id'] === 'alice'))[0];
+        $entry = array_values(array_filter($this->rows(), fn ($r) => $r['user_id'] === 'owner'))[0];
 
         $this->assertNull($entry['page_title']);
         $this->assertNull($entry['content_group']);
@@ -564,20 +564,20 @@ final class MigrateRequestsTest extends TestCase
     {
         $this->visit();
         \OWA\Core\CoreAPI::dbSingleton()->query(
-            "UPDATE owa_v1fx_referer SET url = 'https://www.alice.example/blog/' WHERE id = 201");
+            "UPDATE owa_v1fx_referer SET url = 'https://www.shop.example/blog/' WHERE id = 201");
 
         $this->migrator()->migrateSite(self::SITE);
 
-        $entry = array_values(array_filter($this->rows(), fn ($r) => $r['user_id'] === 'alice'))[0];
+        $entry = array_values(array_filter($this->rows(), fn ($r) => $r['user_id'] === 'owner'))[0];
 
         $this->assertNull($entry['referer_host']);
-        $this->assertSame('https://www.alice.example/blog/', $entry['referer_url']);
+        $this->assertSame('https://www.shop.example/blog/', $entry['referer_url']);
     }
 
     private function tagged(): array
     {
         return array_values(array_filter($this->rows(), fn ($r) => $r['event_type'] === 'page_view'
-            && $r['user_id'] === 'alice'))[0];
+            && $r['user_id'] === 'owner'))[0];
     }
 
     private function campaignDims(): void

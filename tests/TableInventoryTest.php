@@ -47,6 +47,7 @@ final class TableInventoryTest extends TestCase
     {
         $this->assertSame([
             \OWA\Module\Base\Module::class,
+            \OWA\Module\CurrencyConversion\Module::class,
             \OWA\Module\Domstream\Module::class,
             \OWA\Module\MaxmindGeoip\Module::class,
             \OWA\Module\Sqs\Module::class,

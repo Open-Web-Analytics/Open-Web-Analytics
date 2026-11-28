@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openConfiguredReport, configuredReportIds } = require('./fixtures');
 
@@ -44,10 +46,10 @@ test.describe('every configured report renders in a browser', () => {
     });
 
     /**
-     * One test, not fifty-three.
+     * One test, not one per report.
      *
      * A test per report would give a nicer failure name, but it would also log
-     * in fifty-three times and pay a fresh browser context for each. Sweeping
+     * in once per report and pay a fresh browser context for each. Sweeping
      * in one context and COLLECTING the failures gets the same information --
      * the assertion names every offending report rather than dying on the
      * first -- for one login.
@@ -57,8 +59,13 @@ test.describe('every configured report renders in a browser', () => {
 
         const ids = configuredReportIds();
 
-        // 33 definitions ship on v2; the floor guards against a sweep of nothing.
-        expect(ids.length, 'no report definitions were found to sweep').toBeGreaterThan(25);
+        // Every definition Base ships is swept, and there is at least one.
+        const shipped = fs.readdirSync(path.join(__dirname, '..', '..', 'modules', 'Base', 'reports'))
+            .filter((f) => f.endsWith('.json'))
+            .map((f) => f.slice(0, -'.json'.length));
+
+        expect(shipped.length, 'no report definitions were found to sweep').toBeGreaterThan(0);
+        expect(ids).toEqual(expect.arrayContaining(shipped));
 
         await login(page);
 

@@ -542,11 +542,20 @@ final class TrackerBundleTest extends TestCase
         }
     }
 
+    /** With no assets URL, the bundle is under the public URL's public/, whatever the environment sets. */
     public function testByDefaultTheUrlIsUnderThePublicUrl(): void
     {
-        $this->assertSame(
-            rtrim((string) \OWA\Core\CoreAPI::getSetting('base', 'public_url'), '/') . '/public/tracker/' . self::SITE . '.js',
-            TrackerBundle::url(self::SITE));
+        $saved = self::urls();
+
+        try {
+            \OWA\Core\CoreAPI::setSetting('base', 'public_url', 'https://owa.example.test/analytics');
+            \OWA\Core\CoreAPI::setSetting('base', 'assets_url', '');
+
+            $this->assertSame('https://owa.example.test/analytics/public/tracker/' . self::SITE . '.js',
+                TrackerBundle::url(self::SITE));
+        } finally {
+            self::restoreUrls($saved);
+        }
     }
 
     private const NOT_HONORED = ['setOption', 'honorPrivacySignals', false];

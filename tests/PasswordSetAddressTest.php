@@ -32,8 +32,8 @@ final class PasswordSetAddressTest extends TestCase
             'HTTP_X_FORWARDED_FOR' => 'spoofed, 203.0.113.9, 10.0.1.5',
         ] + (array) $this->server;
 
-        $this->assertSame( [ 'ip' => '203.0.113.9', 'user_id' => 'alice' ],
-            \OWA\Module\Base\Controller\UsersChangePassword::passwordSetEvent( 'alice' ) );
+        $this->assertSame( [ 'ip' => '203.0.113.9', 'user_id' => 'owner' ],
+            \OWA\Module\Base\Controller\UsersChangePassword::passwordSetEvent( 'owner' ) );
     }
 
     public function testTheControllerSendsThatEvent(): void

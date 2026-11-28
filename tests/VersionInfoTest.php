@@ -51,7 +51,7 @@ final class VersionInfoTest extends TestCase
         }
 
         $this->assertSame(
-            ['base', 'domstream', 'maxmind_geoip', 'sqs'],
+            ['base', 'currency_conversion', 'domstream', 'maxmind_geoip', 'sqs'],
             array_keys(VersionInfo::toArray()['modules']),
             'every module directory shipped');
     }

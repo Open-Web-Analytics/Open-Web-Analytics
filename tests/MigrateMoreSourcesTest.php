@@ -367,7 +367,7 @@ final class MigrateMoreSourcesTest extends TestCase
     {
         $this->fact('commerce_transaction_fact', '1790000000000000711', ['order_id' => 'B-1', 'total_revenue' => 4498]);
         $this->lineItem('1790000000000000721', ['order_id' => 'B-1', 'sku' => 'MUG-1',
-            'product_name' => 'Bob\'s "Big" Mug & Co', 'category' => 'Kitchen', 'unit_price' => 1999, 'quantity' => 2]);
+            'product_name' => 'Colleague\'s "Big" Mug & Co', 'category' => 'Kitchen', 'unit_price' => 1999, 'quantity' => 2]);
         $this->lineItem('1790000000000000722', ['order_id' => 'B-1', 'sku' => 'CARD-1',
             'product_name' => 'Card', 'category' => '', 'unit_price' => 500, 'quantity' => 1]);
         // Another order's item, and one naming neither a SKU nor a product.
@@ -383,7 +383,7 @@ final class MigrateMoreSourcesTest extends TestCase
         $sorted = fn (array $items) => array_map(function ($item) { ksort($item); return $item; }, $items);
 
         $this->assertSame($sorted([
-            ['item_id' => 'MUG-1', 'item_name' => 'Bob\'s "Big" Mug & Co', 'item_category' => 'Kitchen',
+            ['item_id' => 'MUG-1', 'item_name' => 'Colleague\'s "Big" Mug & Co', 'item_category' => 'Kitchen',
              'price' => 19.99, 'quantity' => 2],
             ['item_id' => 'CARD-1', 'item_name' => 'Card', 'price' => 5, 'quantity' => 1],
         ]), $sorted($params['items'] ?? []));
