@@ -151,7 +151,6 @@ final class TrackerBundleTest extends TestCase
 
     /**
      * @covers-setting base.tracker_clicks
-     * @covers-setting base.tracker_url_fragments
      * @covers-setting base.tracker_session_cookie_days
      */
     public function testAProfilesOverridesChangeItsCommands(): void
