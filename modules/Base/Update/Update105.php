@@ -55,7 +55,12 @@ class Update105 extends \OWA\Core\Update {
     /** The exact inverse: the columns go, with what they held. */
     public function down() {
 
-        return $this->dropCubeColumns( self::CUBE_COLUMNS ) && $this->downRaw();
+        if ( ! $this->dropCubeColumns( self::CUBE_COLUMNS ) ) {
+
+            return false;
+        }
+
+        return $this->downRaw();
     }
 
     /** @return bool */
