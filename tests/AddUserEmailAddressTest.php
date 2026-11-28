@@ -28,9 +28,9 @@ final class AddUserEmailAddressTest extends TestCase
     public static function notAddresses(): array
     {
         return [
-            'no @'          => [ 'alice' ],
-            'no domain'     => [ 'alice@' ],
-            'two addresses' => [ 'alice@example.com bob@example.com' ],
+            'no @'          => [ 'owner' ],
+            'no domain'     => [ 'owner@' ],
+            'two addresses' => [ 'owner@example.com colleague@example.com' ],
         ];
     }
 
@@ -71,7 +71,7 @@ final class AddUserEmailAddressTest extends TestCase
         $errors = $this->validationErrors( new \OWA\Module\Base\Controller\InstallBase( [
             'domain'        => 'https://example.test',
             'user_id'       => 'owatest-admin',
-            'email_address' => 'alice@example.com',
+            'email_address' => 'owner@example.com',
             'password'      => 'owatest-admin-password',
             'timezone'      => 'Europe/Berlin',
         ] ) );

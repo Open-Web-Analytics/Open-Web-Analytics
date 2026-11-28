@@ -182,6 +182,23 @@ final class CubeWindowSpanSessionsTest extends TestCase
             $sql);
     }
 
+    public function testTheScrollWindowReadsTheDaysAroundTheSpanForItsSessionsOnly(): void
+    {
+        [$builder] = $this->offline();
+
+        $sql = $this->invoke($builder, 'scrollsRaw', [20261109, 20261112, 20261110, 20261111]);
+
+        $this->assertStringContainsString(
+            "FROM owa_event_raw p WHERE p.event_type IN ('page_view', 'scroll') AND p.yyyymmdd >= 20261109"
+          . " AND p.yyyymmdd < 20261112 AND p.site_id IN ('site-a')" . $this->semiJoin('p', 20261110, 20261111) . ') x ',
+            $sql);
+        $this->assertStringContainsString(
+            'PARTITION BY x.site_id, x.visitor_id, x.session_id, x.pv_key ORDER BY x.scroll_depth DESC', $sql,
+            'ranked deepest first within each page view');
+        $this->assertStringContainsString(\OWA\Module\Base\Classes\Cube\Context::pageViewKey('p'), $sql,
+            'a page view named by its position');
+    }
+
     /** A Property with no profiles reads nothing, in the subquery as in the rest. */
     public function testTheSessionsOfAPropertyWithNoProfilesAreNone(): void
     {
@@ -296,8 +313,8 @@ final class CubeWindowSpanSessionsTest extends TestCase
 
         $after = (new Builder(self::PROPERTY))->rebuild($span);
         $this->assertTrue($after['ok'], 'the restricted build: ' . $after['error']);
-        $this->assertSame(2, substr_count($after['sql'], 'IN (SELECT ss.site_id, ss.visitor_id, ss.session_id'),
-            'both windows read the span\'s sessions only');
+        $this->assertSame(3, substr_count($after['sql'], 'IN (SELECT ss.site_id, ss.visitor_id, ss.session_id'),
+            'the session, page and scroll windows read the span\'s sessions only');
         $actual = $this->cubeRows($span);
 
         $this->assertCount(6, $actual, 'the span\'s rows, and only those');

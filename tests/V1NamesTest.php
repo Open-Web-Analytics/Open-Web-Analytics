@@ -60,4 +60,22 @@ final class V1NamesTest extends TestCase
         $this->assertSame('New', V1Names::VALUES['isNewVisitor']['1']);
         $this->assertSame('Returning', V1Names::VALUES['isRepeatVisitor']['1']);
     }
+
+    /** v1's date('Ym'), date('D') and 0-based date('z') map to v2's names and values. */
+    public function testV1DatePartsMapToV2sNamesAndValues(): void
+    {
+        $this->assertSame('yearMonth', V1Names::dimension('month')['to'], 'v1 month was year and month');
+        $this->assertSame('dayOfWeek', V1Names::dimension('dayofweek')['to']);
+        $this->assertSame('dayOfYear', V1Names::dimension('dayofyear')['to']);
+
+        $days = [];
+        foreach (range(0, 6) as $i) {
+            // 2026-11-01 was a Sunday.
+            $days[strtolower(date('D', mktime(12, 0, 0, 11, 1 + $i, 2026)))] = (string) ($i + 1);
+        }
+        $this->assertSame($days, V1Names::VALUES['dayofweek'], 'Sun is 1 through Sat is 7');
+
+        $this->assertSame(1, V1Names::OFFSETS['dayofyear'], 'date(\'z\') counts from 0');
+        $this->assertSame([], array_diff_key(V1Names::OFFSETS, V1Names::DIMENSIONS), 'an offset is for a mapped name');
+    }
 }

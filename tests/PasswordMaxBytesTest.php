@@ -52,7 +52,7 @@ final class PasswordMaxBytesTest extends TestCase
     {
         return [
             'the web installer' => [ fn ( $p ) => new \OWA\Module\Base\Controller\InstallBase( [
-                'domain' => 'https://example.test', 'user_id' => 'owatest-admin', 'email_address' => 'alice@example.com',
+                'domain' => 'https://example.test', 'user_id' => 'owatest-admin', 'email_address' => 'owner@example.com',
                 'password' => $p, 'timezone' => 'Europe/Berlin' ] ), 'password_max_length' ],
             'a reset or invitation link' => [ fn ( $p ) => new \OWA\Module\Base\Controller\UsersChangePassword( [
                 'password' => $p, 'password2' => $p, 'k' => 'x' ] ), 'password_max_length' ],
@@ -63,7 +63,7 @@ final class PasswordMaxBytesTest extends TestCase
                 // A command line controller is built only on a command line request.
                 \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', \OWA\Core\RequestType::CLI );
 
-                return new \OWA\Module\Base\Controller\ChangeUserPasswordCli( [ 'user' => 'alice', 'password' => $p ] );
+                return new \OWA\Module\Base\Controller\ChangeUserPasswordCli( [ 'user' => 'owner', 'password' => $p ] );
             }, 'password_max_length' ],
         ];
     }
@@ -107,8 +107,8 @@ final class PasswordMaxBytesTest extends TestCase
     /** Below the screens: nothing hashes a password bcrypt would cut. */
     public function testNoAccountIsMadeOrChangedWithOne(): void
     {
-        $this->assertFalse( ( new \OWA\Module\Base\Entity\User() )->createNewUser( 'alice', 'viewer', self::tooLong(), 'alice@example.com' ) );
+        $this->assertFalse( ( new \OWA\Module\Base\Entity\User() )->createNewUser( 'owner', 'viewer', self::tooLong(), 'owner@example.com' ) );
         $this->assertFalse( ( new \OWA\Module\Base\Classes\UserManager() )->updateUserPassword(
-            [ 'user_id' => 'alice', 'password' => self::tooLong() ] ) );
+            [ 'user_id' => 'owner', 'password' => self::tooLong() ] ) );
     }
 }

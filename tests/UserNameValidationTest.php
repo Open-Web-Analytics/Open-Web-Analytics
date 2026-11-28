@@ -26,11 +26,11 @@ final class UserNameValidationTest extends TestCase
     public static function refused(): array
     {
         return [
-            'first character, a quote'       => [ '\'alice' ],
-            'first character, a space'       => [ ' alice' ],
-            'first character, a parenthesis' => [ '(alice' ],
-            'middle'                         => [ 'al;ice' ],
-            'last'                           => [ 'alice|' ],
+            'first character, a quote'       => [ '\'owner' ],
+            'first character, a space'       => [ ' owner' ],
+            'first character, a parenthesis' => [ '(owner' ],
+            'middle'                         => [ 'ow;ner' ],
+            'last'                           => [ 'owner|' ],
             'only the character'             => [ '"' ],
         ];
     }
@@ -43,8 +43,8 @@ final class UserNameValidationTest extends TestCase
 
     public function testAPlainNameIsAccepted(): void
     {
-        $this->assertFalse( $this->fails( 'alice.example-1' ) );
-        $this->assertFalse( $this->fails( 'alice@example.com' ) );
+        $this->assertFalse( $this->fails( 'owner.example-1' ) );
+        $this->assertFalse( $this->fails( 'owner@example.com' ) );
     }
 
     public function testNoNameIsLeftToRequired(): void
@@ -54,13 +54,13 @@ final class UserNameValidationTest extends TestCase
 
     public function testANameThatIsNotAStringIsRefused(): void
     {
-        $this->assertTrue( $this->fails( [ 'alice' ] ) );
+        $this->assertTrue( $this->fails( [ 'owner' ] ) );
     }
 
     public function testTheMessage(): void
     {
         $v = new \OWA\Core\Validation\UserName();
-        $v->setValues( '(alice' );
+        $v->setValues( '(owner' );
         $v->validate();
 
         $this->assertSame( 'The user name contains characters that are not allowed.', $v->getErrorMsg() );
@@ -68,8 +68,8 @@ final class UserNameValidationTest extends TestCase
 
     public function testCleaningRemovesACharacterInTheFirstPosition(): void
     {
-        $this->assertSame( 'alice', \OWA\Module\Base\Classes\Sanitize::cleanUserId( '\'alice' ) );
-        $this->assertSame( 'alice', \OWA\Module\Base\Classes\Sanitize::cleanUserId( '(al)ice' ) );
-        $this->assertSame( 'bob', \OWA\Module\Base\Classes\Sanitize::cleanUserId( 'bob' ) );
+        $this->assertSame( 'owner', \OWA\Module\Base\Classes\Sanitize::cleanUserId( '\'owner' ) );
+        $this->assertSame( 'owner', \OWA\Module\Base\Classes\Sanitize::cleanUserId( '(ow)ner' ) );
+        $this->assertSame( 'colleague', \OWA\Module\Base\Classes\Sanitize::cleanUserId( 'colleague' ) );
     }
 }

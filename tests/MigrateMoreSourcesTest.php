@@ -356,7 +356,7 @@ final class MigrateMoreSourcesTest extends TestCase
     {
         $this->fact('commerce_transaction_fact', '1790000000000000711', ['order_id' => 'B-1', 'total_revenue' => 4498]);
         $this->lineItem('1790000000000000721', ['order_id' => 'B-1', 'sku' => 'MUG-1',
-            'product_name' => 'Bob\'s "Big" Mug & Co', 'category' => 'Kitchen', 'unit_price' => 1999, 'quantity' => 2]);
+            'product_name' => 'Colleague\'s "Big" Mug & Co', 'category' => 'Kitchen', 'unit_price' => 1999, 'quantity' => 2]);
         $this->lineItem('1790000000000000722', ['order_id' => 'B-1', 'sku' => 'CARD-1',
             'product_name' => 'Card', 'category' => '', 'unit_price' => 500, 'quantity' => 1]);
         // Another order's item, and one naming neither a SKU nor a product.
@@ -372,7 +372,7 @@ final class MigrateMoreSourcesTest extends TestCase
         $sorted = fn (array $items) => array_map(function ($item) { ksort($item); return $item; }, $items);
 
         $this->assertSame($sorted([
-            ['item_id' => 'MUG-1', 'item_name' => 'Bob\'s "Big" Mug & Co', 'item_category' => 'Kitchen',
+            ['item_id' => 'MUG-1', 'item_name' => 'Colleague\'s "Big" Mug & Co', 'item_category' => 'Kitchen',
              'price' => 19.99, 'quantity' => 2],
             ['item_id' => 'CARD-1', 'item_name' => 'Card', 'price' => 5, 'quantity' => 1],
         ]), $sorted($params['items'] ?? []));
@@ -562,6 +562,7 @@ final class MigrateMoreSourcesTest extends TestCase
         $this->assertSame(self::SESSION, (string) $goalEvents[0]['session_id']);
         $this->assertSame(1250, (int) $goalEvents[0]['value'], 'what v1 recorded it as worth, in cents');
         $this->assertSame('USD', $goalEvents[0]['currency']);
+        $this->assertSame('page_view', $goalEvents[0]['goal_trigger_event_name'], 'the event type of the row that met it');
         $this->assertSame(1, $progress['rows_written']);
         $this->assertEquals(['goal_not_located' => 1], $progress['refusals'], 'goal 2 no longer exists');
 
@@ -572,6 +573,7 @@ final class MigrateMoreSourcesTest extends TestCase
             && (string) $r['session_id'] === self::SESSION))[0];
         $this->assertSame($thanks_view['ts'], $goalEvents[0]['ts'], 'copied from the row that met it');
         $this->assertNull($thanks_view['value'], 'the page view that met it carries no value');
+        $this->assertNull($thanks_view['goal_trigger_event_name'], 'nor a trigger of its own');
 
         // A re-run stores nothing new and does not call the completed session unlocated.
         \OWA\Core\CoreAPI::dbSingleton()->query('DELETE FROM owa_migration_progress WHERE site_id = ? AND source = ?',

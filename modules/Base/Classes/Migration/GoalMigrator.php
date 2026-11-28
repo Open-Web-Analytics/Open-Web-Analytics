@@ -162,6 +162,10 @@ class GoalMigrator extends FactMigrator {
      *
      * created_at is now, so the cube rebuilds the day (Cube\Builder::isCurrent()).
      *
+     * goal_trigger_event_name is the stored row's event_type, as goalEvent()
+     * sets it from the trigger, where raw has the column (Update105). Raw is
+     * created from the entity in Update034, so on an upgrade from 1.x it has.
+     *
      * @param  Row    $trigger  the stored row's id, yyyymmdd, site_id, visitor_id,
      *                          session_id and ts
      * @param  string $name     the definition's name
@@ -175,7 +179,7 @@ class GoalMigrator extends FactMigrator {
         $db  = \OWA\Core\CoreAPI::dbSingleton();
         $raw = \OWA\Core\CoreAPI::entityFactory( 'base.event_raw' );
 
-        $skip    = [ 'id', 'event_type', 'is_goal_event', 'created_at', 'params' ];
+        $skip    = [ 'id', 'event_type', 'is_goal_event', 'created_at', 'params', 'goal_trigger_event_name' ];
         $columns = [];
 
         foreach ( \OWA\Module\Base\Classes\TrackingEventHelpers::materializedProperties( $name ) as $property ) {
@@ -194,9 +198,17 @@ class GoalMigrator extends FactMigrator {
         $select = [ '?', '?', '1', '?' ];
         $params = [ $id, (string) $name, (int) round( microtime( true ) * 1000000 ) ];
 
+        $from = array_map( function ( $c ) { return 't.' . $c; }, $columns );
+
+        if ( self::rawHasTriggerColumn( $raw->getTableName() ) ) {
+
+            $insert[] = 'goal_trigger_event_name';
+            $select[] = 't.event_type';
+        }
+
         if ( $value !== null ) {
 
-            unset( $columns['value'], $columns['currency'] );
+            unset( $columns['value'], $columns['currency'], $from['value'], $from['currency'] );
 
             $insert[] = 'value';
             $insert[] = 'currency';
@@ -213,9 +225,31 @@ class GoalMigrator extends FactMigrator {
           . ' SELECT %4$s, %5$s FROM %1$s t WHERE t.id = ? AND t.yyyymmdd = ?'
           . ' ON DUPLICATE KEY UPDATE %1$s.id = %1$s.id',
             $raw->getTableName(), implode( ', ', $insert ), implode( ', ', $columns ),
-            implode( ', ', $select ),
-            implode( ', ', array_map( function ( $c ) { return 't.' . $c; }, $columns ) ) ),
+            implode( ', ', $select ), implode( ', ', $from ) ),
             array_merge( $params, [ $trigger['id'], (int) $trigger['yyyymmdd'] ] ) ) !== false;
+    }
+
+    /** @var array<string, true> raw tables known to have goal_trigger_event_name */
+    private static $trigger_column = [];
+
+    /**
+     * Whether raw has goal_trigger_event_name yet.
+     *
+     * Only a yes is kept: the column is added by an update and not taken away
+     * by one in the same run.
+     *
+     * @param  string $table
+     * @return bool
+     */
+    private static function rawHasTriggerColumn( $table ) {
+
+        if ( ! isset( self::$trigger_column[ $table ] )
+             && in_array( 'goal_trigger_event_name', \OWA\Core\CoreAPI::dbSingleton()->listColumns( $table ), true ) ) {
+
+            self::$trigger_column[ $table ] = true;
+        }
+
+        return isset( self::$trigger_column[ $table ] );
     }
 
     /**
