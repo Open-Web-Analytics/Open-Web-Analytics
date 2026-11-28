@@ -151,7 +151,12 @@ final class CurrencyConversionFetchCliTest extends CliControllerTestCase
         $this->assertTrue(Rates::isEmpty());
     }
 
-    /** Deactivating stops the job (CurrencyConversionModuleTest) and keeps the table and its rates. */
+    /**
+     * Deactivating stops the job (CurrencyConversionModuleTest) and keeps the table and its rates.
+     *
+     * @covers-setting currency_conversion.is_active
+     * @covers-setting currency_conversion.schema_version
+     */
     public function testDeactivatingKeepsTheRates(): void
     {
         self::dropTable();
