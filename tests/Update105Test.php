@@ -121,24 +121,28 @@ final class Update105Test extends TestCase
     }
 
     /**
-     * An upgraded raw and one created from the current entity have the same
-     * columns in the same order, so up() on a fresh install changes nothing.
+     * up() appends the column, which is where the entity declares it (last),
+     * so a fresh raw and an upgraded one both end with it; and a raw that has
+     * it is left as it is.
      */
-    public function testRawUpGivesTheEntitysShape(): void
+    public function testRawUpAppendsTheColumnLast(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('alters owa_event_raw');
         }
 
-        $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw');
-        $db  = \OWA\Core\CoreAPI::dbSingleton();
+        $table = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+        $db    = \OWA\Core\CoreAPI::dbSingleton();
 
         $this->assertTrue($this->raw->down());
-        $this->assertTrue($this->raw->up());
-        $this->assertSame($raw->getColumns(), $db->listColumns($raw->getTableName()), 'upgraded');
+        $before = $db->listColumns($table);
 
         $this->assertTrue($this->raw->up());
-        $this->assertSame($raw->getColumns(), $db->listColumns($raw->getTableName()), 'up() again changes nothing');
+        $this->assertSame(array_merge($before, ['goal_trigger_event_name']), $db->listColumns($table), 'appended');
+
+        $this->assertTrue($this->raw->up());
+        $this->assertSame(array_merge($before, ['goal_trigger_event_name']), $db->listColumns($table),
+            'up() again changes nothing');
     }
 
     public function testUpIsIdempotentAndEveryCubeHasTheColumns(): void

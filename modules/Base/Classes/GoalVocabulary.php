@@ -146,9 +146,9 @@ class GoalVocabulary {
         'page_width'           => 'The width of the browser window, in pixels, when the click happened.',
         'page_height'          => 'The height of the browser window, in pixels, when the click happened.',
         'referer_query'        => 'The query string of the referring URL, without the host or path.',
-        'tagged_source'        => 'The source the landing URL was tagged with, as collected.',
-        'tagged_medium'        => 'The medium the landing URL was tagged with, as collected.',
-        'tagged_campaign'      => 'The campaign the landing URL was tagged with, as collected.',
+        'tagged_source'        => 'The source named by the landing URL, as collected.',
+        'tagged_medium'        => 'The medium named by the landing URL, as collected.',
+        'tagged_campaign'      => 'The campaign named by the landing URL, as collected.',
         'tagged_ad'            => 'The ad or link the landing URL was tagged with '
                                   . '(owa_ad or utm_content).',
         'tagged_search_terms'  => 'The search terms the landing URL was tagged with '
