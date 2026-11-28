@@ -2,7 +2,8 @@
 namespace OWA\Module\CurrencyConversion;
 
 /**
- * Currency Conversion: the European Central Bank's daily reference rates.
+ * Currency Conversion: revenue in other currencies converted to each
+ * Property's currency at the European Central Bank's daily reference rates.
  *
  * Shipped inactive. While active it has:
  *
@@ -10,8 +11,10 @@ namespace OWA\Module\CurrencyConversion;
  *     installed or activated, and kept when it is deactivated;
  *   - the daily fetch-exchange-rates job and its command (config/jobs.php,
  *     config/cli_commands.php);
- *   - a listener for Base's system_health_sections filter (its System Health
- *     section).
+ *   - listeners for three filters Base fires: currency_amount_sql (the
+ *     conversion, Classes\Conversion::amountSql()), currency_conversion_status
+ *     (the line under a Property's currency) and system_health_sections (its
+ *     System Health section).
  */
 class Module extends \OWA\Core\Module {
 
@@ -60,10 +63,12 @@ class Module extends \OWA\Core\Module {
 
     /**
      * Static callbacks, so a second registration of the same one is ignored
-     * (EventDispatch::attachFilter()).
+     * (EventDispatch::attachFilter()) and an amount is never converted twice.
      */
     public function registerFilters() {
 
+        $this->registerFilter( 'currency_amount_sql', Classes\Conversion::class . '::amountSql' );
+        $this->registerFilter( 'currency_conversion_status', Classes\Conversion::class . '::status' );
         $this->registerFilter( 'system_health_sections', Classes\RatesHealth::class . '::sections' );
     }
 }
