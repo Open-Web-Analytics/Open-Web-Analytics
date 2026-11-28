@@ -73,7 +73,10 @@ final class SettingEffectTestsTest extends TestCase
 
     /**
      * The shipped PHP files: Core/, modules/, api/ and the entry points.
-     * Not owa-config-dist.php, the example of the operator's own file.
+     * Not owa-config-dist.php, the example of the operator's own file, nor
+     * owa-config.php, the operator's file where one is installed (the CI
+     * isolation sweep's scratch install has one): its define() lines would
+     * count the secrets as OWA's own flags.
      *
      * @return list<string>
      */
@@ -81,7 +84,7 @@ final class SettingEffectTestsTest extends TestCase
     {
 
         $root  = \OWA\Core\Env::root() . '/';
-        $files = array_diff( glob( $root . '*.php' ) ?: [], [ $root . 'owa-config-dist.php' ] );
+        $files = array_diff( glob( $root . '*.php' ) ?: [], [ $root . 'owa-config-dist.php', $root . 'owa-config.php' ] );
 
         foreach ( [ 'Core', 'modules', 'api' ] as $dir ) {
 
