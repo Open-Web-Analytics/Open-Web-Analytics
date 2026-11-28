@@ -20,6 +20,15 @@ final class Chunk {
     const MAX_SAMPLES = 1000;
     const MAX_CHARS   = 65000;
 
+    /**
+     * The most chunks a recording has, and how long it lasts: a chunk with a
+     * higher seq, or ending later after the recording started (offset_ms +
+     * duration_ms), is refused. The recorder stops within both (Recorder.js
+     * MAX_CHUNKS and LIMITS.domstreamMaxDurationMsec).
+     */
+    const MAX_SEQ            = 3600;
+    const MAX_RECORDING_MSEC = 3600000;
+
     /** Bounds on the numbers in a sample. */
     const MAX_DT_MSEC   = 3600000;
     const MAX_COORD     = 1000000;
@@ -55,9 +64,17 @@ final class Chunk {
 
         $seq = $event->get( 'seq' );
 
-        if ( ! self::isInt( $seq, 1, 1000000 ) ) {
+        if ( ! self::isInt( $seq, 1, self::MAX_SEQ ) ) {
 
             return self::refuse( 'no valid seq' );
+        }
+
+        $offset   = self::clamp( $event->get( 'offset_ms' ), 0, 2147483647 );
+        $duration = self::clamp( $event->get( 'duration_ms' ), 0, 2147483647 );
+
+        if ( $offset + $duration > self::MAX_RECORDING_MSEC ) {
+
+            return self::refuse( 'ends past the longest recording' );
         }
 
         if ( $site_id === '' ) {
@@ -108,8 +125,8 @@ final class Chunk {
                 'page_location'  => $location === '' ? null : mb_substr( $location, 0, 1024 ),
                 'page_path'      => self::path( $location ),
                 'ts'             => (int) $event->get( 'ts' ),
-                'offset_ms'      => self::clamp( $event->get( 'offset_ms' ), 0, 2147483647 ),
-                'duration_ms'    => self::clamp( $event->get( 'duration_ms' ), 0, 2147483647 ),
+                'offset_ms'      => $offset,
+                'duration_ms'    => $duration,
                 'sample_count'   => count( $samples ),
                 'click_count'    => $clicks,
                 'keypress_count' => $keys,
