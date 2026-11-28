@@ -145,7 +145,7 @@ final class ReportDefinitionFormatTest extends TestCase
      * The reason constraints are structured rather than a string with
      * placeholders: the two kinds of value are encoded differently.
      */
-    public function testARequestValueIsEncodedAndALiteralIsNot(): void
+    public function testARequestValueIsNotEncodedInTheConstraintString(): void
     {
         $d = $this->declared(
             $this->base( [
@@ -158,8 +158,49 @@ final class ReportDefinitionFormatTest extends TestCase
             [ 'referralWebSite' => 'a b&c' ]
         );
 
-        $this->assertSame( 'medium==organic-search,referralWebSite==a+b%26c', $d['constraints'],
-            'a value from the request must be encoded; a literal must be left alone' );
+        $this->assertSame( 'medium==organic-search,referralWebSite==a b&c', $d['constraints'],
+            'a value from the request is written as given; the link that carries it encodes it, once' );
+    }
+
+    /** The query string of a link carrying $params, as makeLink() writes it. */
+    private static function carried( array $params ): string
+    {
+        $link = html_entity_decode( ( new \OWA\Core\Template() )->makeLink( $params ) );
+
+        return (string) parse_url( $link, PHP_URL_QUERY );
+    }
+
+    /**
+     * A page path holding + & # and % reaches a per-page report through its
+     * link, and its query through the widgets' API links, as the same value:
+     * encoded once by each link, decoded once by each request.
+     */
+    public function testAPagePathSurvivesALinkIntoAPerPageReport(): void
+    {
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
+
+        $document = json_decode( (string) file_get_contents(
+            \OWA\Core\Env::root() . '/modules/Base/reports/document.json' ), true );
+
+        foreach ( [ '/a+b&c#d', '/50%off', '/50%25off', '/x,y', '/caf%C3%A9 menu' ] as $path ) {
+
+            parse_str( self::carried( [ 'do' => 'base.report', 'reportId' => 'document', 'pagePath' => $path ] ), $request );
+
+            $this->assertSame( $path, $request['pagePath'] ?? null, "$path: the report link" );
+
+            $d = $this->declared( $document, [ 'pagePath' => $request['pagePath'] ] );
+
+            $constraints = (string) ( $d['widgets'][0]['query']['constraints'] ?? '' );
+
+            $this->assertNotSame( '', $constraints, 'Page Detail\'s trend is constrained on the page' );
+
+            parse_str( self::carried( [ 'do' => 'reports', 'constraints' => $constraints ] ), $api );
+
+            $this->assertSame( [ [ 'name' => 'pagePath', 'value' => $path, 'operator' => '==' ] ],
+                $rsm->parseConstraintsString( $api['constraints'] ?? '' ), "$path: the API link" );
+        }
+
+        $this->assertSame( [], (array) $rsm->request_errors );
     }
 
     /**
@@ -185,7 +226,7 @@ final class ReportDefinitionFormatTest extends TestCase
                 [ 'pagePath' => $value ]
             );
 
-            parse_str( 'constraints=' . $d['constraints'], $request );
+            parse_str( self::carried( [ 'constraints' => $d['constraints'] ] ), $request );
 
             $this->assertSame(
                 [
