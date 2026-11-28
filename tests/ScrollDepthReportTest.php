@@ -10,12 +10,17 @@ use OWA\Module\Base\Classes\Cube\Cubes;
 /**
  * The Scroll Depth report answers "how far down do people read".
  *
- * A page view the visitor scrolled sends ONE scroll event, at the deepest
- * threshold reached, so counting scroll events grouped by scrollDepth reads as
- * "where each page view stopped", and the rows add up to the page views that
+ * A page view the visitor scrolled sends a scroll event at the deepest
+ * threshold reached, and another, deeper, when it is hidden, shown again and
+ * scrolled further. The cube marks the deepest of them (is_deepest_scroll), and
+ * the report counts only those, so grouped by scrollDepth it reads as "where
+ * each page view stopped", and the rows add up to the page views that
  * scrolled. This runs the report's OWN widget queries, read from
  * reports/scroll-depth.json, against a fixture cube: a hand-copied query could
  * pass while the report itself asked for something else.
+ *
+ * EVERY PAGE VIEW THAT REACHED PAST 25 ALSO SENT AN EARLIER 25, unflagged, as
+ * a resumed page view does. Counted, they would put seven more at 25.
  *
  * NO TWO LEVELS ALIKE, so a count landing on the wrong threshold, or a
  * constraint that let page views through, cannot pass by coincidence:
@@ -97,8 +102,8 @@ final class ScrollDepthReportTest extends TestCase
     }
 
     /**
-     * A page view per visitor, and one scroll event at the deepest threshold they
-     * reached -- which is what the tracker sends.
+     * A page view per visitor, and its deepest scroll event, flagged as a build
+     * flags it -- with the earlier, shallower one a resumed page view sends.
      */
     private static function seedRows(): void
     {
@@ -115,10 +120,15 @@ final class ScrollDepthReportTest extends TestCase
                 $session = self::SESSION + $who;
                 $who++;
 
-                $rows = [ [ 'page_view', null ] ];
+                $rows = [ [ 'page_view', null, 0 ] ];
+
+                // The shallower scroll a page view sent before it was hidden.
+                if ( $reached > 25 ) {
+                    $rows[] = [ 'scroll', 25, 0 ];
+                }
 
                 if ( $reached ) {
-                    $rows[] = [ 'scroll', $reached ];
+                    $rows[] = [ 'scroll', $reached, 1 ];
                 }
 
                 foreach ( $rows as $row ) {
@@ -136,6 +146,7 @@ final class ScrollDepthReportTest extends TestCase
                         'yyyymmdd'       => $day,
                         'page_path'      => $page,
                         'scroll_depth'   => $row[1],
+                        'is_deepest_scroll' => $row[2],
                     ] );
 
                     if ( ! $event->create() ) {
@@ -276,6 +287,6 @@ final class ScrollDepthReportTest extends TestCase
         }
 
         $this->assertSame( 10, $total,
-            'ten scroll events in the fixture; twelve page views that must not be counted' );
+            'ten deepest scroll events in the fixture; seven shallower ones and twelve page views that must not be counted' );
     }
 }

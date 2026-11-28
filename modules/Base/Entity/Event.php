@@ -332,6 +332,16 @@ class Event extends EventRaw {
         $this->setProperty( $this->column( 'session_tagged_source', OWA_DTD_VARCHAR255 ) );
         $this->setProperty( $this->column( 'session_tagged_medium', OWA_DTD_VARCHAR64 ) );
         $this->setProperty( $this->column( 'session_tagged_campaign', OWA_DTD_VARCHAR255 ) );
+
+        /*
+         * 1 ON THE DEEPEST SCROLL OF EACH PAGE VIEW (Classes\Cube\
+         * IsDeepestScrollStep), which the Scroll Depth report counts. NOT NULL
+         * DEFAULT 0, like is_exit. LAST: Update105 ADDs it.
+         */
+        $is_deepest_scroll = $this->column( 'is_deepest_scroll', OWA_DTD_BOOLEAN, false );
+        $is_deepest_scroll->setNotNull();
+        $is_deepest_scroll->setDefaultValue( 0 );
+        $this->setProperty( $is_deepest_scroll );
     }
 
     /**

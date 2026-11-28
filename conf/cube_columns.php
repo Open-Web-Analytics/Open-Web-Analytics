@@ -40,6 +40,8 @@
  *   is_engaged_session
  *            whether the session was engaged: ten seconds of engagement, two
  *            page views, or a goal event. Stamped on every row of it.
+ *   is_deepest_scroll
+ *            1 on the deepest scroll event of each page view.
  *   compute  PHP works it out; see Classes\Cube\ComputeStep.
  *
  * `absent` names the test that is true when the visitor's ACQUISITION was never
@@ -240,6 +242,10 @@ return [
         'description' => 'The medium the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
     'session_tagged_campaign' => [ 'kind' => 'copy', 'from' => 'session.tagged_campaign', 'text' => true,
         'description' => 'The campaign the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
+
+    // The deepest scroll of each page view; see Classes\Cube\IsDeepestScrollStep.
+    'is_deepest_scroll' => [ 'kind' => 'is_deepest_scroll',
+        'description' => '1 on the deepest scroll event of each page view, otherwise 0. A page view shown again after it was hidden can send a second, deeper scroll; counted under this, each page view that scrolled counts once.' ],
 
     // When the build wrote this partition, in microseconds. Constant within
     // one, which is what lets a report say how fresh its answer is.

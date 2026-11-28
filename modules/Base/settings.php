@@ -575,7 +575,7 @@ return [
             'scopes'   => [ 'install', 'property', 'profile' ],
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Track Scroll Depth' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Sends one event per page view the visitor scrolls, at the deepest scroll threshold reached.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Sends an event when the visitor scrolls a page, at the deepest scroll threshold reached, and another if they return to the page and scroll further.' ),
         ],
         'tracker_site_search' => [
             'default'  => \OWA\Module\Base\Classes\TrackerDefaults::starts( 'trackSiteSearch' ),

@@ -1438,6 +1438,13 @@ class Builder {
                 Context::PAGES, Context::RAW, Context::PAGES, Context::RAW );
         }
 
+        if ( isset( $required[ Context::SCROLLS ] ) ) {
+
+            $joins .= sprintf( ' %s (%s) %s ON %s.sc_id = %s.id AND %s.sc_yyyymmdd = %s.yyyymmdd',
+                OWA_SQL_JOIN_LEFT_OUTER, $this->scrollsRaw( $lookback, $ahead, $start, $end ), Context::SCROLLS,
+                Context::SCROLLS, Context::RAW, Context::SCROLLS, Context::RAW );
+        }
+
         if ( isset( $required[ Context::VISITOR ] ) ) {
 
             $joins .= sprintf( ' %s %s %s ON %s.visitor_id = %s.visitor_id',
@@ -1665,6 +1672,49 @@ class Builder {
           . "FROM %s p WHERE p.event_type = 'page_view' AND p.yyyymmdd >= %d AND p.yyyymmdd < %d%s%s "
           . 'WINDOW pages_w AS (PARTITION BY p.site_id, p.visitor_id, p.session_id '
           . 'ORDER BY COALESCE(p.event_seq, 0), p.ts, p.id)',
+            $this->tables['raw'],
+            (int) $from,
+            (int) $to,
+            $this->siteFilter( 'p' ),
+            $this->spanSessions( 'p', $start, $end )
+        );
+    }
+
+    /**
+     * Each scroll's rank among the scrolls of its page view, deepest first,
+     * keyed back to the row like windowedRaw().
+     *
+     * A page view can send more than one scroll: the tracker sends again,
+     * deeper, when a hidden page is shown and scrolled further. The page view a
+     * scroll happened on is the latest page view at or before it in the
+     * session window's order, named by its position (Context::pageViewKey).
+     * Rank 1 is the deepest, and among equal depths the first in that order,
+     * so each page view that scrolled has exactly one.
+     *
+     * Over page views and scrolls only, in two steps: a running MAX finds each
+     * scroll's page view, and ROW_NUMBER ranks the scrolls of each. Joined only
+     * when a step requires Context::SCROLLS. Reads only the sessions that have a
+     * row in the span, as windowedRaw() does.
+     *
+     * @param int $from  yyyymmdd, inclusive: the span's start less LOOKBACK_DAYS
+     * @param int $to    yyyymmdd, exclusive: the span's end plus LOOKAHEAD_DAYS
+     * @param int $start yyyymmdd, inclusive: the span's start
+     * @param int $end   yyyymmdd, exclusive: the span's end
+     * @return string
+     */
+    protected function scrollsRaw( $from, $to, $start, $end ) {
+
+        return sprintf(
+            'SELECT x.id AS sc_id, x.yyyymmdd AS sc_yyyymmdd, ROW_NUMBER() OVER '
+          . '(PARTITION BY x.site_id, x.visitor_id, x.session_id, x.pv_key '
+          . 'ORDER BY x.scroll_depth DESC, COALESCE(x.event_seq, 0), x.ts, x.id) AS sc_rank FROM '
+          . '(SELECT p.id, p.yyyymmdd, p.site_id, p.visitor_id, p.session_id, p.event_type, p.scroll_depth, '
+          . 'p.event_seq, p.ts, MAX(CASE WHEN p.event_type = \'page_view\' THEN %s END) OVER '
+          . '(PARTITION BY p.site_id, p.visitor_id, p.session_id ORDER BY COALESCE(p.event_seq, 0), p.ts, p.id '
+          . 'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS pv_key '
+          . "FROM %s p WHERE p.event_type IN ('page_view', 'scroll') AND p.yyyymmdd >= %d AND p.yyyymmdd < %d%s%s) x "
+          . "WHERE x.event_type = 'scroll' AND x.scroll_depth IS NOT NULL",
+            Context::pageViewKey( 'p' ),
             $this->tables['raw'],
             (int) $from,
             (int) $to,

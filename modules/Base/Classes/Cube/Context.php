@@ -25,6 +25,9 @@ class Context {
     /** Alias of the page views subquery: each page view's previous and next. */
     const PAGES = 'pg';
 
+    /** Alias of the scrolls subquery: each scroll's rank on its page view, deepest first. */
+    const SCROLLS = 'sc';
+
     /** Alias of the visitor store. */
     const VISITOR = 'v';
 

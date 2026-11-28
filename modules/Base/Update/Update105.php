@@ -15,9 +15,11 @@ namespace OWA\Module\Base\Update;
  *
  * CUBES: session_tagged_source, session_tagged_medium and
  * session_tagged_campaign, the session's tags on every row of it, which the
- * Tagged Source, Tagged Medium and Tagged Campaign dimensions read. One
- * rebuild per cube for all of them (CubeColumn::addCubeColumns()). Existing
- * rows hold NULL until their partitions are rebuilt:
+ * Tagged Source, Tagged Medium and Tagged Campaign dimensions read; and
+ * is_deepest_scroll, 1 on the deepest scroll of each page view, which the
+ * Scroll Depth report counts. One rebuild per cube for all of them
+ * (CubeColumn::addCubeColumns()). Existing rows hold NULL, and 0, until
+ * their partitions are rebuilt:
  *
  *   php cli.php cmd=cube-rebuild from=<first day> to=<today>
  *
@@ -38,7 +40,8 @@ class Update105 extends \OWA\Core\Update {
     const RAW_COLUMNS = [ 'goal_trigger_event_name' ];
 
     /** Appended to every cube, in the entity's order, which is the order ADD COLUMN appends them in. */
-    const CUBE_COLUMNS = [ 'session_tagged_source', 'session_tagged_medium', 'session_tagged_campaign' ];
+    const CUBE_COLUMNS = [ 'session_tagged_source', 'session_tagged_medium', 'session_tagged_campaign',
+        'is_deepest_scroll' ];
 
     /**
      * @param  bool $force

@@ -1206,7 +1206,7 @@
         "data_type": "integer",
         "required": false,
         "callbacks": [],
-        "note": "The threshold passed, as a percentage: 25, 50, 75 or 90 by default. One event per threshold per page view, and EVERY threshold crossed is reported -- so counting scroll events grouped by the scrollDepth dimension reads as \"how many reached at least this far\", and a visitor who jumps straight to the bottom still counts at every level. The Scroll Depth report is that funnel, site-wide and by page.\nThe value is the MARK, not the exact depth: 95% reports as 90."
+        "note": "The deepest threshold passed, as a percentage: 25, 50, 75 or 90 by default. A page view sends one scroll event at the deepest threshold it reached, and another, deeper, when it is hidden, shown again and scrolled further. The cube flags the deepest of each page view (is_deepest_scroll), and the Scroll Depth report counts only those, so each page view that scrolled counts once, at the depth where it stopped, site-wide and by page.\nThe value is the MARK, not the exact depth: 95% reports as 90."
     },
     "search_term": {
         "description": "The site-search term from the results page's URL.",

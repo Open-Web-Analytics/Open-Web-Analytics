@@ -231,6 +231,9 @@ class Columns {
             case 'is_engaged_session':
                 return new IsEngagedSessionStep( $column );
 
+            case 'is_deepest_scroll':
+                return new IsDeepestScrollStep( $column );
+
             case 'literal':
                 return new LiteralStep( $column, [ $this, 'literalValue' ] );
 

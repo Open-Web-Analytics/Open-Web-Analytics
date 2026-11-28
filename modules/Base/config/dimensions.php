@@ -375,17 +375,21 @@ return [
                 'family' => 'event',
                 'description' => 'What the user searched this site for.' ],
             /*
-             * HOW FAR DOWN THE PAGE, as the threshold passed: 25, 50, 75 or 90 by
-             * default. A scroll event is raised for EVERY threshold a page view
-             * crosses, so counting scroll events grouped by this reads directly as
-             * "how many reached at least this far" -- a depth funnel -- and a
-             * visitor who jumps straight to the bottom still counts at every level.
+             * HOW FAR DOWN THE PAGE, as the deepest threshold passed: 25, 50, 75
+             * or 90 by default. A page view sends one scroll event at the deepest
+             * threshold it reached, and another, deeper, if it is hidden, shown
+             * again and scrolled further. isDeepestScroll marks the deepest of
+             * them, so counting scroll events under it grouped by this reads as
+             * "where each page view stopped" (the Scroll Depth report).
              *
              * Integer, so it sorts as a number and 90 comes after 75.
              */
             'scrollDepth' => [ 'column' => 'scroll_depth', 'label' => 'Scroll Depth',
                 'family' => 'event', 'data_type' => 'integer',
-                'description' => 'How far down the page the visitor scrolled: the deepest percentage threshold reached on the page view.' ],
+                'description' => 'How far down the page the visitor scrolled: the deepest percentage threshold the scroll event reported.' ],
+            'isDeepestScroll' => [ 'column' => 'is_deepest_scroll', 'label' => 'Deepest Scroll',
+                'family' => 'event', 'data_type' => 'boolean',
+                'description' => 'Whether this scroll event is the deepest of its page view. Counting scroll events where it is Yes counts each page view that scrolled once.' ],
 
             /*
              * THE CLICK'S COORDINATES, which the heatmap groups by: its fetch asks

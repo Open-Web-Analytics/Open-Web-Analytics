@@ -1924,6 +1924,37 @@ final class CubeBuildTest extends TestCase
             'stamped on every row of the session, the goal row included');
     }
 
+    /**
+     * THE DEEPEST SCROLL OF EACH PAGE VIEW. A page view hidden and shown again
+     * sends a second, deeper scroll; only the deepest is flagged, per page view,
+     * so the Scroll Depth report counts each page view once.
+     */
+    public function testTheDeepestScrollOfEachPageViewIsFlagged(): void
+    {
+        $t = $this->t0;
+        $v = 7771000000000091;
+        $s = 8881000000000091;
+
+        $this->seed('page_view', $v, $s, $t, ['page_path' => '/long', 'event_seq' => 1]);
+        $this->seed('scroll', $v, $s, $t + 1000000, ['page_path' => '/long', 'scroll_depth' => 25, 'event_seq' => 2]);
+        $this->seed('scroll', $v, $s, $t + 2000000, ['page_path' => '/long', 'scroll_depth' => 75, 'event_seq' => 3]);
+
+        $this->seed('page_view', $v, $s, $t + 3000000, ['page_path' => '/next', 'event_seq' => 4]);
+        // Two at one depth: one of them, the first, is the deepest.
+        $this->seed('scroll', $v, $s, $t + 4000000, ['page_path' => '/next', 'scroll_depth' => 50, 'event_seq' => 5]);
+        $this->seed('scroll', $v, $s, $t + 5000000, ['page_path' => '/next', 'scroll_depth' => 50, 'event_seq' => 6]);
+
+        $this->rebuild();
+
+        $flag = fn (string $type, int $ts): int => (int) $this->built($type, $v, $s, $ts)['is_deepest_scroll'];
+
+        $this->assertSame(0, $flag('scroll', $t + 1000000), 'the shallower scroll of /long');
+        $this->assertSame(1, $flag('scroll', $t + 2000000), 'the deeper scroll of /long');
+        $this->assertSame(1, $flag('scroll', $t + 4000000), 'the first of two at the same depth');
+        $this->assertSame(0, $flag('scroll', $t + 5000000));
+        $this->assertSame(0, $flag('page_view', $t), 'only scroll events are flagged');
+    }
+
     /** The session's first event is its entrance, and only that one. */
     public function testIsEntranceMarksTheFirstEventOfTheSession(): void
     {
