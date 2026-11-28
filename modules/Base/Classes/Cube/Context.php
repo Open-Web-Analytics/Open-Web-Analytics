@@ -25,11 +25,17 @@ class Context {
     /** Alias of the page views subquery: each page view's previous and next. */
     const PAGES = 'pg';
 
+    /** Alias of the scrolls subquery: each scroll's rank on its page view, deepest first. */
+    const SCROLLS = 'sc';
+
     /** Alias of the visitor store. */
     const VISITOR = 'v';
 
     /** Alias of the side table the compute steps write. */
     const COMPUTED = 'c';
+
+    /** The same side table, joined on the session's first row (ComputeStep::SCOPE_SESSION). */
+    const COMPUTED_SESSION = 'cs';
 
     /** Alias of the Profile each raw row was collected for (owa_site). */
     const PROFILE = 'p';

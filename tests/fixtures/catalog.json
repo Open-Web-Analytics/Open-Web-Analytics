@@ -4,9 +4,9 @@
         "metricImplementations": 42,
         "dimensionNamesNormalized": 0,
         "dimensionEntriesNormalized": 0,
-        "dimensionNamesDenormalized": 96,
-        "dimensionEntriesDenormalized": 96,
-        "accessorDimensionNames": 96
+        "dimensionNamesDenormalized": 97,
+        "dimensionEntriesDenormalized": 97,
+        "accessorDimensionNames": 97
     },
     "metrics": {
         "averageEngagementTimePerPageView": [
@@ -1727,6 +1727,19 @@
                 "denormalized": true
             }
         },
+        "isDeepestScroll": {
+            "base.event": {
+                "name": "isDeepestScroll",
+                "entity": "base.event",
+                "column": "is_deepest_scroll",
+                "family": "event",
+                "label": "Deepest Scroll",
+                "description": "Whether this scroll event is the deepest of its page view. Counting scroll events where it is Yes counts each page view that scrolled once.",
+                "foreign_key_name": "",
+                "data_type": "boolean",
+                "denormalized": true
+            }
+        },
         "isEngagedSession": {
             "base.event": {
                 "name": "isEngagedSession",
@@ -2130,7 +2143,7 @@
                 "column": "scroll_depth",
                 "family": "event",
                 "label": "Scroll Depth",
-                "description": "How far down the page the visitor scrolled: the deepest percentage threshold reached on the page view.",
+                "description": "How far down the page the visitor scrolled: the deepest percentage threshold the scroll event reported.",
                 "foreign_key_name": "",
                 "data_type": "integer",
                 "denormalized": true
@@ -2301,10 +2314,10 @@
             "base.event": {
                 "name": "taggedCampaign",
                 "entity": "base.event",
-                "column": "tagged_campaign",
+                "column": "session_tagged_campaign",
                 "family": "traffic source",
                 "label": "Tagged Campaign",
-                "description": "The campaign named by the landing URL, as collected.",
+                "description": "The campaign named by the session's landing URL, as collected.",
                 "foreign_key_name": "",
                 "data_type": "string",
                 "denormalized": true
@@ -2314,10 +2327,10 @@
             "base.event": {
                 "name": "taggedMedium",
                 "entity": "base.event",
-                "column": "tagged_medium",
+                "column": "session_tagged_medium",
                 "family": "traffic source",
                 "label": "Tagged Medium",
-                "description": "The medium named by the landing URL, as collected.",
+                "description": "The medium named by the session's landing URL, as collected.",
                 "foreign_key_name": "",
                 "data_type": "string",
                 "denormalized": true
@@ -2327,10 +2340,10 @@
             "base.event": {
                 "name": "taggedSource",
                 "entity": "base.event",
-                "column": "tagged_source",
+                "column": "session_tagged_source",
                 "family": "traffic source",
                 "label": "Tagged Source",
-                "description": "The source named by the landing URL, as collected.",
+                "description": "The source named by the session's landing URL, as collected.",
                 "foreign_key_name": "",
                 "data_type": "string",
                 "denormalized": true
@@ -2943,6 +2956,17 @@
             "data_type": "string",
             "denormalized": true
         },
+        "isDeepestScroll": {
+            "name": "isDeepestScroll",
+            "entity": "base.event",
+            "column": "is_deepest_scroll",
+            "family": "event",
+            "label": "Deepest Scroll",
+            "description": "Whether this scroll event is the deepest of its page view. Counting scroll events where it is Yes counts each page view that scrolled once.",
+            "foreign_key_name": "",
+            "data_type": "boolean",
+            "denormalized": true
+        },
         "isEngagedSession": {
             "name": "isEngagedSession",
             "entity": "base.event",
@@ -3287,7 +3311,7 @@
             "column": "scroll_depth",
             "family": "event",
             "label": "Scroll Depth",
-            "description": "How far down the page the visitor scrolled: the deepest percentage threshold reached on the page view.",
+            "description": "How far down the page the visitor scrolled: the deepest percentage threshold the scroll event reported.",
             "foreign_key_name": "",
             "data_type": "integer",
             "denormalized": true
@@ -3432,10 +3456,10 @@
         "taggedCampaign": {
             "name": "taggedCampaign",
             "entity": "base.event",
-            "column": "tagged_campaign",
+            "column": "session_tagged_campaign",
             "family": "traffic source",
             "label": "Tagged Campaign",
-            "description": "The campaign named by the landing URL, as collected.",
+            "description": "The campaign named by the session's landing URL, as collected.",
             "foreign_key_name": "",
             "data_type": "string",
             "denormalized": true
@@ -3443,10 +3467,10 @@
         "taggedMedium": {
             "name": "taggedMedium",
             "entity": "base.event",
-            "column": "tagged_medium",
+            "column": "session_tagged_medium",
             "family": "traffic source",
             "label": "Tagged Medium",
-            "description": "The medium named by the landing URL, as collected.",
+            "description": "The medium named by the session's landing URL, as collected.",
             "foreign_key_name": "",
             "data_type": "string",
             "denormalized": true
@@ -3454,10 +3478,10 @@
         "taggedSource": {
             "name": "taggedSource",
             "entity": "base.event",
-            "column": "tagged_source",
+            "column": "session_tagged_source",
             "family": "traffic source",
             "label": "Tagged Source",
-            "description": "The source named by the landing URL, as collected.",
+            "description": "The source named by the session's landing URL, as collected.",
             "foreign_key_name": "",
             "data_type": "string",
             "denormalized": true
@@ -3581,6 +3605,7 @@
                 "eventName",
                 "fileExtension",
                 "fileName",
+                "isDeepestScroll",
                 "isGoalEvent",
                 "isOutbound",
                 "linkDomain",

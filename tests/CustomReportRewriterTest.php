@@ -73,6 +73,38 @@ final class CustomReportRewriterTest extends TestCase
         $this->assertStringContainsString('now counts more than it did', implode("\n", $out['changes']));
     }
 
+    /**
+     * v1 wrote month as date('Ym'), the day of the week as date('D') and the day
+     * of the year as date('z'), from 0: each becomes v2's name and v2's values.
+     */
+    public function testV1DatePartsMoveToV2sNamesAndValues(): void
+    {
+        $out = $this->rewrite([['type' => 'grid',
+            'query' => ['metrics' => 'visits', 'dimensions' => 'month,dayofweek,dayofyear', 'sort' => 'month'],
+            'constraints' => 'month==202410,dayofweek==Mon,dayofweek!=sat,dayofyear>=0,dayofyear<59']]);
+
+        $widget = $out['definition']['widgets'][0];
+
+        $this->assertSame('yearMonth,dayOfWeek,dayOfYear', $widget['query']['dimensions']);
+        $this->assertSame('yearMonth', $widget['query']['sort']);
+        $this->assertSame('yearMonth==202410,dayOfWeek==2,dayOfWeek!=7,dayOfYear>=1,dayOfYear<60',
+            $widget['constraints']);
+
+        $changes = implode("\n", $out['changes']);
+        $this->assertStringContainsString('dayofweek==Mon -> dayOfWeek==2', $changes);
+        $this->assertStringContainsString('dayofyear>=0 -> dayOfYear>=1', $changes);
+    }
+
+    /** A value v2 cannot translate is dropped, and the drop says the widget widens. */
+    public function testAnUntranslatableDatePartValueIsDropped(): void
+    {
+        $out = $this->rewrite([['type' => 'grid', 'query' => ['metrics' => 'visits', 'dimensions' => 'source'],
+            'constraints' => 'dayofweek==Someday,dayofweek>Mon,dayofyear==first,browserType=@Chrome']]);
+
+        $this->assertSame('browserType=@Chrome', $out['definition']['widgets'][0]['constraints']);
+        $this->assertSame(3, substr_count(implode("\n", $out['changes']), 'now counts more than it did'));
+    }
+
     public function testARedefinedNameIsKeptAndSaidToBeRedefined(): void
     {
         $out = $this->rewrite([['type' => 'metric-boxes', 'query' => ['metrics' => 'bounceRate']]]);

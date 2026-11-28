@@ -4,8 +4,8 @@ namespace OWA\Module\Base\Entity;
 /**
  * owa_event -- v2's denormalised event table. The one queries hit.
  *
- * Every column of owa_event_raw, unchanged and in the same order, then the
- * sixteen the cube build derives.
+ * Every column of owa_event_raw it carries, unchanged and in the same order,
+ * then the ones the cube build derives.
  *
  * IT EXTENDS EventRaw RATHER THAN RESTATING IT
  * "The same columns in the same order" is a requirement, not a description: the
@@ -99,6 +99,10 @@ class Event extends EventRaw {
 
         // NOR THE SPAM SCORE. It is about the request, and no report reads it.
         unset( $this->properties['spam_score'], $this->properties['spam_rules'] );
+
+        // NOR A GOAL EVENT'S TRIGGER. The build reads it on raw, for
+        // is_engaged_session, and no report groups by it.
+        unset( $this->properties['goal_trigger_event_name'] );
 
         // NOR SITE_TS. It serves the realtime screen, which reads raw; on a
         // cube it would only slow every build's staging insert.
@@ -317,6 +321,27 @@ class Event extends EventRaw {
         $this->setProperty( $this->column( 'page_depth', OWA_DTD_INT ) );
         $this->setProperty( $this->column( 'previous_page_path', OWA_DTD_TEXT ) );
         $this->setProperty( $this->column( 'next_page_path', OWA_DTD_TEXT ) );
+
+        /*
+         * THE SESSION'S TAGS AS COLLECTED, on every row of it: the Tagged
+         * Source, Tagged Medium and Tagged Campaign dimensions. Copied from the
+         * session's first event, which is the only row whose raw tagged_*
+         * carry them. Nullable: an untagged session has none. LAST: Update105
+         * ADDs them.
+         */
+        $this->setProperty( $this->column( 'session_tagged_source', OWA_DTD_VARCHAR255 ) );
+        $this->setProperty( $this->column( 'session_tagged_medium', OWA_DTD_VARCHAR64 ) );
+        $this->setProperty( $this->column( 'session_tagged_campaign', OWA_DTD_VARCHAR255 ) );
+
+        /*
+         * 1 ON THE DEEPEST SCROLL OF EACH PAGE VIEW (Classes\Cube\
+         * IsDeepestScrollStep), which the Scroll Depth report counts. NOT NULL
+         * DEFAULT 0, like is_exit. LAST: Update105 ADDs it.
+         */
+        $is_deepest_scroll = $this->column( 'is_deepest_scroll', OWA_DTD_BOOLEAN, false );
+        $is_deepest_scroll->setNotNull();
+        $is_deepest_scroll->setDefaultValue( 0 );
+        $this->setProperty( $is_deepest_scroll );
     }
 
     /**

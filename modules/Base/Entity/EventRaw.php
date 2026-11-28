@@ -432,6 +432,20 @@ class EventRaw extends \OWA\Core\Entity {
           . 'Empty when it met none. Not carried into the cube.' );
 
         /*
+         * ON A GOAL EVENT, THE EVENT TYPE OF THE EVENT THAT MET IT: set by
+         * Classes\GoalMarking at ingest and by Migration\GoalMigrator for
+         * migrated 1.x goals. NULL on every other row. The cube build reads it
+         * to leave goals met by session_start or first_visit out of the
+         * engaged-session test (Cube\Builder::windowedRaw()).
+         *
+         * Raw only: the cube entity drops it. LAST: Update105 adds it.
+         */
+        $this->setProperty( $this->column( 'goal_trigger_event_name', OWA_DTD_VARCHAR64 ) );
+        $this->properties['goal_trigger_event_name']->setDescription(
+            'On a goal event, the name of the event that met the goal, such as page_view or purchase. '
+          . 'Empty on every other event. Not carried into the cube.' );
+
+        /*
          * Indexes. The two composites are the report shapes: every query bounds site_id and a date range, and the
          * event-type one serves a breakdown of a single event over a period.
          * Two single-column indexes are not a substitute -- MySQL picks one and
