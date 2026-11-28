@@ -18,7 +18,7 @@ class AddSiteRest extends \OWA\Module\Base\Controller\SitesAdd {
             'domain' => [
                 'type'        => 'string',
                 'value'       => '<url>',
-                'description' => 'Required for a web Profile. Its domain; a scheme and trailing slashes are dropped.',
+                'description' => 'Required for a web Profile. Its domain: an http:// or https:// prefix and trailing slashes are dropped, and a port or a path is kept.',
             ],
             'propertyId' => [
                 'type'        => 'property',
