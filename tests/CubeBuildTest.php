@@ -1331,6 +1331,26 @@ final class CubeBuildTest extends TestCase
             $this->assertNull($row['tagged_source'],
                 'raw still says what it observed: no tags on a mid-session row');
         }
+
+        // The tags as collected, at session scope: on every row, the landing included.
+        foreach ([
+            ['page_view', $t],
+            ['page_view', $t + 60000000],
+            ['click', $t + 120000000],
+        ] as [$type, $ts]) {
+
+            $row = $this->built($type, self::VISITOR_TAGGED, 8881000000000001, $ts);
+
+            $this->assertSame(['newsletter', 'email', 'spring'],
+                [$row['session_tagged_source'], $row['session_tagged_medium'], $row['session_tagged_campaign']],
+                "$type at $ts");
+        }
+
+        $untagged = $this->built('page_view', self::VISITOR_REFERRED, 8881000000000002, $t);
+
+        $this->assertSame([null, null, null],
+            [$untagged['session_tagged_source'], $untagged['session_tagged_medium'], $untagged['session_tagged_campaign']],
+            'an untagged session has none');
     }
 
     public function testTheLandingPageIsStampedOnEveryRowOfTheSession(): void

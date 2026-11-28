@@ -233,6 +233,14 @@ return [
     'next_page_path' => [ 'kind' => 'next_page',
         'description' => 'On a page view, the path of the page viewed after it in the session, or (exit) on the last once the session has closed.' ],
 
+    // The session's tags as collected, from its first event, on every row of it.
+    'session_tagged_source'   => [ 'kind' => 'copy', 'from' => 'session.tagged_source', 'text' => true,
+        'description' => 'The source the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
+    'session_tagged_medium'   => [ 'kind' => 'copy', 'from' => 'session.tagged_medium', 'text' => true,
+        'description' => 'The medium the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
+    'session_tagged_campaign' => [ 'kind' => 'copy', 'from' => 'session.tagged_campaign', 'text' => true,
+        'description' => 'The campaign the session\'s landing URL was tagged with, as collected, on every row of the session.' ],
+
     // When the build wrote this partition, in microseconds. Constant within
     // one, which is what lets a report say how fresh its answer is.
     'built_at' => [ 'kind' => 'literal', 'value' => 'built_at',

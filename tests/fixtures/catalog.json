@@ -2301,10 +2301,10 @@
             "base.event": {
                 "name": "taggedCampaign",
                 "entity": "base.event",
-                "column": "tagged_campaign",
+                "column": "session_tagged_campaign",
                 "family": "traffic source",
                 "label": "Tagged Campaign",
-                "description": "The campaign named by the landing URL, as collected.",
+                "description": "The campaign named by the session's landing URL, as collected.",
                 "foreign_key_name": "",
                 "data_type": "string",
                 "denormalized": true
@@ -2314,10 +2314,10 @@
             "base.event": {
                 "name": "taggedMedium",
                 "entity": "base.event",
-                "column": "tagged_medium",
+                "column": "session_tagged_medium",
                 "family": "traffic source",
                 "label": "Tagged Medium",
-                "description": "The medium named by the landing URL, as collected.",
+                "description": "The medium named by the session's landing URL, as collected.",
                 "foreign_key_name": "",
                 "data_type": "string",
                 "denormalized": true
@@ -2327,10 +2327,10 @@
             "base.event": {
                 "name": "taggedSource",
                 "entity": "base.event",
-                "column": "tagged_source",
+                "column": "session_tagged_source",
                 "family": "traffic source",
                 "label": "Tagged Source",
-                "description": "The source named by the landing URL, as collected.",
+                "description": "The source named by the session's landing URL, as collected.",
                 "foreign_key_name": "",
                 "data_type": "string",
                 "denormalized": true
@@ -3432,10 +3432,10 @@
         "taggedCampaign": {
             "name": "taggedCampaign",
             "entity": "base.event",
-            "column": "tagged_campaign",
+            "column": "session_tagged_campaign",
             "family": "traffic source",
             "label": "Tagged Campaign",
-            "description": "The campaign named by the landing URL, as collected.",
+            "description": "The campaign named by the session's landing URL, as collected.",
             "foreign_key_name": "",
             "data_type": "string",
             "denormalized": true
@@ -3443,10 +3443,10 @@
         "taggedMedium": {
             "name": "taggedMedium",
             "entity": "base.event",
-            "column": "tagged_medium",
+            "column": "session_tagged_medium",
             "family": "traffic source",
             "label": "Tagged Medium",
-            "description": "The medium named by the landing URL, as collected.",
+            "description": "The medium named by the session's landing URL, as collected.",
             "foreign_key_name": "",
             "data_type": "string",
             "denormalized": true
@@ -3454,10 +3454,10 @@
         "taggedSource": {
             "name": "taggedSource",
             "entity": "base.event",
-            "column": "tagged_source",
+            "column": "session_tagged_source",
             "family": "traffic source",
             "label": "Tagged Source",
-            "description": "The source named by the landing URL, as collected.",
+            "description": "The source named by the session's landing URL, as collected.",
             "foreign_key_name": "",
             "data_type": "string",
             "denormalized": true

@@ -230,12 +230,13 @@ return [
                 'family' => 'traffic source', 'description' => 'Where the user came from and how they arrived on the session that acquired them, as one value.' ],
 
             // ---- the tags as collected, before anything classified them ----
-            'taggedSource' => [ 'column' => 'tagged_source', 'label' => 'Tagged Source',
-                'family' => 'traffic source', 'description' => 'The source named by the landing URL, as collected.' ],
-            'taggedMedium' => [ 'column' => 'tagged_medium', 'label' => 'Tagged Medium',
-                'family' => 'traffic source', 'description' => 'The medium named by the landing URL, as collected.' ],
-            'taggedCampaign' => [ 'column' => 'tagged_campaign', 'label' => 'Tagged Campaign',
-                'family' => 'traffic source', 'description' => 'The campaign named by the landing URL, as collected.' ],
+            // At session scope: on every row of the session, from its first event.
+            'taggedSource' => [ 'column' => 'session_tagged_source', 'label' => 'Tagged Source',
+                'family' => 'traffic source', 'description' => 'The source named by the session\'s landing URL, as collected.' ],
+            'taggedMedium' => [ 'column' => 'session_tagged_medium', 'label' => 'Tagged Medium',
+                'family' => 'traffic source', 'description' => 'The medium named by the session\'s landing URL, as collected.' ],
+            'taggedCampaign' => [ 'column' => 'session_tagged_campaign', 'label' => 'Tagged Campaign',
+                'family' => 'traffic source', 'description' => 'The campaign named by the session\'s landing URL, as collected.' ],
 
             // ---- who ------------------------------------------------------
             'clientId' => [ 'column' => 'visitor_id', 'label' => 'Client ID',
