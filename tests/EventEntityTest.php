@@ -33,10 +33,12 @@ final class EventEntityTest extends TestCase
         // when a row reached raw, which no report reads (Entity\Event).
         $copied = array_values(array_intersect($this->raw()->getColumns(), $event));
 
-        // And the stamped prior touch, which attributed_* is the reading of, and
-        // the spam score, which is about the request.
+        // And the stamped prior touch, which attributed_* is the reading of, the
+        // spam score, which is about the request, and a goal event's trigger,
+        // which the build reads on raw.
         $this->assertSame(['created_at', 'prior_touch_source', 'prior_touch_medium', 'prior_touch_campaign',
-            'prior_touch_ad', 'prior_touch_referer_host', 'prior_touch_ts', 'spam_score', 'spam_rules'],
+            'prior_touch_ad', 'prior_touch_referer_host', 'prior_touch_ts', 'spam_score', 'spam_rules',
+            'goal_trigger_event_name'],
             array_values(array_diff($this->raw()->getColumns(), $event)),
             'the cube leaves out exactly the raw columns it means to');
 

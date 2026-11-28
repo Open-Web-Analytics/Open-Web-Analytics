@@ -1509,8 +1509,11 @@ class Builder {
          * WHAT DECIDES WHETHER THE SESSION WAS ENGAGED -- see IsEngagedSessionStep.
          *
          * Aggregates over the same window, so they cost no second sort. The goal
-         * test leaves out materialized events: a goal event triggered by
-         * session_start or first_visit is not the visitor engaging.
+         * test leaves out goal events met by a materialized event: a goal event
+         * triggered by session_start or first_visit is not the visitor engaging.
+         * The trigger is goal_trigger_event_name on the goal row (GoalMarking::
+         * goalEvent()); a row with none is read by its own event_type, which is
+         * the shape a flagged row had before Update075.
          */
         $materialized = [];
 
@@ -1520,7 +1523,7 @@ class Builder {
         }
 
         $not_materialized = $materialized
-            ? 'w.event_type NOT IN (' . implode( ', ', $materialized ) . ')'
+            ? 'COALESCE(w.goal_trigger_event_name, w.event_type) NOT IN (' . implode( ', ', $materialized ) . ')'
             : '1 = 1';
 
         $columns[] = 'SUM(COALESCE(w.engagement_msec, 0)) OVER session_w AS session_engagement_msec';

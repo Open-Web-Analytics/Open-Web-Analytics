@@ -681,14 +681,16 @@ final class CubeBuildTest extends TestCase
 
         // Except what the cube entity deliberately leaves out: created_at, when
         // a row reached raw, which is ingest provenance and no report reads, and
-        // the stamped prior touch, which attributed_* is the reading of, and the
-        // spam score, which is about the request (Update082 is raw only).
+        // the stamped prior touch, which attributed_* is the reading of, the
+        // spam score, which is about the request (Update082 is raw only), and a
+        // goal event's trigger, which the build reads on raw (Update105).
         // Anything else missing is an update that forgot the cubes.
         $dropped = array_diff(\OWA\Core\CoreAPI::entityFactory('base.event_raw')->getColumns(),
                               \OWA\Module\Base\Classes\Cube\Cubes::entityFor(self::PROPERTY)->getColumns());
 
         $this->assertSame(['created_at', 'prior_touch_source', 'prior_touch_medium', 'prior_touch_campaign',
-            'prior_touch_ad', 'prior_touch_referer_host', 'prior_touch_ts', 'spam_score', 'spam_rules'], array_values($dropped),
+            'prior_touch_ad', 'prior_touch_referer_host', 'prior_touch_ts', 'spam_score', 'spam_rules',
+            'goal_trigger_event_name'], array_values($dropped),
             'the cube leaves out exactly the columns it means to');
 
         $expected = array_values($dropped);
@@ -1760,24 +1762,54 @@ final class CubeBuildTest extends TestCase
     }
 
     /**
-     * A goal event makes a session engaged -- unless it is on a materialized
-     * event. A goal triggered by first_visit marks a session that merely belonged
-     * to a new visitor.
+     * A goal event makes a session engaged -- unless a materialized event met it.
+     * A goal triggered by session_start or first_visit marks a session that
+     * merely began, or belonged to a new visitor.
+     *
+     * Seeded as ingest writes them (GoalMarking::goalEvent()): the trigger and
+     * its materialized events at is_goal_event 0, and a goal row of its own,
+     * named by the definition, carrying the trigger's ts and event type.
      */
-    public function testAGoalEngagesASessionButNotOnAMaterializedEvent(): void
+    public function testAGoalEngagesASessionUnlessAMaterializedEventMetIt(): void
     {
         $t = $this->t0;
 
-        $this->seed('page_view', 7771000000000053, 8881000000000053, $t, ['page_path' => '/thanks', 'is_goal_event' => 1]);
+        // A page_view goal: one page view, and the goal row it met.
+        $this->seed('page_view', 7771000000000053, 8881000000000053, $t, ['page_path' => '/thanks']);
+        $this->seed('Thanks_page', 7771000000000053, 8881000000000053, $t, ['page_path' => '/thanks',
+            'is_goal_event' => 1, 'goal_trigger_event_name' => 'page_view']);
 
+        // A session_start goal: the landing page view, the session_start
+        // materialized beside it, and the goal row session_start met.
         $this->seed('page_view', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing']);
-        $this->seed('first_visit', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing', 'is_goal_event' => 1]);
+        $this->seed('session_start', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing']);
+        $this->seed('Any_session', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing',
+            'is_goal_event' => 1, 'goal_trigger_event_name' => 'session_start']);
+
+        // The same for first_visit.
+        $this->seed('page_view', 7771000000000055, 8881000000000055, $t, ['page_path' => '/landing']);
+        $this->seed('first_visit', 7771000000000055, 8881000000000055, $t, ['page_path' => '/landing']);
+        $this->seed('New_visitor', 7771000000000055, 8881000000000055, $t, ['page_path' => '/landing',
+            'is_goal_event' => 1, 'goal_trigger_event_name' => 'first_visit']);
+
+        // A goal row stored before Update105, with no trigger recorded: read by
+        // its own event type, which is the definition's name, so it engages.
+        $this->seed('page_view', 7771000000000056, 8881000000000056, $t, ['page_path' => '/old']);
+        $this->seed('Old_goal', 7771000000000056, 8881000000000056, $t, ['page_path' => '/old',
+            'is_goal_event' => 1]);
 
         $this->rebuild();
 
-        $this->assertSame(1, (int) $this->built('page_view', 7771000000000053, 8881000000000053, $t)['is_engaged_session']);
-        $this->assertSame(0, (int) $this->built('page_view', 7771000000000054, 8881000000000054, $t)['is_engaged_session'],
-            'a goal on first_visit is not engagement');
+        $engaged = fn (int $visitor, int $session): int =>
+            (int) $this->built('page_view', $visitor, $session, $t)['is_engaged_session'];
+
+        $this->assertSame(1, $engaged(7771000000000053, 8881000000000053), 'a page_view goal engages');
+        $this->assertSame(0, $engaged(7771000000000054, 8881000000000054), 'a goal met by session_start does not');
+        $this->assertSame(0, $engaged(7771000000000055, 8881000000000055), 'a goal met by first_visit does not');
+        $this->assertSame(1, $engaged(7771000000000056, 8881000000000056), 'a goal row with no trigger engages');
+
+        $this->assertSame(0, (int) $this->built('Any_session', 7771000000000054, 8881000000000054, $t)['is_engaged_session'],
+            'stamped on every row of the session, the goal row included');
     }
 
     /** The session's first event is its entrance, and only that one. */

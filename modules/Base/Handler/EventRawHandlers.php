@@ -379,6 +379,9 @@ class EventRawHandlers extends \OWA\Core\Observer {
             // What a goal event is worth, set by Classes\GoalMarking: NULL on every other row.
             'value'    => $this->number( $event->get( 'value' ) ),
 
+            // The event type of the event that met the goal, set by Classes\GoalMarking: NULL on every other row.
+            'goal_trigger_event_name' => $this->text( $event->get( 'goal_trigger_event_name' ) ),
+
             /*
              * The order's own id, under the name v2 reports it by. Nothing
              * derived: it is the merchant's identifier and the only thing that

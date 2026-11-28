@@ -93,6 +93,9 @@ class GoalVocabulary {
         'value' => 'set by marking, on goal events only. Every event a condition '
                    . 'is tested against carries none',
 
+        'goal_trigger_event_name' => 'set by marking, on goal events only. Every event a '
+                                     . 'condition is tested against carries none',
+
         'event_type' => 'the trigger already says which event this is about, and '
                         . 'a condition on it could contradict the trigger',
 
