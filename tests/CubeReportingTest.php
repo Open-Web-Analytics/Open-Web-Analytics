@@ -1057,10 +1057,8 @@ final class CubeReportingTest extends TestCase
      * sessions (1) differ, and 2/2 = 100% is visibly wrong against the 50% a
      * per-session rate would give.
      *
-     * The rate here is transactions/visits, which is 100% -- TWO purchases
-     * against TWO visits. That is what the metric is declared to mean, and it
-     * is deliberate; a "share of sessions that converted" is a different
-     * metric and would need a distinct count of converting sessions.
+     * The rate is purchasingSessions/sessions (modules/Base/config/metrics.php):
+     * one purchasing session of two, 50%.
      */
     public function testTheCommerceMetricsComputeWhatTheFixtureHolds(): void
     {
