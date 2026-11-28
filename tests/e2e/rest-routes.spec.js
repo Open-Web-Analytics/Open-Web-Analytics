@@ -80,24 +80,46 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
 
     /**
      * Every route registered by a module, as <module>/<version>/<name>, with the
-     * method it is registered for and the minimum params its controller needs to
-     * get past argument handling.
+     * method it is registered for and parameters it takes. {site} is the
+     * fixture's Profile. Routes that need a parameter get one, so the
+     * authenticated request runs the controller; a POST without its required
+     * parameters answers 400. 'every route is listed' holds this list to what
+     * is registered.
      */
     function routes() {
         return [
-            { route: 'base/v1/sites',      method: 'GET',    query: '' },
-            { route: 'base/v1/sites',      method: 'POST',   query: '' },
-            { route: 'base/v1/users',      method: 'GET',    query: '' },
-            { route: 'base/v1/users',      method: 'POST',   query: '' },
-            { route: 'base/v1/users',      method: 'DELETE', query: '' },
-            { route: 'base/v1/siteUsers',  method: 'POST',   query: '' },
-            { route: 'base/v1/reports',    method: 'GET',    query: 'owa_reportName=dashboard' },
+            { route: 'base/v1/sites',            method: 'GET',    query: '' },
+            { route: 'base/v1/sites',            method: 'POST',   query: '' },
+            { route: 'base/v1/users',            method: 'GET',    query: '' },
+            { route: 'base/v1/users',            method: 'POST',   query: '' },
+            { route: 'base/v1/users',            method: 'DELETE', query: '' },
+            { route: 'base/v1/siteUsers',        method: 'POST',   query: '' },
+            { route: 'base/v1/notifications',    method: 'GET',    query: '' },
+            { route: 'base/v1/notifications',    method: 'POST',   query: 'owa_notificationId=1' },
+            { route: 'base/v1/notifications',    method: 'DELETE', query: 'owa_notificationId=1' },
+            { route: 'base/v1/realtime',         method: 'GET',    query: 'owa_siteId={site}' },
+            { route: 'base/v1/reports',          method: 'GET',    query: 'owa_metrics=pageViews&owa_siteId={site}' },
+            { route: 'base/v1/retentionPreview', method: 'GET',    query: 'owa_raw=12' },
             // Domstream registers its route only when the module is active, and
             // 'modules' defaults to ['base'] on a fresh install. Marked so the
             // assertions below can require registration rather than assume it.
-            { route: 'domstream/v1/domstreams', method: 'GET', query: '', module: 'domstream' },
+            { route: 'domstream/v1/domstreams',  method: 'GET',    query: 'owa_siteId={site}&owa_recording_id=1', module: 'domstream' },
         ];
     }
+
+    /** A route's query with the fixture's values in. */
+    function queryOf(r) {
+        return r.query.replace('{site}', encodeURIComponent(creds.site_id));
+    }
+
+    test('every route is listed', () => {
+        const listed = routes()
+            .filter((r) => !r.module || activeModules().includes(r.module))
+            .map((r) => `${r.method} ${r.route}`)
+            .sort();
+
+        expect(listed).toEqual(helper('routes').routes);
+    });
 
     /** Modules active on this install, so route expectations match reality. */
     function activeModules() {
@@ -113,7 +135,7 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
                 `the ${r.module} module is not active on this install, so its route is not registered`);
 
             const root = installRoot(test.info().project.use.baseURL);
-            const res = await request.fetch(routeUrl(root, r.route, r.query), {
+            const res = await request.fetch(routeUrl(root, r.route, queryOf(r)), {
                 method: r.method,
             });
 
@@ -127,7 +149,7 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
                 `the ${r.module} module is not active on this install, so its route is not registered`);
 
             const root = installRoot(test.info().project.use.baseURL);
-            const url = routeUrl(root, r.route, r.query);
+            const url = routeUrl(root, r.route, queryOf(r));
             const res = await request.fetch(url, { method: r.method, headers: authed(creds) });
 
             expect(res.status(), `${label} rejected an authenticated request`).not.toBe(401);
