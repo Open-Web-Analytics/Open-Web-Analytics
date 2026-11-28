@@ -287,6 +287,8 @@ final class RestParamsTest extends TestCase
 
         $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'resultsPerPage' => '5000', 'page' => '0'])));
         $this->assertSame(['sessionId'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'sessionId' => '1'])));
+        $this->assertSame(['offset', 'limit'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'offset' => '10', 'limit' => '5'])),
+            '1.x paging: page and resultsPerPage choose the rows');
         $this->assertSame(['period'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'period' => 'all_time'])));
         $this->assertSame(['compare'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'compare' => 'same_month_last_year'])));
         $this->assertSame(['endDate'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'startDate' => '20260810', 'endDate' => '20260801'])));

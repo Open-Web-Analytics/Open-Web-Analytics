@@ -95,11 +95,6 @@ class ReportsRest extends \OWA\Core\ReportController {
                 'max'         => self::MAX_RESULTS_PER_PAGE,
                 'description' => 'Rows per page.',
             ],
-            'offset' => [
-                'type'        => 'integer',
-                'min'         => 0,
-                'description' => 'Rows to skip.',
-            ],
             'compare' => [
                 'type'        => 'select',
                 'options'     => \OWA\Module\Base\Classes\TimePeriod::getValidComparePeriods(),
@@ -369,7 +364,6 @@ class ReportsRest extends \OWA\Core\ReportController {
             'endDate'        => $compare['endDate'],
             'resultsPerPage' => self::COMPARE_ROW_LIMIT,
             'page'           => 1,
-            'offset'         => null,
         ];
 
         $dims = (array) $rsm->dimensions;
@@ -644,12 +638,6 @@ class ReportsRest extends \OWA\Core\ReportController {
         if ( $get('page') ) {
 
             $rsm->setPage( self::wholeNumber( $get('page') ) );
-        }
-
-        // set offset
-        if ( $get('offset') ) {
-            
-            $rsm->setOffset( max( 0, (int) ( is_numeric( $get('offset') ) ? $get('offset') : 0 ) ) );
         }
 
         return $rsm;
