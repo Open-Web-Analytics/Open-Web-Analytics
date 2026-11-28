@@ -86,7 +86,7 @@ final class RetentionPagesTest extends TestCase
         $template = new \OWA\Core\Template( 'base' );
         $template->set_template( 'property_retention.php' );
         $template->set( 'headline', 'Data Retention' );
-        $template->set( 'property', [ 'id' => '7781000000000009', 'name' => 'Alice\'s shop' ] );
+        $template->set( 'property', [ 'id' => '7781000000000009', 'name' => 'Owner\'s shop' ] );
 
         return (string) $template->fetch();
     }
@@ -109,7 +109,7 @@ final class RetentionPagesTest extends TestCase
             $this->assertStringNotContainsString( 'data-owa-override=', $html, 'nothing set above, nothing to override' );
             $this->assertStringContainsString( 'data-owa-retention-form="property"', $html );
             $this->assertStringContainsString( 'data-owa-retention-property="7781000000000009"', $html );
-            $this->assertStringContainsString( 'Alice&#039;s shop', $html, 'named, and escaped' );
+            $this->assertStringContainsString( 'Owner&#039;s shop', $html, 'named, and escaped' );
 
             \OWA\Core\CoreAPI::setSetting( 'base', 'cube_retention_months', 12 );
             $this->assertStringContainsString( 'data-owa-override=', $this->renderPropertyPage(),

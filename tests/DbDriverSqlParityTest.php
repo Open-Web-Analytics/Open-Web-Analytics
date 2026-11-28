@@ -341,13 +341,13 @@ final class DbDriverSqlParityTest extends TestCase
 
             $upsert = "INSERT INTO $table (id, v) VALUES (?, ?), (?, ?) ON DUPLICATE KEY UPDATE id = id";
 
-            $this->assertNotFalse($db->query($upsert, [1, 'alice', 2, 'bob']));
+            $this->assertNotFalse($db->query($upsert, [1, 'owner', 2, 'colleague']));
             $this->assertSame(2, (int) $db->getAffectedRows(), "$name: two new rows");
 
-            $this->assertNotFalse($db->query($upsert, [2, 'bob', 3, 'carol']));
+            $this->assertNotFalse($db->query($upsert, [2, 'colleague', 3, 'reader']));
             $this->assertSame(1, (int) $db->getAffectedRows(), "$name: one new, one unchanged duplicate");
 
-            $this->assertNotFalse($db->query($upsert, [1, 'alice', 3, 'carol']));
+            $this->assertNotFalse($db->query($upsert, [1, 'owner', 3, 'reader']));
             $this->assertSame(0, (int) $db->getAffectedRows(), "$name: both duplicates");
 
             $db->query("DROP TEMPORARY TABLE $table");

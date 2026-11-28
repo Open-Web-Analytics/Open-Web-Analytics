@@ -396,7 +396,7 @@ final class LoginThrottleTest extends TestCase
     public function testKeys(): void
     {
         $this->assertSame([], LoginThrottle::keys('', ''));
-        $this->assertSame([LoginThrottle::nameKey('alice')], LoginThrottle::keys(' Alice ', ''));
+        $this->assertSame([LoginThrottle::nameKey('owner')], LoginThrottle::keys(' Owner ', ''));
         $this->assertSame([LoginThrottle::addressKey('203.0.113.1')], LoginThrottle::keys(null, '203.0.113.1'));
         $this->assertNotSame(LoginThrottle::nameKey('203.0.113.1'), LoginThrottle::addressKey('203.0.113.1'));
     }

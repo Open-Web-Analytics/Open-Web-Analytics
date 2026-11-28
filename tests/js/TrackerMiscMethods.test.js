@@ -158,9 +158,9 @@ describe('page-property convenience setters', () => {
          * it is recorded with when it was set.
          */
         const t = newTracker();
-        t.setUserName(' bob ');
+        t.setUserName(' colleague ');
 
-        expect(OWA.getState('d', 'vps_user_name')).toBe('bob');
+        expect(OWA.getState('d', 'vps_user_name')).toBe('colleague');
         expect(OWA.getState('v', 'user_name')).toBeFalsy();
     });
 
@@ -168,7 +168,7 @@ describe('page-property convenience setters', () => {
         // The reason for the move, stated as a test.
         const first = newTracker();
         first.setPageTitle('Pricing');
-        first.setUserName('bob');
+        first.setUserName('colleague');
 
         const second = newTracker();
         const event = new OwaEvent();
@@ -177,7 +177,7 @@ describe('page-property convenience setters', () => {
         expect(event.get('page_title')).toBe('Pricing');
         // Prefixed now: user_name is a custom USER property, and the page store
         // is what keeps it shared across trackers without a cookie.
-        expect(event.get('vps_user_name')).toBe('bob');
+        expect(event.get('vps_user_name')).toBe('colleague');
     });
 
     test('the page store overrides the DOM, which is the base layer', () => {

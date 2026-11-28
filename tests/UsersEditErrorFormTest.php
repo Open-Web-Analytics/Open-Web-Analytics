@@ -29,8 +29,8 @@ final class UsersEditErrorFormTest extends TestCase
     {
         $c = new UsersEditErrorFormEdit( [
             'id'            => '42',
-            'user_id'       => 'alice',
-            'real_name'     => 'Alice Example',
+            'user_id'       => 'owner',
+            'real_name'     => 'Owner Example',
             'role'          => 'analyst',
             'email_address' => 'not-an-address',
             'nonce'         => 'n',
@@ -41,8 +41,8 @@ final class UsersEditErrorFormTest extends TestCase
         $this->assertTrue( $c->data['edit'] ?? null, 'the edit form, not the add form' );
         $this->assertSame( [
             'id'            => '42',
-            'user_id'       => 'alice',
-            'real_name'     => 'Alice Example',
+            'user_id'       => 'owner',
+            'real_name'     => 'Owner Example',
             'role'          => 'analyst',
             'email_address' => 'not-an-address',
         ], $c->data['profile'] ?? null );
@@ -51,7 +51,7 @@ final class UsersEditErrorFormTest extends TestCase
 
     public function testAFieldThatIsNotAStringRedrawsEmpty(): void
     {
-        $c = new UsersEditErrorFormEdit( [ 'user_id' => 'alice', 'real_name' => [ 'x' ] ] );
+        $c = new UsersEditErrorFormEdit( [ 'user_id' => 'owner', 'real_name' => [ 'x' ] ] );
 
         $c->errorAction();
 

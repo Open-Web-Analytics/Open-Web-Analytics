@@ -84,8 +84,8 @@ final class WideIdsTest extends TestCase
         $this->insert('base.site_user', ['site_id' => self::narrow(self::SITE), 'user_id' => '7']);
         $this->insert('base.setting', ['id' => self::narrow('profile|' . self::SITE . '|base|goals'),
             'scope_type' => 'profile', 'scope_id' => self::SITE, 'module' => 'base', 'name' => 'goals', 'value' => 'a']);
-        $this->insert('base.notification_state', ['id' => self::narrow('9001alice'), 'notification_id' => '9001',
-            'user_id' => 'alice', 'read_at' => 1]);
+        $this->insert('base.notification_state', ['id' => self::narrow('9001owner'), 'notification_id' => '9001',
+            'user_id' => 'owner', 'read_at' => 1]);
     }
 
     public function testEveryDerivedIdIsWidenedAndWhatHoldsItFollows(): void
@@ -97,7 +97,7 @@ final class WideIdsTest extends TestCase
         $this->assertSame([self::wide(self::SITE)], $this->ids('base.site'));
         $this->assertSame([self::wide(self::SITE)], $this->ids('base.site_user', 'site_id'));
         $this->assertSame([self::wide('profile|' . self::SITE . '|base|goals')], $this->ids('base.setting'));
-        $this->assertSame([self::wide('9001alice')], $this->ids('base.notification_state'));
+        $this->assertSame([self::wide('9001owner')], $this->ids('base.notification_state'));
         $this->assertCount(3, $this->ids->report);
 
         $this->assertTrue($this->ids->widen());
@@ -140,7 +140,7 @@ final class WideIdsTest extends TestCase
     public function testAnIdNotDerivedFromItsContentIsLeftAlone(): void
     {
         $this->insert('base.site', ['id' => '12345', 'site_id' => self::SITE, 'domain' => 'a.example']);
-        $this->insert('base.notification_state', ['id' => '777', 'notification_id' => '9001', 'user_id' => 'alice']);
+        $this->insert('base.notification_state', ['id' => '777', 'notification_id' => '9001', 'user_id' => 'owner']);
 
         $this->assertTrue($this->ids->widen());
 
