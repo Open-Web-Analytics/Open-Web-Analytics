@@ -17,8 +17,8 @@ require_once __DIR__ . '/bootstrap_owa.php';
 /**
  * The release check (Classes\AutoUpdate): which release is chosen, how it is
  * downloaded, proved and judged, when it installs, and installing by hand
- * (Install::byHand()). The installed release, 2.0.0, is listed too: its
- * tarball is what a failed install puts back. An install is proved and
+ * (Install::byHand()). The installed release, 2.0.0, is listed too, as
+ * GitHub lists every release; its tarball is never fetched. An install is proved and
  * pending (Install::$pending), never copied: run() ends the process. Against real tarballs GNU tar builds, served by Releases::$fetcher,
  * and an installed tree in a temporary directory outside any checkout.
  */
@@ -60,6 +60,7 @@ final class ReleaseCheckTest extends TestCase
         mkdir($this->tmp . '/owa', 0755, true);
         mkdir($this->tmp . '/data', 0755, true);
         file_put_contents($this->tmp . '/owa/cli.php', 'installed');
+        file_put_contents($this->tmp . '/owa/owa_env.php', 'installed');
         copy(dirname(__DIR__) . '/updater.php', $this->tmp . '/owa/updater.php');
         \OWA\Core\CoreAPI::setSetting('base', 'updates_dir', '');
 
@@ -122,10 +123,14 @@ final class ReleaseCheckTest extends TestCase
             $this->listed('2.0.3'),
         ];
 
-        $this->assertSame('2.1.0', Releases::choose($list, '2.0.3', 'minor')['version'], 'not 3.0.0: a major is never automatic');
-        $this->assertSame('2.0.7', Releases::choose($list, '2.0.3', 'patch')['version'],
-            'not the draft, the pre-release, or 2.0.8 which ships no tarball');
+        $this->assertSame('2.1.0', Releases::choose($list, '2.0.3', 'minor')['version'], 'not 3.0.0: minor stays in the installed major');
+        $this->assertSame('3.0.0', Releases::choose($list, '2.0.3', 'major')['version'], 'major: any major');
+        $this->assertSame(['3.0.0', '2.1.0', '2.0.7', '2.0.4'], array_column(Releases::candidates($list, '2.0.3', 'major'), 'version'),
+            'highest first; not the draft, the pre-release, 2.0.8 which ships no tarball, or anything not newer');
+        $this->assertSame(['2.1.0', '2.0.7', '2.0.4'], array_column(Releases::candidates($list, '2.0.3', 'minor'), 'version'));
         $this->assertNull(Releases::choose($list, '2.1.0', 'minor'), 'nothing newer');
+        $this->assertSame('3.0.0', Releases::choose($list, '2.1.0', 'major')['version']);
+        $this->assertSame('major', Releases::choose($list, '2.1.0', 'major')['step']);
 
         $chosen = Releases::choose([$this->listed('2.0.4')], '2.0.3', 'minor');
         $this->assertSame(str_repeat('a', 64), $chosen['sha256']);
@@ -192,7 +197,7 @@ final class ReleaseCheckTest extends TestCase
         Tar::files($this->tmp . '/cut.tar');
     }
 
-    /** Listed, downloaded, proved and judged; outside its window it waits, with both tarballs kept. */
+    /** Listed, downloaded, proved and judged; outside its window it waits, its tarball kept, and only its. */
     public function testAReleaseIsDownloadedAndWaitsForItsWindow(): void
     {
         $result = $this->check(['2.1.0']);
@@ -202,8 +207,8 @@ final class ReleaseCheckTest extends TestCase
         $this->assertStringContainsString('(a minor release): https://updates.openwebanalytics.com/tag/2.1.0', implode("\n", $result['lines']), 'its page on the update host, not the listing\'s GitHub address');
         $d = $this->downloads();
         $this->assertSame('new cli', Tar::member($d->tarball('2.1.0'), 'cli.php'), 'the tarball itself, not unpacked');
-        $this->assertTrue($d->has('2.0.0'), 'the installed release\'s tarball, which a failed install puts back');
-        $this->assertSame(['owa_2.0.0_packaged.tar', 'owa_2.0.0_packaged.tar.sig', 'owa_2.1.0_packaged.tar', 'owa_2.1.0_packaged.tar.sig'],
+        $this->assertFalse($d->has('2.0.0'), 'the installed release\'s tarball is not needed');
+        $this->assertSame(['owa_2.1.0_packaged.tar', 'owa_2.1.0_packaged.tar.sig'],
             array_map('basename', glob($d->root() . '/*')), 'nothing half downloaded');
         $this->assertMatchesRegularExpression('#/data/updates-[0-9a-f]{32}$#', $d->root());
         $this->assertSame('0755', sprintf('%04o', fileperms($d->root()) & 0777));
@@ -215,7 +220,7 @@ final class ReleaseCheckTest extends TestCase
         $this->assertStringNotContainsString('Downloaded', implode("\n", $again['lines']), 'not downloaded again');
     }
 
-    /** Inside its window, or with none, it installs in this run: both tarballs proved, the copy waiting for the end of the process. */
+    /** Inside its window, or with none, it installs in this run: its tarball proved, the copy decided, waiting for the end of the process. */
     public function testAReleaseInstallsInItsWindow(): void
     {
         // 03:00 on a Saturday in London.
@@ -224,6 +229,7 @@ final class ReleaseCheckTest extends TestCase
 
         $this->assertSame(ReleaseCheck::INSTALLING, $result['outcome'], implode("\n", $result['lines']));
         $this->assertSame(['2.0.0', '2.1.0'], [Install::$pending['from'], Install::$pending['to']]);
+        $this->assertContains('cli.php', Install::$pending['plan']['writes'], 'what the copy changes, decided before it');
         $this->assertStringContainsString('the files are copied when this run has finished', implode("\n", $result['lines']));
         $this->assertTrue(InstallLock::isHeld() || Install::$pending['hold']['handle'] !== null, 'the install lock is taken');
         $this->dropPending();
@@ -385,8 +391,9 @@ final class ReleaseCheckTest extends TestCase
 
         $this->check(['2.1.0']);
 
-        $this->assertTrue($this->downloads()->has('2.1.0') && $this->downloads()->has('2.0.0'));
+        $this->assertTrue($this->downloads()->has('2.1.0'));
         $this->assertSame([], array_values(array_filter($asked, fn ($u) => preg_match('#^https://example\.test/\d#', $u))), 'never the listing\'s address');
+        $this->assertSame([], preg_grep('#/2\.0\.0/#', $asked), 'nor the installed release');
         $this->assertContains('https://example.test/download/2.1.0/owa_2.1.0_packaged.tar', $asked);
         $this->assertContains('https://example.test/download/2.1.0/owa_2.1.0_packaged.tar.sig', $asked);
     }
@@ -430,7 +437,7 @@ final class ReleaseCheckTest extends TestCase
         $d->open('2.1.0');
 
         // Someone who can write the data directory swaps in another release's tarball.
-        copy($d->tarball('2.0.0'), $d->tarball('2.1.0'));
+        copy($this->build('2.0.0', null), $d->tarball('2.1.0'));
 
         $this->assertSame('2.1.0', \OWA\Core\VersionInfo::decode(Tar::member($d->open('2.1.0'), 'release.php'))['version']);
         $this->assertSame($sha, $d->sha256('2.1.0'));
@@ -462,9 +469,20 @@ final class ReleaseCheckTest extends TestCase
     }
 
     /** @return array{problems: list<string>, manual: list<array<string, mixed>>, rollback: list<string>} */
-    private function judge(string $v): array
+    private function judge(string $v, string $installed = '2.0.0'): array
     {
-        return (new ReleaseCheck($this->downloads(), ['root' => $this->tmp . '/owa', 'env' => $this->env(), 'installed' => '2.0.0']))->judge($v);
+        return (new ReleaseCheck($this->downloads(), ['root' => $this->tmp . '/owa', 'env' => $this->env(), 'installed' => $installed]))->judge($v);
+    }
+
+    /** Release $v built, signed and put in the updates directory, as a download leaves it. */
+    private function held(string $v): void
+    {
+        $tar = $this->build($v, null);
+        $this->sign($v, $tar, "$tar.sig");
+        $d = $this->downloads();
+        $d->ensureRoot();
+        copy($tar, $d->tarball($v));
+        copy("$tar.sig", $d->tarball($v) . '.sig');
     }
 
     /** A long name or pax record is read whole, so none larger than a release has is read at all. */
@@ -544,7 +562,7 @@ final class ReleaseCheckTest extends TestCase
         $result = $this->check(['2.0.1', '2.0.2']);
 
         $this->assertSame('2.0.2', $result['version']);
-        $this->assertSame(['2.0.2', '2.0.0'], $this->downloads()->versions(), 'the one to install, and the installed one');
+        $this->assertSame(['2.0.2'], $this->downloads()->versions(), 'the one to install');
     }
 
     /** While an install is under way (the install marker, or its lock) nothing is downloaded, deleted or installed. */
@@ -554,7 +572,7 @@ final class ReleaseCheckTest extends TestCase
         file_put_contents($this->tmp . '/owa/owa-update.php', "<?php exit; ?>\n" . json_encode(['phase' => 'copied', 'from' => '2.0.0', 'to' => '2.0.1']) . "\n");
 
         $this->assertSame(ReleaseCheck::BUSY, $this->check(['2.0.1', '2.0.2'], ['window' => '', 'days' => ''])['outcome']);
-        $this->assertSame(['2.0.1', '2.0.0'], $this->downloads()->versions());
+        $this->assertSame(['2.0.1'], $this->downloads()->versions());
         unlink($this->tmp . '/owa/owa-update.php');
 
         $h = fopen(InstallLock::$path, 'c');
@@ -562,7 +580,7 @@ final class ReleaseCheckTest extends TestCase
 
         try {
             $this->assertSame(ReleaseCheck::BUSY, $this->check(['2.0.1', '2.0.2'], ['window' => '', 'days' => ''])['outcome']);
-            $this->assertSame(['2.0.1', '2.0.0'], $this->downloads()->versions());
+            $this->assertSame(['2.0.1'], $this->downloads()->versions());
         } finally {
             flock($h, LOCK_UN);
             fclose($h);
@@ -576,7 +594,7 @@ final class ReleaseCheckTest extends TestCase
 
         $result = $this->check([], ['installed' => '2.0.1']);
         $this->assertSame(ReleaseCheck::CURRENT, $result['outcome']);
-        $this->assertSame(['2.0.1'], $this->downloads()->versions(), 'only the installed release\'s');
+        $this->assertSame([], $this->downloads()->versions(), 'none: 2.0.1 is installed');
 
         $this->check(['2.0.2'], ['installed' => '2.0.1']);
         $result = $this->check(null, ['installed' => '2.0.1']);
@@ -598,33 +616,29 @@ final class ReleaseCheckTest extends TestCase
         $this->check(null, ['url' => 'https://example.test/releases?per_page=100', 'installed' => '2.0.1']);
 
         $this->assertSame(['https://example.test/releases?from=2.0.0', 'https://example.test/releases?per_page=100&from=2.0.1'], $asked);
-
-        // The installed release's tarball, when the listing it needs is not the caller's.
-        $asked = [];
-        $check = new ReleaseCheck($this->downloads(), ['root' => $this->tmp . '/owa', 'installed' => '2.0.1', 'url' => 'https://example.test/releases',
-            'download' => 'https://example.test/download/']);
-        $this->assertStringContainsString('The installed release, 2.0.1, could not be downloaded', (string) $check->ensureInstalled());
-        $this->assertSame(['https://example.test/releases?from=2.0.1', 'https://example.test/download/2.0.1/owa_2.0.1_packaged.tar'], $asked,
-            'the listing, then the release by its version');
     }
 
-    /** A minor downloaded for tonight, then automatic updates set to patch only: it is deleted, and nothing installs. */
-    public function testALevelThatNoLongerChoosesItDeletesTheDownload(): void
+    /** A major downloaded for tonight, then automatic updates set to minor: nothing installs, and it stays as the pending tarball. */
+    public function testALevelThatNoLongerChoosesItInstallsNothing(): void
     {
-        $this->check(['2.1.0']);
-        $this->assertTrue($this->downloads()->has('2.1.0'));
+        $this->check(['3.0.0'], ['level' => 'major']);
+        $this->assertTrue($this->downloads()->has('3.0.0'));
 
-        $this->assertSame(ReleaseCheck::CURRENT, $this->check(['2.1.0'], ['level' => 'patch'])['outcome']);
-        $this->assertFalse($this->downloads()->has('2.1.0'));
+        $result = $this->check(['3.0.0'], ['level' => 'minor']);
+        $this->assertSame(ReleaseCheck::CURRENT, $result['outcome']);
+        $this->assertStringContainsString('No release newer than 2.0.0 for automatic patch and minor updates.', implode("\n", $result['lines']));
+        $this->assertTrue($this->downloads()->has('3.0.0'));
+        $this->assertSame(ReleaseCheck::UNREACHED, $this->check(null, ['level' => 'minor', 'window' => '', 'days' => ''])['outcome'], 'not installed from the disk either');
+        $this->assertNull(Install::$pending);
     }
 
-    /** Automatic updates turned off: what was downloaded goes, but the installed release's. */
+    /** Automatic updates turned off: what was downloaded goes. */
     public function testTurningOffDeletesTheDownload(): void
     {
         $this->check(['2.1.0']);
 
         $this->assertSame(ReleaseCheck::OFF, $this->check(['2.1.0'], ['enabled' => false, 'window' => '', 'days' => ''])['outcome']);
-        $this->assertSame(['2.0.0'], $this->downloads()->versions());
+        $this->assertSame([], $this->downloads()->versions());
         $this->assertNull(Install::$pending);
     }
 
@@ -730,15 +744,15 @@ final class ReleaseCheckTest extends TestCase
     /** A release automatic updates will install is not announced: the notice is the one that says it installed. The rest are. */
     public function testAReleaseThatInstallsItselfIsNotAnnounced(): void
     {
-        $this->check(['2.0.1', '2.1.0', '3.0.0'], ['level' => 'patch']);
         $this->check(['2.0.1', '2.1.0', '3.0.0'], ['level' => 'minor']);
+        $this->check(['2.0.1', '2.1.0', '3.0.0'], ['level' => 'major']);
         $this->check(['2.0.1', '2.1.0', '3.0.0'], ['enabled' => false]);
 
         $this->assertSame([
-            ['2.0.0', '2.1.0', '3.0.0'],
             ['2.0.0', '3.0.0'],
+            ['2.0.0'],
             ['2.0.0', '2.0.1', '2.1.0', '3.0.0'],
-        ], array_map(function ($tags) { sort($tags); return $tags; }, $this->fed), 'patches only: a minor is announced; minors too: only the major; off: all');
+        ], array_map(function ($tags) { sort($tags); return $tags; }, $this->fed), 'minor: the major is announced; major: none newer; off: all');
     }
 
     /** The bell's release feed comes from the listing on every run: off, a checkout or another role. */
@@ -747,7 +761,7 @@ final class ReleaseCheckTest extends TestCase
         file_put_contents($this->tmp . '/owa/.git', 'gitdir: elsewhere');
         $this->check(['2.0.1']);
         $this->check(['2.0.1'], ['enabled' => false]);
-        $this->check(['2.0.1'], ['role' => 'worker']);
+        $this->check(['2.0.1'], ['role' => 'api']);
         $this->assertSame([2, 2, 2], $this->feeds, '2.0.1 and the installed 2.0.0');
 
         $this->check(null);
@@ -879,6 +893,7 @@ final class ReleaseCheckTest extends TestCase
         $this->dropPending();
 
         // The listing's 2.0.0 tarball is fine; this one is signed for another release.
+        @unlink($this->downloads()->tarball('2.0.3'));
         $this->served['https://example.test/download/2.0.3/owa_2.0.3_packaged.tar.sig'] = $this->tmp . '/bad.sig';
         file_put_contents($this->tmp . '/bad.sig', Signature::sign('2.0.4', hash_file('sha256', $tar), $this->signingKey));
         $result = $this->hand('2.0.3', [], []);
@@ -887,15 +902,136 @@ final class ReleaseCheckTest extends TestCase
         $this->assertNull(Install::$pending);
     }
 
-    /** The installed release not in the listing (past its first 100): fetched by its version. */
-    public function testTheInstalledReleaseIsFetchedByTagWhenTheListingLacksIt(): void
+    /** The installed release's tarball is never fetched, listed or not: a failed copy is put back from its backup. */
+    public function testTheInstalledReleaseIsNeverFetched(): void
     {
-        $this->serve('2.0.0', $this->build('2.0.0', null));
+        $asked = [];
+        $serve = Releases::$fetcher;
+        Releases::$fetcher = function ($url, $timeout, $sink) use (&$asked, $serve) {
+            $asked[] = $url;
 
-        $result = $this->check(['2.0.1'], ['window' => '', 'days' => ''], null, null, false, false, null, false);
-        $this->assertSame(ReleaseCheck::INSTALLING, $result['outcome'], implode("\n", $result['lines']));
-        $this->assertTrue($this->downloads()->has('2.0.0'));
+            return $serve($url, $timeout, $sink);
+        };
+
+        foreach ([true, false] as $listed) {
+            $result = $this->check(['2.0.1'], ['window' => '', 'days' => ''], null, null, false, false, null, $listed);
+            $this->assertSame(ReleaseCheck::INSTALLING, $result['outcome'], implode("\n", $result['lines']));
+            $this->assertFalse($this->downloads()->has('2.0.0'));
+            $this->dropPending();
+        }
+        $this->assertSame([], preg_grep('#2\.0\.0#', $asked));
+    }
+
+    /** --file: a tarball on this server, its signature beside it, installs as a download does; its version is read from it. */
+    public function testInstallFromAFile(): void
+    {
+        $tar = $this->build('2.0.3', null);
+        $this->sign('2.0.3', $tar, "$tar.sig");
+        copy($tar, $this->tmp . '/release.tar');
+        copy("$tar.sig", $this->tmp . '/release.tar.sig');
+
+        $result = $this->fromFile($this->tmp . '/release.tar');
+        $this->assertSame(Install::OK, $result['outcome'], $result['message'] . implode("\n", $result['lines']));
+        $this->assertSame('2.0.3', Install::$pending['to'], 'the version inside, not the file name');
+        $this->assertSame(hash_file('sha256', $tar), $this->downloads()->sha256('2.0.3'));
+        $this->assertStringContainsString('cmd=core-install --file=' . $this->tmp . '/release.tar, by hand.', implode("\n", Install::$pending['log']));
+        $this->assertTrue($this->downloads()->has('2.0.3'), 'in the updates directory, as a download is');
         $this->dropPending();
+    }
+
+    /** --sig names the signature when it is not beside the tarball. */
+    public function testAFilesSignatureCanBeNamed(): void
+    {
+        $tar = $this->build('2.0.3', null);
+        $this->sign('2.0.3', $tar, $this->tmp . '/elsewhere.sig');
+
+        $result = $this->fromFile($tar, $this->tmp . '/elsewhere.sig');
+        $this->assertSame(Install::OK, $result['outcome'], $result['message']);
+        $this->assertSame('2.0.3', Install::$pending['to']);
+        $this->dropPending();
+    }
+
+    /** A file with no signature, or one no trusted key made, or one for another release, is refused before anything changes. */
+    public function testAFileNotSignedByATrustedKeyIsRefused(): void
+    {
+        $tar = $this->build('2.0.3', null);
+        @unlink("$tar.sig");
+
+        $result = $this->fromFile($tar);
+        $this->assertSame(Install::REFUSED, $result['outcome']);
+        $this->assertSame(sprintf('owa_2.0.3_packaged.tar is not signed: there is no %s.sig. Give its signature with --sig=<path>.', $tar), $result['message']);
+
+        file_put_contents("$tar.sig", Signature::sign('2.0.3', hash_file('sha256', $tar), base64_encode(sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair()))));
+        $result = $this->fromFile($tar);
+        $this->assertSame(Install::REFUSED, $result['outcome']);
+        $this->assertStringContainsString('is not signed by a key this installation trusts', $result['message'], 'another key');
+
+        $this->sign('2.0.4', $tar, "$tar.sig");
+        $result = $this->fromFile($tar);
+        $this->assertSame(Install::REFUSED, $result['outcome']);
+        $this->assertStringContainsString('is not signed by a key this installation trusts', $result['message'], 'another release\'s signature');
+
+        file_put_contents("$tar.sig", "not a signature\n");
+        $this->assertStringContainsString('is not a release signature', $this->fromFile($tar)['message']);
+
+        $this->assertNull(Install::$pending);
+        $this->assertFalse($this->downloads()->has('2.0.3'));
+    }
+
+    /** --file as --version: the installed release again reinstalls, an older one only with --force; a file that is not a release, or not there, is refused. */
+    public function testAFileIsJudgedAsAReleaseByVersionIs(): void
+    {
+        $tar = $this->build('2.0.1', null);
+        $this->sign('2.0.1', $tar, "$tar.sig");
+
+        $result = $this->fromFile($tar, null, ['installed' => '2.0.4']);
+        $this->assertSame(Install::REFUSED, $result['outcome']);
+        $this->assertSame('2.0.1 is older than the installed 2.0.4; add --force to install it anyway.', $result['message']);
+
+        $result = $this->fromFile($tar, null, ['installed' => '2.0.1']);
+        $this->assertSame(Install::OK, $result['outcome'], 'the installed release again, no --force: ' . $result['message']);
+        $this->dropPending();
+
+        $result = $this->fromFile($tar, null, ['installed' => '2.0.4'], true);
+        $this->assertSame(Install::OK, $result['outcome'], $result['message']);
+        $this->dropPending();
+
+        file_put_contents($this->tmp . '/junk.tar', str_repeat("\0", 1024));
+        $this->assertStringContainsString('junk.tar names no release version', $this->fromFile($this->tmp . '/junk.tar')['message']);
+        $this->assertSame('There is no file ' . $this->tmp . '/none.tar.', $this->fromFile($this->tmp . '/none.tar')['message']);
+    }
+
+    /**
+     * --file makes no network request (fromFile() fails the test on one), and needs no other
+     * tarball: with no updates directory at all, it installs, and the updates directory holds
+     * its tarball alone.
+     */
+    public function testAFileInstallsOfflineWithoutTheInstalledTarball(): void
+    {
+        $tar = $this->build('2.0.3', null);
+        $this->sign('2.0.3', $tar, "$tar.sig");
+        $this->assertSame('', $this->downloads()->root(), 'no updates directory yet');
+
+        $result = $this->fromFile($tar);
+        $this->assertSame(Install::OK, $result['outcome'], $result['message'] . implode("\n", $result['lines']));
+        $this->assertSame('2.0.3', Install::$pending['to']);
+        $this->assertSame(['owa_2.0.3_packaged.tar', 'owa_2.0.3_packaged.tar.sig'], array_map('basename', glob($this->downloads()->root() . '/*')));
+        $this->dropPending();
+    }
+
+    /** The version is release.php's, else the VERSION Core/Env.php declares. */
+    public function testATarballsVersionIsReadFromIt(): void
+    {
+        $tar = $this->build('2.0.3', static function ($dir) {
+            unlink($dir . '/release.php');
+        });
+        $h = fopen($tar, 'rb');
+        $this->assertSame('2.0.3', Install::tarballVersion($h), 'from Core/Env.php');
+        fclose($h);
+
+        $h = fopen($this->build('2.0.5', null), 'rb');
+        $this->assertSame('2.0.5', Install::tarballVersion($h), 'from release.php');
+        fclose($h);
     }
 
     /** By hand, going back: only with --force, and never to a release older than the database. */
@@ -904,15 +1040,15 @@ final class ReleaseCheckTest extends TestCase
         $this->releaseJson['2.0.1'] = ['modules' => ['base' => 93]];
         $result = $this->hand('2.0.1', ['2.0.1'], ['installed' => '2.0.4']);
         $this->assertSame(Install::REFUSED, $result['outcome']);
-        $this->assertStringContainsString('add --force', $result['message']);
+        $this->assertSame('2.0.1 is older than the installed 2.0.4; add --force to install it anyway.', $result['message']);
 
         $result = $this->hand('2.0.1', ['2.0.1'], ['installed' => '2.0.4'], true);
         $this->assertSame(Install::REFUSED, $result['outcome']);
         $this->assertStringContainsString('This database is newer than 2.0.1 expects', $result['message']);
         $this->assertSame(['php cli.php cmd=core-update-schema rollback=base.095', 'php cli.php cmd=core-update-schema rollback=base.094'], $result['lines']);
         $this->assertNull(Install::$pending);
-        $this->assertFalse($this->downloads()->has('2.0.1'), 'refused after its download: deleted');
-        $this->assertTrue($this->downloads()->has('2.0.4'), 'the installed release\'s stays');
+        $this->assertTrue($this->downloads()->has('2.0.1'), 'refused, it stays as the pending tarball');
+        $this->assertFalse($this->downloads()->has('2.0.4'), 'the installed release\'s is never fetched');
 
         exec('rm -rf ' . escapeshellarg($this->tmp . '/build-2.0.1'));
         @unlink($this->tmp . '/owa_2.0.1_packaged.tar');
@@ -922,14 +1058,13 @@ final class ReleaseCheckTest extends TestCase
         $this->dropPending();
     }
 
-    /** By hand: a major, an unpublished release, unmet requirements and a checkout are refused. */
+    /** By hand: an unpublished release, unmet requirements and a checkout are refused. */
     public function testInstallByHandRefuses(): void
     {
-        $this->assertStringContainsString('another major version', $this->hand('3.0.0', ['3.0.0'])['message']);
         $this->assertStringContainsString('Downloading 2.0.9 failed: Fetching https://example.test/download/2.0.9/owa_2.0.9_packaged.tar failed', $this->hand('2.0.9', ['2.0.1'])['message'], 'not published');
         $this->assertStringContainsString('cannot be installed here', $this->hand('2.0.1', ['2.0.1'], ['env' => ['php' => '8.1.0'] + $this->env()])['message']);
 
-        $this->assertStringContainsString('OWA is installed from a full server only', $this->hand('2.0.1', ['2.0.1'], ['role' => \OWA\Core\ServerRole::WORKER])['message']);
+        $this->assertStringContainsString('OWA is installed from a full server only', $this->hand('2.0.1', ['2.0.1'], ['role' => \OWA\Core\ServerRole::API])['message']);
         $this->assertStringContainsString('must be release versions', $this->hand('2.0.1-beta', ['2.0.1'])['message']);
         $this->assertStringContainsString('must be release versions', $this->hand('2.0.1', ['2.0.1'], ['installed' => 'master'])['message']);
 
@@ -951,26 +1086,176 @@ final class ReleaseCheckTest extends TestCase
         $this->assertNull(Install::$pending);
     }
 
-    /** The installed release again, with --force: it installs, and its tarball, the way back, is kept. */
-    public function testReinstallingTheInstalledReleaseKeepsItsTarball(): void
+    /** By hand, a newer major installs as any release does; one whose upgrades_from is newer than the installed release is refused. */
+    public function testANewerMajorInstallsByHand(): void
     {
-        $this->assertSame(Install::REFUSED, $this->hand('2.0.0', [])['outcome'], 'not without --force');
+        $result = $this->hand('3.0.0', ['3.0.0']);
+        $this->assertSame(Install::OK, $result['outcome'], $result['message'] . implode("\n", $result['lines']));
+        $this->assertSame('3.0.0', Install::$pending['to']);
+        $this->dropPending();
 
-        $result = $this->hand('2.0.0', [], [], true);
-        $this->assertSame(Install::OK, $result['outcome'], $result['message']);
-        $this->assertSame('2.0.0', Install::$pending['to']);
-        $this->assertTrue($this->downloads()->has('2.0.0'));
+        $this->releaseJson['4.0.0'] = ['upgrades_from' => '3.0.0'];
+        $result = $this->hand('4.0.0', ['4.0.0']);
+        $this->assertSame(Install::REFUSED, $result['outcome']);
+        $this->assertSame('4.0.0 cannot be installed here:', $result['message']);
+        $this->assertSame(['OWA 4.0.0 installs over 3.0.0 or later; OWA 2.0.0 is installed. Install 3.0.0 first.'], $result['lines']);
+        $this->assertTrue($this->downloads()->has('4.0.0'), 'refused, it stays as the pending tarball');
+        $this->assertNull(Install::$pending);
+        $this->assertFalse(InstallLock::isHeld(), 'the lock is let go');
+    }
+
+    /** A release refused by hand stays downloaded: trying it again downloads nothing; another one named replaces it. */
+    public function testARefusedReleaseIsNotDownloadedAgain(): void
+    {
+        $this->releaseJson['4.0.0'] = ['upgrades_from' => '3.0.0'];
+        $this->assertSame(Install::REFUSED, $this->hand('4.0.0', ['4.0.0'])['outcome']);
+        $this->assertSame(['4.0.0'], $this->downloads()->versions());
+
+        $asked = [];
+        $serve = Releases::$fetcher;
+        Releases::$fetcher = function ($url, $timeout, $sink) use (&$asked, $serve) {
+            $asked[] = $url;
+
+            return $serve($url, $timeout, $sink);
+        };
+
+        $result = $this->hand('4.0.0', ['4.0.0']);
+        $this->assertSame(Install::REFUSED, $result['outcome']);
+        $this->assertSame(['OWA 4.0.0 installs over 3.0.0 or later; OWA 2.0.0 is installed. Install 3.0.0 first.'], $result['lines']);
+        $this->assertSame([], $asked, 'nothing downloaded');
+
+        $this->assertSame(Install::OK, $this->hand('3.0.0', ['3.0.0'])['outcome']);
+        $this->assertSame(['3.0.0'], $this->downloads()->versions(), '4.0.0 is replaced');
         $this->dropPending();
     }
 
-    /** No way back: when the installed release's tarball cannot be downloaded, nothing installs, automatically or by hand. */
-    public function testWithoutTheInstalledReleasesTarballNothingInstalls(): void
+    /** The install lock is taken before anything is downloaded or deleted: whoever starts second changes nothing. */
+    public function testTheLockIsTakenBeforeTheDownload(): void
     {
-        $result = $this->check(['2.0.1'], ['window' => '', 'days' => ''], null, null, false, false, null, false);
-        $this->assertNotSame(ReleaseCheck::INSTALLING, $result['outcome']);
-        $this->assertStringContainsString('The installed release, 2.0.0, could not be downloaded', implode("\n", array_merge($result['lines'], $result['problems'])));
+        $h = fopen(InstallLock::$path, 'c');
+        flock($h, LOCK_EX);
+
+        try {
+            $result = $this->hand('2.0.1', ['2.0.1']);
+            $this->assertSame(Install::BUSY, $result['outcome']);
+            $this->assertSame('Another install holds the install lock; try again in a minute.', $result['message']);
+            $this->assertSame([], glob($this->tmp . '/data/updates-*/owa_*'), 'by hand: nothing downloaded');
+
+            $result = $this->check(['2.0.1'], ['window' => '', 'days' => '']);
+            $this->assertSame(ReleaseCheck::BUSY, $result['outcome']);
+            $this->assertStringContainsString('An install is under way; this run changed nothing.', implode("\n", $result['lines']));
+            $this->assertSame([], glob($this->tmp . '/data/updates-*/owa_*'), 'scheduled: nothing downloaded');
+        } finally {
+            flock($h, LOCK_UN);
+            fclose($h);
+        }
+
+        // A dry run takes no lock, so one held does not stop it.
+        $h = fopen(InstallLock::$path, 'c');
+        flock($h, LOCK_EX);
+        try {
+            $this->assertSame(ReleaseCheck::CHOSEN, $this->check(['2.0.1'], [], null, null, true)['outcome']);
+        } finally {
+            flock($h, LOCK_UN);
+            fclose($h);
+        }
+
+        // Refused, by hand or scheduled: the lock is let go.
+        $this->assertSame(Install::REFUSED, $this->hand('2.0.1', ['2.0.1'], ['env' => ['php' => '8.1.0'] + $this->env()])['outcome']);
+        $this->assertFalse(InstallLock::isHeld());
+        $this->assertSame(ReleaseCheck::UNMET, $this->check(['2.0.1'], ['env' => ['php' => '8.1.0'] + $this->env(), 'window' => '', 'days' => ''])['outcome']);
+        $this->assertFalse(InstallLock::isHeld());
+        $this->assertSame(ReleaseCheck::WAITING, $this->check(['2.0.1'])['outcome']);
+        $this->assertFalse(InstallLock::isHeld(), 'waiting for its window');
+    }
+
+    /** judge(): below the release's upgrades_from it is refused; at or above it, or with none in its release.php, it is not. */
+    public function testUpgradesFromIsJudged(): void
+    {
+        $this->releaseJson['3.0.0'] = ['upgrades_from' => '2.1.0'];
+        $this->held('3.0.0');
+        $this->held('2.1.0');
+
+        $this->assertSame(['OWA 3.0.0 installs over 2.1.0 or later; OWA 2.0.0 is installed. Install 2.1.0 first.'], $this->judge('3.0.0')['problems']);
+        $this->assertSame([], $this->judge('3.0.0', '2.1.0')['problems'], 'at it');
+        $this->assertSame([], $this->judge('3.0.0', '2.1.5')['problems'], 'above it');
+        $this->assertArrayNotHasKey('upgrades_from', (array) $this->downloads()->releaseInfo('2.1.0'));
+        $this->assertSame([], $this->judge('2.1.0', '1.0.0')['problems'], 'none: any installed release');
+    }
+
+    /**
+     * A release whose upgrades_from is newer than the installed release waits as an unmet requirement does:
+     * no lower release instead, downloaded once, judged again each run from the file on disk.
+     */
+    public function testAnUnmetUpgradesFromWaitsWithNoLowerRelease(): void
+    {
+        $this->releaseJson['2.3.0'] = ['upgrades_from' => '2.2.0'];
+        $none = ['window' => '', 'days' => ''];
+
+        $result = $this->check(['2.1.0', '2.2.0', '2.3.0'], $none);
+        $this->assertSame(ReleaseCheck::UNMET, $result['outcome'], implode("\n", $result['lines']));
+        $this->assertSame('2.3.0', $result['version']);
+        $this->assertSame(['OWA 2.3.0 installs over 2.2.0 or later; OWA 2.0.0 is installed. Install 2.2.0 first.'], $result['problems']);
+        $this->assertSame(['2.3.0'], $this->downloads()->versions(), 'not 2.1.0 or 2.2.0');
         $this->assertNull(Install::$pending);
-        $this->assertFalse($this->downloads()->has('2.0.0'));
+
+        $again = $this->check(['2.1.0', '2.2.0', '2.3.0'], $none);
+        $this->assertSame(ReleaseCheck::UNMET, $again['outcome']);
+        $this->assertStringNotContainsString('Downloaded', implode("\n", $again['lines']), 'judged from the file on disk');
+
+        $this->assertSame(ReleaseCheck::UNMET, $this->check(null, $none)['outcome'], 'and without a listing');
+        $this->assertFalse(InstallLock::isHeld(), 'the lock is let go');
+    }
+
+    /** One pending tarball: a higher release chosen replaces the lower one. */
+    public function testAHigherReleaseReplacesThePendingOne(): void
+    {
+        $this->releaseJson['2.1.0'] = ['upgrades_from' => '2.0.5'];
+
+        $this->assertSame(ReleaseCheck::UNMET, $this->check(['2.1.0'], ['window' => '', 'days' => ''])['outcome']);
+        $this->assertSame(['2.1.0'], $this->downloads()->versions());
+
+        $this->check(['2.1.0', '2.2.0']);
+        $this->assertSame(['2.2.0'], $this->downloads()->versions(), '2.1.0 is pruned');
+    }
+
+    /** auto_update_level is minor or major; OWA_AUTO_UPDATE_LEVEL with anything else is a config problem, which refuses every request at boot. */
+    public function testTheLevels(): void
+    {
+        $declared = (array) (include \OWA\Core\Env::root() . '/modules/Base/settings.php')['settings']['auto_update_level'];
+
+        $this->assertSame(ReleaseCheck::LEVELS, array_keys($declared['options']));
+        $this->assertSame('minor', $declared['default']);
+        $this->assertSame(ReleaseCheck::LEVEL_CONSTANT, $declared['config_constant']);
+
+        $this->assertSame([], ReleaseCheck::levelProblems('minor'));
+        $this->assertSame([], ReleaseCheck::levelProblems('major'));
+        $this->assertSame(['OWA_AUTO_UPDATE_LEVEL is "patch", which is not a level. It is minor (patch and minor releases) or major (patch, minor and major releases).'],
+            ReleaseCheck::levelProblems('patch'));
+        $this->assertCount(1, ReleaseCheck::levelProblems(['minor']));
+        $this->assertCount(1, ReleaseCheck::levelProblems(''));
+
+        $this->assertTrue(Version::allows('minor', '2.0.0', '2.1.0'));
+        $this->assertFalse(Version::allows('minor', '2.0.0', '3.0.0'));
+        $this->assertTrue(Version::allows('major', '2.0.0', '3.0.0'));
+        $this->assertTrue(Version::allows('major', '2.0.0', '2.0.1'));
+        $this->assertFalse(Version::allows('major', '2.0.0', '2.0.0'));
+
+        $status = implode("\n", (new ReleaseCheck($this->downloads(), [
+            'root' => $this->tmp . '/owa', 'installed' => '2.0.0', 'enabled' => true, 'level' => 'major',
+            'window' => '', 'days' => '', 'timezone' => 'UTC', 'env' => $this->env(),
+        ]))->status());
+        $this->assertStringContainsString('Automatic updates: patch, minor and major releases, installed as soon as they are downloaded.', $status);
+    }
+
+    /** The installed release again, without --force: it reinstalls, copying the files that differ. */
+    public function testReinstallingTheInstalledRelease(): void
+    {
+        $result = $this->hand('2.0.0', []);
+        $this->assertSame(Install::OK, $result['outcome'], 'no --force needed: ' . $result['message']);
+        $this->assertSame('2.0.0', Install::$pending['to']);
+        $this->assertTrue($this->downloads()->has('2.0.0'));
+        $this->dropPending();
     }
 
     /** The downloaded tarball rewritten while it waits for its window: it is downloaded again, and what installs is the release's. */
@@ -978,12 +1263,12 @@ final class ReleaseCheckTest extends TestCase
     {
         $this->assertSame(ReleaseCheck::WAITING, $this->check(['2.0.1'], ['window' => '02:00-06:00'])['outcome']);
         $listed = hash_file('sha256', $this->downloads()->tarball('2.0.1'));
-        copy($this->downloads()->tarball('2.0.0'), $this->downloads()->tarball('2.0.1'));
+        copy($this->build('2.0.0', null), $this->downloads()->tarball('2.0.1'));
 
         $result = $this->check(['2.0.1'], ['window' => '', 'days' => '']);
         $this->assertSame(ReleaseCheck::INSTALLING, $result['outcome'], implode("\n", $result['lines']));
         $this->assertStringContainsString('as the release\'s asset was replaced', implode("\n", $result['lines']));
-        $this->assertSame($listed, Install::$pending['to_sha']);
+        $this->assertSame($listed, $this->downloads()->sha256('2.0.1'));
         $this->dropPending();
     }
 
@@ -998,7 +1283,7 @@ final class ReleaseCheckTest extends TestCase
 
         $lines = $status(['php' => '8.1.0'] + $this->env());
         $this->assertStringContainsString('Automatic updates: patch and minor releases, installed between 02:00 and 06:00 (UTC), any day.', $lines);
-        $this->assertStringContainsString('Downloaded: 2.0.0, the installed release, which a failed install puts back.', $lines);
+        $this->assertStringNotContainsString('Downloaded: 2.0.0', $lines, 'the installed release is not downloaded');
         $this->assertStringContainsString('cannot be installed yet', $lines);
         $this->assertStringContainsString('It needs PHP 8.2 or later', $lines);
         $this->assertStringContainsString('; can be installed.', $status($this->env()), 'judged now, not remembered');
@@ -1009,19 +1294,6 @@ final class ReleaseCheckTest extends TestCase
 
         file_put_contents($this->tmp . '/owa/owa-update.php', "<?php exit; ?>\n" . json_encode(['phase' => 'copied', 'from' => '2.0.0', 'to' => '2.1.0', 'since' => 1800000000]) . "\n");
         $this->assertStringContainsString('Installing 2.1.0 over 2.0.0: copied, waiting for the next run of cli.php to boot it since 2027-01-15 08:00 UTC.', $status($this->env()));
-    }
-
-    /** The installed release's tarball cannot be had: nothing installs without the way back. */
-    public function testWithoutTheInstalledReleasesTarballNothingInstallsItself(): void
-    {
-        $result = $this->check(['2.0.1'], ['installed' => '2.0.0', 'window' => '', 'days' => ''], null, null, false, false, null, false);
-
-        $this->assertSame(ReleaseCheck::UNMET, $result['outcome'], implode("\n", $result['lines']));
-        $this->assertStringContainsString('The installed release, 2.0.0, could not be downloaded: Fetching https://example.test/download/2.0.0/owa_2.0.0_packaged.tar failed: 404. A failed install puts it back',
-            implode("\n", $result['problems']));
-        $this->assertNull(Install::$pending);
-
-        $this->assertSame(ReleaseCheck::WAITING, $this->check(['2.0.1'])['outcome'], 'and installs once it can be had');
     }
 
     public function testAReleaseWithoutAnUpdaterCannotInstallItself(): void
@@ -1107,7 +1379,7 @@ final class ReleaseCheckTest extends TestCase
             implode("\n", Preflight::requirements($req, ['constants' => ['OWA_AUTH_KEY' => ''] + $env['constants']] + $env)));
     }
 
-    /** Each tarball is read into a private temporary copy: PHP's temporary directory must take both. */
+    /** The tarball is read into a private temporary copy, and a put-back reads the backup there too: PHP's temporary directory must take both. */
     public function testTheTemporaryDirectoryTakesTheTarballs(): void
     {
         mkdir($this->tmp . '/t', 0755);
@@ -1122,7 +1394,7 @@ final class ReleaseCheckTest extends TestCase
 
         $this->check(['2.1.0']);
         $d = $this->downloads();
-        $this->assertSame(filesize($d->tarball('2.1.0')) + filesize($d->tarball('2.0.0')), $d->tarballBytes('2.1.0', '2.0.0'));
+        $this->assertSame(2 * filesize($d->tarball('2.1.0')), $d->tarballBytes('2.1.0', '2.1.0'), 'the release, and a backup about its size');
         $this->assertSame(2 * filesize($d->tarball('2.1.0')), $d->tarballBytes('2.1.0', '9.9.9'), 'one not downloaded counts as the first');
     }
 
@@ -1210,9 +1482,6 @@ final class ReleaseCheckTest extends TestCase
 
         if ($p !== null) {
             fclose($p['to_h']);
-            if ($p['from_h'] !== $p['to_h']) {
-                fclose($p['from_h']); // the same copy when the installed release is installed again
-            }
             $p['u']['unlock']($p['hold']);
         }
     }
@@ -1318,6 +1587,35 @@ final class ReleaseCheckTest extends TestCase
             'schema'    => fn ($module) => $this->schema[$module] ?? null,
             'now'       => $this->now,
         ]);
+    }
+
+    /** Install::fromFile() of a tarball here. Any network request fails the test: --file makes none. */
+    private function fromFile(string $file, ?string $sig = null, array $context = [], bool $force = false): array
+    {
+        $installed = (string) ($context['installed'] ?? '2.0.0');
+        $this->installed($installed);
+
+        Releases::$fetcher = static function ($url) {
+            throw new \LogicException("--file made a network request: $url");
+        };
+
+        return Install::fromFile($file, $sig, $force, $this->downloads(), $context + [
+            'root'      => $this->tmp . '/owa',
+            'installed' => '2.0.0',
+            'role'      => \OWA\Core\ServerRole::FULL,
+            'url'       => 'https://example.test/releases',
+            'download'  => 'https://example.test/download/',
+            'env'       => $this->env(),
+            'notify'    => function (array $n) { $this->notices[$n['source_key']] = $n; },
+            'schema'    => fn ($module) => $this->schema[$module] ?? null,
+            'now'       => $this->now,
+        ]);
+    }
+
+    /** A signature of the tarball as release $v, by the test's trusted key, written to $to. */
+    private function sign(string $v, string $tar, string $to): void
+    {
+        file_put_contents($to, Signature::sign($v, hash_file('sha256', $tar), $this->signingKey) . "\n");
     }
 
     /** The installed release's Core/Env.php, which Install::prepare() reads. */

@@ -364,8 +364,8 @@ class SystemHealth {
 
         /*
          * A queue backend configured while beacons are written as they arrive:
-         * right for a worker that only drains it, worth saying on a server
-         * that receives beacons.
+         * right for a server that receives no beacons, worth saying on one
+         * that does.
          */
         if ( $backend !== 'file' && ! TrackerIngest::isQueued()
              && \OWA\Core\ServerRole::current()->serves( \OWA\Core\RequestType::TRACKING ) ) {
@@ -721,6 +721,13 @@ class SystemHealth {
             $findings[] = $writable;
         }
 
+        $refused = self::refusedExtensions();
+
+        if ( $refused ) {
+
+            $findings[] = $refused;
+        }
+
         $overrides = self::overrides();
 
         if ( $overrides ) {
@@ -849,7 +856,8 @@ class SystemHealth {
      * Whether the web server can change OWA's code: yellow when this process,
      * the web user on the System Health screen, can write the OWA directory
      * itself (it could then replace any file in it, owa.php and index.php
-     * among them), owa.php, Core/ or modules/, and is not their owner. Then whatever compromises PHP can
+     * among them), owa.php, Core/, modules/ or extensions/ (when there is
+     * one), and is not their owner. Then whatever compromises PHP can
      * change OWA. OWA never changes an installation's file modes (FTP and
      * shared hosts differ, and group write can be deliberate); it says so
      * here. Nothing when this process owns them, as where PHP runs as the
@@ -872,7 +880,7 @@ class SystemHealth {
         $uid      = $uid ?? posix_geteuid();
         $writable = [];
 
-        foreach ( [ '', 'owa.php', 'Core', 'modules' ] as $path ) {
+        foreach ( [ '', 'owa.php', 'Core', 'modules', 'extensions' ] as $path ) {
 
             $full = $path === '' ? $root : $root . '/' . $path;
 
@@ -890,6 +898,21 @@ class SystemHealth {
         return self::finding( 'yellow', \OWA\Core\CoreAPI::t( 'OWA\'s files' ), sprintf( \OWA\Core\CoreAPI::t(
             'The web server can change OWA\'s code (%s), so whatever compromises PHP can change OWA. Remove world write from OWA\'s files and directories, and either remove group write or take the web server user out of their group. Keep them writable by the user the scheduler runs as, who installs updates.' ),
             implode( ', ', $writable ) ) );
+    }
+
+    /**
+     * The extensions this process refused (Core\Extensions): red, each with
+     * the name it declares that OWA's modules, or one loaded before it,
+     * register. Nothing when none was refused.
+     *
+     * @param  array<string, string>|null $refused a test's; else this process's
+     * @return Finding|null
+     */
+    public static function refusedExtensions( $refused = null ) {
+
+        $refused = $refused ?? \OWA\Core\Extensions::refused();
+
+        return $refused ? self::finding( 'red', \OWA\Core\CoreAPI::t( 'Extensions' ), implode( ' ', array_values( $refused ) ) ) : null;
     }
 
     /**
@@ -963,10 +986,10 @@ class SystemHealth {
     }
 
     /**
-     * Where cmd=backup writes, when OWA_BACKUP_DIR is set: red when that is
-     * inside a directory the web server serves. Asked here as well as by the
-     * command, because only a web request knows the web root. Whether it is
-     * writable is the command's question: the web server is not who writes.
+     * Where cmd=backup writes, when OWA_BACKUP_DIR is set: red when it does
+     * not exist or is inside OWA's directory (Backup::dirProblem()), which the
+     * command refuses. Whether it is writable is the command's question: the
+     * web server is not who writes.
      *
      * @return Finding|null nothing when no directory is set
      */
@@ -980,12 +1003,12 @@ class SystemHealth {
         }
 
         $label   = \OWA\Core\CoreAPI::t( 'Backup directory' );
-        $problem = \OWA\Module\Base\Classes\Backup::dirProblem( $dir, \OWA\Module\Base\Classes\Backup::servedDirs(), false );
+        $problem = \OWA\Module\Base\Classes\Backup::dirProblem( $dir, \OWA\Module\Base\Classes\Backup::owaDirs(), false );
 
         if ( $problem !== null ) {
 
             return self::finding( 'red', $label, sprintf( \OWA\Core\CoreAPI::t(
-                '%s is not usable for backups: it does not exist, or it is inside a directory the web server can serve. Set OWA_BACKUP_DIR to a directory outside the web root.' ), $dir ) );
+                '%s is not usable for backups: it does not exist, or it is inside OWA\'s directory. Set OWA_BACKUP_DIR to a directory outside it.' ), $dir ) );
         }
 
         return self::finding( 'green', $label, $dir );

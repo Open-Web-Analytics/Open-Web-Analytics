@@ -30,9 +30,6 @@
         "base.installCheckEnv": {
             "class_name": "OWA\\Module\\Base\\Controller\\InstallCheckEnv"
         },
-        "base.installCli": {
-            "class_name": "OWA\\Module\\Base\\Controller\\InstallCli"
-        },
         "base.installConfig": {
             "class_name": "OWA\\Module\\Base\\Controller\\InstallConfig"
         },
@@ -62,9 +59,6 @@
         },
         "base.moduleDeactivateCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\ModuleDeactivateCli"
-        },
-        "base.moduleInstallCli": {
-            "class_name": "OWA\\Module\\Base\\Controller\\ModuleInstallCli"
         },
         "base.optionsGeneral": {
             "class_name": "OWA\\Module\\Base\\Controller\\OptionsGeneral"
@@ -255,6 +249,9 @@
         "base.propertyAccessUpdate": {
             "class_name": "OWA\\Module\\Base\\Controller\\PropertyAccessUpdate"
         },
+        "base.propertyCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\PropertyCli"
+        },
         "base.propertyDelete": {
             "class_name": "OWA\\Module\\Base\\Controller\\PropertyDelete"
         },
@@ -401,11 +398,10 @@
         "drain-tracker-ingest": "base.drainTrackerIngestCli",
         "tracker-ingest-replay": "base.trackerIngestReplayCli",
         "tracker-ingest-provision": "base.trackerIngestProvisionCli",
-        "install": "base.installCli",
         "activate": "base.moduleActivateCli",
         "deactivate": "base.moduleDeactivateCli",
-        "install-module": "base.moduleInstallCli",
         "add-site": "base.sitesAddCli",
+        "property": "base.propertyCli",
         "prune-event-queue-archives": "base.pruneEventQueueArchivesCli",
         "partition-status": "base.partitionStatusCli",
         "partition-drop": "base.partitionDropCli",

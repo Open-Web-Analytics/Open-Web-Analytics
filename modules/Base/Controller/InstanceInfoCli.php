@@ -34,8 +34,14 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         return [
             'description' => 'Prints one read-only report on the whole installation: versions, scheduler, retention, partitions and the other things that fail without an error. Exits 0 whatever it finds unless strict=1.',
             'arguments'   => [
-                'strict=1'   => 'Exit non-zero when anything is in a FAIL state, for monitoring.',
-                'no-color=1' => 'Plain output with no colour. Also off when NO_COLOR is set.',
+                '--strict' => [
+                    'type'        => 'flag',
+                    'description' => 'Exit non-zero when anything is in a FAIL state, for monitoring.',
+                ],
+                '--no-color' => [
+                    'type'        => 'flag',
+                    'description' => 'Plain output with no colour. Also off when NO_COLOR is set.',
+                ],
             ],
         ];
     }
@@ -102,7 +108,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
         $this->write( $lines );
 
-        if ( $this->getParam( 'strict' ) && $this->tally[ self::FAIL ] ) {
+        if ( $this->param( 'strict' ) && $this->tally[ self::FAIL ] ) {
 
             return $this->fail( sprintf( '%d check%s failed.', $this->tally[ self::FAIL ], $this->tally[ self::FAIL ] === 1 ? '' : 's' ) );
         }
@@ -250,9 +256,10 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
             /*
              * The STORED version, which is not the same question as the one the
-             * verdict beside it answers. Module::getSchemaVersion() defaults an
-             * absent value to 1, so a module that was never installed reads as
-             * current; printing the raw setting instead rendered "(schema )".
+             * verdict beside it answers. Module::getSchemaVersion() reads an
+             * absent value as 1 for a module with no tables, so a module that
+             * was never installed reads as current; printing the raw setting
+             * instead rendered "(schema )".
              * Both are reported, because the gap between them IS the finding.
              */
             $stored = \OWA\Core\CoreAPI::getSetting( $name, 'schema_version' );
@@ -281,7 +288,14 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
              * expected to be missing a version, which is not what install()
              * does.
              */
-            if ( ! $stored ) {
+            $module = \OWA\Core\CoreAPI::serviceSingleton()->getModule( $name );
+
+            if ( ! $stored && $module instanceof \OWA\Core\Module && $module->hasUnknownSchemaState() ) {
+
+                $rows[] = $this->row( self::FAIL, '  ' . $name, 'tables, but no recorded schema version',
+                    \OWA\Core\Module::unknownStateMessage( $name ) );
+
+            } elseif ( ! $stored ) {
 
                 $rows[] = $this->row( self::WARN, '  ' . $name,
                     'active, but never installed',
@@ -319,7 +333,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
         $rows[] = $this->fact( 'Runs here', $role->runsScheduler()
             ? 'yes'
-            : sprintf( 'no (role %s): a full or worker server runs the jobs', $role->name() ) );
+            : sprintf( 'no (role %s): the full server runs the jobs', $role->name() ) );
 
         $problem = \OWA\Module\Base\Classes\SchedulerHealth::problem();
 
@@ -948,7 +962,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
      */
     private function useColour() {
 
-        if ( $this->getParam( 'no-color' ) || getenv( 'NO_COLOR' ) !== false ) {
+        if ( $this->param( 'no-color' ) || getenv( 'NO_COLOR' ) !== false ) {
 
             return false;
         }

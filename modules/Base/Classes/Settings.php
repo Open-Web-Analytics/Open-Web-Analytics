@@ -259,7 +259,9 @@ namespace OWA\Module\Base\Classes;
              \OWA\Core\ConfigFile::messages( $this->config_file_problems, $this->config_file_checked ),
              $this->role_capability_problems,
              defined( \OWA\Core\ClientAddress::CONSTANT )
-                 ? \OWA\Core\ClientAddress::configProblems( constant( \OWA\Core\ClientAddress::CONSTANT ) ) : [] );
+                 ? \OWA\Core\ClientAddress::configProblems( constant( \OWA\Core\ClientAddress::CONSTANT ) ) : [],
+             defined( \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::LEVEL_CONSTANT )
+                 ? \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::levelProblems( constant( \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::LEVEL_CONSTANT ) ) : [] );
      }
 
      /**
@@ -1033,6 +1035,32 @@ namespace OWA\Module\Base\Classes;
      public function settingStoreRecheck() {
 
         $this->legacy_blob_present = null;
+     }
+
+     /**
+      * Forget every setting read from the database, and hold the defaults and
+      * the config file's constants again, as a new installation's process
+      * does. For cmd=core-install --force once Base's tables, owa_setting
+      * among them, are moved aside: what the old rows held is not written to
+      * the new table. Reads after this consult the store again.
+      *
+      * @return void
+      */
+     public function forgetStored() {
+
+        $this->db_settings    = [];
+        $this->config_from_db = false;
+        $this->is_dirty       = false;
+        $this->loaded         = [];
+        $this->loaded_at_boot = [];
+        $this->pending        = [];
+
+        $this->config->set( 'settings', $this->default_config );
+        $this->applyRegistry();
+        $this->setMailerDomain();
+        $this->applyConfigConstants();
+        $this->setupPaths();
+        $this->settingStoreRecheck();
      }
 
      /**
@@ -2567,7 +2595,7 @@ namespace OWA\Module\Base\Classes;
              return null;
          }
 
-         if ( ! is_dir( \OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName( (string) $module ) ) ) {
+         if ( ! is_dir( \OWA\Core\Env::moduleDir( (string) $module ) ) ) {
 
              return null;
          }

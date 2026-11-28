@@ -74,7 +74,7 @@ class CoreAPI {
     /** @var array<string, object> queue name => the queue getEventQueue() built */
     private static $event_queues = [];
 
-    /** @var array<string, string>|null NONCE_KEY etc. => the constant's value, read by getSalt() */
+    /** @var array<string, string[]>|null scheme => its defined SALT_CONSTANTS' values, read by getSalt() */
     private static $salts = null;
 
     /** @var array<string, true> module directories getPresentModules() has warned about */
@@ -842,6 +842,13 @@ class CoreAPI {
         $setting->set( 'id', $id );
         $setting->set( 'creation_date', \OWA\Core\CoreAPI::getRequestTimestamp() );
 
+        /*
+         * 1, as an install row is written and as the column defaults. Left
+         * unset, the entity writes 0, and Update043's rollback and re-apply,
+         * which drops the column and adds it back, turns the row into 1.
+         */
+        $setting->set( 'autoload', 1 );
+
         \OWA\Core\CoreAPI::settingCacheFlush();
 
         return $setting->create();
@@ -1098,6 +1105,7 @@ class CoreAPI {
         self::$event_queues   = [];
         self::$salts          = null;
         self::$warned_modules = [];
+        \OWA\Core\Extensions::forget();
 
         self::settingCacheFlush();
         self::forgetRegisteredSites();
@@ -1145,6 +1153,32 @@ class CoreAPI {
     public static function getAssignableRoles() {
 
         return array_values( array_diff( \OWA\Core\CoreAPI::getAllRoles(), [ 'everyone' ] ) );
+    }
+
+    /**
+     * The assignable role with the fewest capabilities, the last of them
+     * when several tie, as the capabilities setting lists admin first: what
+     * the Add user form starts at.
+     *
+     * @return string '' when no role can be assigned
+     */
+    public static function leastPrivilegedRole() {
+
+        $least = '';
+        $count = PHP_INT_MAX;
+
+        foreach ( self::getAssignableRoles() as $role ) {
+
+            $n = count( (array) self::getCapabilities( $role ) );
+
+            if ( $n <= $count ) {
+
+                $least = (string) $role;
+                $count = $n;
+            }
+        }
+
+        return $least;
     }
 
     /**
@@ -1322,7 +1356,7 @@ class CoreAPI {
             return null;
         }
 
-        $psr4 = '\\OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $module )
+        $psr4 = '\\' . \OWA\Core\Env::moduleNamespace( $module )
               . '\\' . $class_suffix . '\\' . ucfirst( $file );
 
         if ( class_exists( $psr4 ) ) {
@@ -1408,7 +1442,7 @@ class CoreAPI {
         $dir  = $dirs[ strtolower( (string) $sub_directory ) ] ?? $sub_directory;
 
         $nsClass = \OWA\Core\Lib::conventionalClass(
-            \OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName( $module ) . '/' . $dir,
+            \OWA\Core\Env::moduleDir( $module ) . $dir,
             '', $file, (string) $class_suffix );
 
         if ( $nsClass !== null ) {
@@ -1434,10 +1468,16 @@ class CoreAPI {
         // directory scan). moduleDirName() is idempotent on its own output, so
         // it normalises both to the PascalCase PSR-4 segment, from which the
         // module class FQCN (OWA\Module\<Seg>\Module) is directly derivable.
-        $seg   = \OWA\Core\Lib::moduleDirName( $module );
-        $class = 'OWA\\Module\\' . $seg . '\\Module';
+        $class = \OWA\Core\Env::moduleNamespace( $module ) . '\\Module';
 
         if ( class_exists( $class ) ) {
+
+            // A module is known by its NAME, read before it is built.
+            if ( ! \OWA\Core\Module::declaresName( $class ) ) {
+
+                throw new \Exception( \OWA\Core\Module::undeclaredNameProblem( $class ) );
+            }
+
             return new $class( [] );
         }
 
@@ -1471,7 +1511,7 @@ class CoreAPI {
             ? sprintf( 'Update%03d', (int) $filename )
             : $filename;
 
-        $namespaced = '\\OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $module )
+        $namespaced = '\\' . \OWA\Core\Env::moduleNamespace( $module )
                     . '\\Update\\' . $basename;
 
         if ( ! class_exists( $namespaced ) ) {
@@ -1526,7 +1566,7 @@ class CoreAPI {
             return new $core( $params );
         }
 
-        $obj = \OWA\Core\Lib::factory(\OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName($module) . '/Classes/', $class_ns, $class, $params);
+        $obj = \OWA\Core\Lib::factory(\OWA\Core\Env::moduleDir($module) . 'Classes/', $class_ns, $class, $params);
 
         return $obj;
     }
@@ -1625,7 +1665,7 @@ class CoreAPI {
         }
 
         return self::namespacedClass(
-            'OWA\\Module\\' . \OWA\Core\Lib::moduleDirName($module) . '\\' . $kind,
+            \OWA\Core\Env::moduleNamespace($module) . '\\' . $kind,
             $name );
     }
 
@@ -1694,7 +1734,7 @@ class CoreAPI {
 
         if ( count( $parts ) === 2 && preg_match( '/^[A-Za-z0-9_]+$/', $parts[1] ) ) {
 
-            $nsClass = 'OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $parts[0] )
+            $nsClass = \OWA\Core\Env::moduleNamespace( $parts[0] )
                      . '\\Metric\\' . ucfirst( $parts[1] );
 
             if ( class_exists( $nsClass ) ) {
@@ -1962,45 +2002,84 @@ class CoreAPI {
     
     /**
      * The module directories: each one under modules/ that holds a PSR-4
-     * OWA\Module\<Dir>\Module class.
+     * OWA\Module\<Dir>\Module class that declares its own NAME, then each
+     * under extensions/ that holds an OWA\Extension\<Dir>\Module that does.
      *
      * Anything else there is skipped with a notice naming it, once per
-     * process -- a module still in the pre-PSR-4 layout (a lowercase directory
-     * and module.php) loads nothing since v2.0, and saying so is how an
-     * administrator learns why it vanished.
+     * process: a module class without its own NAME (Module::declaresName()),
+     * and a module still in the pre-PSR-4 layout (a lowercase directory and
+     * module.php), which loads nothing since v2.0. The notice is how an
+     * administrator learns why it vanished. An extension with the directory
+     * or the NAME of one of OWA's modules is refused (Core\Extensions).
      *
      * @return string[] directory names
      */
     public static function getPresentModules() {
 
-        $path = rtrim( \OWA\Core\Env::modulesDir(), '/' );
-
-        if ( ! is_dir( $path ) ) {
-
-            return [];
-        }
-
         $modules = [];
+        $names   = [];
 
-        foreach ( scandir( $path ) as $dir ) {
+        foreach ( \OWA\Core\Env::moduleRoots() as $prefix => $root ) {
 
-            if ( $dir[0] === '.' || ! is_dir( $path . '/' . $dir ) ) {
+            $path      = rtrim( $root, '/' );
+            $extension = $prefix === \OWA\Core\Extensions::PREFIX;
+            $where     = $extension ? 'extensions' : 'modules';
+
+            if ( ! is_dir( $path ) ) {
 
                 continue;
             }
 
-            if ( preg_match( '/^[A-Za-z0-9_]+$/', $dir ) && class_exists( 'OWA\\Module\\' . $dir . '\\Module' ) ) {
+            foreach ( scandir( $path ) as $dir ) {
 
-                $modules[] = $dir;
+                if ( $dir[0] === '.' || ! is_dir( $path . '/' . $dir ) ) {
 
-            } elseif ( ! isset( self::$warned_modules[ $dir ] ) ) {
+                    continue;
+                }
 
-                self::$warned_modules[ $dir ] = true;
+                $class = $prefix . $dir . '\\Module';
 
-                \OWA\Core\CoreAPI::notice( sprintf(
-                    'modules/%s is not loaded: a module is a PascalCase directory with an '
-                  . 'OWA\\Module\\<Dir>\\Module class. The pre-PSR-4 layout was removed in v2.0 '
-                  . '(UPGRADING.md).', $dir ) );
+                if ( preg_match( '/^[A-Za-z0-9_]+$/', $dir ) && class_exists( $class ) ) {
+
+                    if ( ! \OWA\Core\Module::declaresName( $class ) ) {
+
+                        if ( ! isset( self::$warned_modules[ "$where/$dir" ] ) ) {
+
+                            self::$warned_modules[ "$where/$dir" ] = true;
+
+                            \OWA\Core\CoreAPI::notice( \OWA\Core\Module::undeclaredNameProblem( $class ) );
+                        }
+
+                        continue;
+                    }
+
+                    if ( $extension && in_array( $dir, $modules, true ) ) {
+
+                        \OWA\Core\Extensions::refuse( $dir, sprintf( \OWA\Core\CoreAPI::t( 'extensions/%1$s is not loaded: OWA has a module of that name, modules/%1$s. Rename the extension.' ), $dir ) );
+
+                        continue;
+                    }
+
+                    if ( $extension && isset( $names[ (string) $class::NAME ] ) ) {
+
+                        \OWA\Core\Extensions::refuse( $dir, sprintf( \OWA\Core\CoreAPI::t( 'extensions/%1$s is not loaded: its %2$s %3$s is registered already, by the module %4$s. Rename it in the extension.' ),
+                            $dir, \OWA\Core\CoreAPI::t( 'name' ), (string) $class::NAME, (string) $class::NAME ) );
+
+                        continue;
+                    }
+
+                    $modules[]                      = $dir;
+                    $names[ (string) $class::NAME ] = (string) $class::NAME;
+
+                } elseif ( ! isset( self::$warned_modules[ "$where/$dir" ] ) ) {
+
+                    self::$warned_modules[ "$where/$dir" ] = true;
+
+                    \OWA\Core\CoreAPI::notice( sprintf(
+                        '%s/%s is not loaded: a module is a PascalCase directory with an '
+                      . '%s<Dir>\\Module class. The pre-PSR-4 layout was removed in v2.0 '
+                      . '(UPGRADING.md).', $where, $dir, $prefix ) );
+                }
             }
         }
 
@@ -2686,7 +2765,7 @@ class CoreAPI {
         $logged_value = self::cookieValueForLog( $cookie_name, $cookie_value );
 
         // add namespace
-        $cookie_name = sprintf('%s%s', \OWA\Core\CoreAPI::getSetting('base', 'ns'), $cookie_name);
+        $cookie_name = self::NS . $cookie_name;
 
         // debug
         \OWA\Core\CoreAPI::debug(sprintf('Setting cookie %s with values: %s under domain: %s', $cookie_name, $logged_value, $domain));
@@ -2716,6 +2795,12 @@ class CoreAPI {
 
         return (bool) $secure || (bool) \OWA\Core\Lib::isHttps();
     }
+
+    /**
+     * The prefix on OWA's cookie names and on the URL parameters it reads from
+     * tracked pages, such as owa_source and owa_state.
+     */
+    const NS = 'owa_';
 
     /** The sign-in cookies, by name before the namespace: their values are credentials. */
     const CREDENTIAL_COOKIES = [ 'u', 'p' ];
@@ -3136,7 +3221,8 @@ class CoreAPI {
      * These run BEFORE the controller authenticates, so the reply is readable by
      * anyone and says nothing a caller could not already supply: no route names,
      * no hint of whether a route exists, no suggestions. 401 reuses the wording
-     * of a genuine auth failure so the two cannot be told apart.
+     * of a genuine auth failure for the same credentials, so the two cannot be
+     * told apart.
      *
      * @param  int    $code  400 for a malformed request, 401 otherwise.
      * @return string        The rendered response body.
@@ -3150,7 +3236,10 @@ class CoreAPI {
             ],
             401 => [
                 'headline'  => \OWA\Core\CoreAPI::t( 'Not authenticated.' ),
-                'msg'       => \OWA\Core\CoreAPI::t( 'Check the API credentials or this user\'s permissions.' )
+                // As Controller::notAuthenticatedAction() answers the same request.
+                'msg'       => \OWA\Core\Auth::get_instance()->carriesAppPassword()
+                    ? \OWA\Core\Controller::refusedAppPasswordMessage()
+                    : \OWA\Core\Controller::notAuthenticatedMessage()
             ],
         ];
 
@@ -3392,7 +3481,7 @@ class CoreAPI {
 
     /**
      * @param  string $data
-     * @param  string $scheme    NONCE, SECRET or AUTH, any case
+     * @param  string $scheme    NONCE or AUTH, any case
      * @param  string $hash_type
      * @return string
      */
@@ -3405,49 +3494,42 @@ class CoreAPI {
 
 
     /**
-     * @param  string $scheme NONCE, SECRET or AUTH, any case
+     * The constants each salt scheme is read from: its key, then its salt.
+     * They are Requirements::SECRET_CONSTANTS, which owa-config.php must define.
+     */
+    const SALT_CONSTANTS = [
+        'NONCE' => [ 'OWA_NONCE_KEY', 'OWA_NONCE_SALT' ],
+        'AUTH'  => [ 'OWA_AUTH_KEY', 'OWA_AUTH_SALT' ],
+    ];
+
+    /**
+     * The scheme's key and salt constants, concatenated. A constant that is
+     * not defined, or a scheme not in SALT_CONSTANTS, adds nothing.
+     *
+     * @param  string $scheme NONCE or AUTH, any case
      * @return string
      */
     public static function getSalt( $scheme ) {
 
-        $scheme = strtoupper($scheme);
+        $scheme = strtoupper( (string) $scheme );
 
         if ( ! self::$salts ) {
 
             self::$salts = [];
-            $ns = strtoupper( (string) \OWA\Core\CoreAPI::getSetting('base', 'ns') );
 
-            foreach (['NONCE', 'SECRET', 'AUTH'] as $f ) {
+            foreach ( self::SALT_CONSTANTS as $name => $constants ) {
 
-                foreach (['KEY', 'SALT'] as $s ) {
+                foreach ( $constants as $const ) {
 
-                    $const = sprintf("%s%s_%s", $ns, $f, $s);
+                    if ( defined( $const ) ) {
 
-                    if ( ! defined ( "$const" ) ) {
-                        continue;
-                    } else {
-
-                        self::$salts[ $f.'_'.$s ] = constant("$const");
+                        self::$salts[ $name ][] = (string) constant( $const );
                     }
                 }
             }
         }
 
-
-        $key = '';
-        $salt = '';
-
-        if (array_key_exists( $scheme.'_KEY', self::$salts ) ) {
-
-            $key = self::$salts[ $scheme.'_KEY' ];
-        }
-
-        if (array_key_exists( $scheme.'_SALT', self::$salts ) ) {
-
-            $salt = self::$salts[ $scheme.'_SALT' ];
-        }
-
-        return $key . $salt;
+        return implode( '', self::$salts[ $scheme ] ?? [] );
     }
 
     /**

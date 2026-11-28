@@ -7,20 +7,23 @@ namespace OWA\Module\Base\Controller;
 class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
 {
 
-    /** See \OWA\Core\Controller\Cli::serverRoles(). The same administration the console's screens offer. */
-    public static function serverRoles() {
-
-        return [ \OWA\Core\ServerRole::FULL, \OWA\Core\ServerRole::WORKER, \OWA\Core\ServerRole::CONSOLE ];
-    }
-
     /** See \OWA\Core\Controller\Cli::usage(). */
     public static function usage() {
 
         return [
             'description' => 'Sets a user\'s password.',
             'arguments'   => [
-                'user=<user id>'      => 'Required. The user name of the account.',
-                'password=<password>' => 'Required. The new password, at least 6 characters.',
+                'user' => [
+                    'type'        => 'user',
+                    'required'    => true,
+                    'description' => 'The user name of the account.',
+                ],
+                'password' => [
+                    'type'        => 'string',
+                    'value'       => '<password>',
+                    'required'    => true,
+                    'description' => 'The new password, at least ' . \OWA\Module\Base\Entity\User::MIN_PASSWORD_LENGTH . ' characters and at most ' . \OWA\Module\Base\Entity\User::MAX_PASSWORD_BYTES . ' bytes.',
+                ],
             ],
         ];
     }
@@ -44,9 +47,6 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
 
     public function validate()
     {
-        $this->addValidation('user_required', $this->getParam('user'), 'required');
-        $this->addValidation('password_required', $this->getParam('password'), 'required');
-
         $passwordLengthConf = [
             'operator'  => '>=',
             'length'    => \OWA\Module\Base\Entity\User::MIN_PASSWORD_LENGTH,
@@ -56,7 +56,12 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
         // 'stringLength' (not 'required') is the validator that actually reads
         // the operator/length config above; typed as 'required' the length rule
         // silently degraded to a bare non-empty check and short passwords passed.
-        $this->addValidation('password_length', $this->getParam('password'), 'stringLength', $passwordLengthConf);
+        $this->addValidation('password_length', (string) $this->param('password'), 'stringLength', $passwordLengthConf);
+        $this->addValidation('password_max_length', (string) $this->param('password'), 'stringLength', [
+            'operator' => '<=',
+            'length'   => \OWA\Module\Base\Entity\User::MAX_PASSWORD_BYTES,
+            'errorMsg' => \OWA\Module\Base\Entity\User::passwordTooLongMessage(false),
+        ]);
     }
 
     /**
@@ -64,8 +69,8 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
      */
     public function action()
     {
-        $user = $this->getParam('user');
-        $password = $this->getParam('password');
+        $user = $this->param('user');
+        $password = $this->param('password');
 
         $status = $this->_userManager->updateUserPassword([
             'user_id' => $user,

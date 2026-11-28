@@ -440,6 +440,16 @@ longer lists `hello` as an active module. The update's down() puts them back.
 
 Update098 deletes their stored rows at every scope. Its down() puts them back.
 
+### The `ns` setting is removed
+
+OWA's cookie names and the URL parameters it reads from tracked pages, such as
+`owa_source` and `owa_state`, always start with `owa_`, the setting's default.
+A config that still defines `OWA_NS` gets a notice in `cmd=server-check` and
+System Health. The nonce and auth secrets are read from `OWA_NONCE_KEY`,
+`OWA_NONCE_SALT`, `OWA_AUTH_KEY` and `OWA_AUTH_SALT` by name; with another
+`ns` they were read from constants named after it. Update100 deletes the
+setting's stored rows at every scope. Its down() puts them back.
+
 ### The API key and request signature are refused
 
 1.x signed a REST request in with the user's API key (`apiKey`, or the
@@ -475,6 +485,17 @@ dates.
 A `default_reporting_period` setting that names any of them is read as
 `last_seven_days`.
 
+### Removed settings: `owa_user_agent` and `wiki_url`
+
+| Setting | 2.0 |
+|---|---|
+| `owa_user_agent` (`OWA_USER_AGENT`) | Requests to the update host send a fixed User-Agent, `OpenWebAnalytics/<version> (+https://updates.openwebanalytics.com/updater)`. |
+| `wiki_url` (`OWA_WIKI_URL`) | The screens link to the documentation on GitHub, `https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki`. |
+
+A config that still defines either constant gets a notice in
+`cmd=server-check` and System Health. Update101 deletes the settings' stored
+rows at every scope. Its down() puts them back.
+
 ### The command line: exit codes and arguments
 
 `cli.php` exits **0** when a command did what it was asked or declined on
@@ -495,24 +516,64 @@ These 1.x commands are not in 2.0: `processEventQueue`,
 `update-document` and `partition-init`. The upgrade creates the event table and
 each reporting cube already partitioned.
 
+### `cmd=install` is `cmd=core-install`
+
+`cmd=install` runs nothing and says `cmd=install is now cmd=core-install.`
+`cmd=core-install` takes `user_id`, `email_address` and `domain` as `install`
+did. The admin's password is generated and printed once, or read from standard
+input with `--password-stdin`; `password=` is refused. On an installed system
+it checks the tables and the data directory's modes, and installs a release:
+
+| | |
+|---|---|
+| `--version=<x.y.z>` | Fetches that release through the update host and installs it |
+| `--file=<tarball>` | Installs the release in a tarball on the server, with no network request. Its signature is `<tarball>.sig`, or `--sig=<path>` |
+| `--force` | Installs a release older than the installed one. The installed release again needs no `--force`: it reinstalls, copying the files that differ |
+
+### Third-party modules go in `extensions/`
+
+`modules/` holds OWA's own modules only. Installing a release, by hand or as an
+automatic update, deletes the files the release does not ship from each
+directory it ships: `Core/`, `api/`, `conf/`, `modules/`, `public/` and
+`vendor/`. A module directory in `modules/` that the release does not ship is
+deleted, and so is a file you added to any of these.
+
+A third-party module goes in `extensions/<Name>/`, namespace
+`OWA\Extension\<Name>\`, with a `Module` class extending `\OWA\Core\Module`
+that declares its own `NAME`. An install never touches `extensions/`. To move
+one you put in `modules/<Name>/`, move the directory to `extensions/` and
+change `OWA\Module\<Name>` to `OWA\Extension\<Name>` in its files.
+
+OWA's modules register first. An extension whose directory or `NAME` is one of
+OWA's, or that registers a table, CLI command, scheduled job or event type
+already registered, is refused: not loaded, not activated, nothing of it
+registered. The error log and System Health name it and the clashing name.
+Prefix every name a module registers with the module's own name.
+
+Kept as they are: files at the top of the OWA directory (`owa-config.php`,
+`robots.txt`, `.htpasswd`), directories the release does not ship
+(`.well-known/`), `extensions/`, `owa-data/` and the data directory, and the
+tracking bundles in `public/tracker/`. Overrides of `conf/` files go in the
+data directory's `conf/`.
+
 ### Server roles: `OWA_SERVER_ROLE`
 
 A server's role says which requests it serves. With nothing set it is `full`,
 which serves everything and runs the scheduler, as 1.x did. To split an install
 across servers, set a role on each; `owa-config-dist.php` shows the minimal
-configuration of each.
+configuration of each. An install has exactly one `full` server, the only one
+that runs the scheduler.
 
 | Role | Serves | Scheduler | Database |
 |---|---|---|---|
 | `full` (default) | log.php, index.php, api/, the CLI, install.php | yes | yes |
 | `collector` | log.php, and `cmd=drain-tracker-ingest forward_only=1` | no | none: every beacon is queued, and a queue other than the file queue is required (`OWA_SQS_QUEUE_URL`) |
-| `worker` | the CLI, every command | yes | yes |
-| `console` | index.php, and the CLI commands for passwords, app passwords, sites, modules and `schedule-status` | no | yes |
 | `api` | api/ | no | yes |
 
-A comma list combines roles (`console,api`). `cmd=server-check` and
+A comma list combines roles (`collector,api`). `cmd=server-check` and
 `cmd=instance-info` run on every role. A request the role does not serve
-answers 404; a CLI command not marked for it is refused. An unknown role, a
+answers 404; a CLI command not marked for it is refused. An unknown role, the
+earlier 2.0 roles `worker` or `console`, a
 missing database setting or key on a role that needs them, a collector with no
 queue, or two queue backends at once stop every request, with one line in the
 error log. `php cli.php cmd=server-check` prints the role and what is missing.
@@ -521,7 +582,7 @@ error log. `php cli.php cmd=server-check` prints the role and what is missing.
 |---|---|
 | `OWA_QUEUE_EVENTS` (1.x) | `OWA_QUEUE_TRACKING_EVENTS`. The 1.x name is still read while the new one is not set; System Health and `cmd=server-check` ask for the rename. |
 | `OWA_USE_STATIC_CONFIG_ONLY` (1.x) | `OWA_SERVER_ROLE`, `collector` for a server that only receives beacons. The 1.x switch applies only to collectors, which read no stored settings; on a role with a database it is ignored, and it does not make a server a collector. System Health and `cmd=server-check` ask for the role. |
-| `OWA_SCHEDULER_ENABLED` | Removed. The role decides: `full` and `worker` run the scheduler. |
+| `OWA_SCHEDULER_ENABLED` | Removed. The `full` server runs the scheduler. |
 | `OWA_QUEUE_TRACKER_INGEST` | Removed: `OWA_QUEUE_TRACKING_EVENTS`. |
 | `OWA_TRACKER_INGEST_QUEUE_TYPE` | Removed. The queue is the file queue unless a queue module's own constant is set: `OWA_SQS_QUEUE_URL` makes it AWS SQS. |
 | `OWA_TRACKER_INGEST_DRAIN` | Removed. The servers whose role runs the scheduler drain the queue. |
@@ -546,7 +607,7 @@ split where browsers reach OWA:
 
 Changing the tracking or assets URL makes every Profile's bundle stale, and the
 next publish rewrites it. Set them on the servers that build pages and bundles
-(full, console, worker).
+(full).
 
 **A CDN.** First choice: put the CDN in front of OWA's own hostname and leave
 `OWA_ASSETS_URL` unset; it is the same origin, so nothing else is needed. A
@@ -745,8 +806,8 @@ still awaiting a retry.
 - **`queue.php` and the RemoteQueue module**, which forwarded beacons to
   another install over HTTP, are removed. Use the tracker-ingest intake: on
   disk, drained by the install that receives the beacons, or in AWS SQS
-  (`OWA_SQS_QUEUE_URL`), where a `collector` queues beacons and a `worker`
-  drains them (see Server roles above). Remove `queue.php` from any web server allowlist, and
+  (`OWA_SQS_QUEUE_URL`), where a `collector` queues beacons and the `full`
+  server drains them (see Server roles above). Remove `queue.php` from any web server allowlist, and
   `OWA_REMOTE_EVENT_QUEUE_ENDPOINT` from `owa-config.php`.
 - **Removed settings:** `queue_max_retry_count`, `queue_max_retry_age`,
   `remote_event_queue_endpoint`, `allowed_queued_event_types`.
@@ -802,6 +863,13 @@ screen, or `CoreAPI::getJsTrackerBundleTag()`.
 `subtrahend`). The 1.x `formula` with `child_metrics` -- an expression run
 through `eval()` with child values substituted in by name -- is refused with a
 notice, and nothing in OWA uses `eval()` any more.
+
+**A module declares its name and entities as constants.** The module class
+declares `const NAME = '<runtime name>';`. Setting `$this->name` in the
+constructor is not enough: a module class without its own `NAME` is not
+loaded, and a notice in the error log names the class.
+
+A module declares its tables in `const ENTITIES`.
 
 **Only declared settings can be stored.** `persistSetting()` and the options
 form refuse a key no module declares (in its `settings.php`, `storable` and with

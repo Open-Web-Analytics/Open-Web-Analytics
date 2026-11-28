@@ -96,7 +96,7 @@ return [
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Install Updates Automatically' ),
             'description' =>
-                \OWA\Core\CoreAPI::t( 'Whether OWA downloads and installs its own patch and minor releases. Never on a version control checkout, and never a major release.' ),
+                \OWA\Core\CoreAPI::t( 'Whether OWA downloads and installs its own releases, those Releases To Install names. Never on a version control checkout.' ),
         ],
         'auto_update_level' => [
             'config_constant' => 'OWA_AUTO_UPDATE_LEVEL',
@@ -106,8 +106,8 @@ return [
             'type'     => 'select',
             'label'    => \OWA\Core\CoreAPI::t( 'Releases To Install' ),
             'description' =>
-                \OWA\Core\CoreAPI::t( 'Patch releases fix bugs and security problems; minor releases also add features.' ),
-            'options'  => [ 'minor' => \OWA\Core\CoreAPI::t( 'Patch and minor releases' ), 'patch' => \OWA\Core\CoreAPI::t( 'Patch releases only' ) ],
+                \OWA\Core\CoreAPI::t( 'Patch releases fix bugs and security problems; minor releases also add features; major releases can change what OWA needs and how it works. A release that does not install over the installed one is skipped for the highest that does, and installs on a later update.' ),
+            'options'  => [ 'minor' => \OWA\Core\CoreAPI::t( 'Patch and minor releases' ), 'major' => \OWA\Core\CoreAPI::t( 'Patch, minor and major releases' ) ],
         ],
         'auto_update_days' => [
             'config_constant' => 'OWA_AUTO_UPDATE_DAYS',
@@ -186,7 +186,7 @@ return [
          * about a Property also needs the Property on the user's access list
          * (PropertyScopedAccess).
          */
-        'backup_dir' => [ 'config_constant' => 'OWA_BACKUP_DIR', 'default' => '', 'description' => 'The directory cmd=backup writes to when it is given no dir=. It must be outside the web root. Empty: cmd=backup needs dir=.' ],
+        'backup_dir' => [ 'config_constant' => 'OWA_BACKUP_DIR', 'default' => '', 'description' => 'The directory cmd=backup writes to when it is given no dir=. It must be outside OWA\'s directory. Empty: cmd=backup needs dir=.' ],
         'capabilities' => [ 'default' => [ 'admin' => [ 'install_schema', 'view_site_list', 'view_reports', 'edit_settings', 'edit_sites', 'create_properties', 'edit_users', 'edit_modules', 'edit_reports', 'edit_own_email' ], 'analyst' => [ 'install_schema', 'view_site_list', 'view_reports' ], 'viewer' => [ 'install_schema', 'view_site_list', 'view_reports' ], 'everyone' => [ 'install_schema' ] ], 'description' => 'Which capabilities each user role has, as role => list of capabilities. OWA_ROLE_CAPABILITIES adds capabilities to these roles.' ],
         'config_file' => [ 'description' => 'The path of the configuration file OWA reads at boot. Defaults to owa-config.php in the OWA directory.' ],
         'configuration_id' => [ 'default' => '1', 'internal' => true ],
@@ -356,9 +356,8 @@ return [
         'mailer-username' => [ 'config_constant' => 'OWA_MAILER_USERNAME', 'default' => '', 'description' => 'The user name for the SMTP server, used with mailer-password.' ],
         'maxCustomVars' => [ 'config_constant' => 'OWA_MAX_CUSTOM_VARS', 'default' => 5, 'description' => 'How many numbered custom variables (cv1, cv2 and so on) a beacon may carry. Default 5.' ],
         'nonce_expiration_period' => [ 'config_constant' => 'OWA_NONCE_EXPIRATION_PERIOD', 'default' => 7200, 'description' => 'The length, in seconds, of the time window a form nonce is issued for. Default 7200 (2 hours).' ],
-        // The wire namespace only. OWA's own admin and reporting URLs carry no
-        // prefix; RequestContainer still accepts prefixed ones.
-        'ns' => [ 'config_constant' => 'OWA_NS', 'default' => 'owa_', 'description' => 'The prefix on OWA\'s cookie names and on the URL parameters it reads from tracked pages, such as owa_source and owa_state. Default owa_. Changing it orphans every existing cookie and campaign link.' ],
+        'login_throttle_max_failures' => [ 'config_constant' => 'OWA_LOGIN_THROTTLE_MAX_FAILURES', 'default' => \OWA\Module\Base\Classes\LoginThrottle::MAX_FAILURES, 'description' => 'How many failed sign-ins by one user name, or from one client address, within login_throttle_window refuse its further sign-ins. 0 counts and refuses nothing. Default 5.' ],
+        'login_throttle_window' => [ 'config_constant' => 'OWA_LOGIN_THROTTLE_WINDOW', 'default' => \OWA\Module\Base\Classes\LoginThrottle::WINDOW, 'description' => 'The time, in seconds, after a first failed sign-in within which the next ones are counted with it, and after the last one that sign-ins are refused. Default 900 (15 minutes).' ],
 
         /*
          * Whether the utm_ parameters are read as well as OWA's own, which win
@@ -380,8 +379,8 @@ return [
         ],
         /*
          * The URL parameter each campaign role arrives under, in place of
-         * OWA's own name for it. A role left out is ns-prefixed: owa_source,
-         * owa_medium and so on, honouring a custom `ns`.
+         * OWA's own name for it. A role left out is prefixed with CoreAPI::NS:
+         * owa_source, owa_medium and so on.
          *
          * Install, Property and Profile scoped. Read by the server, which
          * parses the tags (TrackingEventHelpers::campaignKeysFor()).
@@ -403,7 +402,6 @@ return [
                 . 'by commas, such as source=src, medium=channel. The roles are source, medium, campaign, '
                 . 'search_terms and ad; a role not named keeps its ns-prefixed name, such as owa_source.' ),
         ],
-        'owa_user_agent' => [ 'config_constant' => 'OWA_USER_AGENT', 'default' => 'Open Web Analytics Bot master', 'description' => 'The User-Agent header OWA sends on its own outbound HTTP requests.' ],
         'partition_detail_months' => [ 'config_constant' => 'OWA_PARTITION_DETAIL_MONTHS', 'default' => 36, 'description' => 'How many recent months of a partitioned table keep their fine-grained partitions before partition-rotate may merge older ones. Default 36.' ],
         'partition_max_partitions' => [ 'config_constant' => 'OWA_PARTITION_MAX_PARTITIONS', 'default' => 0, 'description' => 'The most partitions partition-rotate lets one table hold. 0 uses the built-in ceiling of 400.' ],
         'public_path' => [ 'default' => '', 'description' => 'The filesystem path of OWA\'s public/ directory. Empty uses public/ inside the OWA directory.' ],
@@ -466,11 +464,17 @@ return [
         'hello_settings_before_091' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         // Set by Update093: the names of the autoload indexes it dropped, for its down().
         'autoload_indexes_before_093' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update100: the rows of the removed ns setting it deleted, for its down().
+        'retired_settings_before_100' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         // Set by Update098: the rows of the removed privacy and announcement settings it deleted, for its down().
         'retired_settings_before_098' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update101: the rows of the removed settings it deleted, for its down().
+        'retired_settings_before_101' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update102: the auto_update_level rows of patch it changed to minor, for its down().
+        'retired_settings_before_102' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         'reserved_words' => [ 'config_constant' => 'OWA_RESERVED_WORDS', 'default' => [ 'do' => 'action' ], 'description' => 'Request parameters read under another name, as name => alias. By default a parameter named action is read as do.' ],
         'scheduled_jobs' => [ 'default' => [], 'description' => 'Changes to the scheduled jobs, keyed by job name: a different schedule or params, a job turned off, or a job of your own.' ],
-        'server_role' => [ 'default' => 'full', 'description' => 'What this server does, set by OWA_SERVER_ROLE: full (everything; the default), collector (receives beacons and queues them, with no database), worker (the CLI and the scheduler), console (the admin and report screens) or api (the REST API). A comma list combines roles, such as console,api.' ],
+        'server_role' => [ 'default' => 'full', 'description' => 'What this server does, set by OWA_SERVER_ROLE: full (everything, and the only role that runs the scheduler; the default), collector (receives beacons and queues them, with no database) or api (the REST API). A comma list combines roles, such as collector,api.' ],
         'session_length' => [ 'config_constant' => 'OWA_SESSION_LENGTH', 'default' => 1800, 'description' => 'How long a visitor can be inactive before their next event starts a new session, in seconds. Default 1800 (30 minutes).' ],
         /*
          * SPAM DETECTION (Classes\Spam). Every beacon is scored; one whose score
@@ -692,6 +696,5 @@ return [
         // tables gone there is nothing to revert to.
         'v1_tables_dropped' => [ 'default' => false, 'storable' => true, 'internal' => true ],
         'user_id_illegal_chars' => [ 'config_constant' => 'OWA_USER_ID_ILLEGAL_CHARS', 'default' => [ ' ', ';', '\'', '"', '|', ')', '(' ], 'description' => 'Characters a user name may not contain.' ],
-        'wiki_url' => [ 'config_constant' => 'OWA_WIKI_URL', 'default' => 'https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki', 'description' => 'The base URL of the documentation OWA\'s screens link to.' ],
     ],
 ];

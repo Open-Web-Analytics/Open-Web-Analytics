@@ -105,7 +105,7 @@ function seedEstablishedSession() {
         visitor.cdh = cdh;
     }
 
-    const ns = OWA.getSetting('ns');
+    const ns = 'owa_';
     const domain = OWA.getSetting('cookie_domain');
     Util.setCookie(ns + 's_contract-site', JSON.stringify(session), 1, '/', domain);
     Util.setCookie(ns + 'v', JSON.stringify(visitor), 364, '/', domain);
@@ -192,12 +192,12 @@ const EMITTERS = {
             items: [{ item_id: 'sku', price: 5, quantity: 1 }],
         }),
     },
-    // Raised by a click on a download link; the click itself is not sent here,
-    // so the one beacon is the download.
+    // Raised by a click on a download link, with click tracking on; the click
+    // goes first, so the last beacon is the download.
     'file_download': {
         session: 'established',
         fire: (t) => {
-            t.setOption('logClicksAsTheyHappen', false);
+            t.setOption('logClicksAsTheyHappen', true);
             const a = document.createElement('a');
             a.id = 'annual';
             a.href = 'https://x.example/files/report.pdf';
