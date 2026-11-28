@@ -1359,6 +1359,30 @@ final class CubeBuildTest extends TestCase
     }
 
     /**
+     * WEBMAIL IS A REFERRAL. mail.google.com matches the search list's `google`,
+     * but the webmail list's longer entry decides: an untagged click from an
+     * email is not organic search, and only a tagged one is Email.
+     */
+    public function testAnUntaggedWebmailReferrerIsAReferral(): void
+    {
+        $this->seed('page_view', 7771000000000061, 8881000000000061, $this->t0, [
+            'page_location' => 'https://example.test/from-mail',
+            'page_path'     => '/from-mail',
+            'referer_url'   => 'https://mail.google.com/mail/u/0/',
+            'referer_host'  => 'mail.google.com',
+        ]);
+
+        $this->rebuild();
+
+        $row = $this->built('page_view', 7771000000000061, 8881000000000061, $this->t0);
+
+        $this->assertSame('mail.google.com', $row['source']);
+        $this->assertSame('referral', $row['medium'], 'not organic');
+        $this->assertSame('(referral)', $row['campaign']);
+        $this->assertSame('Referral', $row['channel']);
+    }
+
+    /**
      * Only a leading www. is dropped. Another subdomain names a different part
      * of a site (m.facebook.com, en.wikipedia.org), and a tagged source is
      * what the person tagging wrote.

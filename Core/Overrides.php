@@ -26,6 +26,7 @@ class Overrides {
         'aiassistants.php',
         'videosites.php',
         'shoppingsites.php',
+        'webmailsites.php',
         'beacon_compat.php',
         'cube_columns.php',
     ];
