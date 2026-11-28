@@ -116,6 +116,8 @@ final class Update102Test extends TestCase
     /**
      * The settings the update process saves are kept in step: boot loaded the
      * install row, and a save of the old value would put it straight back.
+     *
+     * @covers-setting base.retired_settings_before_102
      */
     public function testTheSettingsInMemoryFollowTheTable(): void
     {
@@ -140,7 +142,11 @@ final class Update102Test extends TestCase
             'and patch again after down()');
     }
 
-    /** Every patch row becomes minor, at every scope, others stay; down() is the exact inverse. */
+    /**
+     * Every patch row becomes minor, at every scope, others stay; down() is the exact inverse.
+     *
+     * @covers-setting base.retired_settings_before_102
+     */
     public function testPatchBecomesMinorAndComesBack(): void
     {
         $this->requireDb();
