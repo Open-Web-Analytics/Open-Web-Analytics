@@ -225,6 +225,8 @@ return [
             'description' =>
                 \OWA\Core\CoreAPI::t( 'The ISO 4217 code revenue is recorded and reported in, such as USD or EUR. '
                 . 'A purchase that names no currency is recorded in this one.' ),
+            // What happens to revenue in other currencies (the currency_conversion_status filter).
+            'note'     => [ \OWA\Module\Base\Classes\Currency::class, 'conversionStatus' ],
         ],
         // RETENTION (Classes\Retention). Months; not set keeps everything. Read by
         // partition-rotate, which drops whole partitions outside the window.
@@ -472,6 +474,8 @@ return [
         'retired_settings_before_101' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         // Set by Update102: the auto_update_level rows of patch it changed to minor, for its down().
         'retired_settings_before_102' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update104: the rows of the removed tracker_url_fragments setting it deleted, for its down().
+        'retired_settings_before_104' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         'reserved_words' => [ 'config_constant' => 'OWA_RESERVED_WORDS', 'default' => [ 'do' => 'action' ], 'description' => 'Request parameters read under another name, as name => alias. By default a parameter named action is read as do.' ],
         'scheduled_jobs' => [ 'default' => [], 'description' => 'Changes to the scheduled jobs, keyed by job name: a different schedule or params, a job turned off, or a job of your own.' ],
         'server_role' => [ 'default' => 'full', 'description' => 'What this server does, set by OWA_SERVER_ROLE: full (everything, and the only role that runs the scheduler; the default), collector (receives beacons and queues them, with no database) or api (the REST API). A comma list combines roles, such as collector,api.' ],
@@ -600,14 +604,6 @@ return [
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Track Route Changes' ),
             'description' => \OWA\Core\CoreAPI::t( 'For single-page applications: sends a page view when the URL changes without a page load.' ),
-        ],
-        'tracker_url_fragments' => [
-            'default'  => false,
-            'storable' => true,
-            'scopes'   => [ 'install', 'property', 'profile' ],
-            'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Keep URL Fragments' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Keeps the part of a URL after # in page locations, for sites whose pages are told apart by it.' ),
         ],
         'tracker_scroll_thresholds' => [
             'default'  => \OWA\Module\Base\Classes\TrackerDefaults::text( 'scrollThresholds' ),
