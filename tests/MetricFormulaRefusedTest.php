@@ -14,8 +14,8 @@ final class MetricFormulaRefusedTest extends TestCase
     public function testAFormulaMetricIsBuiltAsNeitherRatioNorDifference(): void
     {
         $m = new \OWA\Module\Base\Metric\ConfigurableMetric([
-            'name'          => 'aliceFormula',
-            'label'         => 'Alice formula',
+            'name'          => 'customFormula',
+            'label'         => 'Custom formula',
             'metric_type'   => 'calculated',
             'data_type'     => 'decimal',
             'formula'       => 'pageViews / sessions',
@@ -32,8 +32,8 @@ final class MetricFormulaRefusedTest extends TestCase
     public function testARatioStillBuilds(): void
     {
         $m = new \OWA\Module\Base\Metric\ConfigurableMetric([
-            'name'        => 'aliceRatio',
-            'label'       => 'Alice ratio',
+            'name'        => 'customRatio',
+            'label'       => 'Custom ratio',
             'metric_type' => 'calculated',
             'data_type'   => 'decimal',
             'numerator'   => 'pageViews',

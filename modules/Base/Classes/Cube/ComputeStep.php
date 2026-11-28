@@ -28,12 +28,25 @@ namespace OWA\Module\Base\Classes\Cube;
  * computed one>), so a computed value cannot contradict a tag or an
  * observation. It fills what SQL left NULL and nothing else.
  *
+ * ROW OR SESSION. A row-scoped step's value is its own row's. A session-scoped
+ * one's is the value computed for the session's first row, in the session
+ * window's order, joined a second time on that row's key and so stamped on
+ * every row of the session. The candidate query then reads the days around
+ * the span as the window does, so a session that began the day before still
+ * finds its first row's value.
+ *
  * @phpstan-import-type Row from \OWA\Core\Db
  * @phpstan-type Clause array{0: string, 1: string, 2?: string}
  *
  * A Clause is a predicate shape: (column, operator) or (column, operator, value).
  */
 abstract class ComputeStep extends Step {
+
+    /** Each row gets the value computed for it. */
+    const SCOPE_ROW = 'row';
+
+    /** Every row of a session gets the value computed for the session's first row. */
+    const SCOPE_SESSION = 'session';
 
     /** @var array<string, string> "id:yyyymmdd" => value, filled by compute() during execute() */
     private $values = [];
@@ -90,9 +103,21 @@ abstract class ComputeStep extends Step {
      */
     abstract public function compute( array $row );
 
+    /**
+     * Whose computed value a row gets: SCOPE_ROW or SCOPE_SESSION.
+     *
+     * @return string
+     */
+    public function scope() {
+
+        return self::SCOPE_ROW;
+    }
+
     public function requires() {
 
-        return [ Context::COMPUTED ];
+        return $this->scope() === self::SCOPE_SESSION
+            ? [ Context::SESSION, Context::COMPUTED_SESSION ]
+            : [ Context::COMPUTED ];
     }
 
     /**
@@ -135,6 +160,8 @@ abstract class ComputeStep extends Step {
         }
 
         return sprintf( 'COALESCE(%s, %s.%s)',
-            $this->fallback( $context ), Context::COMPUTED, $this->column );
+            $this->fallback( $context ),
+            $this->scope() === self::SCOPE_SESSION ? Context::COMPUTED_SESSION : Context::COMPUTED,
+            $this->column );
     }
 }

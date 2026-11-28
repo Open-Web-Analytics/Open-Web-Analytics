@@ -55,7 +55,7 @@ final class ConfigFileOpcacheTest extends TestCase
         $this->assertTrue(\OWA\Core\CoreAPI::configSingleton()->createConfigFile([
             'db_type'     => 'mysql',
             'db_name'     => 'owa_org_123456789',
-            'db_user'     => 'alice',
+            'db_user'     => 'owner',
             'db_password' => 'secret',
             'db_host'     => '127.0.0.1',
             'db_port'     => '3306',

@@ -10,16 +10,16 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class TrackingTagScreenTest extends TestCase
 {
-    const TAG = '<script async src="https://example.test/owa/public/tracker/alice-site.js"></script>';
+    const TAG = '<script async src="https://example.test/owa/public/tracker/shop-site.js"></script>';
 
     private function render(array $vars = []): string
     {
         $t = new \OWA\Core\Template('base');
 
         foreach (array_merge([
-            'site_id'       => 'alice-site',
+            'site_id'       => 'shop-site',
             'last_event'    => 0,
-            'bundle_url'    => 'https://example.test/owa/public/tracker/alice-site.js',
+            'bundle_url'    => 'https://example.test/owa/public/tracker/shop-site.js',
             'bundle_status' => ['state' => 'published', 'published_at' => 1790000000],
             'bundle_cache'  => ['ok' => true, 'cache_control' => 'no-cache'],
             'bundle_tag'    => self::TAG,
@@ -125,7 +125,7 @@ final class TrackingTagScreenTest extends TestCase
         }
 
         $none = $this->render();
-        $this->assertStringContainsString('<code>alice-site</code>', $none);
+        $this->assertStringContainsString('<code>shop-site</code>', $none);
         $this->assertMatchesRegularExpression('#owa-tagStatus__row--pending">\s*<dt>Events</dt>\s*<dd>None received yet\.#', $none);
         $this->assertMatchesRegularExpression('#owa-tagStatus__row--ok">\s*<dt>Tracker</dt>\s*<dd>Published #', $none);
         $this->assertMatchesRegularExpression('#owa-tagStatus__row--ok">\s*<dt>Updates</dt>#', $none);
