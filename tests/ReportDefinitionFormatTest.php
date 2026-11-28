@@ -903,8 +903,6 @@ final class ReportDefinitionFormatTest extends TestCase
         $finer = [
             // The report breaks an element's clicks down by the page it is on.
             'content.clickedelements'   => 'clicks',
-            // countryCode is one per country: it adds the flag, not rows.
-            'traffic.countries'         => 'geolocation',
             // A list of visits, not a count by anything.
             'dashboard.latestVisits'    => 'latest-visits',
         ];
