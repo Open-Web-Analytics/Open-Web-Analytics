@@ -1639,6 +1639,48 @@ final class CubeBuildTest extends TestCase
             'the + separators and %-escapes decode, which is the half SQL cannot do');
     }
 
+    /**
+     * ONCE PER SESSION: the engine's terms are read from the session's first
+     * row and stamped on every row of it, as the tags are.
+     */
+    public function testEngineTermsAreTheSessionsOnEveryRow(): void
+    {
+        $t = $this->t0;
+
+        $this->seed('page_view', 7771000000000071, 8881000000000071, $t, [
+            'page_path'     => '/found',
+            'referer_url'   => 'https://yandex.ru/search/?text=open+web+analytics',
+            'referer_host'  => 'yandex.ru',
+            'referer_query' => 'text=open+web+analytics',
+        ]);
+        // The next page's referrer is the site's own page.
+        $this->seed('page_view', 7771000000000071, 8881000000000071, $t + 60000000, [
+            'page_path'     => '/next',
+            'referer_url'   => 'https://example.test/found?q=internal',
+            'referer_host'  => 'example.test',
+            'referer_query' => 'q=internal',
+        ]);
+        $this->seed('click', 7771000000000071, 8881000000000071, $t + 90000000, ['page_path' => '/next']);
+
+        // `live` is a search engine; olive.example is not.
+        $this->seed('page_view', 7771000000000072, 8881000000000072, $t, [
+            'page_path'     => '/olive',
+            'referer_url'   => 'https://olive.example/?q=x',
+            'referer_host'  => 'olive.example',
+            'referer_query' => 'q=x',
+        ]);
+
+        $this->rebuild();
+
+        foreach ([['page_view', $t], ['page_view', $t + 60000000], ['click', $t + 90000000]] as [$type, $ts]) {
+            $this->assertSame('open web analytics',
+                $this->built($type, 7771000000000071, 8881000000000071, $ts)['search_terms'], "$type at $ts");
+        }
+
+        $this->assertNull($this->built('page_view', 7771000000000072, 8881000000000072, $t)['search_terms'],
+            'engines match as whole labels');
+    }
+
     public function testCandidatesArePagedRatherThanCapped(): void
     {
         // A busy partition has more candidates than one query should return.

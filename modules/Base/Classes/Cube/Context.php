@@ -31,6 +31,9 @@ class Context {
     /** Alias of the side table the compute steps write. */
     const COMPUTED = 'c';
 
+    /** The same side table, joined on the session's first row (ComputeStep::SCOPE_SESSION). */
+    const COMPUTED_SESSION = 'cs';
+
     /** Alias of the Profile each raw row was collected for (owa_site). */
     const PROFILE = 'p';
 

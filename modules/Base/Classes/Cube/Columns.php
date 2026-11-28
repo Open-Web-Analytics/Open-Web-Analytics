@@ -31,6 +31,10 @@ class Columns {
         'tagged_search_terms' => 's_tagged_search_terms',
         'referer_host'        => 's_referer_host',
         'ts'                  => 's_ts',
+        // The first row's key, which a session-scoped compute step's value is
+        // joined on (ComputeStep::SCOPE_SESSION).
+        'id'                  => 's_id',
+        'yyyymmdd'            => 's_yyyymmdd',
         'prior_touch_source'       => 'pt_source',
         'prior_touch_medium'       => 'pt_medium',
         'prior_touch_campaign'     => 'pt_campaign',
@@ -263,8 +267,16 @@ class Columns {
         }
 
         // Its fallback may read the window; reads() names RAW columns, which
-        // the candidate query projects and the window never sees.
-        foreach ( $step->sessionReads() as $name ) {
+        // the candidate query projects and the window never sees. A
+        // session-scoped step's value is joined on the first row's key.
+        $reads = $step->sessionReads();
+
+        if ( $step->scope() === ComputeStep::SCOPE_SESSION ) {
+
+            $reads = array_merge( $reads, [ 'id', 'yyyymmdd' ] );
+        }
+
+        foreach ( $reads as $name ) {
 
             if ( ! isset( self::SESSION[ $name ] ) ) {
 

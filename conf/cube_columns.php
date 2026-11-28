@@ -85,15 +85,16 @@ return [
         'description' => 'The ad the session was tagged with.' ],
 
     /*
-     * The tag, else what the engine put in its own query parameter -- which is
-     * PHP, because SQL has no percent-decode. Worth almost nothing by volume
+     * The tag, else what the engine put in its own query parameter, read from
+     * the session's first row and stamped on every row -- which is PHP, because
+     * SQL has no percent-decode. Worth almost nothing by volume
      * (0.075% of organic sessions across 2022-2026, and only yandex.ru still
      * does it at all) and built for the mechanism rather than the number.
      */
     'search_terms' => [
         'kind'  => 'compute',
         'class' => '\OWA\Module\Base\Classes\Cube\SearchTermsStep',
-        'description' => 'The session\'s tagged search terms, else the terms a search engine put in its referring URL. Empty when neither has them.',
+        'description' => 'The session\'s tagged search terms, else the terms the search engine that referred the session put in its URL, on every row of the session. Empty when neither has them.',
     ],
 
     // The session's landing page, copied from that same first event, so a

@@ -463,6 +463,18 @@ class Builder {
     }
 
     /**
+     * The start, inclusive, of the raw a build of a partition starting at
+     * $start reads: LOOKBACK_DAYS before it.
+     *
+     * @param int $start yyyymmdd, the partition's start
+     * @return int yyyymmdd
+     */
+    protected function lookbehind( $start ) {
+
+        return (int) gmdate( 'Ymd', strtotime( $start . ' -' . self::LOOKBACK_DAYS . ' day' ) );
+    }
+
+    /**
      * The end, exclusive, of the raw a build of a partition ending at $end
      * reads: LOOKAHEAD_DAYS past it.
      *
@@ -1108,12 +1120,16 @@ class Builder {
         $reads = [];
         $where = [];
 
+        $session_scoped = false;
+
         foreach ( $this->steps as $step ) {
 
             if ( ! $step instanceof ComputeStep ) {
 
                 continue;
             }
+
+            $session_scoped = $session_scoped || $step->scope() === ComputeStep::SCOPE_SESSION;
 
             foreach ( $step->reads() as $column ) {
 
@@ -1145,6 +1161,20 @@ class Builder {
             return [];
         }
 
+        /*
+         * A session-scoped step reads the session's first row, which can be in
+         * the days around the span, so the candidates cover the days the
+         * session window reads.
+         */
+        $from_day = (int) $span['start'];
+        $to_day   = (int) $span['less_than'];
+
+        if ( $session_scoped ) {
+
+            $from_day = $this->lookbehind( $from_day );
+            $to_day   = $this->lookahead( $to_day );
+        }
+
         $columns = 'r.' . implode( ', r.', array_merge( [ 'id', 'yyyymmdd' ], array_keys( $reads ) ) );
         $after   = null;
 
@@ -1162,8 +1192,8 @@ class Builder {
               . ' ORDER BY r.yyyymmdd, r.id LIMIT %d',
                 $columns,
                 $this->tables['raw'],
-                (int) $span['start'],
-                (int) $span['less_than'],
+                $from_day,
+                $to_day,
                 $this->siteFilter( 'r' ),
                 $from,
                 implode( ' OR ', $where ),
@@ -1368,8 +1398,7 @@ class Builder {
 
         $start    = (int) $span['start'];
         $end      = (int) $span['less_than'];
-        $lookback = (int) gmdate( 'Ymd',
-            strtotime( $start . ' -' . self::LOOKBACK_DAYS . ' day' ) );
+        $lookback = $this->lookbehind( $start );
         $ahead    = $this->lookahead( $end );
 
         $select = [];
@@ -1429,6 +1458,16 @@ class Builder {
             $joins .= sprintf( ' %s %s %s ON %s.c_id = %s.id AND %s.c_yyyymmdd = %s.yyyymmdd',
                 OWA_SQL_JOIN_LEFT_OUTER, $this->tables['computed'], Context::COMPUTED,
                 Context::COMPUTED, Context::RAW, Context::COMPUTED, Context::RAW );
+        }
+
+        // The side table again, on the session's first row: a session-scoped
+        // compute step's value (ComputeStep::SCOPE_SESSION).
+        if ( isset( $required[ Context::COMPUTED_SESSION ] ) ) {
+
+            $joins .= sprintf( ' %s %s %s ON %s.c_id = %s.%s AND %s.c_yyyymmdd = %s.%s',
+                OWA_SQL_JOIN_LEFT_OUTER, $this->tables['computed'], Context::COMPUTED_SESSION,
+                Context::COMPUTED_SESSION, Context::SESSION, Columns::SESSION['id'],
+                Context::COMPUTED_SESSION, Context::SESSION, Columns::SESSION['yyyymmdd'] );
         }
 
         return sprintf(
