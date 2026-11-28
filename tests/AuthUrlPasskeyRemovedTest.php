@@ -23,9 +23,9 @@ final class AuthUrlPasskeyRemovedTest extends TestCase
         $had   = array_key_exists('u', (array) $state->stores);
         $was   = $had ? $state->stores['u'] : null;
 
-        \OWA\Core\CoreAPI::setRequestParam('pk', md5('alice'));
-        $state->stores['u'] = 'alice';
-        $this->assertSame('alice', \OWA\Core\CoreAPI::getStateParam('u'), 'precondition: the user state is set');
+        \OWA\Core\CoreAPI::setRequestParam('pk', md5('owner'));
+        $state->stores['u'] = 'owner';
+        $this->assertSame('owner', \OWA\Core\CoreAPI::getStateParam('u'), 'precondition: the user state is set');
 
         try {
             $auth = \OWA\Core\Auth::get_instance();

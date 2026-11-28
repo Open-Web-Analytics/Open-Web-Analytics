@@ -53,7 +53,7 @@ final class VisitorExpiryTest extends TestCase
         $entity->setProperties([
             'visitor_id' => $visitor,
             'site_id'    => self::SITE,
-            'acq_source' => 'alice.example',
+            'acq_source' => 'shop.example',
             'acq_ts'     => 1000000,
         ]);
 

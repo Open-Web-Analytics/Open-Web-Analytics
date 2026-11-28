@@ -315,7 +315,7 @@ describe('downloads and outbound links', () => {
     test('mailto:, tel: and javascript: are not departures', () => {
         const t = newTracker();
 
-        expect(t.isOutboundUrl('mailto:alice@example.org')).toBe(false);
+        expect(t.isOutboundUrl('mailto:owner@example.org')).toBe(false);
         expect(t.isOutboundUrl('tel:+15555550100')).toBe(false);
         expect(t.isOutboundUrl('javascript:void(0)')).toBe(false);
     });

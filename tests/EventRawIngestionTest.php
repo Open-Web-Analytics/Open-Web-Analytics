@@ -729,7 +729,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $this->firePageView([
             'visitor_id'    => $visitor,
-            'vps_user_name' => 'Alice',
+            'vps_user_name' => 'Owner',
         ]);
 
         $store = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
@@ -739,7 +739,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $properties = json_decode((string) $store->get('properties'), true) ?: [];
 
-        $this->assertSame('Alice', $properties['user_name']['v'] ?? null,
+        $this->assertSame('Owner', $properties['user_name']['v'] ?? null,
             'a user property must reach the visitor store under its bare name');
 
         $this->assertArrayHasKey('ts', (array) ($properties['user_name'] ?? []),
@@ -760,7 +760,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $this->firePageView([
             'visitor_id' => $visitor,
-            'user_name'  => 'Bob',
+            'user_name'  => 'Colleague',
         ]);
 
         $store = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
@@ -768,7 +768,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $properties = json_decode((string) $store->get('properties'), true) ?: [];
 
-        $this->assertSame('Bob', $properties['user_name']['v'] ?? null,
+        $this->assertSame('Colleague', $properties['user_name']['v'] ?? null,
             'the compat rename did not reach the visitor store');
     }
 

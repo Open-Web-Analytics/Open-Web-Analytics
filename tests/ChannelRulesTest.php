@@ -198,9 +198,9 @@ final class ChannelRulesTest extends TestCase
             (new ChannelStep('channel', self::lit($source), self::lit($medium), self::lit($campaign)))
                 ->rules($this->context, $rules));
 
-        $this->assertSame('Partners', $on('partner-bob', 'referral', null));
-        $this->assertSame('Partners', $on('PARTNER-alice', 'text-link', null), 'values compare lowercased');
-        $this->assertSame('Unassigned', $on('partner-bob', 'email', null), 'all needs every condition');
+        $this->assertSame('Partners', $on('partner-blog', 'referral', null));
+        $this->assertSame('Partners', $on('PARTNER-Newsletter', 'text-link', null), 'values compare lowercased');
+        $this->assertSame('Unassigned', $on('partner-blog', 'email', null), 'all needs every condition');
         $this->assertSame('Newsletters', $on('x', 'email', 'news-12'));
         $this->assertSame('Unassigned', $on('x', 'email', 'news-12b'));
         $this->assertSame('Search', $on('www.google.com', 'organic', null));

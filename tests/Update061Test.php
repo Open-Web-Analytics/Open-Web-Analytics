@@ -103,7 +103,7 @@ final class Update061Test extends TestCase
     {
         \OWA\Core\CoreAPI::dbSingleton()->query(
             'INSERT INTO owa_custom_report (id, name, user_id, report_type, definition) VALUES (?, ?, ?, ?, ?)',
-            [$id, $definition['title'], 'alice', 'report', json_encode($definition)]);
+            [$id, $definition['title'], 'owner', 'report', json_encode($definition)]);
     }
 
     private function row(string $id): array

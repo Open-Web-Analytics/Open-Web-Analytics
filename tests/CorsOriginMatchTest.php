@@ -52,8 +52,8 @@ final class CorsOriginMatchTest extends TestCase
     public function testTheOriginIsEchoedBackVerbatim(): void
     {
         $this->assertSame(
-            'http://www.alice.example',
-            $this->match('http://www.alice.example', ['http://www.alice.example'])
+            'http://www.customer.example',
+            $this->match('http://www.customer.example', ['http://www.customer.example'])
         );
     }
 

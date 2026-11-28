@@ -628,15 +628,15 @@ final class CustomDimensionScreenTest extends TestCase
     public function testARefusalShowsTheReasonAndWhatWasTyped(): void
     {
         $html = $this->renderRegister( [
-            'validation_errors' => ['dimensionKey' => 'Alice is not a usable name.'],
-            'submitted'         => ['dimensionKey' => 'bob.plan', 'scope' => 'user',
-                                    'dataType' => 'integer', 'label' => 'Bob plan'],
+            'validation_errors' => ['dimensionKey' => 'Customer is not a usable name.'],
+            'submitted'         => ['dimensionKey' => 'customer.plan', 'scope' => 'user',
+                                    'dataType' => 'integer', 'label' => 'Customer plan'],
         ] );
 
         $this->assertMatchesRegularExpression(
-            '/class="validation_error">Alice is not a usable name\.</', $html );
-        $this->assertStringContainsString( 'value="bob.plan"', $html );
-        $this->assertStringContainsString( 'value="Bob plan"', $html );
+            '/class="validation_error">Customer is not a usable name\.</', $html );
+        $this->assertStringContainsString( 'value="customer.plan"', $html );
+        $this->assertStringContainsString( 'value="Customer plan"', $html );
         $this->assertMatchesRegularExpression( '/value="user"\s+selected/', $html );
         $this->assertMatchesRegularExpression( '/value="integer"\s+selected/', $html );
     }
@@ -669,16 +669,16 @@ final class CustomDimensionScreenTest extends TestCase
         }
 
         $controller = new \OWA\Module\Base\Controller\CustomDimensionSave( [
-            'propertyId' => (string) self::PROPERTY, 'dimensionKey' => ' bob.plan ',
-            'scope' => 'user', 'dataType' => 'integer', 'label' => 'Bob plan',
+            'propertyId' => (string) self::PROPERTY, 'dimensionKey' => ' customer.plan ',
+            'scope' => 'user', 'dataType' => 'integer', 'label' => 'Customer plan',
         ] );
 
         $controller->errorAction();
 
         $this->assertSame( 'base.customDimensionEdit', $controller->data['subview'] );
         $this->assertSame( [
-            'dimensionKey' => 'bob.plan', 'scope' => 'user',
-            'dataType' => 'integer', 'label' => 'Bob plan',
+            'dimensionKey' => 'customer.plan', 'scope' => 'user',
+            'dataType' => 'integer', 'label' => 'Customer plan',
         ], $controller->data['submitted'] );
     }
 
