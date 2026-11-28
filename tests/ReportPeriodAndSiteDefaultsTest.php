@@ -198,17 +198,22 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
         }
     }
 
-    /** @return list<string> the fields ReportsRest's validation refuses for a resultset of this period */
+    /**
+     * @return list<string> the fields ReportsRest refuses for a resultset of this period: by its
+     *                      declared parameters, then its validation
+     */
     private function restRefuses( string $period ): array
     {
-        $rest = new \OWA\Module\Base\Controller\ReportsRest( [ 'metrics' => 'pageViews', 'period' => $period,
-            'startDate' => '20260801', 'endDate' => '20260815' ] );
+        $params = [ 'metrics' => 'pageViews', 'period' => $period, 'startDate' => '20260801', 'endDate' => '20260815' ];
+
+        $rest = new \OWA\Module\Base\Controller\ReportsRest( $params );
         $rest->validate();
 
         $v = ( new \ReflectionProperty( \OWA\Core\Controller::class, 'v' ) )->getValue( $rest );
         $v->doValidations();
 
-        return array_keys( (array) $v->getErrorMsgs() );
+        return array_merge( array_keys( \OWA\Module\Base\Controller\ReportsRest::restParamProblems( $params ) ),
+            array_keys( (array) $v->getErrorMsgs() ) );
     }
 
     /**

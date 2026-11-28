@@ -23,22 +23,68 @@ class DomstreamsRestController extends \OWA\Core\AdminController {
         $this->setAuthMethods( [ 'overlay_token', 'app_password', 'cookies' ] );
     }
 
-    public function validate() {
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
 
-        $this->addValidation( 'siteId', $this->getParam( 'siteId' ), 'required', [ 'stopOnError' => true ] );
-        $this->addValidation( 'recording_id', $this->getParam( 'recording_id' ), 'required', [ 'stopOnError' => true ] );
+        return [
+            'siteId' => [
+                'type'        => 'profile',
+                'required'    => true,
+                'description' => 'The Profile the recording was made on.',
+            ],
+            'recording_id' => [
+                'type'        => 'string',
+                'value'       => '<id>',
+                'pattern'     => '/^[1-9][0-9]{0,18}$/',
+                'pattern_problem' => \OWA\Core\CoreAPI::t( 'A recording id is a whole number.' ),
+                'required'    => true,
+                'description' => 'The recording.',
+            ],
+            'propertyId' => [
+                'type'        => 'property',
+                'description' => 'siteId\'s Property. A Profile of another Property is refused.',
+            ],
+            'overlayToken' => [
+                'type'        => 'string',
+                'value'       => '<token>',
+                'description' => 'The credential of a recording player\'s link.',
+            ],
+        ];
+    }
+
+    /**
+     * The reporting period the player's link carries (Template::makeOverlayApiLink()
+     * adds the report's state), which a recording does not depend on.
+     *
+     * @return array<string, string>
+     */
+    public static function passThroughParams() {
+
+        $carried = array_diff( \OWA\Core\View::LINK_STATE_KEYS, array_keys( self::params() ) );
+
+        return array_fill_keys( $carried, 'Carried by the recording player\'s link, with the report\'s period.' );
     }
 
     public function action() {
 
-        $this->set( 'response', self::recording(
-            (string) $this->getParam( 'siteId' ), (string) $this->getParam( 'recording_id' ) ) );
+        $this->set( 'response', self::recording( (string) $this->param( 'siteId' ), (string) $this->param( 'recording_id' ) ) );
     }
 
+    /** Chunks read in one statement. */
+    const READ_BATCH = 200;
+
+    /** The most samples a playback holds; a longer recording is cut there, with `truncated`. */
+    const MAX_SAMPLES = 50000;
+
     /**
+     * A recording's samples, read a batch of chunks at a time, up to
+     * Chunk::MAX_SEQ chunks and MAX_SAMPLES samples.
+     *
      * @param  string $site_id
      * @param  string $recording_id
-     * @return array{recording_id: string, viewport_w: int|null, viewport_h: int|null, samples: list<mixed>}
+     * @return array{recording_id: string, viewport_w: int|null, viewport_h: int|null, samples: list<mixed>, truncated: bool}
      */
     public static function recording( $site_id, $recording_id ) {
 
@@ -47,6 +93,7 @@ class DomstreamsRestController extends \OWA\Core\AdminController {
             'viewport_w'   => null,
             'viewport_h'   => null,
             'samples'      => [],
+            'truncated'    => false,
         ];
 
         if ( ! preg_match( '/^[1-9][0-9]{0,18}$/', $recording_id ) ) {
@@ -60,35 +107,55 @@ class DomstreamsRestController extends \OWA\Core\AdminController {
         /*
          * The chunk table's composite index finds the recording; the join
          * repeats yyyymmdd so each payload lookup prunes to its partition.
+         * Chunks past Chunk::MAX_SEQ, stored before ingest refused them, are
+         * not read.
          */
-        $rows = (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf(
+        $sql = sprintf(
             'SELECT c.seq, c.viewport_w, c.viewport_h, p.payload FROM %s c'
             . ' JOIN %s p ON p.id = c.id AND p.yyyymmdd = c.yyyymmdd'
-            . ' WHERE c.site_id = ? AND c.recording_id = ? ORDER BY c.seq ASC',
-            $chunk->getTableName(), $payload->getTableName() ),
-            [ $site_id, $recording_id ] );
+            . ' WHERE c.site_id = ? AND c.recording_id = ? AND c.seq > ? AND c.seq <= %d ORDER BY c.seq ASC LIMIT %d',
+            $chunk->getTableName(), $payload->getTableName(),
+            \OWA\Module\Domstream\Classes\Chunk::MAX_SEQ, static::READ_BATCH );
 
-        foreach ( $rows as $row ) {
+        $after = 0;
 
-            $row = (array) $row;
+        do {
 
-            if ( $out['viewport_w'] === null ) {
+            $rows = (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( $sql, [ $site_id, $recording_id, $after ] );
 
-                $out['viewport_w'] = $row['viewport_w'] === null ? null : (int) $row['viewport_w'];
-                $out['viewport_h'] = $row['viewport_h'] === null ? null : (int) $row['viewport_h'];
-            }
+            foreach ( $rows as $row ) {
 
-            $json    = @gzdecode( (string) $row['payload'] );
-            $samples = $json === false ? null : json_decode( $json, true );
+                $row   = (array) $row;
+                $after = (int) $row['seq'];
 
-            if ( is_array( $samples ) ) {
+                if ( $out['viewport_w'] === null ) {
+
+                    $out['viewport_w'] = $row['viewport_w'] === null ? null : (int) $row['viewport_w'];
+                    $out['viewport_h'] = $row['viewport_h'] === null ? null : (int) $row['viewport_h'];
+                }
+
+                $json    = @gzdecode( (string) $row['payload'] );
+                $samples = $json === false ? null : json_decode( $json, true );
+
+                if ( ! is_array( $samples ) ) {
+
+                    continue;
+                }
 
                 foreach ( $samples as $sample ) {
+
+                    if ( count( $out['samples'] ) >= static::MAX_SAMPLES ) {
+
+                        $out['truncated'] = true;
+
+                        return $out;
+                    }
 
                     $out['samples'][] = $sample;
                 }
             }
-        }
+
+        } while ( count( $rows ) === static::READ_BATCH );
 
         return $out;
     }

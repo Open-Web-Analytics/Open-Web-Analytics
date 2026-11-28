@@ -23,16 +23,41 @@ class RealtimeRest extends \OWA\Core\ReportController {
         $this->setRequiredCapability( 'view_reports' );
     }
 
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
+
+        return [
+            'propertyId' => [
+                'type'        => 'property',
+                'description' => 'The Property. Required unless siteId is given.',
+            ],
+            'siteId' => [
+                'type'        => 'profile',
+                'description' => 'A Profile, naming its Property in place of propertyId.',
+            ],
+            'visitorId' => [
+                'type'        => 'string',
+                'value'       => '<id>',
+                'pattern'     => '/^[0-9]{1,20}$/',
+                'pattern_problem' => \OWA\Core\CoreAPI::t( 'A visitor id is a whole number.' ),
+                'description' => 'One visitor\'s events in the window, instead of the summary.',
+            ],
+        ];
+    }
+
     public function validate() {
 
-        $this->addValidation( 'propertyId', $this->getParam( 'propertyId' ) ?: $this->getParam( 'siteId' ),
+        $this->addValidation( 'propertyId', $this->param( 'propertyId' ) ?: $this->param( 'siteId' ),
             'required', [ 'stopOnError' => true ] );
     }
 
     public function action() {
 
-        $realtime = new \OWA\Module\Base\Classes\Realtime( (string) $this->getParam( 'propertyId' ) );
-        $visitor  = trim( (string) $this->getParam( 'visitorId' ) );
+        // pre() has set propertyId to siteId's Property when only siteId was given.
+        $realtime = new \OWA\Module\Base\Classes\Realtime( (string) $this->param( 'propertyId' ) );
+        $visitor  = (string) $this->param( 'visitorId' );
 
         $this->set( 'realtime', (array) ( $visitor !== ''
             ? [ 'visitor' => $visitor, 'events' => $realtime->visitor( $visitor ) ]
