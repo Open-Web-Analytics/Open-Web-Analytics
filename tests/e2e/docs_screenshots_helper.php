@@ -112,8 +112,11 @@ $cmd = $argv[1] ?? '';
 switch ($cmd) {
     case 'seed':    out(seed());    break;
     case 'cleanup': out(cleanup()); break;
+    // Tracking pages (tracking tag, channels, campaigns, ecommerce).
+    case 'seed-ecommerce':  out(seedEcommerce());  break;
+    case 'publish-tracker': out(publishTracker()); break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup | seed-ecommerce | publish-tracker\n");
         exit(2);
 }
 
@@ -170,6 +173,8 @@ function cleanup(): array
     if ($property_id === '') {
         return ['removed' => 0];
     }
+
+    removeEcommerce($property_id);
 
     db()->selectFrom('owa_custom_report');
     db()->selectColumn('id');
@@ -569,4 +574,139 @@ function dateReport(string $id, int $days): void
 
     db()->query('UPDATE owa_custom_report SET creation_timestamp = ?, last_updated_timestamp = ? WHERE id = ?',
         [$when - 86400, $when, $id]);
+}
+
+/*
+ * The tracking pages (v2-Tracking-Tag, v2-Channels-and-Attribution,
+ * v2-Campaign-Tracking, v2-Ecommerce-Tracking).
+ */
+
+/** The order ids seedEcommerce() writes start with this. */
+const DOCS_ORDER_PREFIX = 'EOS-';
+
+/** What a seeded order can hold: id, name, category, price. */
+const DOCS_PRODUCTS = [
+    ['TENT-A2', 'Alpine 2 Backpacking Tent', 'Tents', 249.00],
+    ['TENT-B4', 'Basecamp 4 Family Tent', 'Tents', 399.00],
+    ['PACK-T40', 'Trail 40 Backpack', 'Backpacks', 129.00],
+    ['BAG-S20', 'Summit 20 Sleeping Bag', 'Sleeping Bags', 159.00],
+    ['STAKES-8', 'Aluminium Tent Stakes (8)', 'Accessories', 19.00],
+];
+
+/**
+ * Turn on e-commerce reporting for the docs Property, record a purchase a
+ * minute after each seeded visit to /checkout, and rebuild the cube.
+ *
+ * The purchases go through logEvent as seed_reporting_fixtures.php
+ * seedTransactions() sends them, on the checkout page view's session, so each
+ * is credited to that session's channel and source.
+ */
+function seedEcommerce(): array
+{
+    $property_id = propertyOfSite();
+
+    if ($property_id === '') {
+        fwrite(STDERR, "[docs_screenshots_helper] run seed first.\n");
+        exit(1);
+    }
+
+    \OWA\Core\CoreAPI::setScopedSetting('property', $property_id, 'base', 'enableEcommerceReporting', true);
+
+    $raw    = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $orders = 0;
+
+    $have = db()->get_row(sprintf(
+        "SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type = 'purchase'",
+        $raw, db()->prepare(DOCS_SITE_ID)));
+
+    if ((int) ($have['c'] ?? 0) === 0) {
+
+        $checkouts = db()->get_results(sprintf(
+            "SELECT session_id, visitor_id, ts FROM %s WHERE site_id = '%s' AND event_type = 'page_view'"
+            . " AND page_path = '/checkout' ORDER BY ts",
+            $raw, db()->prepare(DOCS_SITE_ID)));
+
+        mt_srand(20261129);
+
+        $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
+
+        foreach ((array) $checkouts as $n => $row) {
+
+            $row   = (array) $row;
+            $items = [];
+            $value = 0.0;
+
+            foreach ((array) array_rand(DOCS_PRODUCTS, mt_rand(1, 3)) as $i) {
+
+                [$sku, $name, $category, $price] = DOCS_PRODUCTS[$i];
+                $qty     = $sku === 'STAKES-8' ? mt_rand(1, 3) : 1;
+                $value  += $price * $qty;
+                $items[] = ['item_id' => $sku, 'item_name' => $name, 'item_category' => $category,
+                            'price' => $price, 'quantity' => $qty];
+            }
+
+            $rc->setTimestamp(intdiv((int) $row['ts'], 1000000) + 60);
+
+            $purchase = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $purchase->setEventType('ecommerce.transaction');
+            $purchase->setProperties([
+                'site_id'         => DOCS_SITE_ID,
+                'session_id'      => (string) $row['session_id'],
+                'visitor_id'      => (string) $row['visitor_id'],
+                'guid'            => guid(),
+                'page_url'        => DOCS_SITE_DOMAIN . '/checkout',
+                'page_location'   => DOCS_SITE_DOMAIN . '/checkout',
+                'page_title'      => DOCS_PAGES['/checkout'],
+                'HTTP_USER_AGENT' => $_SERVER['HTTP_USER_AGENT'],
+                'ip_address'      => $_SERVER['REMOTE_ADDR'],
+                'ct_order_id'     => DOCS_ORDER_PREFIX . (1001 + $n),
+                'ct_order_source' => 'Web store',
+                'ct_value'        => round($value, 2),
+                'ct_tax'          => round($value * 0.08, 2),
+                'ct_shipping'     => $value >= 150 ? 0 : 9.95,
+                'currency'        => 'USD',
+                'ct_line_items'   => json_encode($items),
+            ]);
+
+            if (\OWA\Core\CoreAPI::logEvent('ecommerce.transaction', $purchase) !== false) {
+                $orders++;
+            }
+        }
+
+        $rc->setTimestamp(time());
+    }
+
+    $cube = buildCube($property_id);
+
+    if (!empty($cube['status'])) {
+        fwrite(STDERR, "[docs_screenshots_helper] cube not built: {$cube['status']}\n");
+        exit(1);
+    }
+
+    markCubeBuildRan();
+
+    return ['property_id' => $property_id, 'orders' => $orders, 'cube' => $cube];
+}
+
+/**
+ * Undo seedEcommerce(): e-commerce reporting back to the install's value and
+ * the purchases out of raw. The next seed() rebuilds the cube without them.
+ */
+function removeEcommerce(string $property_id): void
+{
+    \OWA\Core\CoreAPI::clearScopedSetting('property', $property_id, 'base', 'enableEcommerceReporting');
+
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+
+    db()->query(sprintf("DELETE FROM %s WHERE site_id = '%s' AND event_type = 'purchase'",
+        $raw, db()->prepare(DOCS_SITE_ID)));
+}
+
+/**
+ * Write the docs Profile's tracking bundle now, as the scheduler's
+ * publish-trackers job would, so the Tracking Tag screen reads Published.
+ */
+function publishTracker(): array
+{
+    return ['published' => \OWA\Module\Base\Classes\TrackerBundle::publish(DOCS_SITE_ID)];
 }
