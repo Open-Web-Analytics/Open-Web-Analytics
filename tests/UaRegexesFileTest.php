@@ -72,6 +72,37 @@ final class UaRegexesFileTest extends TestCase {
         } );
     }
 
+    /**
+     * The ua-regexes setting names the file, over a maintained override, and
+     * the parser classifies with it.
+     *
+     * @covers-setting base.ua-regexes
+     */
+    public function testTheConfiguredFileIsTheOneParsedWith(): void {
+
+        $this->withMaintainedFile( function () {
+
+            $configured = $this->data . 'configured-regexes.php';
+            file_put_contents( $configured, "<?php return ['user_agent_parsers' => [['regex' => '@OwaTestAgent/(\\d+)@', "
+                . "'family_replacement' => 'OwaTestMarker']], 'os_parsers' => [], 'device_parsers' => []];" );
+
+            $was = \OWA\Core\CoreAPI::getSetting( 'base', 'ua-regexes' );
+            \OWA\Core\CoreAPI::setSetting( 'base', 'ua-regexes', $configured );
+
+            try {
+                $this->assertSame( $configured, \OWA\Module\Base\Classes\Browscap::regexesFile( $this->data ) );
+                $this->assertSame( 'OwaTestMarker',
+                    ( new \OWA\Module\Base\Classes\Browscap( 'OwaTestAgent/7' ) )->get( 'ua' )->family );
+            } finally {
+                \OWA\Core\CoreAPI::setSetting( 'base', 'ua-regexes', $was );
+                @unlink( $configured );
+            }
+
+            $this->assertNotSame( 'OwaTestMarker',
+                ( new \OWA\Module\Base\Classes\Browscap( 'OwaTestAgent/7' ) )->get( 'ua' )->family, 'unset, not that file' );
+        } );
+    }
+
     /** cmd=instance-info reports on the file the parser uses. */
     public function testInstanceInfoReportsTheFileInConf(): void {
 

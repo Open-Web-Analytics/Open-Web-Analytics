@@ -32,7 +32,6 @@
         "base.report_wrapper",
         "base.reserved_words",
         "base.rest_api_url",
-        "base.ua-regexes",
         "base.use_32bit_hash_before_v2",
         "domstream.is_active",
         "domstream.schema_version",
