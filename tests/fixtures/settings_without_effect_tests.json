@@ -15,7 +15,6 @@
         "base.auto_update_window",
         "base.backup_dir",
         "base.configuration_id",
-        "base.cookie_persistence",
         "base.cube_rebuild_window_days",
         "base.db_supported_types",
         "base.directory_index_pages",
