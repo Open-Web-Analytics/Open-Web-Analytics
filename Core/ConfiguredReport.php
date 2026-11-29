@@ -710,7 +710,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             $override = \OWA\Module\Base\Classes\ReportOverrides::forReader(
                 $this->shipped_id,
                 (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' ),
-                (string) $this->get( 'currentPropertyId' ) );
+                // pre()'s answer, in the view data. Not $this->get(), which reads the request.
+                (string) ( $this->data['currentPropertyId'] ?? '' ) );
 
             if ( $override !== null ) {
 
@@ -760,7 +761,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             $sets = self::resolveMetricSets(
                 self::interpolateDeep( $d['metricSets'], $values ),
-                (array) $this->get( 'metricSets' ) );
+                (array) ( $this->data['metricSets'] ?? [] ) );
 
             $this->set( 'metricSets', $sets );
         }
