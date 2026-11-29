@@ -86,10 +86,12 @@ class GoalMarking {
              * Set either way rather than only on a match: this is the authority,
              * so a value arriving from anywhere else -- a materialized event
              * built before this ran -- does not survive a run that disagrees.
-             * value likewise: only a goal event carries one.
+             * value and goal_trigger_event_name likewise: only a goal event
+             * carries them.
              */
             $event->set( 'is_goal_event', 0 );
             $event->delete( 'value' );
+            $event->delete( 'goal_trigger_event_name' );
 
             $goals = self::goalsFor( (string) $event->getSiteId() );
 
@@ -149,7 +151,8 @@ class GoalMarking {
 
     /**
      * The goal event an event adds: the event that met the definition, under
-     * the definition's name, carrying what it is worth.
+     * the definition's name, carrying what it is worth and the event type of
+     * the event that met it (goal_trigger_event_name).
      *
      * @param  object $trigger     the event that met the definition
      * @param  \OWA\Module\Base\Entity\GoalEventDefinition $definition
@@ -160,6 +163,13 @@ class GoalMarking {
 
         $goalEvent = TrackingEventHelpers::materialize( $trigger, (string) $definition->get( 'name' ) );
         $goalEvent->set( 'is_goal_event', 1 );
+
+        $trigger_type = (string) ( $row['event_type'] ?? '' );
+
+        if ( $trigger_type !== '' ) {
+
+            $goalEvent->set( 'goal_trigger_event_name', $trigger_type );
+        }
 
         $value = self::valueOf( $definition, $row );
 

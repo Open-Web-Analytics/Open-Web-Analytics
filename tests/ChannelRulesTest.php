@@ -90,6 +90,10 @@ final class ChannelRulesTest extends TestCase
             'an assistant on google.com' => [null, null, null, 'gemini.google.com', 'gemini.google.com', 'ai-agent', '(ai-agent)', 'AI Agent'],
             'tagged ai-assistant'        => ['partner', 'ai-assistant', 'autumn', null, 'partner', 'ai-assistant', 'autumn', 'AI Agent'],
             'any other site'             => [null, null, null, 'blog.example', 'blog.example', 'referral', '(referral)', 'Referral'],
+            'webmail'                    => [null, null, null, 'mail.google.com', 'mail.google.com', 'referral', '(referral)', 'Referral'],
+            'webmail on live.com'        => [null, null, null, 'outlook.live.com', 'outlook.live.com', 'referral', '(referral)', 'Referral'],
+            'a name holding an engine'   => [null, null, null, 'olive.example', 'olive.example', 'referral', '(referral)', 'Referral'],
+            'a tagged email, in webmail' => ['newsletter', 'email', 'autumn', 'mail.google.com', 'newsletter', 'email', 'autumn', 'Email'],
             'google / cpc'               => ['google', 'cpc', 'autumn', 'www.google.com', 'google', 'cpc', 'autumn', 'Paid Search'],
             'facebook / cpc'             => ['facebook', 'cpc', 'autumn', null, 'facebook', 'cpc', 'autumn', 'Paid Social'],
             'youtube / cpc'              => ['youtube', 'cpc', 'autumn', null, 'youtube', 'cpc', 'autumn', 'Paid Video'],
@@ -170,6 +174,26 @@ final class ChannelRulesTest extends TestCase
         $this->assertSame(0, $on('dropbox.com', 'social'), 'x.com is not inside it');
     }
 
+    /** A value is on the list of its longest matching entry, and on no other. */
+    public function testTheLongestMatchingEntryDecidesTheList(): void
+    {
+        $on = fn (string $value, string $list) =>
+            (int) $this->value(SiteLists::matches(self::lit($value), $list, $this->context));
+
+        $this->assertSame(1, $on('mail.google.com', 'webmail'));
+        $this->assertSame(0, $on('mail.google.com', 'search'), 'webmail is not search');
+        $this->assertSame(1, $on('gemini.google.com', 'ai'));
+        $this->assertSame(0, $on('gemini.google.com', 'search'));
+        $this->assertSame(1, $on('www.google.com', 'search'));
+        $this->assertSame(0, $on('www.google.com', 'webmail'));
+        $this->assertSame(0, $on('', 'search'));
+
+        foreach (['mail.google.com', 'gemini.google.com', 'www.google.com', 'olive.example', 'm.facebook.com'] as $value) {
+            $this->assertSame((string) SiteLists::listOf($value),
+                $this->value(SiteLists::classify(self::lit($value), $this->context)), "SQL and PHP agree on $value");
+        }
+    }
+
     /** The channel list is the configured rules' names, in order, then Unassigned. */
     public function testTheChannelListIsTheRulesInOrder(): void
     {
@@ -198,9 +222,9 @@ final class ChannelRulesTest extends TestCase
             (new ChannelStep('channel', self::lit($source), self::lit($medium), self::lit($campaign)))
                 ->rules($this->context, $rules));
 
-        $this->assertSame('Partners', $on('partner-bob', 'referral', null));
-        $this->assertSame('Partners', $on('PARTNER-alice', 'text-link', null), 'values compare lowercased');
-        $this->assertSame('Unassigned', $on('partner-bob', 'email', null), 'all needs every condition');
+        $this->assertSame('Partners', $on('partner-blog', 'referral', null));
+        $this->assertSame('Partners', $on('PARTNER-Newsletter', 'text-link', null), 'values compare lowercased');
+        $this->assertSame('Unassigned', $on('partner-blog', 'email', null), 'all needs every condition');
         $this->assertSame('Newsletters', $on('x', 'email', 'news-12'));
         $this->assertSame('Unassigned', $on('x', 'email', 'news-12b'));
         $this->assertSame('Search', $on('www.google.com', 'organic', null));

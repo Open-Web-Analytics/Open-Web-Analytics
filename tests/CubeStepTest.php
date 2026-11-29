@@ -36,7 +36,7 @@ final class CubeStepTest extends TestCase
         $this->assertStringStartsWith('COALESCE(', $sql);
 
         $fallback = strpos($sql, 's.s_tagged_search_terms');
-        $computed = strpos($sql, 'c.search_terms');
+        $computed = strpos($sql, 'cs.search_terms');
 
         $this->assertNotFalse($fallback);
         $this->assertNotFalse($computed);
@@ -89,6 +89,51 @@ final class CubeStepTest extends TestCase
             'referer_host'  => 'yandex.ru',
             'referer_query' => 'text=a' . rawurlencode("\x1A") . 'b',
         ]));
+    }
+
+    /** Once per session: the value is the session's first row's, joined on its key. */
+    public function testSearchTermsAreTheSessionsFirstRows(): void
+    {
+        $step = new SearchTermsStep('search_terms');
+
+        $this->assertSame(SearchTermsStep::SCOPE_SESSION, $step->scope());
+        $this->assertSame([Context::SESSION, Context::COMPUTED_SESSION], $step->requires());
+        $this->assertStringNotContainsString(' c.search_terms', $step->execute($this->context()),
+            'not the row\'s own computed value');
+    }
+
+    /** Engines match as whole labels, by the host's longest matching site-list entry. */
+    public function testAnEngineIsMatchedByWholeLabels(): void
+    {
+        foreach ([
+            'olive.example'     => 'q=x',
+            'task.example'      => 'q=x',
+            'mail.google.com'   => 'q=x',
+            'outlook.live.com'  => 'q=x',
+            'gemini.google.com' => 'q=x',
+        ] as $host => $query) {
+            $this->assertNull(SearchTermsStep::fromReferrer($host, $query), "$host is not a search engine");
+        }
+
+        $this->assertSame('x', SearchTermsStep::fromReferrer('www.bing.com', 'q=x'));
+        $this->assertSame('x', SearchTermsStep::fromReferrer('images.search.yahoo.com', 'p=x'));
+    }
+
+    /** An engine listed with several parameters gives the first one the referrer carries. */
+    public function testAnEngineWithSeveralParametersTriesEach(): void
+    {
+        $this->assertSame('first', SearchTermsStep::fromReferrer('www.aol.com', 'query=first&q=second'));
+        $this->assertSame('second', SearchTermsStep::fromReferrer('www.aol.com', 'q=second'));
+        $this->assertSame('third', SearchTermsStep::fromReferrer('www.aol.com', 'encquery=third'));
+        $this->assertNull(SearchTermsStep::fromReferrer('www.aol.com', 'hl=en'));
+    }
+
+    /** Cut to the column it is stored in, by characters. */
+    public function testTermsAreCutToTheColumnWidth(): void
+    {
+        $terms = SearchTermsStep::fromReferrer('yandex.ru', 'text=' . rawurlencode(str_repeat('ж', 300)));
+
+        $this->assertSame(SearchTermsStep::MAX_LENGTH, mb_strlen((string) $terms, 'UTF-8'));
     }
 
     public function testItSelectsInSqlRatherThanInPhp(): void

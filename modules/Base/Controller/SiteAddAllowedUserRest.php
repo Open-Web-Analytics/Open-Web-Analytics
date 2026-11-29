@@ -2,15 +2,16 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Add Site allowed User REST Controller
- *
- * Adds a new allowed user to a site.
- *
+ * POST v1/siteUsers: gives a user access to a Profile. A grant the user has
+ * already is not made again.
  */
 class SiteAddAllowedUserRest extends \OWA\Core\AdminController {
 
     // edit_sites, and access to the Property of the Profile the request names.
     use \OWA\Core\PropertyScopedAccess;
+
+    /** @var bool whether action() made the grant, rather than finding it */
+    protected $granted = false;
 
     public function __construct($params) {
 
@@ -27,62 +28,95 @@ class SiteAddAllowedUserRest extends \OWA\Core\AdminController {
         parent::__construct($params);
     }
 
-    public function validate() {
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
 
-        // both identifiers must be present
-        $this->addValidation('siteId', $this->getParam('siteId'), 'required', ['stopOnError'    => true]);
-        $this->addValidation('user_id', $this->getParam('user_id'), 'required', ['stopOnError'  => true]);
-
-        // A siteId that names no Profile never reaches here: PropertyScopedAccess answers 403 first.
-
-        // the user must exist - rejects bogus user_ids before any relation is written
-        $this->addValidation('user_id', $this->getParam('user_id'), 'entityExists', [
-            'entity'    => 'base.user',
-            'column'    => 'user_id',
-            'errorMsg'  => $this->getMsg(3001),
-            'stopOnError'   => true
-        ]);
+        return [
+            'siteId' => [
+                'type'        => 'profile',
+                'required'    => true,
+                'description' => 'The Profile to give the user access to. A grant on one Profile of a Property is a grant on the Property.',
+            ],
+            'user_id' => [
+                'type'        => 'user',
+                'required'    => true,
+                'description' => 'The user given access.',
+            ],
+        ];
     }
 
+    /**
+     * An archived Profile takes no grant: archived Profiles give no access.
+     * params() has checked that both exist.
+     *
+     * @return void
+     */
+    public function validate() {
+
+        $this->addValidation( 'siteId', $this->param( 'siteId' ), 'profileState', [ 'live' => true ] );
+    }
+
+    /**
+     * The grant, unless the user has it already: 201 when it is made, 200
+     * when it was there.
+     *
+     * @return mixed non-empty when the Profile or the user is not there
+     */
     public function action() {
 
-        $site_id = $this->getParam( 'siteId' );
-        $s = \OWA\Module\Base\Entity\Site::forSiteId( $site_id );
+        $s = \OWA\Module\Base\Entity\Site::forSiteId( $this->param( 'siteId' ) );
 
-        $user_id = $this->getParam( 'user_id' );
         $u = \OWA\Core\CoreAPI::entityFactory( 'base.user' );
-        $u->load( $user_id, 'user_id' );
+        $u->load( $this->param( 'user_id' ), 'user_id' );
 
-        // defense in depth: never write a relation with an unresolved foreign key.
-        // validate() should already have rejected non-existent entities.
+        // Never a relation with an unresolved foreign key; params() has
+        // already refused names of neither.
         if ( ! $s->wasPersisted() || ! $u->wasPersisted() ) {
 
             $this->set( 'response', [ 'error' => \OWA\Core\CoreAPI::t( 'The site or user does not exist.' ) ] );
             $this->errorAction();
 
-            // return non-empty data so finishActionCall() does not fall through
-            // to success() and overwrite the error response code.
+            // Non-empty, so finishActionCall() does not go on to success().
             return $this->data;
         }
 
-        $relation = \OWA\Core\CoreAPI::entityFactory( 'base.site_user' );
-        $relation->set( 'user_id', $u->get( 'id' ) );
-        $relation->set( 'site_id', $s->get( 'id' ) );
-        $relation->save();
+        $this->granted = ! self::hasGrant( $s->get( 'id' ), $u->get( 'id' ) );
 
-        $response = [
+        if ( $this->granted ) {
+
+            $relation = \OWA\Core\CoreAPI::entityFactory( 'base.site_user' );
+            $relation->set( 'user_id', $u->get( 'id' ) );
+            $relation->set( 'site_id', $s->get( 'id' ) );
+            $relation->save();
+        }
+
+        $this->set( 'response', [
 
             'site'          => $s->getPublicProperties(),
             'allowed_user'  => $u->getPublicProperties()
-        ];
-
-        $this->set('response', $response);
-
+        ] );
     }
-    
+
+    /**
+     * Whether owa_site_user has this Profile and user's row.
+     *
+     * @param  int|string $site_numeric_id the Profile's id, not its site_id
+     * @param  int|string $user_numeric_id the user's id
+     * @return bool
+     */
+    public static function hasGrant( $site_numeric_id, $user_numeric_id ) {
+
+        return (bool) \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf(
+            'SELECT 1 AS found FROM %s WHERE site_id = ? AND user_id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.site_user' )->getTableName() ),
+            [ $site_numeric_id, $user_numeric_id ] );
+    }
+
     public function success() {
 
-        $this->restResponse( 201, 'response' );
+        $this->restResponse( $this->granted ? 201 : 200, 'response' );
     }
 
     public function errorAction() {

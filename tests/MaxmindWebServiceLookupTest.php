@@ -102,6 +102,8 @@ final class MaxmindWebServiceLookupTest extends TestCase
     /**
      * A rejected key is logged at notice and kept for System Health, once an
      * hour: every lookup fails alike until the key is fixed.
+     *
+     * @covers-setting maxmind_geoip.ws_last_failure
      */
     public function testAFailureIsLoggedAndKeptAtMostOnceAnHour(): void
     {

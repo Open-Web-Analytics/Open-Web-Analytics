@@ -32,10 +32,10 @@ final class EventRawEntityTest extends TestCase
          * 37 on MySQL 8.4, so most stay in the bag -- most installs will never group by
          * an element class or a form name. This number moving is how promoting one
          * gets noticed. Columns that are raw only (created_at, prior_touch_*,
-         * spam_score, spam_rules) are dropped by the cube entity and cost the ceiling
-         * nothing.
+         * spam_score, spam_rules, goal_trigger_event_name) are dropped by the cube
+         * entity and cost the ceiling nothing.
          */
-        $this->assertCount(77, $columns);
+        $this->assertCount(78, $columns);
 
         // browser_type, and NOT `browser`. Both columns existed and both were
         // written from the one property -- config/dimensions.php declares

@@ -77,6 +77,16 @@ final class DeletedUserDataTest extends RestControllerTestCase
         return $id;
     }
 
+    private function stateRow(string $notification_id, string $user_id): void
+    {
+        $state = \OWA\Core\CoreAPI::entityFactory('base.notification_state');
+        $state->set('id', \OWA\Module\Base\Classes\NotificationManager::stateId($notification_id, $user_id));
+        $state->set('notification_id', $notification_id);
+        $state->set('user_id', $user_id);
+        $state->set('read_at', time());
+        $this->assertNotFalse($state->create(), 'fixture insert failed');
+    }
+
     /** @return array<string, string> custom_report id => user_id */
     private function owners(array $ids): array
     {
@@ -120,8 +130,10 @@ final class DeletedUserDataTest extends RestControllerTestCase
 
         $theirs = $this->notification($gone['user_id']);
         $others = $this->notification($other['user_id']);
-        \OWA\Module\Base\Classes\NotificationManager::markRead($others, $gone['user_id']);
-        \OWA\Module\Base\Classes\NotificationManager::markRead($theirs, $other['user_id']);
+        // State rows on another user's notification, as written before markRead()
+        // checked who a notification is addressed to.
+        $this->stateRow($others, $gone['user_id']);
+        $this->stateRow($theirs, $other['user_id']);
 
         $this->assertSame(2, $this->rowCount('base.custom_report_favorite', 'user_id', $gone['user_id']), 'fixture');
         $this->assertSame(1, $this->rowCount('base.notification_state', 'user_id', $gone['user_id']), 'fixture');

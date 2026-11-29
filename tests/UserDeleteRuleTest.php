@@ -28,11 +28,19 @@ class UserDeleteRuleManager extends \OWA\Module\Base\Classes\UserManager
         return count( array_keys( $this->roles, 'admin', true ) );
     }
 
+    /** @var bool what deleteUser() answers */
+    public $deletes = true;
+
+    public function userExists( $user_id )
+    {
+        return isset( $this->roles[ $user_id ] );
+    }
+
     public function deleteUser( $user_id, $new_owner = '' )
     {
         $this->deleted[] = [ (string) $user_id, (string) $new_owner ];
 
-        return true;
+        return $this->deletes;
     }
 }
 
@@ -68,7 +76,7 @@ final class UserDeleteRuleTest extends TestCase
 {
     protected function setUp(): void
     {
-        $this->signInAs( 'alice' );
+        $this->signInAs( 'owner' );
     }
 
     protected function tearDown(): void
@@ -98,7 +106,7 @@ final class UserDeleteRuleTest extends TestCase
 
     public function testYouCannotDeleteYourOwnAccount(): void
     {
-        $data = $this->delete( UserDeleteRuleDelete::class, 'alice', [ 'alice' => 'admin', 'bob' => 'admin' ] );
+        $data = $this->delete( UserDeleteRuleDelete::class, 'owner', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
 
         $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
         $this->assertSame( 3015, $data['error_code'] ?? null );
@@ -108,7 +116,7 @@ final class UserDeleteRuleTest extends TestCase
 
     public function testTheOnlyAdminCannotBeDeleted(): void
     {
-        $data = $this->delete( UserDeleteRuleDelete::class, 'bob', [ 'alice' => 'viewer', 'bob' => 'admin' ] );
+        $data = $this->delete( UserDeleteRuleDelete::class, 'colleague', [ 'owner' => 'viewer', 'colleague' => 'admin' ] );
 
         $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
         $this->assertSame( 3016, $data['error_code'] ?? null );
@@ -116,25 +124,25 @@ final class UserDeleteRuleTest extends TestCase
 
     public function testAnAdminIsDeletedWhileAnotherRemains(): void
     {
-        $this->delete( UserDeleteRuleDelete::class, 'bob', [ 'alice' => 'admin', 'bob' => 'admin' ] );
+        $this->delete( UserDeleteRuleDelete::class, 'colleague', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
 
-        $this->assertSame( [ [ 'bob', 'alice' ] ], UserDeleteRuleDelete::$manager->deleted,
+        $this->assertSame( [ [ 'colleague', 'owner' ] ], UserDeleteRuleDelete::$manager->deleted,
             'deleted, and what they shared passes to the admin who deleted them' );
     }
 
     public function testAnotherRoleIsDeleted(): void
     {
-        $this->delete( UserDeleteRuleDelete::class, 'bob', [ 'alice' => 'admin', 'bob' => 'viewer' ] );
+        $this->delete( UserDeleteRuleDelete::class, 'colleague', [ 'owner' => 'admin', 'colleague' => 'viewer' ] );
 
-        $this->assertSame( [ [ 'bob', 'alice' ] ], UserDeleteRuleDelete::$manager->deleted );
+        $this->assertSame( [ [ 'colleague', 'owner' ] ], UserDeleteRuleDelete::$manager->deleted );
     }
 
     /** @return array<string, array{string, array<string, string>, int}> */
     public static function restRefusals(): array
     {
         return [
-            'your own account' => [ 'alice', [ 'alice' => 'admin', 'bob' => 'admin' ], 3015 ],
-            'the only admin'   => [ 'bob', [ 'alice' => 'analyst', 'bob' => 'admin' ], 3016 ],
+            'your own account' => [ 'owner', [ 'owner' => 'admin', 'colleague' => 'admin' ], 3015 ],
+            'the only admin'   => [ 'colleague', [ 'owner' => 'analyst', 'colleague' => 'admin' ], 3016 ],
         ];
     }
 
@@ -146,6 +154,39 @@ final class UserDeleteRuleTest extends TestCase
         $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
         $this->assertSame( 422, http_response_code() );
         $this->assertSame( ( new \OWA\Core\Base() )->getMsg( $code )['message'], $data['validation_errors']['user_id'] ?? null );
+    }
+
+    /** A user name no account has deletes nothing: the screen says so, the REST route answers 404. */
+    public function testThereIsNoSuchUser(): void
+    {
+        $data = $this->delete( UserDeleteRuleDelete::class, 'nobody', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
+
+        $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
+        $this->assertSame( 3018, $data['error_code'] ?? null );
+        $this->assertArrayNotHasKey( 'status_code', $data, 'not "User account deleted."' );
+
+        $data = $this->delete( UserDeleteRuleRest::class, 'nobody', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
+
+        $this->assertSame( 404, http_response_code() );
+        $this->assertSame( 'There is no user with that user name.', $data['validation_errors']['user_id'] ?? null );
+    }
+
+    /** A delete the database refused is not reported as done: the REST route answers 500. */
+    public function testAFailedDeleteIsNotADelete(): void
+    {
+        UserDeleteRuleDelete::$manager = new UserDeleteRuleManager( [ 'owner' => 'admin', 'colleague' => 'viewer' ] );
+        UserDeleteRuleDelete::$manager->deletes = false;
+
+        $c    = new UserDeleteRuleDelete( [ 'user_id' => 'colleague' ] );
+        $data = (array) ( $c->action() ?? $c->data );
+
+        $this->assertSame( 3019, $data['error_code'] ?? null );
+
+        $c    = new UserDeleteRuleRest( [ 'user_id' => 'colleague' ] );
+        $data = (array) ( $c->action() ?? $c->data );
+
+        $this->assertSame( 500, http_response_code() );
+        $this->assertSame( 'The user was not deleted. The error log says why.', $data['validation_errors']['user_id'] ?? null );
     }
 
     public function testTheMessages(): void
@@ -177,14 +218,14 @@ final class UserDeleteRuleTest extends TestCase
 
     public function testRoleChangeRefusalReadsTheAccount(): void
     {
-        $um = new UserDeleteRuleManager( [ 'alice' => 'admin', 'bob' => 'viewer' ] );
+        $um = new UserDeleteRuleManager( [ 'owner' => 'admin', 'colleague' => 'viewer' ] );
 
-        $this->assertSame( 3017, $um->roleChangeRefusal( 'alice', 'viewer' ) );
-        $this->assertSame( 0, $um->roleChangeRefusal( 'bob', 'analyst' ) );
+        $this->assertSame( 3017, $um->roleChangeRefusal( 'owner', 'viewer' ) );
+        $this->assertSame( 0, $um->roleChangeRefusal( 'colleague', 'analyst' ) );
 
-        $um->roles['carol'] = 'admin';
+        $um->roles['newcomer'] = 'admin';
 
-        $this->assertSame( 0, $um->roleChangeRefusal( 'alice', 'viewer' ) );
+        $this->assertSame( 0, $um->roleChangeRefusal( 'owner', 'viewer' ) );
     }
 
     /** The list offers Delete on every account but your own, the first one included. */
@@ -192,10 +233,10 @@ final class UserDeleteRuleTest extends TestCase
     {
         $t = new \OWA\Core\Template( 'base' );
         $t->set( 'headline', 'User Roster' );
-        $t->set( 'current_user_id', 'bob' );
+        $t->set( 'current_user_id', 'colleague' );
         $t->set( 'users', [
-            [ 'id' => 1, 'user_id' => 'alice', 'real_name' => 'Alice', 'role' => 'admin' ],
-            [ 'id' => 2, 'user_id' => 'bob', 'real_name' => 'Bob', 'role' => 'admin' ],
+            [ 'id' => 1, 'user_id' => 'owner', 'real_name' => 'Owner', 'role' => 'admin' ],
+            [ 'id' => 2, 'user_id' => 'colleague', 'real_name' => 'Colleague', 'role' => 'admin' ],
         ] );
         $this->assertTrue( $t->set_template( 'users.php' ) );
 
@@ -203,8 +244,8 @@ final class UserDeleteRuleTest extends TestCase
 
         $links = $this->deleteLinks( $html );
 
-        $this->assertStringContainsString( 'user_id=alice', $links, 'row id 1 has one' );
-        $this->assertStringNotContainsString( 'user_id=bob', $links );
+        $this->assertStringContainsString( 'user_id=owner', $links, 'row id 1 has one' );
+        $this->assertStringNotContainsString( 'user_id=colleague', $links );
     }
 
     /** The Delete links' hrefs, decoded, one per line. */

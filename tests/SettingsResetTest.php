@@ -125,9 +125,9 @@ final class SettingsResetTest extends TestCase
         $c = new \OWA\Module\Base\Controller\OptionsReset( [ 'module' => 'no_such_module_installed' ] );
         $c->action();
 
-        $this->assertSame( 3018, (int) $c->data['status_code'] );
+        $this->assertSame( 3020, (int) $c->data['status_code'] );
         $this->assertSame( 'base.optionsGeneral', $c->data['do'] ?? null );
         $this->assertSame( 'The settings were not reset: the module is not installed, or the save failed. The error log says which.',
-            $c->getMsg( 3018 )['message'] );
+            $c->getMsg( 3020 )['message'] );
     }
 }

@@ -179,8 +179,9 @@ final class UsersRestControllerTest extends RestControllerTestCase
             ]
         );
 
-        $this->assertSame(422, $resp['status'],
-            'An unknown role should fail inArray validation with 422.');
+        $this->assertSame(400, $resp['status'],
+            'An unknown role is not one of the role parameter\'s options.');
+        $this->assertStringContainsString('role=superking-', $resp['raw']);
         $this->assertFalse($this->userExists($user_id),
             'A user with an invalid role must not be created.');
     }
@@ -273,5 +274,22 @@ final class UsersRestControllerTest extends RestControllerTestCase
 
         $this->assertSame(202, $resp['status']);
         $this->assertFalse($this->userExists($other['user_id']));
+    }
+
+    /** A user name no account has is a 404, not a 202 for a delete that did nothing. */
+    public function testDeleteUsersAnswers404ForNoSuchUser(): void
+    {
+        $this->authenticateAs('admin');
+
+        $resp = $this->callEndpoint(
+            \OWA\Module\Base\Controller\DeleteUserRest::class,
+            'deleteUserRestController.php',
+            ['user_id' => 'nosuchuser-' . $this->tok]
+        );
+
+        $this->assertSame(404, $resp['status']);
+        $this->assertSame('base.restApi', $resp['view']);
+        $this->assertSame('There is no user with that user name.',
+            $resp['data_raw']['validation_errors']['user_id'] ?? null);
     }
 }

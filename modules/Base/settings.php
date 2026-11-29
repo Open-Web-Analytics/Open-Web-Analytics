@@ -225,6 +225,8 @@ return [
             'description' =>
                 \OWA\Core\CoreAPI::t( 'The ISO 4217 code revenue is recorded and reported in, such as USD or EUR. '
                 . 'A purchase that names no currency is recorded in this one.' ),
+            // What happens to revenue in other currencies (the currency_conversion_status filter).
+            'note'     => [ \OWA\Module\Base\Classes\Currency::class, 'conversionStatus' ],
         ],
         // RETENTION (Classes\Retention). Months; not set keeps everything. Read by
         // partition-rotate, which drops whole partitions outside the window.
@@ -354,7 +356,7 @@ return [
         'mailer-use-smtp' => [ 'config_constant' => 'OWA_MAILER_USE_SMTP', 'default' => false, 'description' => 'Whether OWA sends e-mail through an SMTP server instead of PHP\'s mail(). Off by default.' ],
         'mailer-username' => [ 'config_constant' => 'OWA_MAILER_USERNAME', 'default' => '', 'description' => 'The user name for the SMTP server, used with mailer-password.' ],
         'maxCustomVars' => [ 'config_constant' => 'OWA_MAX_CUSTOM_VARS', 'default' => 5, 'description' => 'How many numbered custom variables (cv1, cv2 and so on) a 1.x-format beacon may carry. The 2.0 tracker sends none, and rows migrated from 1.x keep all five. Default 5.' ],
-        'nonce_expiration_period' => [ 'config_constant' => 'OWA_NONCE_EXPIRATION_PERIOD', 'default' => 7200, 'description' => 'The length, in seconds, of the time window a form nonce is issued for. Default 7200 (2 hours).' ],
+        'nonce_expiration_period' => [ 'config_constant' => 'OWA_NONCE_EXPIRATION_PERIOD', 'default' => 7200, 'type' => 'integer', 'min' => 1, 'description' => 'The length, in seconds, of the time window a form nonce is issued for. Default 7200 (2 hours); 0 or less is read as 7200.' ],
         'login_throttle_max_failures' => [ 'config_constant' => 'OWA_LOGIN_THROTTLE_MAX_FAILURES', 'default' => \OWA\Module\Base\Classes\LoginThrottle::MAX_FAILURES, 'description' => 'How many failed sign-ins by one user name, or from one client address, within login_throttle_window refuse its further sign-ins. 0 counts and refuses nothing. Default 5.' ],
         'login_throttle_window' => [ 'config_constant' => 'OWA_LOGIN_THROTTLE_WINDOW', 'default' => \OWA\Module\Base\Classes\LoginThrottle::WINDOW, 'description' => 'The time, in seconds, after a first failed sign-in within which the next ones are counted with it, and after the last one that sign-ins are refused. Default 900 (15 minutes).' ],
 
@@ -471,6 +473,10 @@ return [
         'retired_settings_before_101' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         // Set by Update102: the auto_update_level rows of patch it changed to minor, for its down().
         'retired_settings_before_102' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update104: the rows of the removed tracker_url_fragments setting it deleted, for its down().
+        'retired_settings_before_104' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update106: the SHA-256 of the OWA_SECRET lines it added to owa-config.php, for its down().
+        'owa_secret_before_106' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         // Set by Update108: the geolocation_service rows it deleted, for its down().
         'retired_settings_before_108' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         'reserved_words' => [ 'config_constant' => 'OWA_RESERVED_WORDS', 'default' => [ 'do' => 'action' ], 'description' => 'Request parameters read under another name, as name => alias. By default a parameter named action is read as do.' ],
@@ -576,7 +582,7 @@ return [
             'scopes'   => [ 'install', 'property', 'profile' ],
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Track Scroll Depth' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Sends one event per page view the visitor scrolls, at the deepest scroll threshold reached.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Sends an event when the visitor scrolls a page, at the deepest scroll threshold reached, and another if they return to the page and scroll further.' ),
         ],
         'tracker_site_search' => [
             'default'  => \OWA\Module\Base\Classes\TrackerDefaults::starts( 'trackSiteSearch' ),
@@ -601,14 +607,6 @@ return [
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Track Route Changes' ),
             'description' => \OWA\Core\CoreAPI::t( 'For single-page applications: sends a page view when the URL changes without a page load.' ),
-        ],
-        'tracker_url_fragments' => [
-            'default'  => false,
-            'storable' => true,
-            'scopes'   => [ 'install', 'property', 'profile' ],
-            'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Keep URL Fragments' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Keeps the part of a URL after # in page locations, for sites whose pages are told apart by it.' ),
         ],
         'tracker_scroll_thresholds' => [
             'default'  => \OWA\Module\Base\Classes\TrackerDefaults::text( 'scrollThresholds' ),

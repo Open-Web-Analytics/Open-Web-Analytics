@@ -9,7 +9,7 @@ require_once(__DIR__ . '/DomstreamFixtures.php');
  * Reached through callEndpoint(), which loads the controller from its file, so
  * these run whether or not the Domstream module is active.
  *
- * success() -> 200 (base.restApi); validation failure -> 422.
+ * success() -> 200 (base.restApi); a parameter params() refuses -> 400.
  */
 final class DomstreamsRestControllerTest extends RestControllerTestCase
 {
@@ -53,7 +53,8 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
 
     private function call(array $params): array
     {
-        return $this->callEndpoint(self::CTRL, $this->ctrlFile(), $params);
+        // As CoreAPI routes it: the route is registered only while the module is active.
+        return $this->callEndpoint(self::CTRL, $this->ctrlFile(), $params + ['rest_route' => ['class_name' => self::CTRL]]);
     }
 
     public function testRejectsUnauthenticated(): void
@@ -69,8 +70,56 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
         $site = $this->makeSite();
         $this->authenticateAs('admin');
 
-        $this->assertSame(422, $this->call(['recording_id' => self::RECORDING])['status']);
-        $this->assertSame(422, $this->call(['siteId' => $site['site_id']])['status']);
+        $this->assertSame(400, $this->call(['recording_id' => self::RECORDING])['status']);
+        $this->assertSame(400, $this->call(['siteId' => $site['site_id']])['status']);
+    }
+
+    /** The player's link carries the report's period; a parameter of no use is refused. */
+    public function testTheLinksPeriodIsAcceptedAndAnythingElseRefused(): void
+    {
+        $site = $this->makeSite();
+        $this->authenticateAs('admin');
+
+        $base = ['siteId' => $site['site_id'], 'recording_id' => self::RECORDING];
+
+        $this->assertSame(200, $this->call($base + ['period' => 'last_seven_days', 'startDate' => '20260801'])['status']);
+        $this->assertSame(400, $this->call($base + ['metrics' => 'pageViews'])['status']);
+        $this->assertSame(400, $this->call(['siteId' => $site['site_id'], 'recording_id' => 'abc'])['status']);
+    }
+
+    /**
+     * The read is bounded: a batch of chunks at a time, and at most
+     * MAX_SAMPLES samples, with `truncated` saying the rest were left out.
+     */
+    public function testAPaddedRecordingIsCutAtTheCeiling(): void
+    {
+        $site = $this->makeSite();
+        $this->seeded[] = $site['site_id'];
+
+        foreach ([1, 2, 3] as $seq) {
+            DomstreamFixtures::chunk($site['site_id'], ['recording_id' => self::RECORDING, 'seq' => $seq],
+                [[0, 'm', $seq, 1], [5, 'm', $seq, 2]]);
+        }
+
+        // A chunk past Chunk::MAX_SEQ, as stored before ingest refused it, is not read.
+        DomstreamFixtures::chunk($site['site_id'], ['recording_id' => self::RECORDING,
+            'seq' => \OWA\Module\Domstream\Classes\Chunk::MAX_SEQ + 1], [[0, 'm', 99, 99]]);
+
+        $all = \OWA\Module\Domstream\Controller\DomstreamsRestController::recording($site['site_id'], self::RECORDING);
+
+        $this->assertCount(6, $all['samples']);
+        $this->assertFalse($all['truncated']);
+
+        $small = new class([]) extends \OWA\Module\Domstream\Controller\DomstreamsRestController {
+            const READ_BATCH  = 2;
+            const MAX_SAMPLES = 5;
+        };
+
+        $cut = $small::recording($site['site_id'], self::RECORDING);
+
+        $this->assertSame([[0, 'm', 1, 1], [5, 'm', 1, 2], [0, 'm', 2, 1], [5, 'm', 2, 2], [0, 'm', 3, 1]], $cut['samples'],
+            'in seq order across batches, cut at MAX_SAMPLES');
+        $this->assertTrue($cut['truncated']);
     }
 
     public function testTheRecordingIsItsChunksSamplesInSeqOrder(): void

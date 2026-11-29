@@ -122,7 +122,11 @@ final class SystemHealthTest extends TestCase
         $this->assertSame('red', self::levels(SystemHealth::intake())['Backlog']);
     }
 
-    /** A drained batch that cannot be archived is set aside, and red, with its reason. */
+    /**
+     * A drained batch that cannot be archived is set aside, and red, with its reason.
+     *
+     * @covers-setting base.archive_old_events
+     */
     public function testABatchSetAsideIsRed(): void
     {
         $was = \OWA\Core\CoreAPI::getSetting('base', 'archive_old_events');
@@ -360,7 +364,11 @@ final class SystemHealthTest extends TestCase
         $this->assertNull(\OWA\Core\CoreAPI::dbSingleton()->tableSize('not a table'), 'a name that cannot be one is refused');
     }
 
-    /** No event-data window is said plainly: nothing is deleted. */
+    /**
+     * No event-data window is said plainly: nothing is deleted.
+     *
+     * @covers-setting base.scheduled_jobs
+     */
     public function testRetentionWithoutAWindowSaysNothingIsDeleted(): void
     {
         $was  = \OWA\Core\CoreAPI::getSetting('base', 'scheduled_jobs');
@@ -422,6 +430,27 @@ final class SystemHealthTest extends TestCase
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', 'backup_dir', $saved);
             rmdir($dir);
+        }
+    }
+
+    /** Without the database's time zone tables the clock dimensions are (not set): a yellow finding with the fix. */
+    public function testMissingTimeZoneTablesAreAWarning(): void
+    {
+        try {
+            \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(false);
+
+            $finding = SystemHealth::timeZoneTables();
+
+            $this->assertSame('yellow', $finding['level'] ?? null);
+            $this->assertStringContainsString('mysql_tzinfo_to_sql', (string) $finding['detail']);
+            $this->assertContains('Database time zones', array_column(SystemHealth::installation()['findings'], 'label'));
+
+            \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(true);
+
+            $this->assertNull(SystemHealth::timeZoneTables());
+            $this->assertNotContains('Database time zones', array_column(SystemHealth::installation()['findings'], 'label'));
+        } finally {
+            \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(null);
         }
     }
 

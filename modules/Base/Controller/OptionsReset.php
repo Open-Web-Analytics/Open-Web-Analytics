@@ -29,7 +29,7 @@ class OptionsReset extends \OWA\Core\AdminController {
         } else {
 
             // Settings::reset() refuses a module that is not installed, and answers its save's failure.
-            $this->setStatusCode(3018);
+            $this->setStatusCode(3020);
         }
 
         $this->setRedirectAction('base.optionsGeneral');

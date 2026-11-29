@@ -60,7 +60,7 @@ return [
         'description' => 'An element on the page was clicked, including a middle-click on a link. Sent when trackClicks is on.',
     ],
     'scroll'          => [
-        'description' => 'How far down the page the visitor scrolled: one event per page view, at the deepest threshold reached, and only after a scroll. Sent at once on reaching the last threshold, otherwise when the page is hidden or left. Sent when trackScroll is on; the thresholds are the scrollThresholds option (25, 50, 75 and 90 percent by default).',
+        'description' => 'How far down the page the visitor scrolled, at the deepest threshold reached, and only after a scroll. Sent at once on reaching the last threshold, otherwise when the page is hidden or left; a page shown again and scrolled further sends another, deeper one. The cube marks the deepest of each page view (Deepest Scroll), which the Scroll Depth report counts. Sent when trackScroll is on; the thresholds are the scrollThresholds option (25, 50, 75 and 90 percent by default).',
     ],
     'user_engagement' => [
         'description' => 'Time spent on the page that no other event has reported yet, sent when the page is hidden or left. Sent automatically; less than a second is not sent on its own.',

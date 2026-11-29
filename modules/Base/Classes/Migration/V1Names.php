@@ -52,7 +52,8 @@ class V1Names {
     const DIMENSIONS = [
         'date'                  => 'date',
         'day'                   => 'day',
-        'month'                 => 'month',
+        // v1's month was the year and month together, date('Ym').
+        'month'                 => 'yearMonth',
         'year'                  => 'year',
         'dayofweek'             => 'dayOfWeek',
         'dayofyear'             => 'dayOfYear',
@@ -158,12 +159,23 @@ class V1Names {
     ];
 
     /**
-     * A constraint on a merged dimension, by value. isNewVisitor==1 is
-     * newVsReturning==New.
+     * A constraint value v1 wrote differently, by lowercased value, for == and
+     * != only. isNewVisitor==1 is newVsReturning==New. v1's day of the week was
+     * date('D'), Sun to Sat; v2's is 1 for Sunday to 7 for Saturday.
      */
     const VALUES = [
         'isNewVisitor'    => [ '1' => 'New', '0' => 'Returning', 'true' => 'New', 'false' => 'Returning' ],
         'isRepeatVisitor' => [ '1' => 'Returning', '0' => 'New', 'true' => 'Returning', 'false' => 'New' ],
+        'dayofweek'       => [ 'sun' => '1', 'mon' => '2', 'tue' => '3', 'wed' => '4', 'thu' => '5',
+                               'fri' => '6', 'sat' => '7' ],
+    ];
+
+    /**
+     * A numeric constraint value v1 counted from a different origin: what to
+     * add to it. v1's day of the year was date('z'), from 0; v2's is from 1.
+     */
+    const OFFSETS = [
+        'dayofyear' => 1,
     ];
 
     /**

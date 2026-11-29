@@ -729,7 +729,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $this->firePageView([
             'visitor_id'    => $visitor,
-            'vps_user_name' => 'Alice',
+            'vps_user_name' => 'Owner',
         ]);
 
         $store = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
@@ -739,7 +739,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $properties = json_decode((string) $store->get('properties'), true) ?: [];
 
-        $this->assertSame('Alice', $properties['user_name']['v'] ?? null,
+        $this->assertSame('Owner', $properties['user_name']['v'] ?? null,
             'a user property must reach the visitor store under its bare name');
 
         $this->assertArrayHasKey('ts', (array) ($properties['user_name'] ?? []),
@@ -760,7 +760,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $this->firePageView([
             'visitor_id' => $visitor,
-            'user_name'  => 'Bob',
+            'user_name'  => 'Colleague',
         ]);
 
         $store = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
@@ -768,7 +768,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $properties = json_decode((string) $store->get('properties'), true) ?: [];
 
-        $this->assertSame('Bob', $properties['user_name']['v'] ?? null,
+        $this->assertSame('Colleague', $properties['user_name']['v'] ?? null,
             'the compat rename did not reach the visitor store');
     }
 
@@ -958,6 +958,8 @@ final class EventRawIngestionTest extends IngestionTestCase
      * page view and the markers materialised beside it, after the campaign
      * tags have been read: owa_campaign filtered out of the URL is still the
      * session's campaign.
+     *
+     * @covers-setting base.query_string_filters
      */
     public function testQueryStringFiltersLeaveEveryStoredUrl(): void
     {
@@ -1551,6 +1553,30 @@ final class EventRawIngestionTest extends IngestionTestCase
                   'acq_referer_url', 'acq_referer_host'] as $column) {
             $this->assertNull($row[$column], $column);
         }
+    }
+
+    /**
+     * AN UNTAGGED LANDING FROM A SEARCH ENGINE stores the engine's terms as the
+     * acquisition's, read as the cube reads a session's (Cube\SearchTermsStep).
+     */
+    public function testAnOrganicLandingStoresTheEnginesTerms(): void
+    {
+        $rows = $this->firePageView([
+            'page_url'      => 'https://owa-test-site/v2/found',
+            'page_location' => 'https://owa-test-site/v2/found',
+            'landing_url'   => 'https://owa-test-site/v2/found',
+            'HTTP_REFERER'  => 'https://yandex.ru/search/?text=open+web+analytics',
+        ]);
+
+        $this->assertArrayHasKey('first_visit', $rows, 'the fixture is a landing');
+
+        $row = (array) \OWA\Core\CoreAPI::dbSingleton()->get_row(sprintf(
+            'SELECT * FROM owa_visitor_acquisition WHERE visitor_id = %d',
+            (int) $rows['page_view']['visitor_id']));
+
+        $this->assertSame('open web analytics', $row['acq_search_terms']);
+        $this->assertSame('yandex.ru', $row['acq_referer_host']);
+        $this->assertNull($row['acq_source'], 'untagged');
     }
 
     /**

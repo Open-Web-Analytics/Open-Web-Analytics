@@ -1133,11 +1133,13 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * Build a constraint string from its parts.
      *
      * Structured rather than a string with placeholders, because the two kinds
-     * of value are encoded differently: a value taken from the request is
-     * escaped as a constraint value (ResultSetManager::constraintValue()) and
-     * urlencoded, a literal is not. Expressed as one template string, that
-     * difference would have to be spelled with a filter -- and every author
-     * would have to remember which side of the '==' they were on.
+     * of value are written differently: a value taken from the request is
+     * escaped as a constraint value (ResultSetManager::constraintValue()), so a
+     * comma or % in it stays its own, and a literal is not. Expressed as one
+     * template string, that difference would have to be spelled with a filter
+     * -- and every author would have to remember which side of the '==' they
+     * were on. The string is not URL-encoded here: the link that carries it is
+     * (Template::makeLink()).
      *
      * `constraints` may still be a plain string, which is used as-is. Most
      * reports constrain on nothing that varies.
@@ -1163,8 +1165,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             if ( array_key_exists( 'fromParam', $part ) ) {
 
                 $name  = $part['fromParam'];
-                $value = urlencode( \OWA\Module\Base\Classes\ResultSetManager::constraintValue(
-                    isset( $values[ $name ] ) ? $values[ $name ] : '' ) );
+                $value = \OWA\Module\Base\Classes\ResultSetManager::constraintValue(
+                    isset( $values[ $name ] ) ? $values[ $name ] : '' );
 
             } else {
 

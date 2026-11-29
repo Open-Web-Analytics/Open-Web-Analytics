@@ -12,14 +12,15 @@ namespace OWA\Module\Base\Classes;
 trait AddsProfile {
 
     /**
-     * A request parameter this reads: getParam()'s.
+     * A request parameter this reads: Controller::input()'s, typed when the
+     * controller declares params().
      *
      * @param  string $name
      * @return mixed
      */
     protected function profileInput( $name ) {
 
-        return $this->getParam( $name );
+        return $this->input( $name );
     }
 
     /**
@@ -73,7 +74,18 @@ trait AddsProfile {
                     'entity'   => 'base.property',
                     'column'   => 'id',
                     'errorMsg' => \OWA\Core\CoreAPI::t( 'That Property does not exist.' ),
+                    'stopOnError' => true,
                 ] );
+
+            // Every screen hides an archived Property, and the Profiles under it.
+            $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+            $property->load( (string) $this->profileInput( 'propertyId' ) );
+
+            if ( $property->get( 'id' ) && $property->isArchived() ) {
+
+                $this->addValidationError( 'propertyId',
+                    \OWA\Core\CoreAPI::t( 'That Property is archived. Restore it first, or add the Profile to another Property.' ) );
+            }
 
             return;
         }
@@ -99,7 +111,16 @@ trait AddsProfile {
      */
     protected function validateStreamIdentity() {
 
-        $type = $this->profileInput( 'streamType' ) ?: \OWA\Module\Base\Entity\Site::STREAM_WEB;
+        $type  = $this->profileInput( 'streamType' ) ?: \OWA\Module\Base\Entity\Site::STREAM_WEB;
+        $types = [ \OWA\Module\Base\Entity\Site::STREAM_WEB, \OWA\Module\Base\Entity\Site::STREAM_APP ];
+
+        if ( ! in_array( $type, $types, true ) ) {
+
+            $this->addValidationError( 'streamType',
+                sprintf( \OWA\Core\CoreAPI::t( 'A Profile observes one of: %s.' ), implode( ', ', $types ) ) );
+
+            return;
+        }
 
         if ( $type === \OWA\Module\Base\Entity\Site::STREAM_WEB ) {
 

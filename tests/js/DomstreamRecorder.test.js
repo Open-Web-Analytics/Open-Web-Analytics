@@ -1,6 +1,6 @@
 import { OWATracker } from '../../modules/Base/src/tracker/Tracker.js';
 import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';
-import { recorderFor, EVENT_NAME } from '../../modules/Domstream/src/tracker/Recorder.js';
+import { recorderFor, EVENT_NAME, MAX_CHUNKS } from '../../modules/Domstream/src/tracker/Recorder.js';
 
 /**
  * The domstream recorder: compiled into the tracker from the Domstream
@@ -187,6 +187,25 @@ test('chunks carry the recording id, their seq and the page view they belong to'
     expect([first.seq, second.seq]).toEqual([1, 2]);
     expect(first.page_view_seq).toBeGreaterThan(0);
     r.stop();
+});
+
+test('a recording ends with the last chunk the server takes', () => {
+    const t = newTracker();
+    const chunks = chunksOf(t);
+    const r = started(t);
+
+    r.seq = MAX_CHUNKS - 1;
+    r.tick(150); r.onMove({ pageX: 1, pageY: 1 });
+    r.flush();
+    r.tick(150); r.onMove({ pageX: 2, pageY: 2 });
+    r.flush();
+
+    expect(chunks().map((c) => c.seq)).toEqual([MAX_CHUNKS]);
+    expect(r.recording).toBe(false);
+
+    r.tick(150); r.onMove({ pageX: 3, pageY: 3 });
+    r.flush();
+    expect(chunks()).toHaveLength(1);
 });
 
 test('pointer moves closer together than domstreamMoveInterval are one sample', () => {

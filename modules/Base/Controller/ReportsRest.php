@@ -4,33 +4,11 @@ namespace OWA\Module\Base\Controller;
 
 
 /**
- * Report REST Controller.
- *
- * Request parameters:
- *
- *   propertyId   string     the Property the report is of
- *   siteId       string     one of its Profiles, to filter to; names the
- *                           Property when propertyId is absent. A request
- *                           naming neither is refused (422)
- *   metrics      string     'foo,bar'
- *   dimensions   string     'dim1,dim2,dim3'
- *   period       string     'today'
- *   startDate    string     'yyyymmdd'
- *   endDate      string     'yyyymmdd'
- *   startTime    timestamp
- *   endTime      timestamp
- *   constraints  string     'con1==foo,con2==bar'
- *   segment      string     'dynamic::con1==foo'
- *   page         int        1
- *   resultsPerPage int      25, at most MAX_RESULTS_PER_PAGE
- *   sort         string     'dim1,dim2-'
- *   compare      string     a comparison period, or date_range with
- *                           compareStartDate and compareEndDate
- *   rowValues    string     JSON: dimension => list of values
+ * Report REST Controller: GET v1/reports, a result set of metrics by
+ * dimensions over a period. Its parameters are params()'s.
  *
  * report_name (also the path segment after reports/) is refused: no named
- * report is served here. offset is read and ignored; page and
- * resultsPerPage choose the rows.
+ * report is served here. page and resultsPerPage choose the rows.
  */
 class ReportsRest extends \OWA\Core\ReportController {
 
@@ -47,6 +25,118 @@ class ReportsRest extends \OWA\Core\ReportController {
         $this->setAuthMethods( [ 'overlay_token', 'app_password', 'cookies' ] );
     }
     
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
+
+        $text = [ 'type' => 'string', 'value' => '<text>' ];
+        $time = [ 'type' => 'integer', 'min' => 0, 'value' => '<unix time>' ];
+
+        return [
+            'propertyId' => [
+                'type'        => 'property',
+                'description' => 'The Property the report is of. Required unless siteId is given.',
+            ],
+            'siteId' => [
+                'type'        => 'profile',
+                'description' => 'One of the Property\'s Profiles, to report on it alone. Names the Property when propertyId is not given.',
+            ],
+            'metrics' => [
+                'type'        => 'string',
+                'value'       => '<metric>[,<metric>...]',
+                'required'    => true,
+                'description' => 'The metrics, separated by commas.',
+            ],
+            'dimensions' => [
+                'type'        => 'string',
+                'value'       => '<dimension>[,<dimension>...]',
+                'description' => 'The dimensions to break the metrics down by, separated by commas.',
+            ],
+            'period' => [
+                'type'        => 'select',
+                'options'     => ( new \OWA\Module\Base\Classes\TimePeriod() )->getValidPeriods(),
+                'description' => 'The reporting period: today when neither it nor dates are given; date_range with startDate and endDate.',
+            ],
+            'startDate' => [
+                'type'        => 'date',
+                'description' => 'The first day, with endDate.',
+            ],
+            'endDate' => [
+                'type'        => 'date',
+                'not_before'  => 'startDate',
+                'description' => 'The last day, with startDate.',
+            ],
+            'startTime' => $time + [
+                'description' => 'The start of a time range in Unix time, with endTime, in place of dates.',
+            ],
+            'endTime' => $time + [
+                'description' => 'The end of a time range in Unix time, with startTime.',
+            ],
+            'constraints' => $text + [
+                'value'       => '<name><operator><value>[,...]',
+                'description' => 'Conditions on dimensions and metrics, separated by commas.',
+            ],
+            'segment' => $text + [
+                'description' => 'A segment, written out as constraints.',
+            ],
+            'sort' => $text + [
+                'value'       => '<name>[-][,...]',
+                'description' => 'The sort order: names separated by commas, each followed by - for descending.',
+            ],
+            'page' => [
+                'type'        => 'integer',
+                'min'         => 1,
+                'description' => 'The page of rows.',
+            ],
+            'resultsPerPage' => [
+                'type'        => 'integer',
+                'min'         => 1,
+                'max'         => self::MAX_RESULTS_PER_PAGE,
+                'description' => 'Rows per page.',
+            ],
+            'compare' => [
+                'type'        => 'select',
+                'options'     => \OWA\Module\Base\Classes\TimePeriod::getValidComparePeriods(),
+                'description' => 'A period to compare with; date_range with compareStartDate and compareEndDate.',
+            ],
+            'compareStartDate' => [
+                'type'        => 'date',
+                'description' => 'The comparison\'s first day, with compare=date_range.',
+            ],
+            'compareEndDate' => [
+                'type'        => 'date',
+                'not_before'  => 'compareStartDate',
+                'description' => 'The comparison\'s last day, with compare=date_range.',
+            ],
+            'rowValues' => [
+                'type'        => 'string',
+                'value'       => '<json>',
+                'description' => 'A JSON object of dimension name to a list of its values: only those rows, at most ' . self::ROW_VALUES_LIMIT . ' values a dimension.',
+            ],
+            // No named report is served; a name, also the path segment after reports/, is refused.
+            'report_name' => [
+                'retired'     => \OWA\Core\CoreAPI::t( 'report_name is not supported. Ask for metrics and dimensions instead.' ),
+            ],
+            'overlayToken' => [
+                'type'        => 'string',
+                'value'       => '<token>',
+                'description' => 'The credential of a heatmap overlay\'s link.',
+            ],
+        ];
+    }
+
+    /**
+     * `format`, which OWA's report widgets and the heatmap overlay send.
+     * Every answer is JSON.
+     *
+     * @return array<string, string>
+     */
+    public static function passThroughParams() {
+
+        return [ 'format' => 'Sent by OWA\'s report widgets and heatmap overlay. Every answer is JSON.' ];
+    }
+
     public function validate() {
         
         /*
@@ -59,9 +149,9 @@ class ReportsRest extends \OWA\Core\ReportController {
         $range = new \OWA\Core\Validation\DateRange();
 
         $range->setValues( [
-            'period'    => $this->getParam('period'),
-            'startDate' => $this->getParam('startDate'),
-            'endDate'   => $this->getParam('endDate'),
+            'period'    => $this->param('period'),
+            'startDate' => $this->param('startDate'),
+            'endDate'   => $this->param('endDate'),
         ] );
 
         $this->setValidation( 'dateRange', $range );
@@ -69,44 +159,14 @@ class ReportsRest extends \OWA\Core\ReportController {
         $compare = new \OWA\Core\Validation\CompareRange();
 
         $compare->setValues( [
-            'compare'          => $this->getParam('compare'),
-            'compareStartDate' => $this->getParam('compareStartDate'),
-            'compareEndDate'   => $this->getParam('compareEndDate'),
+            'compare'          => $this->param('compare'),
+            'compareStartDate' => $this->param('compareStartDate'),
+            'compareEndDate'   => $this->param('compareEndDate'),
         ] );
 
         $this->setValidation( 'compareRange', $compare );
 
-        // if no report name is specified do these validations necesary for generic resultSet.
-        if ( ! $this->get('report_name') ) {
-            
-            // metrics are required for resultset queries
-            $this->addValidation( 'metrics', $this->getParam('metrics'), 'required', ['stopOnError' => true] );
-            
-            // make sure period string is valid
-            if ( $this->get( 'period' ) ) {
-                
-                /*
-                 * The same list the web path validates against, rather than a
-                 * second one built here, so `period=date_range` is accepted.
-                 *
-                 * The period is inferred from two dates. Naming it is permitted,
-                 * not required; a caller sending two dates and nothing else is
-                 * still doing the normal thing.
-                 */
-                $period = new \OWA\Module\Base\Classes\TimePeriod();
-                $this->addValidation('period', $this->getParam('period'), 'inArray', ['possible_values' => $period->getValidPeriods(), 'stopOnError' => true] );
-            }
-        } else {
-
-            /*
-             * No report name is accepted: a name is refused rather than ignored, so a
-             * caller using one learns it is not served instead of receiving an
-             * unrelated result set.
-             */
-            $this->addValidation( 'report_name', $this->get('report_name'), 'inArray',
-                [ 'possible_values' => [], 'stopOnError' => true,
-                  'errorMsg' => \OWA\Core\CoreAPI::t( 'report_name is not supported. Ask for metrics and dimensions instead.' ) ] );
-        }
+        // A missing metrics, a period not in the list and any report_name are refused before this, by params().
     }
     
     /** What a request signed in by an overlay token may not ask for: its token does not bind them. */
@@ -118,7 +178,7 @@ class ReportsRest extends \OWA\Core\ReportController {
 
             foreach ( self::NOT_FOR_OVERLAY_TOKENS as $key ) {
 
-                if ( ! in_array( $this->getParam( $key ), [ null, '' ], true ) ) {
+                if ( ! in_array( $this->param( $key ), [ null, '' ], true ) ) {
 
                     $response = new \OWA\Module\Base\Classes\PaginatedResultSet();
                     $response->request_errors = [
@@ -139,7 +199,7 @@ class ReportsRest extends \OWA\Core\ReportController {
          */
         $propertyId = $this->propertyOfRequest();
 
-        $readiness = $this->get( 'propertyId' ) || $this->get( 'siteId' )
+        $readiness = $this->param( 'propertyId' ) || $this->param( 'siteId' )
             ? \OWA\Module\Base\Classes\Cube\Status::readinessOfProperty( $propertyId ) : null;
 
         if ( $readiness ) {
@@ -181,11 +241,8 @@ class ReportsRest extends \OWA\Core\ReportController {
          * the code this controller already answers with for a failed validation.
          */
         /*
-         * $this->data, not $this->get().
-         *
-         * On a controller set() writes the data the VIEW is handed while get()
-         * reads a REQUEST PARAMETER -- they are not a pair. Reading the response
-         * back with get('response') returns null on every request.
+         * Read from $this->data: on a controller set() writes the data the
+         * view is handed, and get() reads a request parameter.
          */
         $response = $this->data['response'] ?? null;
 
@@ -226,8 +283,8 @@ class ReportsRest extends \OWA\Core\ReportController {
      */
     private function propertyOfRequest() {
 
-        return (string) ( $this->get( 'propertyId' )
-            ?: \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( (string) $this->get( 'siteId' ) ) );
+        return (string) ( $this->param( 'propertyId' )
+            ?: \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( (string) $this->param( 'siteId' ) ) );
     }
 
     /**
@@ -290,7 +347,11 @@ class ReportsRest extends \OWA\Core\ReportController {
     public function withComparison( $rsm, $rs ) {
 
         $compare = is_object( $rs ) && empty( $rs->request_errors ) && empty( $rs->notReady ) && $rsm->timePeriod
-            ? $rsm->timePeriod->getCompareFromMap( $this->params ) : null;
+            ? $rsm->timePeriod->getCompareFromMap( [
+                'compare'          => $this->param( 'compare' ),
+                'compareStartDate' => $this->param( 'compareStartDate' ),
+                'compareEndDate'   => $this->param( 'compareEndDate' ),
+            ] ) : null;
 
         if ( ! $compare ) {
 
@@ -303,7 +364,6 @@ class ReportsRest extends \OWA\Core\ReportController {
             'endDate'        => $compare['endDate'],
             'resultsPerPage' => self::COMPARE_ROW_LIMIT,
             'page'           => 1,
-            'offset'         => null,
         ];
 
         $dims = (array) $rsm->dimensions;
@@ -475,14 +535,14 @@ class ReportsRest extends \OWA\Core\ReportController {
     public function resultSetManager( array $overrides = [] ) {
 
         $get = function ( $name ) use ( $overrides ) {
-            return array_key_exists( $name, $overrides ) ? $overrides[ $name ] : $this->get( $name );
+            return array_key_exists( $name, $overrides ) ? $overrides[ $name ] : $this->param( $name );
         };
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        if ( $this->getParam('metrics') ) {
+        if ( $this->param('metrics') ) {
             
-            $rsm->metrics = $rsm->metricsStringToArray( $this->getParam('metrics') );
+            $rsm->metrics = $rsm->metricsStringToArray( $this->param('metrics') );
             
         } else {
             
@@ -504,13 +564,13 @@ class ReportsRest extends \OWA\Core\ReportController {
             $rsm->setDimensions($rsm->dimensionsStringToArray( $get('dimensions') ));
         }
 
-        if ( $this->getParam('segment') ) {
+        if ( $this->param('segment') ) {
             
-            $rsm->setSegment( $this->getParam('segment') );
+            $rsm->setSegment( $this->param('segment') );
         }
 
         // set period
-        if ( ! $this->getParam('period') ) {
+        if ( ! $this->param('period') ) {
             
             $this->setParam('period', 'today');
         }
@@ -524,22 +584,22 @@ class ReportsRest extends \OWA\Core\ReportController {
         );
 
         // set constraints
-        if ( $this->get( 'constraints' ) ) {
+        if ( $this->param( 'constraints' ) ) {
 
-            $rsm->setConstraints( $rsm->constraintsStringToArray( $this->get( 'constraints' ) ) );
+            $rsm->setConstraints( $rsm->constraintsStringToArray( $this->param( 'constraints' ) ) );
         }
 
-        if ( $this->get('propertyId') ) {
+        if ( $this->param('propertyId') ) {
 
-            $rsm->setPropertyId( $this->get('propertyId') );
+            $rsm->setPropertyId( $this->param('propertyId') );
         }
 
-        if ( $this->get('siteId') ) {
+        if ( $this->param('siteId') ) {
     
-            $rsm->setSiteId( $this->get('siteId' ) );
+            $rsm->setSiteId( $this->param('siteId' ) );
         }
 
-        $this->restrictToRowValues( $rsm, $this->get( 'rowValues' ) );
+        $this->restrictToRowValues( $rsm, $this->param( 'rowValues' ) );
 
         /*
          * The comparison and the row restriction travel on the result set's
@@ -552,7 +612,7 @@ class ReportsRest extends \OWA\Core\ReportController {
 
             foreach ( [ 'compare', 'compareStartDate', 'compareEndDate', 'rowValues' ] as $key ) {
 
-                $value = $this->get( $key );
+                $value = $this->param( $key );
 
                 if ( $value !== null && $value !== '' ) {
 
@@ -578,12 +638,6 @@ class ReportsRest extends \OWA\Core\ReportController {
         if ( $get('page') ) {
 
             $rsm->setPage( self::wholeNumber( $get('page') ) );
-        }
-
-        // set offset
-        if ( $get('offset') ) {
-            
-            $rsm->setOffset( max( 0, (int) ( is_numeric( $get('offset') ) ? $get('offset') : 0 ) ) );
         }
 
         return $rsm;

@@ -70,7 +70,7 @@ final class ModuleNameTest extends TestCase
         $this->assertContains('Base', $present);
         $this->assertNotContains(basename($this->dir), array_map(static fn ($c) => explode('\\', $c)[2],
             \OWA\Module\Base\Classes\TableInventory::moduleClasses()));
-        $this->assertSame(['base', 'domstream', 'maxmind_geoip', 'sqs'], array_keys(\OWA\Core\VersionInfo::modules()));
+        $this->assertSame(['base', 'currency_conversion', 'domstream', 'maxmind_geoip', 'sqs'], array_keys(\OWA\Core\VersionInfo::modules()));
     }
 
     public function testAskingForItNamesTheClass(): void

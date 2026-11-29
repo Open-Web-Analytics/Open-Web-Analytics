@@ -26,17 +26,58 @@ class NotificationMarkReadRest extends \OWA\Core\AdminController {
         $this->setNonceRequired();
     }
 
-    public function validate() {
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
 
-        $this->addValidation( 'notificationId', $this->getParam('notificationId'), 'required',
-            [ 'stopOnError' => true ] );
+        return [
+            'notificationId' => [
+                'type'        => 'string',
+                'value'       => '<id>',
+                'pattern'     => '/^-?[0-9]{1,20}$/',
+                'pattern_problem' => \OWA\Core\CoreAPI::t( 'A notification id is a whole number.' ),
+                'required'    => true,
+                'description' => 'The notification to mark read.',
+            ],
+        ];
+    }
+
+    /**
+     * 404 unless the notification exists and is addressed to the caller:
+     * to everyone, or to them alone.
+     *
+     * @return mixed non-empty when it is not
+     */
+    protected function notFound() {
+
+        if ( NotificationManager::isAddressedTo( $this->param( 'notificationId' ),
+                \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' ) ) ) {
+
+            return null;
+        }
+
+        $this->set( 'error_msg', [
+            'headline' => \OWA\Core\CoreAPI::t( 'Not found.' ),
+            'msg'      => \OWA\Core\CoreAPI::t( 'There is no notification with that id for this user.' ),
+        ] );
+        $this->restResponse( 404 );
+
+        return $this->data;
     }
 
     public function action() {
 
+        $refused = $this->notFound();
+
+        if ( $refused ) {
+
+            return $refused;
+        }
+
         NotificationManager::markRead(
-            $this->getParam('notificationId'),
-            \OWA\Core\CoreAPI::getCurrentUser()->getUserData('user_id') );
+            $this->param( 'notificationId' ),
+            \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' ) );
     }
 
     public function success() {

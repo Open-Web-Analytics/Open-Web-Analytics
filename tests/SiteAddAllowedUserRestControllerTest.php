@@ -16,9 +16,11 @@ require_once __DIR__ . '/PropertyFixtures.php';
  *      an AdminController, not a CLI-only one that exits for web/REST.
  *   3. The password, temp_passkey and session_epoch are NOT disclosed in the
  *      response body.
- *   4. A bogus siteId is refused access, a bogus user_id is rejected by
- *      validation, and neither EVER writes a site_user relation row (the
- *      DoS / bad-foreign-key vector).
+ *   4. A bogus siteId is refused access, a bogus user_id is refused by its
+ *      declared parameter (400), and neither EVER writes a site_user
+ *      relation row (the DoS / bad-foreign-key vector).
+ *   5. A repeated grant writes no second row, and an archived Profile takes
+ *      none (422).
  *
  * The controller is driven at the controller layer (doAction) rather than
  * over HTTP so the authenticated success path can be exercised without a
@@ -64,7 +66,16 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
             ]);
         }
 
+        self::$priorType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'rest');
+    }
+
+    /** @var mixed the request type before this class set it to rest */
+    private static $priorType = null;
+
+    public static function tearDownAfterClass(): void
+    {
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', self::$priorType ?? \OWA\Core\RequestType::UI);
     }
 
     protected function setUp(): void
@@ -241,13 +252,77 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
             'siteId'  => $this->site['site_id'],
             'user_id' => 'no-such-user-' . $this->tok,
         ]);
-        $data = $ctrl->doAction();
+        $status = http_response_code() ?: 200;
 
-        $this->assertArrayHasKey('validation_errors', $data,
-            'A non-existent user_id should fail entityExists validation.');
+        try {
+            $data = $ctrl->doAction();
+            $code = http_response_code();
+        } finally {
+            http_response_code($status);
+        }
+
+        $this->assertSame(400, $code, 'user_id is declared as an existing user.');
+        $this->assertArrayHasKey('user_id', $data['validation_errors'] ?? [],
+            'A non-existent user_id is refused, naming user_id.');
         $this->assertArrayNotHasKey('response', $data);
         $this->assertRelationRowCount(0,
             'A bogus user_id must not write any site_user relation.');
+    }
+
+    /** A repeated grant writes no second row: 201 the first time, 200 after. */
+    public function testARepeatedGrantLeavesOneRow(): void
+    {
+        $this->createSiteFixture();
+        $this->createTargetUserFixture();
+        $this->authenticateAsAdmin();
+
+        $status = http_response_code() ?: 200;
+        $codes  = [];
+
+        try {
+            foreach ([1, 2] as $attempt) {
+                $data    = $this->makeController([
+                    'siteId'  => $this->site['site_id'],
+                    'user_id' => $this->targetUser['user_id'],
+                ])->doAction();
+                $codes[] = http_response_code();
+
+                $this->assertArrayHasKey('response', $data, "attempt $attempt");
+            }
+        } finally {
+            http_response_code($status);
+        }
+
+        $this->assertSame([201, 200], $codes);
+        $this->assertRelationRowCount(1, 'A repeated grant must not write a second row.');
+    }
+
+    /** An archived Profile gives no access, so it takes no grant: 422. */
+    public function testAnArchivedProfileIsRefused(): void
+    {
+        $this->createSiteFixture();
+        $this->createTargetUserFixture();
+        $this->authenticateAsAdmin();
+
+        \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('UPDATE %s SET archived_date = ? WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName()), [time(), $this->site['id']]);
+        \OWA\Core\CoreAPI::cacheSingleton()->flush();
+
+        $status = http_response_code() ?: 200;
+
+        try {
+            $data = $this->makeController([
+                'siteId'  => $this->site['site_id'],
+                'user_id' => $this->targetUser['user_id'],
+            ])->doAction();
+            $code = http_response_code();
+        } finally {
+            http_response_code($status);
+        }
+
+        $this->assertSame(422, $code);
+        $this->assertStringContainsString('is archived', (string) ($data['validation_errors']['siteId'] ?? ''));
+        $this->assertRelationRowCount(0, 'An archived Profile must not be granted.');
     }
 
     // ---------------------------------------------------------------------

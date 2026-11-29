@@ -13,6 +13,7 @@
  *   modules              which modules are active -- a module that is not active
  *                        never runs registerRestApiRoute(), so its routes do not
  *                        exist and a spec must not assert them
+ *   routes               every registered route, as METHOD module/version/route
  *
  * Like the other e2e helpers this writes, so it HARD-REFUSES unless booted
  * against the throwaway scratch DB the self-host harness provisions.
@@ -48,9 +49,30 @@ switch ($cmd) {
     case 'provision': out(provision()); break;
     case 'cleanup':   out(cleanup());   break;
     case 'modules':   out(['active' => (array) \OWA\Core\CoreAPI::getSetting('base', 'modules')]); break;
+    case 'routes':    out(['routes' => routes()]); break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: provision | cleanup | modules\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: provision | cleanup | modules | routes\n");
         exit(2);
+}
+
+/** @return list<string> every registered route, "<METHOD> <module>/<version>/<route>", sorted */
+function routes(): array
+{
+    $out = [];
+
+    foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->restApiRoutes as $module => $versions) {
+        foreach ((array) $versions as $version => $routes) {
+            foreach ((array) $routes as $route => $methods) {
+                foreach (array_keys((array) $methods) as $method) {
+                    $out[] = "$method $module/$version/$route";
+                }
+            }
+        }
+    }
+
+    sort($out);
+
+    return $out;
 }
 
 function out(array $result): void
