@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/PropertyFixtures.php';
+require_once __DIR__ . '/ReportWidgetRunner.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 
@@ -32,6 +33,9 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  */
 final class ScrollDepthReportTest extends TestCase
 {
+
+    use ReportWidgetRunner;
+
     const SITE     = 'owa-scroll-depth-report-site';
     const PROPERTY = 7775000000000091;
 
@@ -175,59 +179,6 @@ final class ScrollDepthReportTest extends TestCase
         }
     }
 
-    /** @return array the report definition, as shipped */
-    private function report(): array
-    {
-        $definition = json_decode( (string) file_get_contents(
-            \OWA\Core\Env::root() . '/modules/Base/reports/scroll-depth.json' ), true );
-
-        $this->assertIsArray( $definition, 'reports/scroll-depth.json did not parse' );
-
-        return $definition;
-    }
-
-    /** The named widget's query, run with the report's own constraints. */
-    private function runWidget( string $widgetId ): array
-    {
-        $report = $this->report();
-        $query  = null;
-
-        foreach ( $report['widgets'] as $widget ) {
-            if ( $widget['id'] === $widgetId ) {
-                $query = $widget['query'];
-            }
-        }
-
-        $this->assertNotNull( $query, "the report has no widget '$widgetId'" );
-
-        $constraints = [];
-
-        foreach ( (array) ( $report['settings']['constraints'] ?? [] ) as $c ) {
-            if ( isset( $c['value'] ) ) {
-                $constraints[] = $c['dimension'] . '==' . $c['value'];
-            }
-        }
-
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        $rsm->metrics = $rsm->metricsStringToArray( $query['metrics'] ?? $report['metrics'] );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $query['dimensions'] ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( implode( ',', $constraints ) ) );
-        $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
-        $rsm->setSiteId( self::SITE );
-        $rsm->setLimit( 100 );
-
-        if ( ! empty( $query['sort'] ) ) {
-            $rsm->setSorts( $rsm->sortStringToArray( $query['sort'] ) );
-        }
-
-        $rs = $rsm->getResults();
-
-        $this->assertSame( [], (array) $rs->errors, "the '$widgetId' query did not resolve" );
-
-        return (array) $rs->resultsRows;
-    }
-
     /**
      * Where page views stopped, site-wide, shallowest first.
      *
@@ -240,7 +191,7 @@ final class ScrollDepthReportTest extends TestCase
         $events = [];
         $users  = [];
 
-        foreach ( $this->runWidget( 'depth' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'depth', self::SITE ) as $row ) {
             $events[ (int) $row['scrollDepth']['value'] ] = (int) $row['eventCount']['value'];
             $users[ (int) $row['scrollDepth']['value'] ]  = (int) $row['scrolledUsers']['value'];
         }
@@ -260,7 +211,7 @@ final class ScrollDepthReportTest extends TestCase
     {
         $got = [];
 
-        foreach ( $this->runWidget( 'pages' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'pages', self::SITE ) as $row ) {
             $got[ $row['pagePath']['value'] ][ (int) $row['scrollDepth']['value'] ]
                 = (int) $row['eventCount']['value'];
         }
@@ -282,7 +233,7 @@ final class ScrollDepthReportTest extends TestCase
     {
         $total = 0;
 
-        foreach ( $this->runWidget( 'trend' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'trend', self::SITE ) as $row ) {
             $total += (int) $row['eventCount']['value'];
         }
 
