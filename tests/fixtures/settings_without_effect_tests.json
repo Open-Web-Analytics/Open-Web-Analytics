@@ -4,7 +4,6 @@
         "OWA_CLI_ALLOW_ROOT",
         "OWA_DB_SQL_MODE",
         "OWA_LOCALE",
-        "OWA_SECRET",
         "base.additionalCss",
         "base.async_log_dir",
         "base.auto_update",

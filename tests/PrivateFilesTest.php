@@ -56,7 +56,11 @@ final class PrivateFilesTest extends TestCase
         return (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code));
     }
 
-    /** OWA_DB_USER and OWA_DB_PASSWORD are not part of it; OWA_SECRET is all of it. */
+    /**
+     * OWA_DB_USER and OWA_DB_PASSWORD are not part of it; OWA_SECRET is all of it.
+     *
+     * @covers-setting OWA_SECRET
+     */
     public function testTheDatabaseCredentialsDoNotChangeTheHash(): void
     {
         $expected = \OWA\Core\CoreAPI::privateFilesHash('the-secret');
