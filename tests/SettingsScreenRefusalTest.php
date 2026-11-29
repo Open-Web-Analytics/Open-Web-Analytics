@@ -139,6 +139,24 @@ final class SettingsScreenRefusalTest extends TestCase
         $this->assertArrayNotHasKey('posted', $data);
     }
 
+    /** A valid Updates save that changes the window stores the new one, and returns to the screen with its message. */
+    public function testAnUpdatesSaveStoresTheNewWindow(): void
+    {
+        $this->requireDb();
+        $this->keepInstallRows(['auto_update_window']);
+
+        $window = (string) \OWA\Core\CoreAPI::getSetting('base', 'auto_update_window') === '01:00-05:00'
+            ? '02:30-04:30' : '01:00-05:00';
+
+        $data = $this->post(\OWA\Module\Base\Controller\OptionsUpdatesUpdate::class, 'base.optionsUpdatesUpdate',
+            ['config' => ['base.auto_update_window' => $window]]);
+
+        $this->assertSame('base.optionsUpdates', $data['do'] ?? null);
+        $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
+        $this->assertSame($window, $this->storedInstallValue('auto_update_window'), 'the row holds the new window');
+        $this->assertSame($window, \OWA\Core\CoreAPI::getSetting('base', 'auto_update_window'));
+    }
+
     public function testAPropertysRefusedRetentionIsShownBesideItsField(): void
     {
         $this->requireDb();
