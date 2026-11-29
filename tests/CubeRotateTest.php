@@ -168,6 +168,30 @@ final class CubeRotateTest extends TestCase
         return $spans;
     }
 
+    /**
+     * A month that ended ten days ago is past a 7-day window and merges back;
+     * a 40-day window still reaches it, and nothing merges.
+     *
+     * @covers-setting base.cube_rebuild_window_days
+     */
+    public function testTheRebuildWindowDecidesWhenAMonthMergesBack(): void
+    {
+
+        RotateAtDate::$now = '20261110';
+        $spans = array_merge($this->dailySpans('202610'), $this->dailySpans('202611'));
+        $was   = \OWA\Core\CoreAPI::getSetting('base', 'cube_rebuild_window_days');
+
+        try {
+            \OWA\Core\CoreAPI::setSetting('base', 'cube_rebuild_window_days', 7);
+            $this->assertSame([20261001], array_keys($this->call('mergeablePeriods', [$spans])));
+
+            \OWA\Core\CoreAPI::setSetting('base', 'cube_rebuild_window_days', 40);
+            $this->assertSame([], $this->call('mergeablePeriods', [$spans]));
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'cube_rebuild_window_days', $was);
+        }
+    }
+
     public function testASpanKnowsWhetherItIsADayOrAMonth(): void
     {
         // Read from the bounds, not the name: a monthly partition and the first
