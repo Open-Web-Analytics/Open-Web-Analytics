@@ -24,7 +24,6 @@
         "base.is_active",
         "base.main_absolute_url",
         "base.main_url",
-        "base.maxCustomVars",
         "base.partition_detail_months",
         "base.reserved_words",
         "base.rest_api_url",
