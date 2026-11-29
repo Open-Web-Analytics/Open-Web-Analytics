@@ -582,6 +582,10 @@ class Template extends TemplateEngine {
     /**
      * A REST link with a nonce for the HTTP method the page sends it with.
      *
+     * It carries the link state only when $add_state asks for it, not the
+     * state a screen keeps in its own links (View::keepStateInLinks()): a
+     * route refuses a parameter it does not declare.
+     *
      * @param LinkParams        $params    version, module and do, and the request's own
      * @param bool|list<string> $add_state
      * @param string            $method    GET, POST, DELETE, ...
@@ -593,7 +597,8 @@ class Template extends TemplateEngine {
 
         $params['nonce'] = \OWA\Core\CoreAPI::createRestApiNonce( $params['version'], $params['module'], $params['do'], $method );
 
-        return $this->makeLink($params, $add_state, $url);
+        // [] adds no state, where false would add the kept state.
+        return $this->makeLink($params, $add_state ?: [], $url);
     }
 
     /**

@@ -72,4 +72,18 @@ final class RealtimeRestControllerTest extends RestControllerTestCase
         $this->assertSame('8899500000000001', $resp['data']['visitor']);
         $this->assertSame([], $resp['data']['events']);
     }
+
+    /** A visitor id is a whole number; anything else is refused rather than answered with no events. */
+    public function testAVisitorIdThatIsNotAnIdIsRefused(): void
+    {
+        $this->authenticateAs('admin');
+
+        $site = $this->makeSite('realtime-badvisitor');
+
+        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\RealtimeRest::class,
+            'RealtimeRest.php', ['siteId' => $site['site_id'], 'visitorId' => 'abc']);
+
+        $this->assertSame(400, $resp['status']);
+        $this->assertStringContainsString('A visitor id is a whole number.', $resp['raw']);
+    }
 }

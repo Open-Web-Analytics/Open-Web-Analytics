@@ -24,10 +24,11 @@ namespace OWA\Core;
  *   live, stream profile: the Profile is not archived; observes this stream
  *   retired      a message: the parameter is gone, and naming it is refused
  *                with this. It is left out of the reference.
+ *   blank        true: an empty value is taken, and read as ''
  *
  * Each type is checked with Core\Validation classes (validators()). A
  * parameter given with no value, `name=` or `--name` for a type that is not
- * a flag, is refused.
+ * a flag, is refused, unless it is declared `blank`.
  */
 class Params {
 
@@ -167,6 +168,11 @@ class Params {
 
             $empty = $value === '' || $value === true || $value === null
                 || ( ! empty( $d['list'] ) && is_scalar( $value ) && ! self::items( $d, (string) $value ) );
+
+            if ( ! empty( $d['blank'] ) && $value === '' ) {
+
+                continue;
+            }
 
             if ( $d['type'] !== 'flag' && $empty ) {
 
@@ -425,6 +431,11 @@ class Params {
             $v = is_bool( $value ) ? ( $value ? '1' : '0' ) : ( is_scalar( $value ) ? strtolower( (string) $value ) : '' );
 
             return in_array( $v, self::FLAG_ON, true ) ? true : ( in_array( $v, self::FLAG_OFF, true ) ? false : null );
+        }
+
+        if ( $value === '' && ! empty( $d['blank'] ) ) {
+
+            return '';
         }
 
         if ( ! is_scalar( $value ) || $value === '' || is_bool( $value ) ) {

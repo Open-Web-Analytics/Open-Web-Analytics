@@ -10,7 +10,8 @@ require_once(__DIR__ . '/RestControllerTestCase.php');
  * A resultSet query, which REQUIRES `metrics`. The named reports
  * (/reports/{report_name}) are refused.
  *
- * success() -> 200 (base.restApi); errorAction()/validation -> 422 (base.restApi).
+ * success() -> 200 (base.restApi); a parameter params() does not take -> 400;
+ * errorAction()/validation -> 422 (base.restApi).
  */
 final class ReportsRestControllerTest extends RestControllerTestCase
 {
@@ -35,10 +36,11 @@ final class ReportsRestControllerTest extends RestControllerTestCase
             ['period' => 'today', 'siteId' => $this->profile(false)] // no metrics, no report_name
         );
 
-        $this->assertSame(422, $resp['status'],
-            'A resultSet query without metrics should fail validation with 422.');
+        $this->assertSame(400, $resp['status'],
+            'A resultSet query without metrics is refused by its declared parameters with 400.');
         $this->assertSame('base.restApi', $resp['view'],
-            'A validation failure routes to the restApi error view.');
+            'A refused parameter routes to the restApi error view.');
+        $this->assertStringContainsString('metrics=', $resp['raw']);
     }
 
     /**
@@ -235,8 +237,9 @@ final class ReportsRestControllerTest extends RestControllerTestCase
             ['metrics' => 'pageViews', 'period' => 'not-a-real-period-' . $this->tok, 'siteId' => $this->profile(false)]
         );
 
-        $this->assertSame(422, $resp['status'],
-            'An unknown period should fail inArray validation with 422.');
+        $this->assertSame(400, $resp['status'],
+            'An unknown period is not one of the period parameter\'s options.');
+        $this->assertStringContainsString('period=not-a-real-period-', $resp['raw']);
     }
 
     /**
@@ -245,7 +248,7 @@ final class ReportsRestControllerTest extends RestControllerTestCase
      *
      * @dataProvider unusableRestRangeProvider
      */
-    public function testUnusableDateRangeIsRejected( array $params ): void
+    public function testUnusableDateRangeIsRejected( array $params, int $status ): void
     {
         $this->authenticateAs('admin');
 
@@ -255,17 +258,18 @@ final class ReportsRestControllerTest extends RestControllerTestCase
             array_merge( ['metrics' => 'pageViews', 'siteId' => $this->profile(false)], $params )
         );
 
-        $this->assertSame(422, $resp['status'],
-            'an unusable range should fail validation: ' . json_encode( $params ) );
+        $this->assertSame($status, $resp['status'],
+            'an unusable range should be refused: ' . json_encode( $params ) );
     }
 
+    /** An inverted range is refused by endDate's declaration (400); half a range by DateRange (422). */
     public static function unusableRestRangeProvider(): array
     {
         return [
-            'end date alone'   => [ ['endDate' => '20260810'] ],
-            'start date alone' => [ ['startDate' => '20260801'] ],
-            'inverted range'   => [ ['startDate' => '20260810', 'endDate' => '20260801'] ],
-            'no bounds'        => [ ['period' => 'date_range'] ],
+            'end date alone'   => [ ['endDate' => '20260810'], 422 ],
+            'start date alone' => [ ['startDate' => '20260801'], 422 ],
+            'inverted range'   => [ ['startDate' => '20260810', 'endDate' => '20260801'], 400 ],
+            'no bounds'        => [ ['period' => 'date_range'], 422 ],
         ];
     }
 
@@ -280,7 +284,7 @@ final class ReportsRestControllerTest extends RestControllerTestCase
             ['metrics' => 'pageViews', 'siteId' => $this->profile(false), 'startDate' => 'a"b', 'endDate' => '20260810']
         );
 
-        $this->assertSame(422, $resp['status']);
+        $this->assertSame(400, $resp['status']);
 
         $messages = [];
         array_walk_recursive($resp['json'], static function ($v) use (&$messages) {
@@ -289,7 +293,7 @@ final class ReportsRestControllerTest extends RestControllerTestCase
             }
         });
 
-        $this->assertContains('The start date "a"b" is not a date. Dates are yyyymmdd.', $messages);
+        $this->assertContains('startDate=a"b: Not a date. Dates are yyyymmdd.', $messages);
     }
 
     /**
@@ -323,10 +327,11 @@ final class ReportsRestControllerTest extends RestControllerTestCase
             $resp = $this->callEndpoint(
                 \OWA\Module\Base\Controller\ReportsRest::class,
                 'reportsRestController.php',
-                ['report_name' => $name, 'metrics' => 'pageViews', 'sessionId' => '1700000000000000001', 'siteId' => $site]
+                ['report_name' => $name, 'metrics' => 'pageViews', 'siteId' => $site]
             );
 
-            $this->assertSame(422, $resp['status'], "GET /reports/$name");
+            $this->assertSame(400, $resp['status'], "GET /reports/$name");
+            $this->assertStringContainsString('report_name is not supported.', $resp['raw']);
         }
     }
 
@@ -498,7 +503,8 @@ final class ReportsRestControllerTest extends RestControllerTestCase
             ['metrics' => 'pageViews', 'period' => 'today', 'compare' => 'same_month_last_year', 'siteId' => $this->profile(true)]
         );
 
-        $this->assertSame(422, $resp['status']);
+        $this->assertSame(400, $resp['status']);
+        $this->assertStringContainsString('compare=same_month_last_year', $resp['raw']);
     }
 
     /**

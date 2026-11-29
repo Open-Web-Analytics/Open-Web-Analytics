@@ -5,8 +5,8 @@ namespace OWA\Module\Base\Controller;
  * Delete User Controller
  *
  * Nobody deletes their own account, and the last account with the admin role
- * is not deleted (UserManager::deleteRefusal()). DeleteUserRest, the REST
- * route, extends this.
+ * is not deleted (UserManager::deleteRefusal()). A user name no account has
+ * deletes nothing. DeleteUserRest, the REST route, extends this.
  */
 
 class UsersDelete extends \OWA\Core\AdminController {
@@ -23,16 +23,36 @@ class UsersDelete extends \OWA\Core\AdminController {
     
     public function validate() {
         
-        $this->addValidation('user_id', $this->getParam('user_id'), 'required', ['stopOnError'  => true]);
+        $this->addValidation('user_id', $this->input('user_id'), 'required', ['stopOnError'  => true]);
     }
 
+    /**
+     * Deletes the user, unless there is no such user, the delete is refused
+     * (UserManager::deleteRefusal()) or it fails; then errorAction() answers,
+     * with the reason's message code in $refusal.
+     *
+     * @return mixed non-empty when the user was not deleted
+     */
     public function action() {
 
-        $user_id = (string) $this->getParam( 'user_id' );
+        $user_id = (string) $this->input( 'user_id' );
         $acting  = (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' );
 
         $userManager = $this->userManager();
-        $this->refusal = $userManager->deleteRefusal( $user_id, $acting );
+
+        if ( ! $userManager->userExists( $user_id ) ) {
+
+            $this->refusal = \OWA\Module\Base\Classes\UserManager::NO_SUCH_USER;
+
+        } else {
+
+            $this->refusal = $userManager->deleteRefusal( $user_id, $acting );
+        }
+
+        if ( ! $this->refusal && ! $userManager->deleteUser( $user_id, $acting ) ) {
+
+            $this->refusal = \OWA\Module\Base\Classes\UserManager::DELETE_FAILED;
+        }
 
         if ( $this->refusal ) {
 
@@ -42,8 +62,6 @@ class UsersDelete extends \OWA\Core\AdminController {
             // Non-empty, so finishActionCall() does not go on to success().
             return $this->data;
         }
-
-        $userManager->deleteUser( $user_id, $acting );
     }
 
     /** @return \OWA\Module\Base\Classes\UserManager */

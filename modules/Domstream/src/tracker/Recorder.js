@@ -50,6 +50,9 @@ const LIMITS = {
 
 const MAX_TEXT = 255;
 
+/* The most chunks the server takes of one recording (Chunk::MAX_SEQ): the recording ends with the last. */
+const MAX_CHUNKS = 3600;
+
 const DEFAULTS = {
     /**
      * Percent of page loads recorded, 0-100. setDomstreamSampleRate() sets it.
@@ -351,6 +354,16 @@ class Recorder {
             return false;
         }
 
+        if ( this.seq >= MAX_CHUNKS ) {
+
+            this.samples    = [];
+            this.chars      = 0;
+            this.chunkStart = null;
+            this.stop();
+
+            return false;
+        }
+
         this.seq++;
 
         var event    = this.tracker.makeEvent();
@@ -473,4 +486,4 @@ OWATracker.registerPlugin( {
     },
 } );
 
-export { Recorder, recorderFor, EVENT_NAME };
+export { Recorder, recorderFor, EVENT_NAME, MAX_CHUNKS };

@@ -11,6 +11,8 @@ namespace OWA\Module\Base\Controller;
  *   cube_default=N    the install page's reporting window; blank is raw's
  *   property_id=ID    the Property page, with cube=N when overriding, or
  *   cube_inherit=1    when it takes the install's window
+ *
+ * Each as params() declares it: a value of another form is refused (400).
  */
 class RetentionPreviewRest extends \OWA\Core\AdminController {
 
@@ -25,20 +27,59 @@ class RetentionPreviewRest extends \OWA\Core\AdminController {
     }
 
     /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
+
+        $months = [ 'type' => 'integer', 'min' => 1, 'max' => 1200, 'value' => '<months>' ];
+
+        return [
+            'raw' => $months + [
+                'blank'       => 'Keep everything',
+                'description' => 'The install\'s proposed event-data window.',
+            ],
+            'cube_default' => $months + [
+                'blank'       => 'Same as event data',
+                'description' => 'The install\'s proposed reporting window.',
+            ],
+            'property_id' => [
+                'type'        => 'property',
+                'description' => 'The Property whose reporting window is proposed, with cube or cube_inherit.',
+            ],
+            'cube' => $months + [
+                'blank'       => 'Same as event data',
+                'description' => 'property_id\'s proposed reporting window.',
+            ],
+            'cube_inherit' => [
+                'type'        => 'flag',
+                'description' => 'property_id goes back to the install\'s reporting window.',
+            ],
+        ];
+    }
+
+    /**
      * The Property the request's property_id names.
      *
      * @return string|null
      */
     protected function requestObjectPropertyId() {
 
-        $propertyId = (string) $this->getParam( 'property_id' );
+        $propertyId = (string) $this->param( 'property_id' );
 
         return $propertyId === '' ? null : $propertyId;
     }
 
     public function action() {
 
-        $this->set( 'response', [ 'preview' => (array) \OWA\Module\Base\Classes\Retention::preview( self::proposed( (array) $this->params ) ) ] );
+        // A parameter not given is null, which proposed() leaves out; a blank one is ''.
+        $given = [];
+
+        foreach ( array_keys( self::params() ) as $name ) {
+
+            $given[ $name ] = $this->param( $name );
+        }
+
+        $this->set( 'response', [ 'preview' => (array) \OWA\Module\Base\Classes\Retention::preview( self::proposed( $given ) ) ] );
     }
 
     /**
@@ -47,21 +88,21 @@ class RetentionPreviewRest extends \OWA\Core\AdminController {
      * not a whole number of months is left out, so a malformed request asks
      * about no change rather than "keep everything".
      *
-     * @param array<string, mixed> $params
+     * @param array<string, mixed> $values the request's, as params() reads them
      * @return array<string, int|string> raw, cube_default and cube in months; property_id
      */
-    public static function proposed( array $params ) {
+    public static function proposed( array $values ) {
 
         $out = [];
 
         foreach ( [ 'raw' => 'raw', 'cube_default' => 'cube_default', 'cube' => 'cube' ] as $param => $key ) {
 
-            if ( ! array_key_exists( $param, $params ) || $params[ $param ] === null ) {
+            if ( ! array_key_exists( $param, $values ) || $values[ $param ] === null ) {
 
                 continue;
             }
 
-            $value = trim( (string) $params[ $param ] );
+            $value = trim( (string) $values[ $param ] );
 
             if ( $value === '' ) {
 
@@ -73,12 +114,12 @@ class RetentionPreviewRest extends \OWA\Core\AdminController {
             }
         }
 
-        if ( ! empty( $params['property_id'] ) && ctype_digit( (string) $params['property_id'] ) ) {
+        if ( ! empty( $values['property_id'] ) && ctype_digit( (string) $values['property_id'] ) ) {
 
-            $out['property_id'] = (string) $params['property_id'];
+            $out['property_id'] = (string) $values['property_id'];
 
             // Taking the install's window again: preview it as that window.
-            if ( ! empty( $params['cube_inherit'] ) ) {
+            if ( ! empty( $values['cube_inherit'] ) ) {
 
                 $out['cube'] = \OWA\Module\Base\Classes\Retention::months(
                     \OWA\Core\CoreAPI::getSetting( 'base', \OWA\Module\Base\Classes\Retention::CUBE ) );

@@ -47,13 +47,13 @@ final class RestNonceMethodTest extends RestControllerTestCase
         \OWA\Core\CoreAPI::serviceSingleton()->request->request_type = $method;
         http_response_code(200);
 
+        // The GET takes no notificationId; the POST and DELETE answer 404 for one addressed to nobody.
         $resp = $this->callEndpoint(self::CONTROLLERS[$method], 'notificationsRestController.php', [
             'do'             => 'notifications',
             'module'         => 'base',
             'version'        => 'v1',
-            'notificationId' => 'rest-nonce-' . $this->tok,
             'nonce'          => \OWA\Core\CoreAPI::createRestApiNonce('v1', 'base', 'notifications', $mintedFor),
-        ]);
+        ] + ($method === 'GET' ? [] : ['notificationId' => '1']));
 
         return $resp['status'] === 401;
     }

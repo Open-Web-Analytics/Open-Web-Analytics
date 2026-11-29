@@ -777,6 +777,34 @@ class NotificationManager {
     }
 
     /**
+     * Whether the notification exists and is addressed to the user: to
+     * everyone, or to them alone.
+     *
+     * @param  string $notificationId
+     * @param  string $userId
+     * @return bool
+     */
+    public static function isAddressedTo( $notificationId, $userId ) {
+
+        if ( (string) $notificationId === '' || (string) $userId === '' ) {
+
+            return false;
+        }
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT user_id FROM %s WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.notification' )->getTableName() ), [ (string) $notificationId ] );
+
+        if ( ! is_array( $row ) || ! array_key_exists( 'user_id', $row ) ) {
+
+            return false;
+        }
+
+        $audience = (string) ( $row['user_id'] ?? '' );
+
+        return $audience === '' || $audience === (string) $userId;
+    }
+
+    /**
      * Record that one user has READ one notification.
      *
      * It stays in their list. The headline stops being bold and it stops
@@ -784,11 +812,13 @@ class NotificationManager {
      *
      * @param  string $notificationId
      * @param  string $userId
-     * @return bool false when either is empty, or the row was not written
+     * @return bool false when either is empty, the notification is not
+     *              addressed to the user (isAddressedTo()), or the row was
+     *              not written
      */
     public static function markRead( $notificationId, $userId ) {
 
-        return self::stamp( $notificationId, $userId, 'read_at' );
+        return self::isAddressedTo( $notificationId, $userId ) && self::stamp( $notificationId, $userId, 'read_at' );
     }
 
     /**
@@ -805,7 +835,7 @@ class NotificationManager {
      */
     public static function dismiss( $notificationId, $userId ) {
 
-        if ( ! self::stamp( $notificationId, $userId, 'read_at' ) ) {
+        if ( ! self::isAddressedTo( $notificationId, $userId ) || ! self::stamp( $notificationId, $userId, 'read_at' ) ) {
 
             return false;
         }

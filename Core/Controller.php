@@ -161,8 +161,114 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * A request parameter as code shared by a screen and its REST route reads
+     * it: param()'s typed value when this controller declares params(), else
+     * getParam()'s. A screen declares none; its REST route declares every
+     * parameter it reads.
+     *
+     * @param  string $name
+     * @return mixed
+     */
+    protected function input( $name ) {
+
+        return static::params() ? $this->param( $name ) : $this->getParam( $name );
+    }
+
+    /**
+     * The parameters every REST request carries, accepted on every route:
+     * the route (module, version, do, or rest_params, which CoreAPI resolves
+     * to rest_route) and the nonce of a session-cookie request.
+     */
+    const REST_REQUEST_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route', 'nonce' ];
+
+    /**
+     * Parameters a REST route accepts and does not read: name => what sends
+     * them. None unless the route says so.
+     *
+     * @return array<string, string>
+     */
+    public static function passThroughParams() {
+
+        return [];
+    }
+
+    /**
+     * Why a REST request's parameters are refused: name => message. A
+     * parameter that is neither declared (params()), carried by every request
+     * (REST_REQUEST_PARAMS) nor passed through (passThroughParams()) is
+     * refused, naming those the route takes. Then each declared one is
+     * checked (Core\Params::problems()). A null or false value is one a
+     * controller set itself, not one the request carried.
+     *
+     * @param  array<mixed> $params
+     * @return array<string, string>
+     */
+    public static function restParamProblems( array $params ) {
+
+        $given    = array_filter( $params, static fn ( $v ) => $v !== null && $v !== false );
+        $declared = array_keys( \OWA\Core\Params::declarations( static::params() ) );
+        $accepted = array_merge( $declared, self::REST_REQUEST_PARAMS, array_keys( static::passThroughParams() ) );
+        $problems = [];
+
+        foreach ( array_keys( $given ) as $name ) {
+
+            if ( in_array( (string) $name, $accepted, true ) ) {
+
+                continue;
+            }
+
+            $problems[ (string) $name ] = $declared
+                ? sprintf( \OWA\Core\CoreAPI::t( '%1$s is not a parameter of this route. It takes: %2$s.' ), $name, implode( ', ', $declared ) )
+                : sprintf( \OWA\Core\CoreAPI::t( '%s is not a parameter of this route, which takes none.' ), $name );
+        }
+
+        return $problems + \OWA\Core\Params::problems( static::params(), $given );
+    }
+
+    /**
+     * Whether this controller answers the REST request: the route's (CoreAPI
+     * passes it rest_route), or one of a registered route's class. A
+     * controller code runs in process during a REST request, such as an
+     * event handler's, is not, and is not held to REST's parameter rules.
+     *
+     * @return bool
+     */
+    protected function servesRestRoute() {
+
+        if ( ! \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            return false;
+        }
+
+        if ( array_key_exists( 'rest_route', (array) $this->params ) ) {
+
+            return true;
+        }
+
+        foreach ( (array) \OWA\Core\CoreAPI::serviceSingleton()->restApiRoutes as $versions ) {
+
+            foreach ( (array) $versions as $routes ) {
+
+                foreach ( (array) $routes as $methods ) {
+
+                    foreach ( (array) $methods as $route ) {
+
+                        if ( is_a( $this, (string) ( $route['class_name'] ?? '' ) ) ) {
+
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * doAction()'s answer when a declared parameter is refused: the problems
-     * as validation_errors, then errorAction().
+     * as validation_errors, then errorAction(). A REST request is answered
+     * with a 400 instead.
      *
      * @param  array<string, string> $problems name => message
      * @return mixed
@@ -170,6 +276,17 @@ class Controller extends \OWA\Core\Base {
     protected function paramsRefused( array $problems ) {
 
         $this->set( 'validation_errors', $problems );
+
+        if ( $this->servesRestRoute() ) {
+
+            $this->set( 'error_msg', [
+                'headline' => \OWA\Core\CoreAPI::t( 'Bad request.' ),
+                'msg'      => \OWA\Core\CoreAPI::t( 'A parameter is not one this route takes.' ),
+            ] );
+            $this->restResponse( 400 );
+
+            return $this->data;
+        }
 
         $result = $this->errorAction();
 
@@ -295,8 +412,11 @@ class Controller extends \OWA\Core\Base {
             }
         }
 
-        // The declared parameters (params()), each refused here when its value is not one it takes.
-        $problems = \OWA\Core\Params::problems( static::params(), (array) $this->params );
+        // The declared parameters (params()), each refused here when its value is not one it takes;
+        // on a REST route, any other parameter too.
+        $problems = $this->servesRestRoute()
+            ? static::restParamProblems( (array) $this->params )
+            : \OWA\Core\Params::problems( static::params(), (array) $this->params );
 
         if ( $problems ) {
 

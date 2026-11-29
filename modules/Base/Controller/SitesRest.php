@@ -24,6 +24,16 @@ class SitesRest extends \OWA\Core\ReportController {
         $this->setRequiredCapability( 'view_site_list' );
     }
 
+    /**
+     * The roster reads no parameter, and no period: ReportController's
+     * period and date checks are not made.
+     *
+     * @return void
+     */
+    public function validate() {
+
+    }
+
     /*
      * Its own action rather than one inherited from a screen controller, so
      * the endpoint does not depend on a screen.
@@ -40,5 +50,17 @@ class SitesRest extends \OWA\Core\ReportController {
         http_response_code(200);
         
         $this->setView( 'base.sitesRest' );
+    }
+
+    /**
+     * The REST envelope, not ReportController's error page.
+     *
+     * @return mixed this controller's data
+     */
+    public function errorAction() {
+
+        $this->restResponse( 422 );
+
+        return $this->data;
     }
 }

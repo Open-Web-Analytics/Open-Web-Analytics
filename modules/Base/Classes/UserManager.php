@@ -17,6 +17,22 @@ class UserManager extends \OWA\Core\Base {
     const REFUSED_DELETE_LAST_ADMIN = 3016;
     const REFUSED_DEMOTE_LAST_ADMIN = 3017;
 
+    /** The conf/messages.php codes of a delete of no user, and of one that failed. */
+    const NO_SUCH_USER  = 3018;
+    const DELETE_FAILED = 3019;
+
+    /**
+     * Whether an account has this user name.
+     *
+     * @param  string $user_id
+     * @return bool
+     */
+    public function userExists( $user_id ) {
+
+        return (string) $user_id !== '' && (bool) \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT 1 AS found FROM %s WHERE user_id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.user' )->getTableName() ), [ (string) $user_id ] );
+    }
+
     /**
      * Why $acting may not delete $user_id, as a message code, or 0. Nobody
      * deletes their own account, and the last account with the admin role

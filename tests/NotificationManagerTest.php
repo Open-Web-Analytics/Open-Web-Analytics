@@ -538,6 +538,36 @@ final class NotificationManagerTest extends TestCase
         $this->assertFalse( NM::dismiss( 'something', '' ) );
     }
 
+    /** Only a notification addressed to the user, or to everyone, is marked or dismissed by them. */
+    public function testOnlyTheUsersOwnNotificationsAreStamped(): void
+    {
+        $this->requireDb();
+
+        $source = $this->source() . '_own';
+
+        NM::record( $this->item( 'own1', 'for kim' ), $source, 'nm-kim' );
+
+        $id = null;
+
+        foreach ( NM::undismissedFor( 'nm-kim', 1000 ) as $row ) {
+            if ( $row['title'] === 'for kim' ) { $id = $row['id']; }
+        }
+
+        $this->assertNotNull( $id );
+        $this->assertTrue( NM::isAddressedTo( $id, 'nm-kim' ) );
+        $this->assertFalse( NM::isAddressedTo( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::isAddressedTo( '1', 'nm-kim' ), 'no such notification' );
+
+        $this->assertFalse( NM::markRead( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::dismiss( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::markRead( '1', 'nm-kim' ) );
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT COUNT(*) AS n FROM %s WHERE notification_id IN (?, ?)',
+            \OWA\Core\CoreAPI::entityFactory( 'base.notification_state' )->getTableName() ), [ $id, '1' ] );
+
+        $this->assertSame( 0, (int) ( $row['n'] ?? 0 ), 'no state row was written' );
+    }
+
     /** A release past the columns' sizes is stored, cut, and a link that is not https: is dropped. */
     public function testAnOversizeReleaseIsStoredAndItsUnsafeLinkDropped(): void
     {

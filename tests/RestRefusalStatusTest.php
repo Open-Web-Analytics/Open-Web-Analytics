@@ -169,14 +169,47 @@ final class RestRefusalStatusTest extends TestCase
 
     public function testAReportNameIsRefusedInPlainWords(): void
     {
-        $c = new \OWA\Module\Base\Controller\ReportsRest(['report_name' => 'clickstream']);
-        $c->validate();
-        $c->v->doValidations();
-
-        $this->assertTrue($c->v->hasErrors);
         $this->assertSame(
-            ['report_name is not supported. Ask for metrics and dimensions instead.'],
-            array_values((array) $c->getValidationErrorMsgs()));
+            ['report_name' => 'report_name is not supported. Ask for metrics and dimensions instead.'],
+            \OWA\Module\Base\Controller\ReportsRest::restParamProblems(['report_name' => 'clickstream', 'metrics' => 'pageViews']));
+    }
+
+    /** A parameter a route does not take answers 400 with the envelope, naming it. */
+    public function testARefusedParameterAnswers400(): void
+    {
+        $c = new class(['notificationId' => 'abc']) extends \OWA\Module\Base\Controller\NotificationMarkReadRest {
+            public function answer(): array
+            {
+                return $this->paramsRefused(static::restParamProblems($this->params));
+            }
+        };
+
+        $json = $this->rendered($c->answer());
+
+        $this->assertSame(400, http_response_code());
+        $this->assertSame(400, $json['httpResponse']['status_code']);
+        $this->assertSame(['notificationId' => 'notificationId=abc: A notification id is a whole number.'], $json['error'][1]);
+    }
+
+    /** F54: no such user is a 404, a delete that failed a 500, a refused one a 422. */
+    public function testAUserDeleteAnswersWhyItDidNot(): void
+    {
+        $c = new class([]) extends \OWA\Module\Base\Controller\DeleteUserRest {
+            public function answer(int $refusal): void
+            {
+                $this->refusal = $refusal;
+                $this->errorAction();
+            }
+        };
+
+        foreach ([
+            \OWA\Module\Base\Classes\UserManager::NO_SUCH_USER        => 404,
+            \OWA\Module\Base\Classes\UserManager::DELETE_FAILED       => 500,
+            \OWA\Module\Base\Classes\UserManager::REFUSED_OWN_ACCOUNT => 422,
+        ] as $refusal => $status) {
+            $c->answer($refusal);
+            $this->assertSame($status, http_response_code(), (string) $refusal);
+        }
     }
 
     /**

@@ -22,6 +22,24 @@ final class NotificationStateLookupTest extends TestCase
         }
 
         $this->user = 'nm-state-' . bin2hex(random_bytes(4));
+
+        // Each notification addressed to the user marking it: markRead() and
+        // dismiss() stamp only one of the user's own.
+        $this->notification('900', '1' . $this->user);
+        $this->notification('9001', $this->user);
+    }
+
+    private function notification(string $id, string $user_id): void
+    {
+        $n = \OWA\Core\CoreAPI::entityFactory('base.notification');
+        $n->set('id', $id);
+        $n->set('source', 'owatest');
+        $n->set('source_key', $this->user . $id);
+        $n->set('type', NM::TYPE_GENERAL);
+        $n->set('user_id', $user_id);
+        $n->set('title', 'Owatest');
+        $n->set('created_at', time());
+        $this->assertNotFalse($n->create(), 'fixture insert failed');
     }
 
     protected function tearDown(): void
@@ -36,6 +54,9 @@ final class NotificationStateLookupTest extends TestCase
             $db->where('user_id', $user_id);
             $db->executeQuery();
         }
+
+        \OWA\Core\CoreAPI::dbSingleton()->query(sprintf("DELETE FROM %s WHERE source = 'owatest' AND id IN (900, 9001)",
+            \OWA\Core\CoreAPI::entityFactory('base.notification')->getTableName()));
     }
 
     private function table(): string

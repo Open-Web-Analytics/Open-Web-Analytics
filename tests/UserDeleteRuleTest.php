@@ -28,11 +28,19 @@ class UserDeleteRuleManager extends \OWA\Module\Base\Classes\UserManager
         return count( array_keys( $this->roles, 'admin', true ) );
     }
 
+    /** @var bool what deleteUser() answers */
+    public $deletes = true;
+
+    public function userExists( $user_id )
+    {
+        return isset( $this->roles[ $user_id ] );
+    }
+
     public function deleteUser( $user_id, $new_owner = '' )
     {
         $this->deleted[] = [ (string) $user_id, (string) $new_owner ];
 
-        return true;
+        return $this->deletes;
     }
 }
 
@@ -146,6 +154,39 @@ final class UserDeleteRuleTest extends TestCase
         $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
         $this->assertSame( 422, http_response_code() );
         $this->assertSame( ( new \OWA\Core\Base() )->getMsg( $code )['message'], $data['validation_errors']['user_id'] ?? null );
+    }
+
+    /** A user name no account has deletes nothing: the screen says so, the REST route answers 404. */
+    public function testThereIsNoSuchUser(): void
+    {
+        $data = $this->delete( UserDeleteRuleDelete::class, 'nobody', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
+
+        $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
+        $this->assertSame( 3018, $data['error_code'] ?? null );
+        $this->assertArrayNotHasKey( 'status_code', $data, 'not "User account deleted."' );
+
+        $data = $this->delete( UserDeleteRuleRest::class, 'nobody', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
+
+        $this->assertSame( 404, http_response_code() );
+        $this->assertSame( 'There is no user with that user name.', $data['validation_errors']['user_id'] ?? null );
+    }
+
+    /** A delete the database refused is not reported as done: the REST route answers 500. */
+    public function testAFailedDeleteIsNotADelete(): void
+    {
+        UserDeleteRuleDelete::$manager = new UserDeleteRuleManager( [ 'owner' => 'admin', 'colleague' => 'viewer' ] );
+        UserDeleteRuleDelete::$manager->deletes = false;
+
+        $c    = new UserDeleteRuleDelete( [ 'user_id' => 'colleague' ] );
+        $data = (array) ( $c->action() ?? $c->data );
+
+        $this->assertSame( 3019, $data['error_code'] ?? null );
+
+        $c    = new UserDeleteRuleRest( [ 'user_id' => 'colleague' ] );
+        $data = (array) ( $c->action() ?? $c->data );
+
+        $this->assertSame( 500, http_response_code() );
+        $this->assertSame( 'The user was not deleted. The error log says why.', $data['validation_errors']['user_id'] ?? null );
     }
 
     public function testTheMessages(): void
