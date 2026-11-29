@@ -323,6 +323,79 @@ final class PropertyAdminScreensTest extends TestCase
     }
 
 
+    /** Changing who has a Property is a mutation: nonce-protected. */
+    public function testTheAccessSaveNeedsANonce(): void
+    {
+
+        $nonce = new \ReflectionProperty( \OWA\Core\Controller::class, 'is_nonce_required' );
+
+        $this->assertTrue( $nonce->getValue( new \OWA\Module\Base\Controller\PropertyAccessUpdate( [] ) ) );
+    }
+
+    /** The Organization's stored name, past the entity cache. */
+    private static function organizationName( $id ): string
+    {
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT name FROM %s WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.organization' )->getTableName() ), [ (string) $id ] );
+
+        return (string) ( (array) $row )['name'];
+    }
+
+    /**
+     * A rename stores the trimmed name on the one Organization and returns to
+     * its screen with its message; a blank one, through the dispatcher's
+     * checks, changes nothing and is drawn again with its reason.
+     */
+    public function testARenameIsStoredTrimmedAndABlankOneIsNot(): void
+    {
+
+        if ( ! owa_test_db_available() ) {
+
+            $this->markTestSkipped( 'renames the Organization' );
+        }
+
+        $id  = ( new \OWA\Module\Base\Classes\SiteManager() )->ensureOrganization();
+        $was = self::organizationName( $id );
+
+        try {
+            $rename = new \OWA\Module\Base\Controller\OrganizationEdit( [ 'name' => '  Renamed Organization  ' ] );
+            $rename->action();
+            $data = $this->data( $rename );
+
+            $this->assertSame( 'Renamed Organization', self::organizationName( $id ) );
+            $this->assertSame( 'redirect', $data['view_method'] ?? null );
+            $this->assertSame( 'base.organizationProfile', $data['do'] ?? null );
+            $this->assertSame( 3201, $data['status_code'] ?? null );
+
+            $refused = self::asAdministrator( function () {
+
+                $user = \OWA\Core\CoreAPI::getCurrentUser();
+                $auth = $user->isAuthenticated();
+                $user->setAuthStatus( true );
+
+                try {
+                    return (array) ( new \OWA\Module\Base\Controller\OrganizationEdit( [ 'do' => 'base.organizationEdit',
+                        'nonce' => \OWA\Core\CoreAPI::createNonce( 'base.organizationEdit' ), 'name' => '   ' ] ) )->doAction();
+                } finally {
+                    $user->setAuthStatus( $auth );
+                }
+            } );
+
+            // Refused by its validation, past the capability and nonce checks, and
+            // the Organization screen drawn again with the reason (SettingsForm::redrawRefused()).
+            $this->assertSame( 'base.organizationProfile', $refused['subview'] ?? null );
+            $this->assertStringContainsString( 'Name is required.', (string) json_encode( $refused['validation_errors'] ?? [] ) );
+            $this->assertArrayNotHasKey( 'status_code', $refused, 'not "renamed"' );
+            $this->assertSame( 'Renamed Organization', self::organizationName( $id ), 'a blank name is refused' );
+        } finally {
+            $restore = \OWA\Core\CoreAPI::entityFactory( 'base.organization' );
+            $restore->load( $id );
+            $restore->set( 'name', $was );
+            $restore->update();
+        }
+    }
+
     /**
      * The selector is enhanced with chosen, as the dimension pickers are.
      *

@@ -76,4 +76,80 @@ final class SaltConstantsTest extends TestCase
         $this->assertSame(self::expected('OWA_NONCE_KEY', 'OWA_NONCE_SALT'), CoreAPI::getSalt('nonce'));
         $this->assertStringNotContainsString('owatest-not-this', CoreAPI::getSalt('auth') . CoreAPI::getSalt('nonce'));
     }
+
+    /** @param array<string, string[]> $salts scheme => [key, salt], as getSalt() caches them */
+    private static function useSalts(array $salts): void
+    {
+
+        (new ReflectionProperty(CoreAPI::class, 'salts'))->setValue(null, $salts);
+    }
+
+    private static function verifies(string $nonce, string $action): bool
+    {
+
+        return (bool) (new \OWA\Module\Base\Controller\ReportingHome([]))->verifyNonce($nonce, $action);
+    }
+
+    /**
+     * A nonce is keyed by the nonce key and salt: one minted under another
+     * key, or another salt, is refused.
+     *
+     * @covers-setting OWA_NONCE_KEY
+     * @covers-setting OWA_NONCE_SALT
+     */
+    public function testTheNonceKeyAndSaltEachKeyTheNonce(): void
+    {
+
+        $auth = ['owatest-auth-key', 'owatest-auth-salt'];
+
+        self::useSalts(['NONCE' => ['owatest-key-a', 'owatest-salt-1'], 'AUTH' => $auth]);
+        $minted = CoreAPI::createNonce('base.optionsUpdate');
+        $this->assertTrue(self::verifies($minted, 'base.optionsUpdate'));
+
+        self::useSalts(['NONCE' => ['owatest-key-b', 'owatest-salt-1'], 'AUTH' => $auth]);
+        $this->assertNotSame($minted, CoreAPI::createNonce('base.optionsUpdate'));
+        $this->assertFalse(self::verifies($minted, 'base.optionsUpdate'), 'another nonce key');
+
+        self::useSalts(['NONCE' => ['owatest-key-a', 'owatest-salt-2'], 'AUTH' => $auth]);
+        $this->assertNotSame($minted, CoreAPI::createNonce('base.optionsUpdate'));
+        $this->assertFalse(self::verifies($minted, 'base.optionsUpdate'), 'another nonce salt');
+
+        self::useSalts(['NONCE' => ['owatest-key-a', 'owatest-salt-1'], 'AUTH' => ['owatest-other', 'owatest-other']]);
+        $this->assertTrue(self::verifies($minted, 'base.optionsUpdate'), 'the auth secrets do not key a nonce');
+    }
+
+    /**
+     * The sign-in cookie's credential and an application password's HMAC are
+     * keyed by the auth key and salt: made under another key, or another salt,
+     * they are refused.
+     *
+     * @covers-setting OWA_AUTH_KEY
+     * @covers-setting OWA_AUTH_SALT
+     */
+    public function testTheAuthKeyAndSaltEachKeyTheSessionAndAppPasswords(): void
+    {
+
+        $nonce   = ['owatest-nonce-key', 'owatest-nonce-salt'];
+        $expires = time() + 3600;
+        $row     = ['lookup_id' => 'owatestlookup', 'user_id' => 'owatest-admin', 'created_at' => 1700000000];
+
+        self::useSalts(['AUTH' => ['owatest-key-a', 'owatest-salt-1'], 'NONCE' => $nonce]);
+        $cookie = \OWA\Core\Auth::sessionCredential('owatest-admin', 3, '$2y$10$abcdefghijkl', $expires);
+        $revoke = \OWA\Module\Base\Classes\AppPasswords::revokeKey($row);
+        $this->assertTrue(\OWA\Core\Auth::isValidSessionCredential($cookie, 'owatest-admin', 3, '$2y$10$abcdefghijkl'));
+
+        foreach (['another auth key' => ['owatest-key-b', 'owatest-salt-1'],
+            'another auth salt' => ['owatest-key-a', 'owatest-salt-2']] as $what => $auth) {
+
+            self::useSalts(['AUTH' => $auth, 'NONCE' => $nonce]);
+
+            $this->assertFalse(\OWA\Core\Auth::isValidSessionCredential($cookie, 'owatest-admin', 3, '$2y$10$abcdefghijkl'), $what);
+            $this->assertNotSame($revoke, \OWA\Module\Base\Classes\AppPasswords::revokeKey($row), $what);
+        }
+
+        self::useSalts(['AUTH' => ['owatest-key-a', 'owatest-salt-1'], 'NONCE' => ['owatest-other', 'owatest-other']]);
+        $this->assertTrue(\OWA\Core\Auth::isValidSessionCredential($cookie, 'owatest-admin', 3, '$2y$10$abcdefghijkl'),
+            'the nonce secrets do not key a session');
+        $this->assertSame($revoke, \OWA\Module\Base\Classes\AppPasswords::revokeKey($row));
+    }
 }

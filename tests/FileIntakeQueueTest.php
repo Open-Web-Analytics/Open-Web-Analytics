@@ -120,6 +120,16 @@ final class FileIntakeQueueTest extends TestCase
 
         $this->assertCount(1, glob($this->dir . 'archive/*.txt'));
         $this->assertSame([], glob($this->dir . 'processing/*.txt'));
+
+        \OWA\Core\CoreAPI::setSetting('base', 'archive_old_events', false);
+
+        $q = $this->queue();
+        $q->send(self::envelope('b'));
+        $q->ack($q->receive(10, 300)[0]);
+
+        $this->assertCount(1, glob($this->dir . 'archive/*.txt'), 'off: the batch is not archived');
+        $this->assertSame([], glob($this->dir . 'processing/*.txt'), 'and not left behind');
+        $this->assertSame([], glob($this->dir . 'unprocessed/*.txt'));
     }
 
     /** A message sent with a delay waits for its minute. */

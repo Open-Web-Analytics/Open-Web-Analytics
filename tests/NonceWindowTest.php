@@ -120,4 +120,40 @@ final class NonceWindowTest extends TestCase
     {
         $this->assertSame(\OWA\Core\CoreAPI::createNonce(self::ACTION), $this->mintedAt(0));
     }
+
+    /**
+     * A nonce minted three minutes ago is three windows old at a period of 60
+     * seconds, and refused; at the default 7200 it is in the current or the
+     * previous window, and verifies.
+     *
+     * @covers-setting base.nonce_expiration_period
+     */
+    public function testThePeriodDecidesHowLongANonceLives(): void
+    {
+
+        $saved = \OWA\Core\CoreAPI::getSetting('base', 'nonce_expiration_period');
+
+        try {
+            foreach ([60 => false, 7200 => true] as $period => $verifies) {
+
+                \OWA\Core\CoreAPI::setSetting('base', 'nonce_expiration_period', $period);
+
+                $minted = \OWA\Core\CoreAPI::createNonce(self::ACTION, ceil((time() - 180) / $period));
+
+                $this->assertSame($verifies, $this->verifies($minted), "period $period");
+            }
+
+            // Minted now under one period, checked under the other: the windows are not the same.
+            \OWA\Core\CoreAPI::setSetting('base', 'nonce_expiration_period', 7200);
+            $long = \OWA\Core\CoreAPI::createNonce(self::ACTION);
+
+            \OWA\Core\CoreAPI::setSetting('base', 'nonce_expiration_period', 60);
+            $short = \OWA\Core\CoreAPI::createNonce(self::ACTION);
+
+            $this->assertTrue($this->verifies($short));
+            $this->assertFalse($this->verifies($long), 'a 7200 window is not a 60 one');
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'nonce_expiration_period', $saved);
+        }
+    }
 }

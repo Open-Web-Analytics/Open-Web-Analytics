@@ -176,4 +176,56 @@ final class CurrencyTest extends TestCase
             \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName(), self::SITE ) );
         owa_test_remove_property( self::PROPERTY );
     }
+
+    /**
+     * Report money is written in currencyLocal's conventions: the same amount
+     * reads 1.234,56 under de_DE and 1,234.56 under en_US.
+     *
+     * @covers-setting base.currencyLocal
+     */
+    public function testReportMoneyIsWrittenInTheConfiguredLocale(): void
+    {
+
+        if ( ! function_exists( 'numfmt_create' ) ) {
+
+            $this->markTestSkipped( 'intl is not loaded: money is written without a locale' );
+        }
+
+        $was = [];
+
+        foreach ( [ 'currencyLocal', 'currencyISO3' ] as $key ) {
+
+            $was[ $key ] = \OWA\Core\CoreAPI::getSetting( 'base', $key );
+        }
+
+        // No Property: the install's currency.
+        $rsm = new class extends \OWA\Module\Base\Classes\ResultSetManager {
+
+            protected function propertyIdForRequest() { return ''; }
+        };
+
+        try {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'currencyISO3', 'EUR' );
+
+            $written = [];
+
+            foreach ( [ 'de_DE', 'en_US' ] as $locale ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', 'currencyLocal', $locale );
+
+                $written[ $locale ] = $rsm->formatCurrency( 123456 );
+
+                $this->assertSame( ( new \NumberFormatter( $locale, \NumberFormatter::CURRENCY ) )->formatCurrency( 1234.56, 'EUR' ),
+                    $written[ $locale ], $locale );
+            }
+
+            $this->assertStringContainsString( '1.234,56', $written['de_DE'] );
+            $this->assertStringContainsString( '1,234.56', $written['en_US'] );
+        } finally {
+            foreach ( $was as $key => $value ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', $key, $value );
+            }
+        }
+    }
 }

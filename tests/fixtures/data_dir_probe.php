@@ -49,6 +49,7 @@ echo 'PROBE ' . json_encode( [
     'dead_letter'    => $queue->deadLetterQueue()->queue_dir,
     'fallback_dir'   => $fallback ? $fallback->queue_dir : null,
     'maxmind_dir'    => \OWA\Module\MaxmindGeoip\Classes\Maxmind::dataDir(),
+    'maxmind_db'     => \OWA\Module\MaxmindGeoip\Classes\Maxmind::dbFile(),
     'ua_regexes'     => \OWA\Module\Base\Classes\Browscap::regexesFile(),
     'constant'       => \OWA\Core\CoreAPI::configSingleton()->configFileConstantFor( 'base', 'data_dir' ),
     'warnings'       => $warnings,

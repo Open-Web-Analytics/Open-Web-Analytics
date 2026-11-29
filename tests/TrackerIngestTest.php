@@ -475,6 +475,115 @@ final class TrackerIngestTest extends TestCase
     }
 
     // ---------------------------------------------------------------------
+    // The commands: replay-tracker-ingest and provision-tracker-ingest
+    // ---------------------------------------------------------------------
+
+    /**
+     * Run a command's action() as cli.php would, with what it logged.
+     *
+     * @return array{0: \OWA\Core\Controller\Cli, 1: string}
+     */
+    private function command(string $class, array $params = []): array
+    {
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'cli');
+        \OWA\Core\Controller\Cli::$exit_code = 0;
+
+        $e     = \OWA\Core\CoreAPI::errorSingleton();
+        $sinks = new ReflectionProperty($e, 'sinks');
+        $held  = $sinks->getValue($e);
+        $log   = fopen('php://memory', 'w+');
+        $sinks->setValue($e, [['path' => null, 'stream' => $log]]);
+
+        try {
+            $cli = new $class($params);
+            $cli->action();
+        } finally {
+            $sinks->setValue($e, $held);
+            \OWA\Core\CoreAPI::setSetting('base', 'request_type', $was);
+        }
+
+        rewind($log);
+
+        return [$cli, (string) stream_get_contents($log)];
+    }
+
+    public function testTheReplayCommandReportsWhatItDid(): void
+    {
+        $this->deadLetters();
+
+        [$cli, $log] = $this->command(\OWA\Module\Base\Controller\TrackerIngestReplayCli::class);
+
+        $this->assertSame(0, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertSame('ok', $cli->getCliOutcome()['outcome']);
+        $this->assertStringContainsString('Tracker ingest dead letters: 2 replayed, 0 replayed before and kept, '
+            . '1 unreadable and kept, 0 older than raw_retention_months and deleted.', $log);
+    }
+
+    public function testAScheduledReplayWithNothingToDoSaysNothing(): void
+    {
+        TrackerIngest::$queue = new MemoryIntake();
+
+        [$cli, $log] = $this->command(\OWA\Module\Base\Controller\TrackerIngestReplayCli::class, ['scheduled' => true]);
+
+        $this->assertSame(0, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertStringNotContainsString('Tracker ingest dead letters', $log);
+
+        // By hand, the same empty queue is reported.
+        [, $log] = $this->command(\OWA\Module\Base\Controller\TrackerIngestReplayCli::class);
+
+        $this->assertStringContainsString('Tracker ingest dead letters: 0 replayed,', $log);
+    }
+
+    public function testAReplayOnAFailingQueueFails(): void
+    {
+        $main = new FailingMemoryIntake();
+        $main->dlq->pending = [new IntakeMessage('fresh', TrackerIngest::envelope($this->event()), 6, '', false, 'gave up', time())];
+        TrackerIngest::$queue = $main;
+
+        [$cli] = $this->command(\OWA\Module\Base\Controller\TrackerIngestReplayCli::class);
+
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_FAILED, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertSame('Tracker ingest dead letters: the queue failed: the queue answered 503',
+            $cli->getCliOutcome()['message']);
+    }
+
+    /** On the file queue: both queues' directories are made, and a second run is as good as the first. */
+    public function testTheProvisionCommandMakesBothQueues(): void
+    {
+        $dir = sys_get_temp_dir() . '/owa-provision-' . bin2hex(random_bytes(4)) . '/';
+        TrackerIngest::$queue = new \OWA\Module\Base\Classes\FileEventQueue(['path' => $dir]);
+
+        try {
+            foreach ([1, 2] as $run) {
+
+                [$cli, $log] = $this->command(\OWA\Module\Base\Controller\TrackerIngestProvisionCli::class);
+
+                $this->assertSame(0, \OWA\Core\Controller\Cli::$exit_code, "run $run: " . $cli->getCliOutcome()['message']);
+                $this->assertStringContainsString('Tracker ingest: ' . \OWA\Module\Base\Classes\FileEventQueue::class
+                    . ' queue and its dead-letter queue are in place.', $log, "run $run");
+                $this->assertDirectoryExists(TrackerIngest::$queue->queue_dir . 'unprocessed');
+                $this->assertDirectoryExists(TrackerIngest::$queue->deadLetterQueue()->queue_dir . 'unprocessed');
+            }
+        } finally {
+            TrackerIngest::$queue = null;
+            gc_collect_cycles();
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    }
+
+    public function testAQueueThatCannotBeProvisionedFails(): void
+    {
+        TrackerIngest::$queue = new FailingMemoryIntake();
+
+        [$cli, $log] = $this->command(\OWA\Module\Base\Controller\TrackerIngestProvisionCli::class);
+
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_FAILED, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertSame('Tracker ingest: the queues could not be provisioned; see the log.', $cli->getCliOutcome()['message']);
+        $this->assertStringNotContainsString('are in place', $log);
+    }
+
+    // ---------------------------------------------------------------------
     // The producers
     // ---------------------------------------------------------------------
 
@@ -700,6 +809,20 @@ class MemoryIntake implements IntakeQueue
     public function stats()
     {
         return ['messages' => count($this->pending), 'oldest_age' => null];
+    }
+}
+
+/** A queue whose service answers with an error: it cannot be provisioned, and says what failed. */
+class FailingMemoryIntake extends MemoryIntake
+{
+    public function provision()
+    {
+        return false;
+    }
+
+    public function lastError()
+    {
+        return 'the queue answered 503';
     }
 }
 

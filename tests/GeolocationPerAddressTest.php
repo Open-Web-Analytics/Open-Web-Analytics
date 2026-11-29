@@ -72,6 +72,24 @@ final class GeolocationPerAddressTest extends TestCase
         $this->assertSame( 'City 1', $geo->getCity() );
     }
 
+    /**
+     * With the lookup off, the filter is not called and the location is empty.
+     *
+     * @covers-setting base.geolocation_lookup
+     */
+    public function testWithTheLookupOffNothingIsAsked(): void
+    {
+
+        \OWA\Core\CoreAPI::setSetting( 'base', 'geolocation_lookup', false );
+
+        $geo = new Geolocation();
+        $geo->getGeolocationFromIp( '198.51.100.9' );
+
+        $this->assertSame( [], self::$calls );
+        $this->assertSame( '', $geo->getCity() );
+        $this->assertSame( '198.51.100.9', $geo->getProperty( 'ip_address' ) );
+    }
+
     public function testAnAddressIsLookedUpOnce(): void
     {
 

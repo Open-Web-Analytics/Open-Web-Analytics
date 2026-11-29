@@ -195,6 +195,58 @@ final class RetentionCubeTest extends TestCase
         $this->assertNull(Retention::backfillFor((string) self::PROPERTY, Cubes::tableFor(self::PROPERTY), 0));
     }
 
+    /** The Property's Data Retention screen saved as the dispatcher runs it, signed in as an administrator. */
+    private function saveRetention(string $months): array
+    {
+
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+        $user->setRole('admin');
+        $user->setAuthStatus(true);
+
+        $action = 'base.propertyRetentionUpdate';
+        $save   = new \OWA\Module\Base\Controller\PropertyRetentionUpdate(['do' => $action,
+            'nonce' => \OWA\Core\CoreAPI::createNonce($action), 'propertyId' => (string) self::PROPERTY,
+            'config' => ['base.' . Retention::CUBE => $months], 'override' => ['base.' . Retention::CUBE => '1']]);
+
+        return (array) $save->doAction();
+    }
+
+    /**
+     * Saving a longer window on the Property's screen stores it and queues the
+     * rebuild that fills the months between; saving a shorter one queues none.
+     */
+    public function testSavingALongerWindowQueuesItsBackfillAndAShorterOneNone(): void
+    {
+
+        $rawWas = \OWA\Core\CoreAPI::getSetting('base', Retention::RAW);
+        \OWA\Core\CoreAPI::setSetting('base', Retention::RAW, null);
+
+        try {
+            $this->windowOf(2);
+            $this->cli(['property' => (string) self::PROPERTY])->action();
+
+            $data = $this->saveRetention('24');
+
+            $this->assertSame('base.propertyRetention', $data['do'] ?? null);
+            $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
+            $this->assertSame(24, (int) \OWA\Core\CoreAPI::getSetting('base', Retention::CUBE, 'property', (string) self::PROPERTY, false));
+            $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', 'cube-backfill:' . self::PROPERTY),
+                'the months between are owed');
+
+            self::forgetJobs();
+
+            $data = $this->saveRetention('1');
+
+            $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
+            $this->assertSame(1, (int) \OWA\Core\CoreAPI::getSetting('base', Retention::CUBE, 'property', (string) self::PROPERTY, false));
+            $this->assertFalse(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', 'cube-backfill:' . self::PROPERTY),
+                'a shorter window is owed nothing');
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', Retention::RAW, $rawWas);
+            self::forgetJobs();
+        }
+    }
+
     /** The Property screen's confirmation names the rebuild and its estimate. */
     public function testLengtheningAsksWithTheRebuildEstimate(): void
     {

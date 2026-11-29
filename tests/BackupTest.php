@@ -201,6 +201,26 @@ final class BackupTest extends CliControllerTestCase
         $this->assertStringNotContainsString('`' . $this->prefix . 'nokey`', $sql, 'owned by no entity of the code');
     }
 
+    /**
+     * With no dir=, the file goes to backup_dir.
+     *
+     * @covers-setting base.backup_dir
+     */
+    public function testWithoutADirTheBackupGoesToTheBackupDir(): void
+    {
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'backup_dir');
+        \OWA\Core\CoreAPI::setSetting('base', 'backup_dir', $this->dir);
+
+        try {
+            $cli = $this->command(['scope' => 'application']);
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'backup_dir', $was);
+        }
+
+        $this->assertSame('ok', $cli->getCliOutcome()['outcome'], $cli->getCliOutcome()['message']);
+        $this->assertCount(1, glob($this->dir . '/owa-*-application.sql.gz'));
+    }
+
     /** The summary names what the file leaves out, and what no entity owns. */
     public function testTheSummaryListsTheSkippedAndUnclassifiedTables(): void
     {
