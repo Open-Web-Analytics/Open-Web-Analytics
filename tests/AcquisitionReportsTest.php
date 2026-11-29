@@ -537,7 +537,7 @@ final class AcquisitionReportsTest extends TestCase
         $top = array_slice( $this->metricByRow( $this->runWidget( 'sources', $gridId, self::site( 'sources' ) ),
             'attributedSourceMedium', $chartMetric ), 0, 5, true );
 
-        $query = $this->widgetQuery( 'sources', $trend['id'] );
+        $query = $this->widgetQuery( 'sources', $trend['id'], self::site( 'sources' ) );
 
         $query['dimensions']     = 'date,attributedSourceMedium';
         $query['sort']           = 'date,attributedSourceMedium';

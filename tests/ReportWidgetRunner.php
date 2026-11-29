@@ -12,7 +12,9 @@ use OWA\Core\MetricSets;
  * metrics, else the report's, else the metric set being viewed (Site Usage by
  * default); the report's constraint, with the widget's own added to it.
  *
- * The class using it declares PROPERTY, the Property whose metric sets apply.
+ * Every query names the Profile (site id) it reads, which is how a test with
+ * one Profile per report keeps them apart. The metric sets are its
+ * Property's (Core\MetricSets::forProperty()).
  */
 trait ReportWidgetRunner
 {
@@ -35,7 +37,8 @@ trait ReportWidgetRunner
      * @param string $metricSet the tab being viewed; used only by a report that declares no metrics
      * @return array{metrics: string, dimensions: string, sort: string, constraints: string, resultsPerPage: int}
      */
-    private function widgetQuery( string $reportId, string $widgetId, string $metricSet = MetricSets::DEFAULT_KEY ): array
+    private function widgetQuery( string $reportId, string $widgetId, string $siteId,
+            string $metricSet = MetricSets::DEFAULT_KEY ): array
     {
 
         $report = $this->report( $reportId );
@@ -59,7 +62,7 @@ trait ReportWidgetRunner
 
             } else {
 
-                $sets = MetricSets::forProperty( (string) static::PROPERTY );
+                $sets = MetricSets::forProperty( $this->propertyOf( $siteId ) );
 
                 $this->assertArrayHasKey( $metricSet, $sets,
                     "the Property does not offer the '$metricSet' metric set" );
@@ -106,7 +109,21 @@ trait ReportWidgetRunner
     private function runWidget( string $reportId, string $widgetId, string $siteId, string $metricSet = MetricSets::DEFAULT_KEY ): array
     {
 
-        return $this->runQuery( $this->widgetQuery( $reportId, $widgetId, $metricSet ), $siteId, "$reportId/$widgetId" );
+        return $this->runQuery( $this->widgetQuery( $reportId, $widgetId, $siteId, $metricSet ), $siteId, "$reportId/$widgetId" );
+    }
+
+    /** The Property a Profile belongs to, by its site id. */
+    private function propertyOf( string $siteId ): string
+    {
+
+        $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+        $site->load( $siteId, 'site_id' );
+
+        $propertyId = (string) $site->get( 'property_id' );
+
+        $this->assertNotSame( '', $propertyId, "no Property for the Profile '$siteId'" );
+
+        return $propertyId;
     }
 
     /**

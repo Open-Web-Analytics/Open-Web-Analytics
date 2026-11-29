@@ -224,6 +224,112 @@ final class CubeReportingTest extends TestCase
         return $rsm;
     }
 
+    /**
+     * Seed rows on top of the shared fixture, run $read, and remove them again.
+     *
+     * The shared fixture's counts are what most cases here assert on, so a
+     * case that needs more rows adds them for itself.
+     *
+     * @param array<int, array<string, mixed>> $rows  each a row's properties, `id` among them
+     * @return mixed what $read returns
+     */
+    private function withRows(array $rows, callable $read)
+    {
+
+        $ids = [];
+
+        try {
+            foreach ($rows as $row) {
+
+                $ids[] = (int) $row['id'];
+
+                $event = Cubes::entityFor(self::PROPERTY);
+                $event->setProperties(array_merge([
+                    'site_id'  => self::SITE,
+                    'ts'       => time() * 1000000,
+                    'yyyymmdd' => (int) date('Ymd'),
+                ], $row));
+
+                $this->assertTrue((bool) $event->create(), sprintf('seeding row %d: %s', $row['id'],
+                    \OWA\Core\CoreAPI::dbSingleton()->lastQueryError()));
+            }
+
+            return $read();
+
+        } finally {
+            if ($ids) {
+                \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('DELETE FROM %s WHERE id IN (%s)',
+                    Cubes::tableFor(self::PROPERTY), implode(', ', $ids)));
+            }
+        }
+    }
+
+    /**
+     * The fixture's aggregates for $metrics, with the rows of thirdSession().
+     *
+     * @return array<string, mixed> metric => value
+     */
+    private function aggregatesWithAThirdSession(string $metrics): array
+    {
+
+        return $this->withRows(self::thirdSession(), function () use ($metrics) {
+
+            $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
+
+            $rsm->metrics = $rsm->metricsStringToArray($metrics);
+            $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
+            $rsm->setSiteId(self::SITE);
+            $rsm->setLimit(25);
+
+            $rs = $rsm->getResults();
+
+            $this->assertSame([], (array) $rs->errors, $metrics);
+
+            $out = [];
+
+            foreach ((array) $rs->aggregates as $name => $a) {
+                $out[$name] = $a['value'];
+            }
+
+            return $out;
+        });
+    }
+
+    /**
+     * USERS ARE NOT SESSIONS. The shared fixture has two of each, so a per-user
+     * ratio dividing by sessions would pass on it. These rows give the first
+     * visitor a second session, and the goal events the shared fixture has
+     * none of:
+     *
+     *   third session (first visitor)  a session_start, a purchase of 2001
+     *                                  that is NOT a goal event but carries a
+     *                                  value, a goal event worth 500 USD and one
+     *                                  worth 1000 JPY
+     *   second session                 two goal events worth nothing
+     *
+     * With the shared fixture: 14 events, 4 page views, 3 sessions, 2 users,
+     * 1500 ms engaged, 3 transactions, 6001 revenue, 4 goal events.
+     */
+    private static function thirdSession(): array
+    {
+
+        $first  = ['visitor_id' => self::VISITOR, 'session_id' => self::SESSION + 2, 'prior_sessions' => 1, 'page_path' => '/one'];
+        $second = ['visitor_id' => self::VISITOR + 1, 'session_id' => self::SESSION + 1, 'prior_sessions' => 3, 'page_path' => '/buy'];
+
+        return [
+            $first + ['id' => 909800, 'event_type' => 'session_start', 'engagement_msec' => 0],
+            /*
+             * GoalMarking deletes `value` from the event that met a goal. This one
+             * keeps it, so a goalValue that summed every row would count it.
+             */
+            $first + ['id' => 909801, 'event_type' => 'purchase', 'revenue' => 2001, 'value' => 2001],
+            $first + ['id' => 909802, 'event_type' => 'signup', 'is_goal_event' => 1, 'value' => 500, 'currency' => 'USD'],
+            $first + ['id' => 909803, 'event_type' => 'signup', 'is_goal_event' => 1, 'value' => 1000, 'currency' => 'JPY'],
+            $second + ['id' => 909804, 'event_type' => 'newsletter', 'is_goal_event' => 1],
+            $second + ['id' => 909805, 'event_type' => 'download', 'is_goal_event' => 1],
+        ];
+    }
+
     private function entityFor($rsm, string $name)
     {
         $m = new ReflectionMethod($rsm, 'entityFor');
@@ -1145,6 +1251,9 @@ final class CubeReportingTest extends TestCase
      * the Property's: €19.99 is 1999 cents, ¥1000 is 1000.00 dollars (100000
      * cents) and 12.345 KWD is 1234.5 cents, rounded to 1235. The fixture's
      * own purchases carry no currency and count as the Property's.
+     *
+     * Shipping the same: €5.00, ¥50 and 1.500 KWD are 500 + 5000 + 150 cents.
+     * The refund's shipping is not a purchase's and is not counted.
      */
     public function testOtherCurrenciesAreAddedAsReportedWithTheirDecimals(): void
     {
@@ -1154,19 +1263,20 @@ final class CubeReportingTest extends TestCase
         \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', 'currencyISO3', 'USD');
 
         $purchases = [
-            // id,     currency, revenue, tax
-            [909990, 'EUR',  1999, 199],
-            [909991, 'JPY',  1000, 100],
-            [909992, 'KWD', 12345, null],
+            // id,     type,       currency, revenue, tax,  shipping
+            [909990, 'purchase', 'EUR',  1999, 199,  500],
+            [909991, 'purchase', 'JPY',  1000, 100,  50],
+            [909992, 'purchase', 'KWD', 12345, null, 1500],
+            [909993, 'refund',   'EUR',  null, null, 700],
         ];
 
         try {
-            foreach ($purchases as [$id, $currency, $revenue, $tax]) {
+            foreach ($purchases as [$id, $type, $currency, $revenue, $tax, $shipping]) {
 
                 $event = Cubes::entityFor(self::PROPERTY);
                 $event->setProperties([
                     'id'             => $id,
-                    'event_type'     => 'purchase',
+                    'event_type'     => $type,
                     'site_id'        => self::SITE,
                     'visitor_id'     => self::VISITOR + 1,
                     'session_id'     => self::SESSION + 1,
@@ -1176,6 +1286,7 @@ final class CubeReportingTest extends TestCase
                     'page_path'      => '/buy',
                     'revenue'        => $revenue,
                     'tax'            => $tax,
+                    'shipping'       => $shipping,
                     'currency'       => $currency,
                 ]);
                 $this->assertTrue((bool) $event->create(), 'seeding the ' . $currency . ' purchase');
@@ -1183,7 +1294,7 @@ final class CubeReportingTest extends TestCase
 
             $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-            $rsm->metrics = $rsm->metricsStringToArray('transactions,transactionRevenue,taxRevenue,revenuePerTransaction');
+            $rsm->metrics = $rsm->metricsStringToArray('transactions,transactionRevenue,taxRevenue,shippingRevenue,revenuePerTransaction');
             $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
             $rsm->setSiteId(self::SITE);
             $rsm->setLimit(25);
@@ -1193,7 +1304,7 @@ final class CubeReportingTest extends TestCase
             $byCurrency = $this->manager('transactionRevenue', 'currencyCode')->getResults();
 
         } finally {
-            $db->query(sprintf('DELETE FROM %s WHERE id IN (909990, 909991, 909992)', $table));
+            $db->query(sprintf('DELETE FROM %s WHERE id IN (909990, 909991, 909992, 909993)', $table));
             \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', 'currencyISO3');
         }
 
@@ -1206,6 +1317,9 @@ final class CubeReportingTest extends TestCase
 
         $this->assertSame(199 + 10000, (int) $rs->aggregates['taxRevenue']['value'],
             '€1.99 and ¥100 of tax');
+
+        $this->assertSame(500 + 5000 + 150, (int) $rs->aggregates['shippingRevenue']['value'],
+            '€5.00, ¥50 and 1.500 KWD of shipping; the refund\'s €7.00 is not a purchase\'s');
 
         $this->assertSame(round(107234 / 5), (float) $rs->aggregates['revenuePerTransaction']['value']);
 
@@ -1262,6 +1376,224 @@ final class CubeReportingTest extends TestCase
             $db->query(sprintf(
                 "UPDATE %s SET revenue = NULL WHERE event_type = 'page_view'", $table));
         }
+    }
+
+    /**
+     * goalEvents counts the rows flagged is_goal_event, and goalValue sums
+     * their `value`: 500 USD cents and ¥1000 as 100000 cents. The two goal
+     * events worth nothing add nothing, and the purchase is not a goal event,
+     * so neither its revenue nor the value it carries is counted.
+     */
+    public function testGoalEventsAndGoalValueReadOnlyTheGoalRows(): void
+    {
+
+        \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', 'currencyISO3', 'USD');
+
+        try {
+            $got = $this->aggregatesWithAThirdSession('eventCount,goalEvents,goalValue');
+        } finally {
+            \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', 'currencyISO3');
+        }
+
+        $this->assertSame(14, (int) $got['eventCount'], 'ten of the fourteen rows are not goal events');
+        $this->assertSame(4, (int) $got['goalEvents']);
+        $this->assertSame(500 + 100000, (int) $got['goalValue'],
+            '¥1000 is 100000 cents; the purchase\'s 2001 is not a goal event\'s');
+    }
+
+    /**
+     * The per-user ratios divide by users: 2, against 3 sessions. Each value
+     * differs from the one the session count would give (in brackets).
+     */
+    public function testThePerUserRatiosDivideByUsersNotSessions(): void
+    {
+
+        $got = $this->aggregatesWithAThirdSession(
+            'sessions,totalUsers,eventCountPerUser,pageViewsPerUser,averageEngagementTimePerUser,'
+            . 'revenuePerUser,goalEventsPerUser');
+
+        $this->assertSame(3, (int) $got['sessions']);
+        $this->assertSame(2, (int) $got['totalUsers']);
+
+        $this->assertSame(7.0, (float) $got['eventCountPerUser'], '14 / 2 (4.67)');
+        $this->assertSame(2.0, (float) $got['pageViewsPerUser'], '4 / 2 (1.33), not the 14 events');
+        $this->assertSame(750.0, (float) $got['averageEngagementTimePerUser'], '1500 / 2 (500)');
+        $this->assertSame(3001.0, (float) $got['revenuePerUser'], '6001 / 2 is 3000.5, rounded (2000)');
+        $this->assertSame(2.0, (float) $got['goalEventsPerUser'], '4 / 2 (1.33)');
+    }
+
+    /**
+     * The per-session and per-page-view ratios, over the same rows. Each
+     * differs from the per-user value (in brackets).
+     */
+    public function testThePerSessionAndPerPageViewRatios(): void
+    {
+
+        $got = $this->aggregatesWithAThirdSession(
+            'goalEventsPerSession,averageEngagementTimePerSession,averageEngagementTimePerPageView');
+
+        $this->assertSame(1.33, (float) $got['goalEventsPerSession'], '4 / 3 (2.0)');
+        $this->assertSame(500.0, (float) $got['averageEngagementTimePerSession'], '1500 / 3 (750)');
+        $this->assertSame(375.0, (float) $got['averageEngagementTimePerPageView'], '1500 / 4 page views');
+    }
+
+    /**
+     * attributedSourceMedium joins the attributed source and medium. Three
+     * sessions attributed to google / organic, one of them with two page views,
+     * and one to example.com / referral, largest first.
+     */
+    public function testAttributedSourceMediumJoinsTheTwoAndCountsSessions(): void
+    {
+
+        $session = function (int $n, string $source, string $medium): array {
+
+            return [
+                'event_type'        => 'page_view',
+                'visitor_id'        => self::VISITOR + 10 + $n,
+                'session_id'        => self::SESSION + 10 + $n,
+                'prior_sessions'    => 0,
+                'page_path'         => '/attributed',
+                'attributed_source' => $source,
+                'attributed_medium' => $medium,
+            ];
+        };
+
+        $rows = [
+            ['id' => 909810] + $session(0, 'google', 'organic'),
+            ['id' => 909811] + $session(0, 'google', 'organic'),
+            ['id' => 909812] + $session(1, 'google', 'organic'),
+            ['id' => 909813] + $session(2, 'google', 'organic'),
+            ['id' => 909814] + $session(3, 'example.com', 'referral'),
+        ];
+
+        $got = $this->withRows($rows, function () {
+
+            $rsm = $this->manager('sessions', 'attributedSourceMedium');
+            $rsm->setConstraints($rsm->parseConstraintsString('pagePath==/attributed'));
+            $rsm->setSorts($rsm->sortStringToArray('sessions-'));
+
+            $rs = $rsm->getResults();
+
+            $this->assertSame([], (array) $rs->errors);
+
+            $out = [];
+
+            foreach ((array) $rs->resultsRows as $row) {
+                $out[] = [(string) $row['attributedSourceMedium']['value'], (int) $row['sessions']['value']];
+            }
+
+            return $out;
+        });
+
+        $this->assertSame([['google / organic', 3], ['example.com / referral', 1]], $got);
+    }
+
+    /**
+     * The tagged dimensions read the SESSION's tags, stamped on every row of
+     * it. Only the landing row carries the tags it arrived with
+     * (tagged_source and the rest); a dimension reading those would put the
+     * other two page views under (not set).
+     */
+    public function testTheTaggedDimensionsReadEveryRowOfTheTaggedSession(): void
+    {
+
+        $rows = [];
+
+        foreach ([909820, 909821, 909822] as $i => $id) {
+
+            $row = [
+                'id'                      => $id,
+                'event_type'              => 'page_view',
+                'visitor_id'              => self::VISITOR + 20,
+                'session_id'              => self::SESSION + 20,
+                'prior_sessions'          => 0,
+                'page_path'               => '/tagged',
+                'session_tagged_source'   => 'newsletter',
+                'session_tagged_medium'   => 'email',
+                'session_tagged_campaign' => 'spring',
+            ];
+
+            if ($i === 0) {
+                $row += ['tagged_source' => 'newsletter', 'tagged_medium' => 'email', 'tagged_campaign' => 'spring'];
+            }
+
+            $rows[] = $row;
+        }
+
+        $got = $this->withRows($rows, function () {
+
+            $out = [];
+
+            foreach (['taggedSource', 'taggedMedium', 'taggedCampaign'] as $dim) {
+
+                $rsm = $this->manager('pageViews', $dim);
+                $rsm->setConstraints($rsm->parseConstraintsString('pagePath==/tagged'));
+
+                $rs = $rsm->getResults();
+
+                $this->assertSame([], (array) $rs->errors, $dim);
+
+                foreach ((array) $rs->resultsRows as $row) {
+                    $out[$dim][(string) $row[$dim]['value']] = (int) $row['pageViews']['value'];
+                }
+            }
+
+            return $out;
+        });
+
+        $this->assertSame([
+            'taggedSource'   => ['newsletter' => 3],
+            'taggedMedium'   => ['email' => 3],
+            'taggedCampaign' => ['spring' => 3],
+        ], $got);
+    }
+
+    /**
+     * operatingSystemWithVersion is the name alone when the version is
+     * absent (frozen agents store none), and the two with a space otherwise.
+     */
+    public function testOperatingSystemWithVersionDropsAnAbsentVersion(): void
+    {
+
+        $os = function (int $id, string $name, ?string $version): array {
+
+            return [
+                'id'             => $id,
+                'event_type'     => 'page_view',
+                'visitor_id'     => self::VISITOR + 30,
+                'session_id'     => self::SESSION + 30,
+                'prior_sessions' => 0,
+                'page_path'      => '/os',
+                'os'             => $name,
+                'os_version'     => $version,
+            ];
+        };
+
+        $got = $this->withRows([
+            $os(909830, 'Windows', null),
+            $os(909831, 'Windows', null),
+            $os(909832, 'Android', '13'),
+        ], function () {
+
+            $rsm = $this->manager('eventCount', 'operatingSystemWithVersion');
+            $rsm->setConstraints($rsm->parseConstraintsString('pagePath==/os'));
+
+            $rs = $rsm->getResults();
+
+            $this->assertSame([], (array) $rs->errors);
+
+            $out = [];
+
+            foreach ((array) $rs->resultsRows as $row) {
+                $out[(string) $row['operatingSystemWithVersion']['value']] = (int) $row['eventCount']['value'];
+            }
+
+            ksort($out);
+
+            return $out;
+        });
+
+        $this->assertSame(['Android 13' => 1, 'Windows' => 2], $got);
     }
 
     /**
