@@ -13,7 +13,6 @@
         "base.auto_update_problem",
         "base.auto_update_releases_url",
         "base.auto_update_window",
-        "base.configuration_id",
         "base.db_supported_types",
         "base.directory_index_pages",
         "base.enableEcommerceReporting",

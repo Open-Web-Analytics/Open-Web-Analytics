@@ -81,6 +81,57 @@ final class Update043Test extends TestCase
         \OWA\Core\CoreAPI::configSingleton()->settingStoreRecheck();
     }
 
+    /**
+     * Unpacking reads the configuration row configuration_id names: with two
+     * rows in the blob table, the second one's settings become the install
+     * rows and the first's do not. Every install row is put back after.
+     *
+     * @covers-setting base.configuration_id
+     */
+    public function testTheUnpackReadsTheConfiguredRow(): void
+    {
+        $db      = \OWA\Core\CoreAPI::dbSingleton();
+        $c       = \OWA\Core\CoreAPI::configSingleton();
+        $rows    = \OWA\Core\CoreAPI::entityFactory( 'base.setting' )->getTableName();
+        $held    = array_map( fn ( $row ) => (array) $row, (array) $db->get_results(
+            sprintf( "SELECT * FROM %s WHERE scope_type = 'install'", $rows ) ) );
+        $id      = (string) $c->get( 'base', 'configuration_id' );
+        $other   = (string) ( (int) $id + 1000 );
+
+        try {
+            $this->recheck();
+            $this->assertTrue( $this->update->down() );
+
+            $blob = \OWA\Core\CoreAPI::entityFactory( 'base.configuration' )->getTableName();
+            $this->assertNotFalse( $db->query( sprintf( 'INSERT INTO %s (id, settings) VALUES (?, ?)', $blob ),
+                [ $other, serialize( [ 'owatestcfg' => [ 'marker' => 'the other row' ] ] ) ] ) );
+
+            $c->set( 'base', 'configuration_id', $other );
+            $this->recheck();
+            $this->assertTrue( $this->update->up( true ) );
+
+            $stored = (array) $db->get_results( sprintf(
+                "SELECT module, name, value FROM %s WHERE scope_type = 'install'", $rows ) );
+
+            $this->assertSame( [ [ 'module' => 'owatestcfg', 'name' => 'marker', 'value' => serialize( 'the other row' ) ] ],
+                array_map( fn ( $row ) => (array) $row, $stored ), 'only the named row was unpacked' );
+        } finally {
+            $c->set( 'base', 'configuration_id', $id );
+
+            $db->query( sprintf( "DELETE FROM %s WHERE scope_type = 'install'", $rows ) );
+
+            foreach ( $held as $row ) {
+
+                $db->query( sprintf( 'INSERT INTO %s (%s) VALUES (%s)', $rows, implode( ', ', array_keys( $row ) ),
+                    implode( ', ', array_fill( 0, count( $row ), '?' ) ) ), array_values( $row ) );
+            }
+
+            $this->recheck();
+        }
+
+        $this->assertSame( count( $held ), $this->installRowCount(), 'every install row is back' );
+    }
+
     public function testDownAndUpSurviveBeingRunTwiceInOneProcess(): void
     {
         $before = $this->installRowCount();
