@@ -39,7 +39,10 @@ function owa_wiki_cli_commands() {
             'module'      => strstr( $action, '.', true ),
             'class'       => $class,
             'capability'  => owa_wiki_cli_capability( $class ),
-            'roles'       => method_exists( $class, 'serverRoles' ) ? (array) $class::serverRoles() : \OWA\Core\Controller\Cli::serverRoles(),
+            // A command that runs without OWA booted runs on every role (Cli::needsBoot()).
+            'roles'       => ( method_exists( $class, 'needsBoot' ) && ! $class::needsBoot() )
+                ? \OWA\Core\ServerRole::ALL
+                : ( method_exists( $class, 'serverRoles' ) ? (array) $class::serverRoles() : \OWA\Core\Controller\Cli::serverRoles() ),
             'description' => (string) ( $usage['description'] ?? '' ),
             'arguments'   => array_filter( \OWA\Core\Params::declarations( (array) ( $usage['arguments'] ?? [] ) ),
                 static fn ( $d ) => ! isset( $d['retired'] ) ),

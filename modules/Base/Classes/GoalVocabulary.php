@@ -157,8 +157,8 @@ class GoalVocabulary {
         'prior_touch_campaign' => 'The campaign of that prior touch.',
         'prior_touch_ad'       => 'The ad of that prior touch.',
         'prior_touch_referer_host' => 'The referring host of that prior touch.',
-        'revenue'              => 'The purchase\'s total, in minor units of its currency '
-                                  . '(cents for USD).',
+        'revenue'              => 'The purchase\'s revenue, excluding tax and shipping, in '
+                                  . 'minor units of its currency (cents for USD).',
         'tax'                  => 'The tax on the purchase, in minor units of its currency.',
         'shipping'             => 'The shipping on the purchase, in minor units of its currency.',
     ];

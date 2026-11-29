@@ -377,8 +377,8 @@ class OWATracker  {
 	        /**
 	         * Whether a browser reporting Do Not Track or Global Privacy Control
 	         * is left untracked, with OWA's own cookies erased; false tracks it.
-	         * Queue it in the tag, before any other command. Setting it on a
-	         * tracker that is already running changes nothing. Browsers under
+	         * Queue it in the tag, before or after the other commands. Setting it
+	         * on a tracker that is already running changes nothing. Browsers under
 	         * automation are not tracked either way.
 	         *
 	         *   owa_cmds.push(['setOption', 'honorPrivacySignals', false]);

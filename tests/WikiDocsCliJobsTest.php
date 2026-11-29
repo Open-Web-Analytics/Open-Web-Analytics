@@ -193,6 +193,8 @@ final class WikiDocsCliJobsTest extends CliControllerTestCase
         $this->assertMatchesRegularExpression('/### schedule-run\n\n(?:.+\n\n)*?Runs on server roles: `full`\.\n/', $md);
         $this->assertMatchesRegularExpression('/### change-password\n\n(?:.+\n\n)*?Runs on server roles: `full`\.\n/', $md);
         $this->assertMatchesRegularExpression('/### server-check\n\n(?:.+\n\n)*?Runs on server roles: `full`, `collector`, `api`\.\n/', $md);
+        // Runs without OWA booted (needsBoot() false), so on every role.
+        $this->assertMatchesRegularExpression('/### version-info\n\n(?:.+\n\n)*?Runs on server roles: `full`, `collector`, `api`\.\n/', $md);
     }
 
     /*
