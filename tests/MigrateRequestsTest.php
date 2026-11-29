@@ -213,7 +213,11 @@ final class MigrateRequestsTest extends TestCase
         $row = array_values(array_filter($this->rows(),
             fn ($r) => $r['event_type'] === 'page_view' && (int) intdiv((int) $r['ts'], 1000000) === self::T + 60))[0];
 
-        $this->assertSame(['plan' => 'team', 'region' => 'emea', 'tier' => 'gold'], json_decode((string) $row['params'], true));
+        // By name: a MySQL JSON column keeps its keys in its own order (shortest first), MariaDB as written.
+        $params = json_decode((string) $row['params'], true);
+        ksort($params);
+
+        $this->assertSame(['plan' => 'team', 'region' => 'emea', 'tier' => 'gold'], $params);
     }
 
     public function testTheEntryPageRaisesTheSessionMarker(): void

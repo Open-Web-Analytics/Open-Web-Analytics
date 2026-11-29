@@ -627,11 +627,24 @@ function installFrom( array $pkg, $work, array $db, $listing, $extra = '', ?arra
      */
     must( 'php cli.php cmd=publish-trackers', $site );
 
+    // And the queued job done, as the scheduler's run of it leaves it: a pending one takes the next run's first claim.
+    $m = sql( $db );
+    if ( $m->query( sprintf( "SHOW TABLES FROM `%s` LIKE 'owa_job_queue'", $db['name'] ) )->num_rows ) {
+        $m->query( sprintf( "UPDATE `%s`.owa_job_queue SET status = 'done', dedupe_key = NULL, finished_at = %d"
+            . " WHERE command = 'publish-trackers' AND status = 'pending'", $db['name'], time() ) );
+    }
+    $m->close();
+
     // What belongs to the installation, and must survive an update: the
     // bundles publish-trackers wrote, and a module of someone else's, in extensions/.
     check( (bool) glob( "$site/public/tracker/*.js" ), 'publish-trackers wrote no tracking bundle after cmd=core-install' );
     @mkdir( "$site/extensions/E2eThirdParty", 0755, true );
-    file_put_contents( "$site/extensions/E2eThirdParty/Module.php", '<?php // someone else\'s module' );
+    // As extensions/ lays a module out (OWA\Extension\<Dir>\Module, its NAME declared), never activated.
+    file_put_contents( "$site/extensions/E2eThirdParty/Module.php", "<?php\n// someone else's module\nnamespace OWA\\Extension\\E2eThirdParty;\n\n"
+        . "class Module extends \\OWA\\Core\\Module {\n\n    const NAME = 'e2e_third_party';\n\n"
+        . "    public function __construct() {\n\n        \$this->display_name = 'E2E third party';\n        \$this->required_schema_version = 1;\n\n"
+        . "        foreach ( \\OWA\\Core\\Module::mechanicalSettings() as \$key => \$args ) {\n\n            \$this->registerSettingsField( \$key, \$args );\n        }\n\n"
+        . "        parent::__construct();\n    }\n}\n" );
 
     return $site;
 }
