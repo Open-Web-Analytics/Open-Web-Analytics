@@ -128,6 +128,11 @@ final class Update106Test extends TestCase
         $this->assertStringNotContainsString(self::VALUE, (string) $record['value'], 'the value is not kept');
     }
 
+    /**
+     * down() removes the lines up() added, by the hash it recorded.
+     *
+     * @covers-setting base.owa_secret_before_106
+     */
     public function testDownTakesOutTheLinesItAdded(): void
     {
         $this->requireDb();

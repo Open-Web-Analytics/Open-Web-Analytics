@@ -166,7 +166,11 @@ final class Update104Test extends TestCase
             'the restored rows are not held, and the closing save prunes them again');
     }
 
-    /** Every retired row goes, at every scope, others stay; down() is the exact inverse. */
+    /**
+     * Every retired row goes, at every scope, others stay; down() is the exact inverse.
+     *
+     * @covers-setting base.retired_settings_before_104
+     */
     public function testTheRetiredRowsGoAndComeBack(): void
     {
         $this->requireDb();
