@@ -39,7 +39,6 @@
         "base.main_absolute_url",
         "base.main_url",
         "base.maxCustomVars",
-        "base.nonce_expiration_period",
         "base.partition_detail_months",
         "base.report_wrapper",
         "base.reserved_words",
