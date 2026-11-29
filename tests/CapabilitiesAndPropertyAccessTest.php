@@ -263,16 +263,21 @@ final class CapabilitiesAndPropertyAccessTest extends TestCase
     }
 
     /**
-     * The controller's capability gate, as doAction() runs it: whether it let
-     * the current user through, and the controller's data after it.
+     * The controller's capability gate, as doAction() runs it on a web app
+     * request: whether it let the current user through, and the controller's
+     * data after it.
      *
-     * The refusal's menu reads the Property of the user's Profile, so that
+     * The request type is a setting another test file may leave at cli or
+     * rest, where the refusal has no menu or is a 403; the snapshot restores
+     * it. The refusal's menu reads the Property of the user's Profile, so that
      * is set here rather than read from the database.
      *
      * @return array{0: bool, 1: array<string, mixed>, 2: \OWA\Core\Controller}
      */
     private function gate( string $class, array $params ): array
     {
+        \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', \OWA\Core\RequestType::UI );
+
         $memo = new ReflectionProperty( \OWA\Module\Base\Classes\Cube\Cubes::class, 'property_of_site' );
         $memo->setValue( null, [ self::SITE_A => self::PROPERTY_A ] );
 
