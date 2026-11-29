@@ -4,10 +4,13 @@ name: Docs screenshots
 # tests/e2e/docs-screenshots.spec.js and uploaded as the `docs-screenshots`
 # artifact. Copy its contents into the wiki's images/v2/ directory.
 #
-# By hand only, from the branch chosen in the Run workflow form: the screens
-# change when the UI does, not on every push.
+# By hand, from the Run workflow form, or by pushing a docs/screenshots*
+# branch: the screens change when the UI does, not on every push.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'docs/screenshots*'
 
 permissions:
   contents: read
