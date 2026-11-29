@@ -619,9 +619,17 @@ function installFrom( array $pkg, $work, array $db, $listing, $extra = '', ?arra
         ? 'php cli.php cmd=install user_id=e2e-admin password=e2e-admin-password-1 email_address=admin@example.test domain=example.test'
         : "printf '%s\\n' e2e-admin-password-1 | php cli.php cmd=core-install --password-stdin user_id=e2e-admin email_address=admin@example.test domain=example.test", $site );
 
+    /*
+     * The first Profile's bundle: cmd=core-install queues it, and the
+     * scheduler's queued publish-trackers job writes it (an earlier release
+     * writes it itself). Run here as that job runs it, not as schedule-run,
+     * whose other jobs would start the update a scenario is about.
+     */
+    must( 'php cli.php cmd=publish-trackers', $site );
+
     // What belongs to the installation, and must survive an update: the
-    // bundles cmd=core-install published, and a module of someone else's, in extensions/.
-    check( (bool) glob( "$site/public/tracker/*.js" ), 'cmd=core-install published no tracking bundle' );
+    // bundles publish-trackers wrote, and a module of someone else's, in extensions/.
+    check( (bool) glob( "$site/public/tracker/*.js" ), 'publish-trackers wrote no tracking bundle after cmd=core-install' );
     @mkdir( "$site/extensions/E2eThirdParty", 0755, true );
     file_put_contents( "$site/extensions/E2eThirdParty/Module.php", '<?php // someone else\'s module' );
 

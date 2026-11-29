@@ -363,9 +363,10 @@ final class PropertyCliTest extends CliControllerTestCase
         $this->assertSame(0, Cli::$exit_code);
         $this->assertStringContainsString('Property ' . self::PROPERTY . ' restored.', $log);
         $this->assertStringContainsString('Profiles restored, their tracking bundles queued: ' . $this->sites[0] . '.', $log);
-        $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('publish-trackers', 'publish-trackers:' . $this->sites[0]));
-        $this->assertFalse(\OWA\Module\Base\Classes\JobQueue::isQueued('publish-trackers', 'publish-trackers:' . $this->sites[1]),
-            'the Profile still archived is not queued');
+        // One Profile's publish each: the archive before queued the full run, which has no site.
+        $queued = array_values(array_filter(array_map(fn ($j) => json_decode($j['params'], true)['site'] ?? null,
+            \OWA\Module\Base\Classes\JobQueue::listJobs('pending'))));
+        $this->assertSame([$this->sites[0]], $queued, 'the restored Profile, and not the one still archived');
         $this->assertFileDoesNotExist($this->out . $this->sites[0] . '.js', 'nothing written by the command');
 
         // The queued job, as the scheduler runs it.
