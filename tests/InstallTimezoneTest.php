@@ -183,7 +183,7 @@ final class InstallTimezoneTest extends TestCase
 
         $this->assertStringContainsString("OWA_TIMEZONE", $dist);
         $this->assertMatchesRegularExpression('/not retroactive/i', $dist);
-        $this->assertMatchesRegularExpression('/IF YOU SET THIS, IT WINS/i', $dist);
+        $this->assertMatchesRegularExpression('/A constant\s+\*?\s*defined here overrides the stored value/i', $dist);
     }
 
     /**
