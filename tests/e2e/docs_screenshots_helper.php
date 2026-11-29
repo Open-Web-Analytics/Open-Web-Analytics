@@ -584,29 +584,41 @@ function dateReport(string $id, int $days): void
  * the Property and Profile overrides the settings screens show.
  */
 
-const DOCS_DIMENSIONS = [
-    ['key' => 'plan', 'scope' => 'user', 'type' => 'string', 'label' => 'Membership plan'],
-    ['key' => 'gear_category', 'scope' => 'event', 'type' => 'string', 'label' => 'Gear category'],
-];
+function docsDimensions(): array
+{
+    return [
+        ['key' => 'plan', 'scope' => 'user', 'type' => 'string', 'label' => 'Membership plan'],
+        ['key' => 'gear_category', 'scope' => 'event', 'type' => 'string', 'label' => 'Gear category'],
+    ];
+}
 
 /** A custom event, the page whose views it follows, and how many of those views send it. */
-const DOCS_CUSTOM_EVENTS = [
-    ['size_guide_open', '/tents/alpine-2', 2, ['eps_product' => 'Alpine 2']],
-    ['size_guide_open', '/backpacks/trail-40', 2, ['eps_product' => 'Trail 40']],
-    ['newsletter_signup', '/blog/weekend-hiking-packing-list', 3, ['eps_form' => 'footer']],
-    ['newsletter_signup', '/blog/how-to-choose-a-tent', 3, ['eps_form' => 'inline']],
-    ['coupon_applied', '/checkout', 1, ['eps_code' => 'SPRING10', 'epn_discount' => 10]],
-    ['store_locator_search', '/contact', 1, ['eps_postcode' => '94110']],
-];
+function docsCustomEvents(): array
+{
+    return [
+        ['size_guide_open', '/tents/alpine-2', 2, ['eps_product' => 'Alpine 2']],
+        ['size_guide_open', '/backpacks/trail-40', 2, ['eps_product' => 'Trail 40']],
+        ['newsletter_signup', '/blog/weekend-hiking-packing-list', 3, ['eps_form' => 'footer']],
+        ['newsletter_signup', '/blog/how-to-choose-a-tent', 3, ['eps_form' => 'inline']],
+        ['coupon_applied', '/checkout', 1, ['eps_code' => 'SPRING10', 'epn_discount' => 10]],
+        ['store_locator_search', '/contact', 1, ['eps_postcode' => '94110']],
+    ];
+}
 
 /** Blocked beacons by day: days ago => list of [how many, the rules each met]. */
-const DOCS_SPAM_BLOCKS = [
-    0 => [[23, ['UA_ROBOT_TOKEN']], [9, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']], [4, ['UA_PARSER_SPIDER']]],
-    1 => [[31, ['UA_ROBOT_TOKEN']], [6, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']]],
-];
+function docsSpamBlocks(): array
+{
+    return [
+        0 => [[23, ['UA_ROBOT_TOKEN']], [9, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']], [4, ['UA_PARSER_SPIDER']]],
+        1 => [[31, ['UA_ROBOT_TOKEN']], [6, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']]],
+    ];
+}
 
 /** EUR rates of the currencies the screenshots name, per day. */
-const DOCS_RATES = ['USD' => '1.0817', 'GBP' => '0.8342', 'JPY' => '160.12', 'CAD' => '1.4950'];
+function docsRates(): array
+{
+    return ['USD' => '1.0817', 'GBP' => '0.8342', 'JPY' => '160.12', 'CAD' => '1.4950'];
+}
 
 /**
  * @param list<string> $parts spam, events, dimensions, currency, overrides
@@ -644,7 +656,7 @@ function seedSpamBlocks(): int
 {
     $n = 0;
 
-    foreach (DOCS_SPAM_BLOCKS as $days_ago => $groups) {
+    foreach (docsSpamBlocks() as $days_ago => $groups) {
 
         $day = (int) date('Ymd', strtotime("-$days_ago day", time()));
 
@@ -668,7 +680,7 @@ function seedCustomEvents(): int
     $rc     = \OWA\Core\CoreAPI::requestContainerSingleton();
     $logged = 0;
 
-    foreach (DOCS_CUSTOM_EVENTS as [$name, $path, $every, $props]) {
+    foreach (docsCustomEvents() as [$name, $path, $every, $props]) {
 
         $rows = db()->get_results(sprintf(
             "SELECT visitor_id, session_id, ts, page_location, page_title, raw_ua, ip_address, visitor_fsts, prior_sessions, session_start_ts"
@@ -716,7 +728,7 @@ function seedDimensions(string $property_id): array
 {
     $out = [];
 
-    foreach (DOCS_DIMENSIONS as $i => $d) {
+    foreach (docsDimensions() as $i => $d) {
 
         $result = \OWA\Module\Base\Classes\Cube\Dimensions::register($property_id, [$d]);
 
@@ -760,7 +772,7 @@ function seedCurrency(): array
             continue;
         }
 
-        foreach (DOCS_RATES as $currency => $rate) {
+        foreach (docsRates() as $currency => $rate) {
             $rates[] = ['day' => (int) gmdate('Ymd', $midnight), 'currency' => $currency, 'rate' => $rate];
         }
     }
@@ -814,22 +826,27 @@ function cleanupAdmin(string $property_id): void
 
     $registered = array_column(\OWA\Module\Base\Classes\Cube\Dimensions::forProperty($property_id), 'dimension_key');
 
-    foreach (DOCS_DIMENSIONS as $d) {
+    $removed = 0;
+
+    foreach (docsDimensions() as $d) {
         if (in_array($d['key'], $registered, true)) {
             \OWA\Module\Base\Classes\Cube\Dimensions::deregister($property_id, $d['key']);
+            $removed++;
         }
     }
 
-    \OWA\Module\Base\Classes\Cube\Dimensions::reconcile($property_id);
+    if ($removed) {
+        \OWA\Module\Base\Classes\Cube\Dimensions::reconcile($property_id);
+    }
 
     if (\OWA\Core\CoreAPI::getSetting('currency_conversion', 'is_active')) {
         $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
-        db()->query(sprintf("DELETE FROM %s WHERE currency IN ('%s')", $rates, implode("','", array_keys(DOCS_RATES))));
+        db()->query(sprintf("DELETE FROM %s WHERE currency IN ('%s')", $rates, implode("','", array_keys(docsRates()))));
         \OWA\Core\CoreAPI::deactivateModule('currency_conversion');
     }
 
     $raw   = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
-    $names = array_unique(array_column(DOCS_CUSTOM_EVENTS, 0));
+    $names = array_unique(array_column(docsCustomEvents(), 0));
     $row   = db()->get_row(sprintf("SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type IN ('%s')",
         $raw, db()->prepare(DOCS_SITE_ID), implode("','", $names)));
 
