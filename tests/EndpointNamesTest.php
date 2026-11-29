@@ -43,6 +43,31 @@ final class EndpointNamesTest extends TestCase
 
     private const ENDPOINTS = ['index.php', 'api/index.php', 'log.php', 'install.php', 'cli.php'];
 
+    /**
+     * disableAllEndpoints turns every entry point off, with none listed.
+     *
+     * @covers-setting base.disableAllEndpoints
+     */
+    public function testDisablingAllTurnsEveryEndpointOff(): void
+    {
+
+        $owa = new class(null) extends \OWA\Core\Caller {
+            public $settings = [];
+            public function __construct($config) {}
+            public function getSetting($module, $name) { return $this->settings[$name] ?? null; }
+        };
+
+        foreach ([true => null, false => true] as $all => $enabled) {
+
+            $owa->settings = ['disableAllEndpoints' => (bool) $all, 'disabledEndpoints' => []];
+
+            foreach (self::ENDPOINTS as $endpoint) {
+
+                $this->assertSame($enabled, $owa->isEndpointEnabled($endpoint), $endpoint . ($all ? ', all disabled' : ''));
+            }
+        }
+    }
+
     /** @return iterable<string, array{mixed, list<string>}> */
     public static function values(): iterable
     {
