@@ -72,4 +72,26 @@ final class UserNameValidationTest extends TestCase
         $this->assertSame( 'owner', \OWA\Module\Base\Classes\Sanitize::cleanUserId( '(ow)ner' ) );
         $this->assertSame( 'colleague', \OWA\Module\Base\Classes\Sanitize::cleanUserId( 'colleague' ) );
     }
+
+    /**
+     * The characters are the setting's, not a list of the code's own: with
+     * only '#' illegal, '#' is refused and removed, and '(' is not.
+     *
+     * @covers-setting base.user_id_illegal_chars
+     */
+    public function testTheIllegalCharactersAreTheSettings(): void
+    {
+
+        $was = \OWA\Core\CoreAPI::getSetting( 'base', 'user_id_illegal_chars' );
+        \OWA\Core\CoreAPI::setSetting( 'base', 'user_id_illegal_chars', [ '#' ] );
+
+        try {
+            $this->assertTrue( $this->fails( '#owner' ) );
+            $this->assertFalse( $this->fails( '(owner' ) );
+            $this->assertSame( 'owner', \OWA\Module\Base\Classes\Sanitize::cleanUserId( '#owner' ) );
+            $this->assertSame( '(owner', \OWA\Module\Base\Classes\Sanitize::cleanUserId( '(owner' ) );
+        } finally {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'user_id_illegal_chars', $was );
+        }
+    }
 }

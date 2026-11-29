@@ -37,7 +37,6 @@
         "base.rest_api_url",
         "base.ua-regexes",
         "base.use_32bit_hash_before_v2",
-        "base.user_id_illegal_chars",
         "domstream.is_active",
         "domstream.schema_version",
         "sqs.is_active",
