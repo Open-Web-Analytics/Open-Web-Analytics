@@ -7,7 +7,7 @@ import { OWA } from './owa.format.js';
  * The layout shows the report as CARDS on its twelve columns, in the order
  * they will be drawn, each as wide as it will be. Add a widget asks what kind;
  * a card's pencil opens a panel at the right holding everything about that
- * one widget, and its handle moves it.
+ * one widget, and its handle or its Move left and Move right buttons move it.
  *
  * The template hands its data over as JSON in
  *
@@ -857,6 +857,8 @@ export function start( config ) {
                     ( widthWord( colspan ) || say( OWA.l( '%1$s of %2$s' ), colspan, COLUMNS ) )
                     + ' · ' + ( heightWord( rowspan ) || say( OWA.ln( '%d row tall', '%d rows tall', rowspan ), rowspan ) ) ) )
                 .append( jQuery( '<span class="owa_builderBlockTools">' )
+                    .append( stepButton( 'left', title, i === 0 ) )
+                    .append( stepButton( 'right', title, i === widgets.length - 1 ) )
                     .append( jQuery( '<button type="button" class="owa_iconButton owa_builderEdit">' )
                         .attr( { 'aria-label': say( OWA.l( 'Edit %s' ), title ), title: OWA.l( 'Edit' ) } )
                         .append( '<i class="fas fa-pencil-alt" aria-hidden="true"></i>' ) )
@@ -880,9 +882,34 @@ export function start( config ) {
         jQuery( '#customReportEmpty' ).toggle( ! widgets.length );
 
         jQuery( '#widgetBudget' ).text( say( OWA.ln( '%1$s of %2$s widget', '%1$s of %2$s widgets', MAX ), widgets.length, MAX )
-            + ( widgets.length > 1 ? ' · ' + OWA.l( 'drag to reorder' ) : '' ) );
+            + ( widgets.length > 1 ? ' · ' + OWA.l( 'drag or use the arrows to reorder' ) : '' ) );
 
         refreshSaveState();
+    }
+
+    /**
+     * A card's Move left or Move right: one place earlier or later in the
+     * order. At the first card's left and the last card's right it is
+     * disabled rather than left out, so every card has the same controls.
+     *
+     * @param {string}  way       'left' or 'right'
+     * @param {string}  title     the card's name
+     * @param {boolean} disabled  whether the card is already at that end
+     */
+    function stepButton( way, title, disabled ) {
+
+        var left = way === 'left';
+
+        return jQuery( '<button type="button" class="owa_iconButton owa_builderStep">' )
+            .addClass( left ? 'owa_builderStepLeft' : 'owa_builderStepRight' )
+            .attr( {
+                'data-ui': left ? 'builder:move-left' : 'builder:move-right',
+                'aria-label': say( left ? OWA.l( 'Move %s left' ) : OWA.l( 'Move %s right' ), title ),
+                'aria-disabled': disabled ? 'true' : null,
+                title: left ? OWA.l( 'Move left' ) : OWA.l( 'Move right' )
+            } )
+            .prop( 'disabled', disabled )
+            .append( jQuery( '<i aria-hidden="true">' ).attr( 'class', left ? 'fas fa-arrow-left' : 'fas fa-arrow-right' ) );
     }
 
     /** A name's label, from the registry's choices. */
@@ -1715,6 +1742,30 @@ export function start( config ) {
                 jQuery( '#customReportCanvas .owa_builderBlock' ).eq( from + step )
                     .find( '.owa_builderMove' ).trigger( 'focus' );
             }
+        } )
+
+        /*
+         * ...and with the card's Move left and Move right. Focus goes to the
+         * same button on the redrawn card, so pressing it again keeps moving
+         * it; at an end, where that button is disabled, to the other one.
+         */
+        .on( 'click', '.owa_builderStep', function ( e ) {
+
+            e.preventDefault();
+
+            var left = jQuery( this ).hasClass( 'owa_builderStepLeft' );
+            var from = Number( jQuery( this ).closest( '.owa_builderBlock' ).attr( 'data-index' ) );
+            var to   = from + ( left ? -1 : 1 );
+
+            if ( ! moveWidget( from, to ) ) {
+                return;
+            }
+
+            var $moved = jQuery( '#customReportCanvas .owa_builderBlock' ).eq( to );
+            var $same  = $moved.find( left ? '.owa_builderStepLeft' : '.owa_builderStepRight' );
+
+            ( $same.prop( 'disabled' ) ? $moved.find( left ? '.owa_builderStepRight' : '.owa_builderStepLeft' ) : $same )
+                .trigger( 'focus' );
         } )
 
         // ...and by dragging a card onto another: it takes that card's place.

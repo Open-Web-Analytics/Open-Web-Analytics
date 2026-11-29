@@ -19,6 +19,7 @@ final class TextContrastTest extends TestCase
         '.owa .owa_editor .owa_button:disabled, .owa .owa_widgetPanel .owa_button:disabled' => 'a disabled control',
         '.owa_grid .owa_gridPopOption:disabled'                                       => 'a disabled control',
         '.owa_grid .owa_gridIconButton:disabled'                                      => 'a disabled control',
+        '.owa .owa_builderBlockTools .owa_iconButton:disabled'                        => 'a disabled control',
         '.owa_grid .owa_gridShowMore[aria-busy="true"]'                               => 'a disabled control (aria-disabled while its rows load)',
         '.owa_siteControlCaret'                                                       => 'an icon: 4.48:1 is past the 3:1 an icon needs',
     ];
