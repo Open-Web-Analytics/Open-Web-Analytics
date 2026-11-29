@@ -71,16 +71,22 @@ test.describe('docs screenshots: user accounts @docs-screenshots', () => {
     });
 
     test('your own profile', async ({ page }) => {
+        // Tall enough for Save Profile.
+        await page.setViewportSize({ width: 1280, height: 1000 });
         await page.goto(`?owa_do=base.myProfile${on()}`, { waitUntil: 'networkidle' });
         await expect(page.locator('form[name="owa_myProfile"]')).toBeVisible();
         await settle(page);
 
-        await shot(page, 'my-profile', { fullPage: true });
+        await shot(page, 'my-profile');
     });
 
     test('the login form', async ({ page }) => {
         await logout(page);
+        // Signed out with nothing remembered: the form as a new visitor sees it.
+        await page.context().clearCookies();
+        await page.setViewportSize({ width: 900, height: 520 });
         await page.goto('?owa_do=base.loginForm', { waitUntil: 'networkidle' });
+        await expect(page.locator('#owa_loginUserId')).toHaveValue('');
         await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
         await settle(page);
 
