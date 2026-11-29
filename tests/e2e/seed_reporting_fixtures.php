@@ -1372,7 +1372,7 @@ function teardown(): array
             // creating one and swapping it leaves them behind, and the next
             // build derives staging from the live cube's DDL rather than from
             // whatever is sitting there.
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $table, $suffix));
             }
 

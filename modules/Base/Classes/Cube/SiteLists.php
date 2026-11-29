@@ -2,7 +2,7 @@
 namespace OWA\Module\Base\Classes\Cube;
 
 /**
- * The site lists attribution is classified by, as SQL tests and in PHP.
+ * The site lists attribution is classified by.
  *
  *   search     conf/searchengines.php   medium organic; Organic / Paid Search
  *   social     conf/socialnetworks.php  Organic / Paid Social
@@ -23,6 +23,12 @@ namespace OWA\Module\Base\Classes\Cube;
  * first, so the answer does not depend on the order of the lists or of their
  * entries. An entry on two lists is the first list's, in FILES order;
  * SiteListsTest refuses one in the shipped lists.
+ *
+ * CLASSIFIED IN PHP, LOOKED UP IN SQL. A build collects the distinct values
+ * its steps test, classifies each once with longestMatch(), and writes the
+ * ones on a list to a working table (Builder::writeLists()). A step's SQL
+ * reads a value's list from that table by key (lookup()), so a row costs
+ * one key lookup per test rather than a comparison per entry.
  */
 class SiteLists {
 
@@ -34,6 +40,17 @@ class SiteLists {
         'shopping' => [ 'shoppingsites.php', 'tracking.shopping_site_registry' ],
         'webmail'  => [ 'webmailsites.php', 'tracking.webmail_site_registry' ],
     ];
+
+    /** The lists table's key: a value as the step's SQL spells it. */
+    const VALUE_COLUMN = 'sl_value';
+
+    /**
+     * The lists table's other column: the value's list, a key of FILES.
+     *
+     * Both prefixed, because the lookup is a subquery inside a statement over
+     * the cube, which has a column called value.
+     */
+    const LIST_COLUMN = 'sl_list';
 
     /**
      * A list's entries, lowercased, without duplicates.
@@ -131,7 +148,7 @@ class SiteLists {
     }
 
     /**
-     * The list $value is on, or null: the PHP form of classify().
+     * The list $value is on, or null.
      *
      * @param  string|null $value
      * @return string|null a key of FILES
@@ -144,30 +161,57 @@ class SiteLists {
     }
 
     /**
-     * The list $value, an already-lowercased SQL expression, is on, as SQL: a
-     * key of FILES, or '' when it is on none.
+     * The values on a list, of those given: value => its list.
      *
-     * One CASE over every entry, longest first, so the first entry that
-     * matches is the longest. `.value.` LIKE `%.entry.%` is the whole-label
-     * test in one comparison.
+     * What a build writes to its lists table. A value on no list is left
+     * out, and reads as '' (lookup()).
+     *
+     * @param  iterable<mixed> $values
+     * @param  array<string, string>|null $ranked  ranked(), for a caller that asks many times
+     * @return array<string, string>
+     */
+    public static function listsOf( $values, $ranked = null ) {
+
+        $ranked = $ranked ?? self::ranked();
+        $out    = [];
+
+        foreach ( $values as $value ) {
+
+            $match = self::longestMatch( (string) $value, $ranked );
+
+            if ( $match !== null ) {
+
+                $out[ (string) $value ] = $match['list'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The list $value, an SQL expression, is on, as SQL: a key of FILES, or
+     * '' when it is on none.
+     *
+     * A key lookup in the build's lists table, which holds $value's values
+     * only if the build collected them first. So the expression is recorded
+     * on the context, and the builder refuses a build that uses one it does
+     * not collect (Builder::collectedLists()).
      *
      * @param  string  $value
      * @param  Context $context
      * @return string  SQL
      */
-    public static function classify( $value, Context $context ) {
+    public static function lookup( $value, Context $context ) {
 
-        $whens = [];
+        if ( $context->lists === '' ) {
 
-        foreach ( self::ranked() as $entry => $list ) {
-
-            $whens[] = sprintf( "WHEN CONCAT('.', %s, '.') LIKE %s THEN %s",
-                $value,
-                $context->literal( '%.' . addcslashes( (string) $entry, '\\%_' ) . '.%' ),
-                $context->literal( $list ) );
+            throw new \RuntimeException( 'a site list lookup needs the build\'s lists table' );
         }
 
-        return $whens ? 'CASE ' . implode( ' ', $whens ) . " ELSE '' END" : "''";
+        $context->listed[ (string) $value ] = true;
+
+        return sprintf( "COALESCE((SELECT sl.%s FROM %s sl WHERE sl.%s = %s), '')",
+            self::LIST_COLUMN, $context->lists, self::VALUE_COLUMN, $value );
     }
 
     /**
@@ -185,6 +229,6 @@ class SiteLists {
             throw new \InvalidArgumentException( sprintf( 'no site list "%s"', $list ) );
         }
 
-        return sprintf( '(%s = %s)', self::classify( $value, $context ), $context->literal( $list ) );
+        return sprintf( '(%s = %s)', self::lookup( $value, $context ), $context->literal( $list ) );
     }
 }

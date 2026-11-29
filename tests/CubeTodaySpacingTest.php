@@ -153,7 +153,7 @@ final class CubeTodaySpacingTest extends TestCase
 
         \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }

@@ -87,6 +87,6 @@ class MediumStep extends Step {
         return sprintf( "CASE WHEN %1\$s IS NULL OR %1\$s = '' THEN '(none)'"
           . " ELSE CASE %2\$s WHEN 'ai' THEN 'ai-agent' WHEN 'search' THEN 'organic' ELSE 'referral' END END",
             $this->host,
-            SiteLists::classify( $host, $context ) );
+            SiteLists::lookup( $host, $context ) );
     }
 }

@@ -131,7 +131,7 @@ final class CubeStatusTest extends TestCase
         foreach ([self::PROPERTY, self::UNCUBED_PROPERTY] as $property_id) {
             owa_test_remove_property($property_id);
 
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor($property_id), $suffix));
             }
         }

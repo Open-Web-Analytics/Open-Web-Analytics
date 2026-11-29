@@ -99,7 +99,7 @@ final class FunnelCubeCorrectnessTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $cube = \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::PROPERTY);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $cube, $suffix));
         }
 
