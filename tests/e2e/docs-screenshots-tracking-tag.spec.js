@@ -62,13 +62,15 @@ test.describe('docs screenshots: tracking tag @docs-screenshots', () => {
             has: page.getByRole('heading', { name: 'Tracker Settings', exact: true }),
         });
 
-        await settings.getByText('Scroll depth', { exact: true }).click();
+        // One group, opened, with one of its settings overridden (not saved).
+        const scroll = settings.locator('details').filter({ has: page.getByText('Scroll depth', { exact: true }) });
+        await scroll.getByText('Scroll depth', { exact: true }).click();
 
         const thresholds = page.locator('[data-ui="setting:base.tracker_scroll_thresholds"]');
         await thresholds.getByRole('switch').check();
         await thresholds.getByRole('textbox').fill('25, 50, 75, 100');
         await page.mouse.move(5, 795);
 
-        await shot(settings, 'settings');
+        await shot(scroll, 'settings');
     });
 });

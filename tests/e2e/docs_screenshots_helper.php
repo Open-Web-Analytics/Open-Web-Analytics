@@ -618,6 +618,7 @@ function seedEcommerce(): array
     }
 
     \OWA\Core\CoreAPI::setScopedSetting('property', $property_id, 'base', 'enableEcommerceReporting', true);
+    fwrite(STDERR, "[docs_screenshots_helper] setting stored\n");
 
     $raw    = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
     $orders = 0;
@@ -627,12 +628,14 @@ function seedEcommerce(): array
         $raw, db()->prepare(DOCS_SITE_ID)));
 
     if ((int) ($have['c'] ?? 0) === 0) {
+    fwrite(STDERR, "[docs_screenshots_helper] have: " . json_encode($have) . "\n");
 
         $checkouts = db()->get_results(sprintf(
             "SELECT session_id, visitor_id, ts FROM %s WHERE site_id = '%s' AND event_type = 'page_view'"
             . " AND page_path = '/checkout' ORDER BY ts",
             $raw, db()->prepare(DOCS_SITE_ID)));
 
+        fwrite(STDERR, "[docs_screenshots_helper] checkouts: " . count((array) $checkouts) . "\n");
         mt_srand(20261129);
 
         $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
@@ -675,6 +678,7 @@ function seedEcommerce(): array
                 'ct_line_items'   => json_encode($items),
             ]);
 
+            fwrite(STDERR, "[docs_screenshots_helper] logging order $n\n");
             if (\OWA\Core\CoreAPI::logEvent('ecommerce.transaction', $purchase) !== false) {
                 $orders++;
             }
