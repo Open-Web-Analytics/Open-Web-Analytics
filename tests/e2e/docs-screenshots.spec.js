@@ -39,10 +39,25 @@ async function shot(target, name, opts = {}) {
     });
 }
 
-/** Wait for the requests a screen makes after load, and its fonts. */
+/**
+ * Wait for a screen to finish drawing: its requests, the widgets' loading
+ * images, its fonts, and then the charts, which draw after their data arrives.
+ * The pointer is moved off the page's controls so no tooltip is captured.
+ */
 async function settle(page) {
+    await page.mouse.move(5, 795);
     await page.waitForLoadState('networkidle');
+    await expect(page.locator('img.loading:visible')).toHaveCount(0, { timeout: 20_000 });
     await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    // The area charts and share bars draw in after a frame; give them time to finish.
+    await page.waitForTimeout(750);
+}
+
+/** Wait until the page's success message has faded, so a shot does not capture it. */
+async function noFlash(page) {
+    await expect(page.locator('.owa_transientStatus:visible')).toHaveCount(0, { timeout: 15_000 });
 }
 
 async function clickAndWait(page, locator) {
@@ -56,8 +71,6 @@ test.describe('docs screenshots: custom reports @docs-screenshots', () => {
 
     test.skip(!SELFHOST,
         'Seeds its own site and reports; runs only under the self-host e2e runner (OWA_E2E_SELFHOST=1).');
-
-    test.describe.configure({ mode: 'serial' });
 
     test.use({
         viewport: { width: 1280, height: 800 },
@@ -88,6 +101,7 @@ test.describe('docs screenshots: custom reports @docs-screenshots', () => {
     async function openReport(page, reportId) {
         await page.goto(`?owa_do=base.report&owa_reportId=${reportId}${on()}`, { waitUntil: 'networkidle' });
         await page.waitForSelector('.owa_reportGridItem', { timeout: 20_000 });
+        await page.waitForSelector('.owa_reportGridItem svg, .owa_reportGridItem canvas', { timeout: 20_000 });
         await settle(page);
     }
 
@@ -167,6 +181,7 @@ test.describe('docs screenshots: custom reports @docs-screenshots', () => {
         await settle(page);
         await expect(page.getByRole('switch', { name: 'Shared in everyone\'s list' })).toBeChecked();
 
+        await noFlash(page);
         await shot(page, 'editor-saved');
         await shot(page.locator('.owa_editorHead'), 'editor-sharing');
 
@@ -181,10 +196,28 @@ test.describe('docs screenshots: custom reports @docs-screenshots', () => {
         await expect(page.locator('#owa_confirmDialog')).toBeHidden();
     });
 
+    test('the funnel editor', async ({ page }) => {
+        await page.goto(`?owa_do=base.visualizationEdit&owa_visualizationId=${fx.reports.funnel}${on()}`,
+            { waitUntil: 'networkidle' });
+        await expect(page.locator('#owa_funnelPreview .owa_funnelPreviewStep')).toHaveCount(4, { timeout: 20_000 });
+        await settle(page);
+
+        await shot(page, 'funnel-editor');
+    });
+
+    /*
+     * Last, as it changes the Dashboard for the admin fixture user until Reset.
+     *
+     * The Edited tag is a soft check: in v2 at b7393079 a saved version is
+     * stored but not drawn (ConfiguredReport::action() reads the Property from
+     * the request, where it is never set), so the tag never appears. The shot of
+     * it is taken only when it does; the Reset shots are taken either way.
+     */
     test('your version of a shipped report, and Reset', async ({ page }) => {
         await openReport(page, 'dashboard');
 
         const pencil = page.locator('.owa_reportTitle a.owa_titleActionMark[aria-label="Edit your version of this report"]');
+        const edited = page.locator('.owa_reportTitle .owa_titleTag', { hasText: 'Edited' });
 
         await clickAndWait(page, pencil);
         await page.waitForSelector('#customReportForm', { timeout: 20_000 });
@@ -195,14 +228,19 @@ test.describe('docs screenshots: custom reports @docs-screenshots', () => {
 
         await page.locator('.owa_builderBlock', { hasText: 'Most Recent Visits' }).locator('.owa_builderRemove').click();
         await clickAndWait(page, page.locator('#customReportSubmit'));
-        await page.waitForSelector('.owa_reportGridItem', { timeout: 20_000 });
-        await settle(page);
-        await expect(page.locator('.owa_reportTitle .owa_titleTag', { hasText: 'Edited' })).toBeVisible();
+        await expect(page.locator('.owa_transientStatus')).toContainText('Your version of this report is saved.');
 
-        await shot(page, 'shipped-edited');
+        // Opened again on the screenshots' date range, which the save's redirect does not keep.
+        await openReport(page, 'dashboard');
+        await expect.soft(edited, 'the saved version is drawn, tagged Edited').toBeVisible();
+
+        if (await edited.isVisible()) {
+            await shot(page, 'shipped-edited');
+        }
 
         await clickAndWait(page, pencil);
         await page.waitForSelector('#customReportForm', { timeout: 20_000 });
+        await expect(page.locator('[data-ui="custom-report-editor:reset"]')).toBeVisible();
         await page.locator('.owa_editorFoot').scrollIntoViewIfNeeded();
         await settle(page);
 
@@ -214,16 +252,7 @@ test.describe('docs screenshots: custom reports @docs-screenshots', () => {
         await shot(page, 'reset-confirm');
 
         await clickAndWait(page, page.locator('.owa_confirmProceed'));
-        await page.waitForSelector('.owa_reportGridItem', { timeout: 20_000 });
-        await expect(page.locator('.owa_reportTitle .owa_titleTag', { hasText: 'Edited' })).toHaveCount(0);
-    });
-
-    test('the funnel editor', async ({ page }) => {
-        await page.goto(`?owa_do=base.visualizationEdit&owa_visualizationId=${fx.reports.funnel}${on()}`,
-            { waitUntil: 'networkidle' });
-        await expect(page.locator('#owa_funnelPreview .owa_funnelPreviewStep')).toHaveCount(4, { timeout: 20_000 });
-        await settle(page);
-
-        await shot(page, 'funnel-editor');
+        await expect(page.locator('.owa_transientStatus')).toContainText('This report is back to its default.');
+        await expect(edited).toHaveCount(0);
     });
 });

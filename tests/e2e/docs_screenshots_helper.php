@@ -150,6 +150,7 @@ function seed(): array
     }
 
     $reports = seedReports($property_id);
+    markCubeBuildRan();
 
     return [
         'site_id'     => DOCS_SITE_ID,
@@ -518,6 +519,39 @@ function seedFunnel(string $property_id): string
     $report->create();
 
     return $id;
+}
+
+/**
+ * Record a successful run of the cube build job, as the scheduler would.
+ *
+ * The scratch install has no cron, so every page would carry the "Job
+ * Scheduler is not running" banner and every report's "Data as of" would say
+ * the scheduled build is not running (SchedulerHealth, Cube\Status). The
+ * scheduler itself is not run: its jobs include the automatic update check.
+ */
+function markCubeBuildRan(): void
+{
+    $now = time();
+    $job = \OWA\Core\CoreAPI::entityFactory('base.scheduled_job');
+    $job->getByColumn('job_name', \OWA\Module\Base\Classes\Cube\Status::JOB);
+
+    $exists = (bool) $job->get('id');
+
+    if (!$exists) {
+        $job->set('id', $job->generateId(\OWA\Module\Base\Classes\Cube\Status::JOB));
+        $job->set('job_name', \OWA\Module\Base\Classes\Cube\Status::JOB);
+    }
+
+    $job->set('last_run_slot', intdiv($now, 60));
+    $job->set('last_run_at', $now);
+    $job->set('last_finished_at', $now);
+    $job->set('last_duration', 1);
+    $job->set('last_status', 'ok');
+    $job->set('last_message', '');
+    $job->set('last_params', '');
+    $job->set('last_success_at', $now);
+
+    $exists ? $job->update() : $job->create();
 }
 
 /** Created and last updated this many days ago, in the afternoon. */

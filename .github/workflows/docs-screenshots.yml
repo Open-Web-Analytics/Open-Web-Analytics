@@ -76,13 +76,15 @@ jobs:
       - name: Take the screenshots
         run: npx playwright test --config=playwright.selfhost.config.js --grep @docs-screenshots
 
+      # Also when a test failed: the screenshots the others took still arrive.
       - name: Upload the screenshots
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: docs-screenshots
           path: docs-screenshots/
           retention-days: 30
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Upload Playwright report on failure
         if: failure()
