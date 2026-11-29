@@ -49,7 +49,6 @@
         "base.reserved_words",
         "base.rest_api_url",
         "base.timezone",
-        "base.tracker_cache_headers",
         "base.ua-regexes",
         "base.use_32bit_hash_before_v2",
         "base.user_id_illegal_chars",
