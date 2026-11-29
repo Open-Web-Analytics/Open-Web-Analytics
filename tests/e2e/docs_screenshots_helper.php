@@ -603,6 +603,13 @@ const DOCS_PRODUCTS = [
  */
 function seedEcommerce(): array
 {
+    ini_set('display_errors', 'stderr');
+    error_reporting(E_ALL);
+    register_shutdown_function(static function () {
+        fwrite(STDERR, '[docs_screenshots_helper] shutdown: ' . json_encode(error_get_last()) . "\n");
+    });
+    fwrite(STDERR, "[docs_screenshots_helper] seed-ecommerce start\n");
+
     $property_id = propertyOfSite();
 
     if ($property_id === '') {
@@ -676,6 +683,8 @@ function seedEcommerce(): array
         $rc->setTimestamp(time());
     }
 
+    fwrite(STDERR, "[docs_screenshots_helper] orders logged: $orders\n");
+
     $cube = buildCube($property_id);
 
     if (!empty($cube['status'])) {
@@ -684,6 +693,8 @@ function seedEcommerce(): array
     }
 
     markCubeBuildRan();
+
+    fwrite(STDERR, "[docs_screenshots_helper] cube rebuilt\n");
 
     return ['property_id' => $property_id, 'orders' => $orders, 'cube' => $cube];
 }

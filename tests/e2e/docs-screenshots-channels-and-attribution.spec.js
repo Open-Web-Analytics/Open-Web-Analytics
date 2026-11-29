@@ -37,7 +37,9 @@ test.describe('docs screenshots: channels and attribution @docs-screenshots', ()
         test.setTimeout(300_000);
         fs.mkdirSync(SHOTS, { recursive: true });
         fx = helper('seed');
-        helper('seed-ecommerce');
+        const run = require('child_process').spawnSync('php',
+            [require('path').join(__dirname, 'docs_screenshots_helper.php'), 'seed-ecommerce'], { encoding: 'utf8' });
+        console.log('seed-ecommerce', run.status, run.signal, JSON.stringify(run.stdout), run.stderr);
     });
 
     test.afterAll(() => {
