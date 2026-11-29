@@ -33,6 +33,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  */
 final class ScrollDepthReportTest extends TestCase
 {
+
     use ReportWidgetRunner;
 
     const SITE     = 'owa-scroll-depth-report-site';
@@ -190,7 +191,7 @@ final class ScrollDepthReportTest extends TestCase
         $events = [];
         $users  = [];
 
-        foreach ( $this->runWidget( 'scroll-depth', 'depth' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'depth', self::SITE ) as $row ) {
             $events[ (int) $row['scrollDepth']['value'] ] = (int) $row['eventCount']['value'];
             $users[ (int) $row['scrollDepth']['value'] ]  = (int) $row['scrolledUsers']['value'];
         }
@@ -210,7 +211,7 @@ final class ScrollDepthReportTest extends TestCase
     {
         $got = [];
 
-        foreach ( $this->runWidget( 'scroll-depth', 'pages' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'pages', self::SITE ) as $row ) {
             $got[ $row['pagePath']['value'] ][ (int) $row['scrollDepth']['value'] ]
                 = (int) $row['eventCount']['value'];
         }
@@ -232,7 +233,7 @@ final class ScrollDepthReportTest extends TestCase
     {
         $total = 0;
 
-        foreach ( $this->runWidget( 'scroll-depth', 'trend' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'trend', self::SITE ) as $row ) {
             $total += (int) $row['eventCount']['value'];
         }
 

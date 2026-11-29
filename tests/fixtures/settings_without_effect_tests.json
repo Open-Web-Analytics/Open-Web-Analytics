@@ -14,7 +14,6 @@
         "base.auto_update_window",
         "base.db_supported_types",
         "base.directory_index_pages",
-        "base.enableEcommerceReporting",
         "base.install_complete",
         "base.is_active",
         "base.main_absolute_url",
