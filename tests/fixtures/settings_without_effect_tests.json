@@ -1,15 +1,11 @@
 {
     "about": "Settings (module.key) and owa-config.php constants that no test marked @covers-setting proves the effect of. Checked by tests/SettingEffectTestsTest.php: an item leaves untested when a test proving it gains the marker, and a new item ships with such a test. exempt lists items with no effect to test, each with the reason.",
     "untested": [
-        "OWA_AUTH_KEY",
-        "OWA_AUTH_SALT",
         "OWA_CLI_ALLOW_ROOT",
         "OWA_DB_SQL_MODE",
         "OWA_LOCALE",
         "OWA_MAXMIND_DATA_DIR",
         "OWA_MYSQL_CLIENT_FLAGS",
-        "OWA_NONCE_KEY",
-        "OWA_NONCE_SALT",
         "OWA_SECRET",
         "base.additionalCss",
         "base.async_log_dir",
