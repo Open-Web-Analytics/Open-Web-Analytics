@@ -114,6 +114,25 @@ describe('the legacy transaction API', () => {
         expect(purchase).not.toMatch(/[?&](o_id|o_src|o_gw)=/);
     });
 
+    test('setCurrency() trims and upper-cases the currency the transaction is sent with', () => {
+        const t = new OWATracker({ cookie_domain_set: true, cookie_domain: '.shop.example' });
+        t.setSiteId('purchase-site');
+        const urls = [];
+        const OrigImage = global.Image;
+        global.Image = class { set src(v) { urls.push(String(v)); } };
+
+        try {
+            t.setCurrency(' eur ');
+            t.addTransaction('o4', 'web', 10);
+            t.trackTransaction();
+        } finally {
+            global.Image = OrigImage;
+        }
+
+        const purchase = urls.find((u) => /[?&]e_t=purchase(&|$)/.test(u));
+        expect(new URLSearchParams(purchase.split('?')[1]).get('o_cur')).toBe('EUR');
+    });
+
     test('a line item naming neither a sku nor a product name is dropped', () => {
         const { t, sent } = newTracker();
 

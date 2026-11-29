@@ -393,3 +393,64 @@ describe('page-scoped values and page views an SPA sends itself', () => {
         expect(sentTwo[1].page_title).toBe('Route B');
     });
 });
+
+describe('consent state and user id on the beacon', () => {
+
+    let beacons;
+    let OrigImage;
+
+    beforeEach(() => {
+        window.owa_baseUrl = 'https://owa.example.test/';
+        beacons = [];
+        OrigImage = global.Image;
+        global.Image = class { set src(v) { beacons.push(v); } };
+    });
+
+    afterEach(() => {
+        global.Image = OrigImage;
+        delete window.owa_baseUrl;
+    });
+
+    function nextBeacon(t) {
+        t.trackPageView('https://cv.example/p');
+        return new URLSearchParams(beacons[beacons.length - 1].split('?')[1]);
+    }
+
+    test('setConsentState trims and lower-cases granted onto the next beacon', () => {
+        const t = newTracker();
+
+        t.setConsentState(' Granted ');
+
+        expect(nextBeacon(t).get('v_cs')).toBe('granted');
+    });
+
+    test('a consent state other than granted or denied is not sent', () => {
+        const t = newTracker();
+
+        t.setConsentState('maybe');
+        t.setConsentState(undefined);
+
+        expect(nextBeacon(t).has('v_cs')).toBe(false);
+    });
+
+    test('a consent state other than granted or denied keeps the earlier one', () => {
+        const t = newTracker();
+        t.setConsentState('denied');
+
+        t.setConsentState('maybe');
+        t.setConsentState(undefined);
+
+        expect(nextBeacon(t).get('v_cs')).toBe('denied');
+    });
+
+    test.each(['', null, undefined])('setUserId(%p) clears the id from the beacon and the visitor store', (value) => {
+        const t = newTracker();
+        t.setUserId('person-1');
+        expect(nextBeacon(t).get('u_id')).toBe('person-1');
+
+        t.setUserId(value);
+
+        expect(nextBeacon(t).has('u_id')).toBe(false);
+        expect(OWA.getState('v', 'user_id')).toBeFalsy();
+    });
+});

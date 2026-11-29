@@ -1847,13 +1847,16 @@ class TrackingEventHelpers {
     }
 
     /**
+     * The parser's Other, its answer when no rule matched, is absent, as a
+     * placeholder brand or model is.
+     *
      * @param  mixed $browser_type
      * @param  Event $event
-     * @return string
+     * @return string|null
      */
     public static function resolveBrowserType( $browser_type, $event ) {
 
-        return self::browscapFor( $event )->getUaFamily();
+        return self::absentIfUnmatched( self::browscapFor( $event )->getUaFamily() );
     }
 
     /**
@@ -1867,13 +1870,26 @@ class TrackingEventHelpers {
     }
 
     /**
+     * The parser's Other, its answer when no rule matched, is absent.
+     *
      * @param  mixed $os
      * @param  Event $event
-     * @return string
+     * @return string|null
      */
     public static function resolveOs ( $os, $event ) {
 
-        return self::browscapFor( $event )->getOsFamily();
+        return self::absentIfUnmatched( self::browscapFor( $event )->getOsFamily() );
+    }
+
+    /**
+     * @param  mixed $family a family as the parser answers it
+     * @return string|null
+     */
+    private static function absentIfUnmatched( $family ) {
+
+        $family = (string) $family;
+
+        return $family === '' || strtolower( $family ) === 'other' ? null : $family;
     }
 
     /**

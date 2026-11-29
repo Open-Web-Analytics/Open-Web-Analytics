@@ -37,6 +37,8 @@ const EVENT_NAME = 'domstream';
  * characters -- less a sample's room, as a chunk is sent once it reaches the
  * limit, not before -- the longest gap a sample may record, and the longest
  * text. A site's options are held to these; DomstreamLimitsTest compares them.
+ * domstreamFlushInterval is held to the longest recording. A value that is
+ * not a positive number is the default.
  *
  * domstreamMaxChars is also held to what a browser sends: the chunk goes as a
  * form-urlencoded body, about twice its characters once encoded, and a
@@ -46,6 +48,7 @@ const LIMITS = {
     domstreamMaxSamples: 1000,
     domstreamMaxChars: 28000,
     domstreamMaxDurationMsec: 3600000,
+    domstreamFlushInterval: 3600000,
 };
 
 const MAX_TEXT = 255;
@@ -63,7 +66,7 @@ const DEFAULTS = {
      */
     domstreamSampleRate: 100,
     /**
-     * Milliseconds between the chunks of a recording.
+     * Milliseconds between the chunks of a recording, at most 3600000.
      *
      * @option
      */
@@ -129,7 +132,8 @@ class Recorder {
         // A site's own value, held to what the server accepts (LIMITS).
         if ( LIMITS[ name ] !== undefined ) {
 
-            value = Math.min( Number( value ) || DEFAULTS[ name ], LIMITS[ name ] );
+            value = Number( value ) > 0 ? Number( value ) : DEFAULTS[ name ];
+            value = Math.min( value, LIMITS[ name ] );
         }
 
         return value;

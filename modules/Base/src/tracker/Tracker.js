@@ -1631,8 +1631,9 @@ class OWATracker  {
     }
 
     /**
-     * The base URL of the OWA install, ending in `/`. Beacons go to its
-     * log.php unless setLoggerEndpoint() says otherwise.
+     * The base URL of the OWA install. Beacons go to its log.php unless
+     * setLoggerEndpoint() says otherwise. A `/` is added when it does not end
+     * in one, and a value that is not a string is ignored.
      *
      * A tag that defines `owa_baseUrl` has set it already.
      *
@@ -1641,7 +1642,20 @@ class OWATracker  {
      */
     setEndpoint(endpoint) {
 
+        if ( typeof endpoint !== 'string' || endpoint.trim() === '' ) {
+
+            OWA.debug( 'setEndpoint: ignored an endpoint that is not a string' );
+
+            return;
+        }
+
         endpoint = ('https:' == document.location.protocol ? window.owa_baseSecUrl || endpoint.replace(/http:/, 'https:') : endpoint );
+
+        if ( endpoint.slice( -1 ) !== '/' ) {
+
+            endpoint += '/';
+        }
+
         this.setOption('baseUrl', endpoint);
         OWA.config.baseUrl = endpoint;
     }

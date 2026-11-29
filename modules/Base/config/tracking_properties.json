@@ -1432,7 +1432,7 @@
         "note": "The PAGE’s host, not HTTP_HOST, which is this server’s. Falls back to whatever the property already held; nothing on the wire can set it, since set_by event means admitRequestParams() refuses a beacon that names it."
     },
     "browser_type": {
-        "description": "The browser's name, from the user agent.",
+        "description": "The browser's name, from the user agent. Absent for an agent the parser does not recognise.",
         "set_by": "event",
         "from": [
             "HTTP_USER_AGENT"
@@ -1448,7 +1448,7 @@
         ]
     },
     "os": {
-        "description": "The operating system's name, from the user agent.",
+        "description": "The operating system's name, from the user agent. Absent for an agent the parser does not recognise.",
         "set_by": "event",
         "from": [
             "HTTP_USER_AGENT"
