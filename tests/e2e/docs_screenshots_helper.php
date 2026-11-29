@@ -585,26 +585,49 @@ function dateReport(string $id, int $days): void
  * while the shots are taken; cleanup-account puts them back.
  */
 
-// The analyst fixture user of seed_reporting_fixtures.php.
-const DOCS_REPORTER_ID = 'owa-e2e-reporter@example.test';
+/*
+ * Functions rather than constants: these lines run after the switch above, so
+ * a const declared here would not be defined yet when its command runs.
+ */
+
+/** The analyst fixture user of seed_reporting_fixtures.php. */
+function docsReporterId(): string
+{
+    return 'owa-e2e-reporter@example.test';
+}
 
 /** user_id => list of [name, scope, days ago made, minutes ago last used or null, from]. */
-const DOCS_APP_PASSWORDS = [
-    DOCS_ADMIN_ID    => [
-        ['Nightly export script', 'read', 21, 340, '203.0.113.40'],
-        ['Dashboard sync',        'full', 9,  12,  '203.0.113.7'],
-        ['Old laptop',            'read', 64, null, ''],
-    ],
-    DOCS_REPORTER_ID => [
-        ['Weekly report export',  'read', 5,  1500, '198.51.100.20'],
-    ],
-];
+function docsAppPasswords(): array
+{
+    return [
+        DOCS_ADMIN_ID    => [
+            ['Nightly export script', 'read', 21, 340,  '203.0.113.40'],
+            ['Dashboard sync',        'full', 9,  12,   '203.0.113.7'],
+            ['Old laptop',            'read', 64, null, ''],
+        ],
+        docsReporterId() => [
+            ['Weekly report export',  'read', 5,  1500, '198.51.100.20'],
+        ],
+    ];
+}
 
-/** The name the spec gives the password it makes in the Add dialog. */
-const DOCS_APP_PASSWORD_MADE = 'Spreadsheet import';
+/** The name the application passwords spec types in the Add dialog, should it ever save one. */
+function docsAppPasswordTyped(): string
+{
+    return 'Spreadsheet import';
+}
 
-const DOCS_NOTICE_SOURCES = ['docs_screenshots_release', 'docs_screenshots_update', 'docs_screenshots_app_password'];
-const DOCS_E2E_NOTICE_SOURCE = 'e2e_fixture';
+/** The sources of the notifications seed-account writes. */
+function docsNoticeSources(): array
+{
+    return ['docs_screenshots_release', 'docs_screenshots_update', 'docs_screenshots_app_password'];
+}
+
+/** The e2e fixture notifications' source (E2E_NOTIFICATION_SOURCE in seed_reporting_fixtures.php). */
+function docsE2eNoticeSource(): string
+{
+    return 'e2e_fixture';
+}
 
 function seedAccount(): array
 {
@@ -615,7 +638,7 @@ function seedAccount(): array
 
     $table = \OWA\Module\Base\Classes\AppPasswords::table();
 
-    foreach (DOCS_APP_PASSWORDS as $user_id => $rows) {
+    foreach (docsAppPasswords() as $user_id => $rows) {
 
         foreach ($rows as [$name, $scope, $days, $used, $from]) {
 
@@ -654,9 +677,9 @@ function cleanupAccount(): array
 {
     $removed = ['app_passwords' => 0, 'notifications' => 0];
 
-    foreach (DOCS_APP_PASSWORDS as $user_id => $rows) {
+    foreach (docsAppPasswords() as $user_id => $rows) {
 
-        $names = array_merge(array_column($rows, 0), [DOCS_APP_PASSWORD_MADE]);
+        $names = array_merge(array_column($rows, 0), [docsAppPasswordTyped()]);
 
         foreach (\OWA\Module\Base\Classes\AppPasswords::forUser($user_id) as $row) {
 
@@ -676,7 +699,7 @@ function cleanupAccount(): array
 
     foreach (noticeRows() as $row) {
 
-        if (in_array((string) $row['source'], DOCS_NOTICE_SOURCES, true)
+        if (in_array((string) $row['source'], docsNoticeSources(), true)
             || (string) $row['source'] === 'app_password' && (string) $row['user_id'] === DOCS_ADMIN_ID) {
 
             \OWA\Core\CoreAPI::entityFactory('base.notification')->delete($row['id']);
@@ -684,10 +707,10 @@ function cleanupAccount(): array
         }
 
         // Every state row of these, and the admin's of the e2e fixture ones.
-        if (in_array((string) $row['source'], DOCS_NOTICE_SOURCES, true)
+        if (in_array((string) $row['source'], docsNoticeSources(), true)
             || (string) $row['source'] === 'app_password' && (string) $row['user_id'] === DOCS_ADMIN_ID) {
             noticeStateDelete((string) $row['id'], '');
-        } elseif ((string) $row['source'] === DOCS_E2E_NOTICE_SOURCE) {
+        } elseif ((string) $row['source'] === docsE2eNoticeSource()) {
             noticeStateDelete((string) $row['id'], DOCS_ADMIN_ID);
         }
     }
@@ -733,7 +756,7 @@ function seedAccountNotices(): int
     foreach (noticeRows() as $row) {
 
         // Out of the admin's bell while the shots are taken.
-        if ((string) $row['source'] === DOCS_E2E_NOTICE_SOURCE) {
+        if ((string) $row['source'] === docsE2eNoticeSource()) {
             $nm::dismiss((string) $row['id'], DOCS_ADMIN_ID);
         }
 
@@ -776,7 +799,7 @@ function noticeStateDelete(string $notification_id, string $user_id): void
 function reporterRowId(): int
 {
     $u = \OWA\Core\CoreAPI::entityFactory('base.user');
-    $u->load(DOCS_REPORTER_ID, 'user_id');
+    $u->load(docsReporterId(), 'user_id');
 
     return (int) $u->get('id');
 }
