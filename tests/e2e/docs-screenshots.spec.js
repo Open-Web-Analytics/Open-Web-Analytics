@@ -14,58 +14,16 @@
  * images/v2/custom-reports/.
  */
 const fs = require('fs');
-const path = require('path');
-const { execFileSync } = require('child_process');
 const { test, expect } = require('@playwright/test');
 const { adminLogin } = require('./fixtures');
 const { pickField, selectCondition } = require('./field-chooser.js');
+const lib = require('./docs-screenshots-lib.js');
+const { helper, settle, noFlash, clickAndWait, PERIOD } = lib;
 
 const SELFHOST = process.env.OWA_E2E_SELFHOST === '1';
-const HELPER = path.join(__dirname, 'docs_screenshots_helper.php');
-const SHOTS = path.join(__dirname, '..', '..', 'docs-screenshots', 'custom-reports');
-const PERIOD = 'last_thirty_days';
+const SHOTS = lib.shotsDir('custom-reports');
 
-function helper(cmd) {
-    return JSON.parse(execFileSync('php', [HELPER, cmd], { encoding: 'utf8' }));
-}
-
-/** Write a screenshot of the page, or of one element, as <name>.png. */
-async function shot(target, name, opts = {}) {
-    await target.screenshot({
-        path: path.join(SHOTS, `${name}.png`),
-        animations: 'disabled',
-        caret: 'hide',
-        ...opts,
-    });
-}
-
-/**
- * Wait for a screen to finish drawing: its requests, the widgets' loading
- * images, its fonts, and then the charts, which draw after their data arrives.
- * The pointer is moved off the page's controls so no tooltip is captured.
- */
-async function settle(page) {
-    await page.mouse.move(5, 795);
-    await page.waitForLoadState('networkidle');
-    await expect(page.locator('img.loading:visible')).toHaveCount(0, { timeout: 20_000 });
-    await page.evaluate(() => document.fonts.ready);
-    await page.evaluate(() => new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    // The area charts and share bars draw in after a frame; give them time to finish.
-    await page.waitForTimeout(750);
-}
-
-/** Wait until the page's success message has faded, so a shot does not capture it. */
-async function noFlash(page) {
-    await expect(page.locator('.owa_transientStatus:visible')).toHaveCount(0, { timeout: 15_000 });
-}
-
-async function clickAndWait(page, locator) {
-    await Promise.all([
-        page.waitForNavigation({ waitUntil: 'networkidle' }),
-        locator.click(),
-    ]);
-}
+const shot = (target, name, opts = {}) => lib.shot(SHOTS, target, name, opts);
 
 test.describe('docs screenshots: custom reports @docs-screenshots', () => {
 

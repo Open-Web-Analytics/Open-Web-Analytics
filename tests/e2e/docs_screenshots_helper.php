@@ -292,6 +292,7 @@ function seedTraffic(): int
         $person     = $people[$who];
         $session_id = guid();
         $at         = $visit['at'];
+        $engaged    = 0;
 
         foreach (array_values($visit['pages']) as $i => $path) {
 
@@ -325,6 +326,11 @@ function seedTraffic(): int
                 'guid'                   => guid(),
             ];
 
+            // Time engaged on the previous page arrives with the next event.
+            if ($engaged > 0) {
+                $props['engagement_msec'] = $engaged;
+            }
+
             if ($referer !== '') {
                 $props['HTTP_REFERER'] = $referer;
             }
@@ -337,7 +343,9 @@ function seedTraffic(): int
                 $logged++;
             }
 
-            $at += mt_rand(30, 150);
+            $gap      = mt_rand(30, 150);
+            $at      += $gap;
+            $engaged  = $gap * mt_rand(500, 950);
         }
 
         $people[$who]['sessions']++;
