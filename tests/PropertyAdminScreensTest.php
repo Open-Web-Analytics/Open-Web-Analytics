@@ -345,7 +345,7 @@ final class PropertyAdminScreensTest extends TestCase
     /**
      * A rename stores the trimmed name on the one Organization and returns to
      * its screen with its message; a blank one, through the dispatcher's
-     * checks, changes nothing.
+     * checks, changes nothing and is drawn again with its reason.
      */
     public function testARenameIsStoredTrimmedAndABlankOneIsNot(): void
     {
@@ -382,8 +382,11 @@ final class PropertyAdminScreensTest extends TestCase
                 }
             } );
 
-            $this->assertStringContainsString( 'Name is required.', (string) ( $refused['error_msg'] ?? '' ),
-                'refused by its validation, past the capability and nonce checks' );
+            // Refused by its validation, past the capability and nonce checks, and
+            // the Organization screen drawn again with the reason (SettingsForm::redrawRefused()).
+            $this->assertSame( 'base.organizationProfile', $refused['subview'] ?? null );
+            $this->assertStringContainsString( 'Name is required.', (string) json_encode( $refused['validation_errors'] ?? [] ) );
+            $this->assertArrayNotHasKey( 'status_code', $refused, 'not "renamed"' );
             $this->assertSame( 'Renamed Organization', self::organizationName( $id ), 'a blank name is refused' );
         } finally {
             $restore = \OWA\Core\CoreAPI::entityFactory( 'base.organization' );
