@@ -7,6 +7,8 @@
  * Usage (from the repo root, under the self-hosted e2e runner only):
  *   php tests/e2e/docs_screenshots_helper.php seed      # prints the ids as JSON
  *   php tests/e2e/docs_screenshots_helper.php cleanup   # removes the reports and favorites
+ *   php tests/e2e/docs_screenshots_helper.php admin spam,events,dimensions,currency,overrides
+ *                                                       # after seed: the admin screens' data
  *
  * Its own site and Property, so the screenshots show none of the reporting
  * fixtures. The page views go through logEvent, as the tracker's do, and the
@@ -112,8 +114,10 @@ $cmd = $argv[1] ?? '';
 switch ($cmd) {
     case 'seed':    out(seed());    break;
     case 'cleanup': out(cleanup()); break;
+    // The admin screens' pages (docs-screenshots-<settings, spam-detection, ...>.spec.js); after seed.
+    case 'admin':   out(seedAdmin(explode(',', $argv[2] ?? ''))); break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup | admin\n");
         exit(2);
 }
 
@@ -170,6 +174,8 @@ function cleanup(): array
     if ($property_id === '') {
         return ['removed' => 0];
     }
+
+    cleanupAdmin($property_id);
 
     db()->selectFrom('owa_custom_report');
     db()->selectColumn('id');
@@ -569,4 +575,267 @@ function dateReport(string $id, int $days): void
 
     db()->query('UPDATE owa_custom_report SET creation_timestamp = ?, last_updated_timestamp = ? WHERE id = ?',
         [$when - 86400, $when, $id]);
+}
+
+/*
+ * THE ADMIN SCREENS' DATA (case 'admin'), and cleanupAdmin(), which cleanup()
+ * runs: blocked spam counts, two custom dimensions, custom events in the
+ * seeded sessions, the Currency Conversion module with a week of rates, and
+ * the Property and Profile overrides the settings screens show.
+ */
+
+const DOCS_DIMENSIONS = [
+    ['key' => 'plan', 'scope' => 'user', 'type' => 'string', 'label' => 'Membership plan'],
+    ['key' => 'gear_category', 'scope' => 'event', 'type' => 'string', 'label' => 'Gear category'],
+];
+
+/** A custom event, the page whose views it follows, and how many of those views send it. */
+const DOCS_CUSTOM_EVENTS = [
+    ['size_guide_open', '/tents/alpine-2', 2, ['eps_product' => 'Alpine 2']],
+    ['size_guide_open', '/backpacks/trail-40', 2, ['eps_product' => 'Trail 40']],
+    ['newsletter_signup', '/blog/weekend-hiking-packing-list', 3, ['eps_form' => 'footer']],
+    ['newsletter_signup', '/blog/how-to-choose-a-tent', 3, ['eps_form' => 'inline']],
+    ['coupon_applied', '/checkout', 1, ['eps_code' => 'SPRING10', 'epn_discount' => 10]],
+    ['store_locator_search', '/contact', 1, ['eps_postcode' => '94110']],
+];
+
+/** Blocked beacons by day: days ago => list of [how many, the rules each met]. */
+const DOCS_SPAM_BLOCKS = [
+    0 => [[23, ['UA_ROBOT_TOKEN']], [9, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']], [4, ['UA_PARSER_SPIDER']]],
+    1 => [[31, ['UA_ROBOT_TOKEN']], [6, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']]],
+];
+
+/** EUR rates of the currencies the screenshots name, per day. */
+const DOCS_RATES = ['USD' => '1.0817', 'GBP' => '0.8342', 'JPY' => '160.12', 'CAD' => '1.4950'];
+
+/**
+ * @param list<string> $parts spam, events, dimensions, currency, overrides
+ */
+function seedAdmin(array $parts): array
+{
+    $property_id = propertyOfSite();
+
+    if ($property_id === '') {
+        fwrite(STDERR, "[docs_screenshots_helper] run seed first.\n");
+        exit(1);
+    }
+
+    cleanupAdmin($property_id);
+
+    $out = ['property_id' => $property_id];
+
+    foreach ($parts as $part) {
+        switch ($part) {
+            case 'spam':       $out['spam_blocks'] = seedSpamBlocks(); break;
+            case 'events':     $out['events'] = seedCustomEvents(); $out['cube'] = buildCube($property_id); break;
+            case 'dimensions': $out['dimensions'] = seedDimensions($property_id); break;
+            case 'currency':   $out['currency'] = seedCurrency(); break;
+            case 'overrides':  $out['overrides'] = seedOverrides($property_id); break;
+            default:
+                fwrite(STDERR, "[docs_screenshots_helper] unknown admin part '$part'.\n");
+                exit(2);
+        }
+    }
+
+    return $out;
+}
+
+function seedSpamBlocks(): int
+{
+    $n = 0;
+
+    foreach (DOCS_SPAM_BLOCKS as $days_ago => $groups) {
+
+        $day = (int) date('Ymd', strtotime("-$days_ago day", time()));
+
+        foreach ($groups as [$count, $rules]) {
+            for ($i = 0; $i < $count; $i++) {
+                \OWA\Module\Base\Classes\Spam\Blocks::record($day, DOCS_SITE_ID, $rules);
+                $n++;
+            }
+        }
+    }
+
+    return $n;
+}
+
+/** Custom events sent from some of the seeded page views, twenty seconds after each. */
+function seedCustomEvents(): int
+{
+    mt_srand(20261129);
+
+    $raw    = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $rc     = \OWA\Core\CoreAPI::requestContainerSingleton();
+    $logged = 0;
+
+    foreach (DOCS_CUSTOM_EVENTS as [$name, $path, $every, $props]) {
+
+        $rows = db()->get_results(sprintf(
+            "SELECT visitor_id, session_id, ts, page_location, page_title, raw_ua, ip_address, visitor_fsts, prior_sessions, session_start_ts"
+            . " FROM %s WHERE site_id = '%s' AND event_type = 'page_view' AND page_path = '%s' ORDER BY ts",
+            $raw, db()->prepare(DOCS_SITE_ID), db()->prepare($path)));
+
+        foreach ((array) $rows as $i => $row) {
+
+            if ($i % $every !== 0) {
+                continue;
+            }
+
+            $at = intdiv((int) $row['ts'], 1000000) + 20;
+            $rc->setTimestamp($at);
+
+            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $event->setEventType($name);
+            $event->setProperties(array_merge([
+                'site_id'            => DOCS_SITE_ID,
+                'session_id'         => $row['session_id'],
+                'visitor_id'         => $row['visitor_id'],
+                'num_prior_sessions' => (int) $row['prior_sessions'],
+                'sts'                => intdiv((int) $row['session_start_ts'], 1000000) ?: $at,
+                'fsts'               => intdiv((int) $row['visitor_fsts'], 1000000) ?: $at,
+                'page_location'      => $row['page_location'],
+                'page_title'         => $row['page_title'],
+                'HTTP_USER_AGENT'    => $row['raw_ua'] ?: DOCS_USER_AGENTS[0],
+                'ip_address'         => $row['ip_address'],
+                'guid'               => guid(),
+            ], $props));
+
+            if (\OWA\Core\CoreAPI::logEvent($name, $event) !== false) {
+                $logged++;
+            }
+        }
+    }
+
+    $rc->setTimestamp(time());
+
+    return $logged;
+}
+
+/** The first dimension added to the cube (Reportable), the second left to the next build (Being added). */
+function seedDimensions(string $property_id): array
+{
+    $out = [];
+
+    foreach (DOCS_DIMENSIONS as $i => $d) {
+
+        $result = \OWA\Module\Base\Classes\Cube\Dimensions::register($property_id, [$d]);
+
+        if (empty($result['ok'])) {
+            fwrite(STDERR, "[docs_screenshots_helper] dimension {$d['key']} refused: {$result['error']}\n");
+            exit(1);
+        }
+
+        if ($i === 0) {
+            $applied = \OWA\Module\Base\Classes\Cube\Dimensions::reconcile($property_id);
+
+            if (empty($applied['ok'])) {
+                fwrite(STDERR, "[docs_screenshots_helper] dimension {$d['key']} not added: {$applied['error']}\n");
+                exit(1);
+            }
+        }
+
+        $out[] = $d['key'];
+    }
+
+    return $out;
+}
+
+/** Currency Conversion active, with the last week of working days' rates. */
+function seedCurrency(): array
+{
+    $problem = null;
+
+    if (!\OWA\Core\CoreAPI::installModule('currency_conversion', $problem)) {
+        fwrite(STDERR, "[docs_screenshots_helper] currency_conversion not installed: $problem\n");
+        exit(1);
+    }
+
+    $rates = [];
+
+    for ($days_ago = 7; $days_ago >= 1; $days_ago--) {
+
+        $midnight = strtotime('today UTC') - $days_ago * 86400;
+
+        if ((int) gmdate('N', $midnight) > 5) {
+            continue;
+        }
+
+        foreach (DOCS_RATES as $currency => $rate) {
+            $rates[] = ['day' => (int) gmdate('Ymd', $midnight), 'currency' => $currency, 'rate' => $rate];
+        }
+    }
+
+    $stored = \OWA\Module\CurrencyConversion\Classes\Rates::store($rates);
+
+    if ($stored === false) {
+        fwrite(STDERR, "[docs_screenshots_helper] the rates were not stored.\n");
+        exit(1);
+    }
+
+    return $stored;
+}
+
+/** A Property and a Profile value of their own, so the screens show an Override switch on. */
+function seedOverrides(string $property_id): int
+{
+    $set = [
+        ['property', $property_id, 'attribution_lookback_days', 30],
+        ['profile', DOCS_SITE_ID, 'anonymize_ips', true],
+        ['profile', DOCS_SITE_ID, 'excluded_ips', '203.0.113.7, 203.0.113.8'],
+        ['profile', DOCS_SITE_ID, 'query_string_filters', 'sessionid, email'],
+    ];
+
+    $n = 0;
+
+    foreach ($set as [$scope, $id, $name, $value]) {
+
+        if (!\OWA\Core\CoreAPI::setScopedSetting($scope, $id, 'base', $name, $value)) {
+            fwrite(STDERR, "[docs_screenshots_helper] $name was not stored at $scope.\n");
+            exit(1);
+        }
+
+        $n++;
+    }
+
+    return $n;
+}
+
+/** Remove what seedAdmin() writes. The cube is rebuilt when custom events were removed. */
+function cleanupAdmin(string $property_id): void
+{
+    \OWA\Core\CoreAPI::clearScopedSetting('property', $property_id, 'base', 'attribution_lookback_days');
+
+    foreach (['anonymize_ips', 'excluded_ips', 'query_string_filters'] as $name) {
+        \OWA\Core\CoreAPI::clearScopedSetting('profile', DOCS_SITE_ID, 'base', $name);
+    }
+
+    $blocks = \OWA\Core\CoreAPI::entityFactory('base.spam_block')->getTableName();
+    db()->query(sprintf("DELETE FROM %s WHERE site_id = '%s'", $blocks, db()->prepare(DOCS_SITE_ID)));
+
+    $registered = array_column(\OWA\Module\Base\Classes\Cube\Dimensions::forProperty($property_id), 'dimension_key');
+
+    foreach (DOCS_DIMENSIONS as $d) {
+        if (in_array($d['key'], $registered, true)) {
+            \OWA\Module\Base\Classes\Cube\Dimensions::deregister($property_id, $d['key']);
+        }
+    }
+
+    \OWA\Module\Base\Classes\Cube\Dimensions::reconcile($property_id);
+
+    if (\OWA\Core\CoreAPI::getSetting('currency_conversion', 'is_active')) {
+        $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+        db()->query(sprintf("DELETE FROM %s WHERE currency IN ('%s')", $rates, implode("','", array_keys(DOCS_RATES))));
+        \OWA\Core\CoreAPI::deactivateModule('currency_conversion');
+    }
+
+    $raw   = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $names = array_unique(array_column(DOCS_CUSTOM_EVENTS, 0));
+    $row   = db()->get_row(sprintf("SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type IN ('%s')",
+        $raw, db()->prepare(DOCS_SITE_ID), implode("','", $names)));
+
+    if ((int) ($row['c'] ?? 0) > 0) {
+        db()->query(sprintf("DELETE FROM %s WHERE site_id = '%s' AND event_type IN ('%s')",
+            $raw, db()->prepare(DOCS_SITE_ID), implode("','", $names)));
+        buildCube($property_id);
+    }
 }
