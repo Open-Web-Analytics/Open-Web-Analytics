@@ -50,9 +50,6 @@
         "domstream.is_active",
         "domstream.schema_version",
         "maxmind_geoip.db_license_key",
-        "maxmind_geoip.lookup_method",
-        "maxmind_geoip.ws_license_key",
-        "maxmind_geoip.ws_user_name",
         "sqs.is_active",
         "sqs.schema_version"
     ],
