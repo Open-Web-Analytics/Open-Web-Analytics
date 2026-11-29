@@ -50,6 +50,7 @@ final class CapabilitiesAndPropertyAccessTest extends TestCase
     protected function tearDown(): void
     {
         \OWA\Core\CoreAPI::serviceSingleton()->current_user = $this->previous_user;
+        \OWA\Module\Base\Classes\Cube\Cubes::forgetExistence();
         $this->restoreSettings();
     }
 
@@ -241,6 +242,133 @@ final class CapabilitiesAndPropertyAccessTest extends TestCase
             [ 'property_id' => self::PROPERTY_B ], $editor ), 'the preview names its Property as property_id' );
         $this->assertTrue( $this->allows( \OWA\Module\Base\Controller\OptionsGeneral::class, [], $editor ),
             'an install screen needs no Property' );
+    }
+
+    // ------------------------------------------------------ capability gate
+
+    /**
+     * A role holding every capability an administrator holds but $missing,
+     * granted Property A. create_properties is never held: with it, a refused
+     * Property request asks the database whether the Property is empty.
+     */
+    private function userOfAWithAllBut( string $missing ): \OWA\Module\Base\Classes\ServiceUser
+    {
+        $all  = (array) ( \OWA\Core\CoreAPI::getSetting( 'base', 'capabilities' )['admin'] ?? [] );
+        $role = 'owatest_all_but_' . ( $missing ?: 'create_properties' );
+
+        $this->settings()->addCapabilityToRole( $role,
+            array_values( array_diff( $all, [ $missing, 'create_properties' ] ) ) );
+
+        return $this->user( $role, [ self::SITE_A => self::PROPERTY_A ] );
+    }
+
+    /**
+     * The controller's capability gate, as doAction() runs it on a web app
+     * request: whether it let the current user through, and the controller's
+     * data after it.
+     *
+     * The request type is a setting another test file may leave at cli or
+     * rest, where the refusal has no menu or is a 403; the snapshot restores
+     * it. The refusal's menu reads the Property of the user's Profile, so that
+     * is set here rather than read from the database.
+     *
+     * @return array{0: bool, 1: array<string, mixed>, 2: \OWA\Core\Controller}
+     */
+    private function gate( string $class, array $params ): array
+    {
+        \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', \OWA\Core\RequestType::UI );
+
+        $memo = new ReflectionProperty( \OWA\Module\Base\Classes\Cube\Cubes::class, 'property_of_site' );
+        $memo->setValue( null, [ self::SITE_A => self::PROPERTY_A ] );
+
+        $auth   = \OWA\Core\Auth::get_instance();
+        $method = $auth->auth_method;
+        $auth->auth_method = null;
+
+        try {
+            $controller = new $class( $params );
+            $passed     = ( new ReflectionMethod( $controller, 'checkCapabilityAndAuthenticateUser' ) )
+                ->invoke( $controller, $controller->getRequiredCapability() );
+        } finally {
+            $auth->auth_method = $method;
+        }
+
+        $data = (array) ( new ReflectionProperty( \OWA\Core\Controller::class, 'data' ) )->getValue( $controller );
+
+        return [ (bool) $passed, $data, $controller ];
+    }
+
+    /**
+     * Each controller a user with access to Property A is refused without its
+     * capability: class, capability, request, whether it needs a nonce.
+     */
+    public static function capabilityGates(): array
+    {
+        $onA = [ 'propertyId' => self::PROPERTY_A ];
+        $B   = '\\OWA\\Module\\Base\\Controller\\';
+
+        return [
+            'base.moduleActivate'            => [ $B . 'ModuleActivate', 'edit_modules', [], true ],
+            'base.moduleDeactivate'          => [ $B . 'ModuleDeactivate', 'edit_modules', [], true ],
+            'base.goalEventDefinitions'      => [ $B . 'GoalEventDefinitions', 'edit_settings', $onA, false ],
+            'base.goalEventDefinitionEdit'   => [ $B . 'GoalEventDefinitionEdit', 'edit_settings', $onA, false ],
+            'base.goalEventDefinitionSave'   => [ $B . 'GoalEventDefinitionSave', 'edit_settings', $onA, true ],
+            'base.goalEventDefinitionDelete' => [ $B . 'GoalEventDefinitionDelete', 'edit_settings', $onA, true ],
+            'base.optionsModules'            => [ $B . 'OptionsModules', 'edit_modules', [], false ],
+            'base.optionsUpdate'             => [ $B . 'OptionsUpdate', 'edit_settings', [], true ],
+            'base.optionsUpdates'            => [ $B . 'OptionsUpdates', 'edit_settings', [], false ],
+            'base.updatesRun'                => [ $B . 'UpdatesRun', 'edit_settings', [], true ],
+            'base.cubeStatus'                => [ $B . 'CubeStatus', 'edit_modules', [], false ],
+            'base.systemHealth'              => [ $B . 'SystemHealth', 'edit_modules', [], false ],
+            'base.cubeStatusDetail'          => [ $B . 'CubeStatusDetail', 'edit_modules', $onA, false ],
+            'base.organizationProfile'       => [ $B . 'OrganizationProfile', 'edit_settings', [], false ],
+            'base.sitesDelete'               => [ $B . 'SitesDelete', 'edit_sites', $onA, true ],
+            'base.sitesEdit'                 => [ $B . 'SitesEdit', 'edit_sites', $onA, true ],
+            'base.sitesEditSettings'         => [ $B . 'SitesEditSettings', 'edit_sites', $onA, true ],
+            'base.sitesEditTagSettings'      => [ $B . 'SitesEditTagSettings', 'edit_sites', $onA, true ],
+            'base.sitesInvocation'           => [ $B . 'SitesInvocation', 'edit_sites', $onA, false ],
+            'base.usersAdd'                  => [ $B . 'UsersAdd', 'edit_users', [], true ],
+            'base.usersDelete'               => [ $B . 'UsersDelete', 'edit_users', [], true ],
+            'base.usersEdit'                 => [ $B . 'UsersEdit', 'edit_users', [], true ],
+            'base.usersProfile'              => [ $B . 'UsersProfile', 'edit_users', [], false ],
+            'maxmind_geoip.optionsGeoip'     => [ '\\OWA\\Module\\MaxmindGeoip\\Controller\\OptionsGeoip', 'edit_settings', [], false ],
+            'sqs.optionsSqs'                 => [ '\\OWA\\Module\\Sqs\\Controller\\OptionsSqs', 'edit_settings', [], false ],
+        ];
+    }
+
+    /** @dataProvider capabilityGates */
+    public function testAccessWithoutTheCapabilityIsRefused( string $class, string $capability, array $params, bool $nonce ): void
+    {
+        $user = $this->userOfAWithAllBut( $capability );
+
+        $this->assertTrue( $user->canAccessProperty( self::PROPERTY_A ), 'precondition: the user has the Property' );
+        $this->assertFalse( $user->isCapable( $capability ), 'precondition: the role lacks ' . $capability );
+
+        [ $passed, $data, $controller ] = $this->gate( $class, $params );
+
+        $this->assertFalse( $passed, $class . ' let a user without ' . $capability . ' through' );
+        $this->assertSame( 'base.error', $data['view'] ?? null, $class . ': the refusal page' );
+        $this->assertSame( \OWA\Core\CoreAPI::t( 'Your account does not have access to this page.' ),
+            $data['error_msg']['message'] ?? null, $class );
+        $this->assertSame(
+            sprintf( \OWA\Core\CoreAPI::t( 'No access to any Profile for the permission “%s”.' ), $capability ),
+            $data['error_msg']['detail'] ?? null, $class . ': the refusal names ' . $capability );
+        $this->assertSame( self::PROPERTY_A, $data['nav_property_id'] ?? null, $class . ': the menu of the user\'s Property' );
+        $this->assertSame( $nonce, $controller->is_nonce_required, $class . ': nonce' );
+    }
+
+    /** @dataProvider capabilityGates */
+    public function testAccessWithTheCapabilityIsAllowed( string $class, string $capability, array $params ): void
+    {
+        $user = $this->userOfAWithAllBut( '' );
+
+        $this->assertTrue( $user->isCapable( $capability ), 'precondition: the role holds ' . $capability );
+
+        [ $passed, $data ] = $this->gate( $class, $params );
+
+        $this->assertTrue( $passed, $class . ' refused a user with ' . $capability );
+        $this->assertArrayNotHasKey( 'error_msg', $data, $class );
+        $this->assertNotSame( 'base.error', $data['view'] ?? null, $class );
     }
 
     // ------------------------------------------------------------- settings

@@ -42,6 +42,7 @@ final class DomstreamLimitsTest extends TestCase
         $chunk = \OWA\Module\Domstream\Classes\Chunk::class;
 
         $this->assertLessThanOrEqual($chunk::MAX_RECORDING_MSEC, self::limit('domstreamMaxDurationMsec'));
+        $this->assertLessThanOrEqual($chunk::MAX_RECORDING_MSEC, self::limit('domstreamFlushInterval'));
         $this->assertMatchesRegularExpression('/const MAX_CHUNKS = ' . $chunk::MAX_SEQ . ';/', self::recorder());
     }
 

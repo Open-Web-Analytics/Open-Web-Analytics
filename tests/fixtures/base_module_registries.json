@@ -654,10 +654,10 @@
             "title": "Modules",
             "group": "General",
             "order": 3,
+            "capability": "edit_modules",
             "anchortext": "Modules",
             "priviledge": "admin",
             "section": "General",
-            "capability": "edit_settings",
             "fieldsets": [],
             "owa_titled": true
         },
@@ -666,10 +666,10 @@
             "title": "Reporting cubes",
             "group": "General",
             "order": 4,
+            "capability": "edit_modules",
             "anchortext": "Reporting cubes",
             "priviledge": "admin",
             "section": "General",
-            "capability": "edit_settings",
             "fieldsets": [],
             "owa_titled": true
         },
@@ -678,10 +678,10 @@
             "title": "System health",
             "group": "General",
             "order": 5,
+            "capability": "edit_modules",
             "anchortext": "System health",
             "priviledge": "admin",
             "section": "General",
-            "capability": "edit_settings",
             "fieldsets": [],
             "owa_titled": true
         }

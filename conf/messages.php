@@ -58,11 +58,14 @@ $_owa_messages = [
     // A delete of a user that is not there, or that the database refused (UsersDelete).
     3018 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'There is no user with that user name.' )],
     3019 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'The user was not deleted. The error log says why.' )],
+    // OptionsReset: Settings::reset() answered false.
+    3020 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'The settings were not reset: the module is not installed, or the save failed. The error log says which.' )],
     // The modules screen's refusals (OptionsModules::refuse()).
     3030 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'Module %1$s was not activated. %2$s' )],
     3031 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'There is no module named %s.' )],
     3032 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'Module %s is not active.' )],
     3033 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'No module was named.' )],
+    3034 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'Module base cannot be deactivated: OWA needs it to run.' )],
 
     // Sites management
     3200 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'Fill in all required fields.' )],
