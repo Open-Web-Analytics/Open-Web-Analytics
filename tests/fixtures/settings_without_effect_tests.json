@@ -4,7 +4,6 @@
         "OWA_CLI_ALLOW_ROOT",
         "OWA_DB_SQL_MODE",
         "OWA_LOCALE",
-        "OWA_MAXMIND_DATA_DIR",
         "OWA_MYSQL_CLIENT_FLAGS",
         "OWA_SECRET",
         "base.additionalCss",
