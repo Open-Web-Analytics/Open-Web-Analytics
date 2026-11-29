@@ -53,7 +53,8 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
 
     private function call(array $params): array
     {
-        return $this->callEndpoint(self::CTRL, $this->ctrlFile(), $params);
+        // As CoreAPI routes it: the route is registered only while the module is active.
+        return $this->callEndpoint(self::CTRL, $this->ctrlFile(), $params + ['rest_route' => ['class_name' => self::CTRL]]);
     }
 
     public function testRejectsUnauthenticated(): void

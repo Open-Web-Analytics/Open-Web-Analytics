@@ -226,6 +226,46 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * Whether this controller answers the REST request: the route's (CoreAPI
+     * passes it rest_route), or one of a registered route's class. A
+     * controller code runs in process during a REST request, such as an
+     * event handler's, is not, and is not held to REST's parameter rules.
+     *
+     * @return bool
+     */
+    protected function servesRestRoute() {
+
+        if ( ! \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            return false;
+        }
+
+        if ( array_key_exists( 'rest_route', (array) $this->params ) ) {
+
+            return true;
+        }
+
+        foreach ( (array) \OWA\Core\CoreAPI::serviceSingleton()->restApiRoutes as $versions ) {
+
+            foreach ( (array) $versions as $routes ) {
+
+                foreach ( (array) $routes as $methods ) {
+
+                    foreach ( (array) $methods as $route ) {
+
+                        if ( is_a( $this, (string) ( $route['class_name'] ?? '' ) ) ) {
+
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * doAction()'s answer when a declared parameter is refused: the problems
      * as validation_errors, then errorAction(). A REST request is answered
      * with a 400 instead.
@@ -237,7 +277,7 @@ class Controller extends \OWA\Core\Base {
 
         $this->set( 'validation_errors', $problems );
 
-        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+        if ( $this->servesRestRoute() ) {
 
             $this->set( 'error_msg', [
                 'headline' => \OWA\Core\CoreAPI::t( 'Bad request.' ),
@@ -373,8 +413,8 @@ class Controller extends \OWA\Core\Base {
         }
 
         // The declared parameters (params()), each refused here when its value is not one it takes;
-        // on a REST request, any other parameter too.
-        $problems = \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST )
+        // on a REST route, any other parameter too.
+        $problems = $this->servesRestRoute()
             ? static::restParamProblems( (array) $this->params )
             : \OWA\Core\Params::problems( static::params(), (array) $this->params );
 

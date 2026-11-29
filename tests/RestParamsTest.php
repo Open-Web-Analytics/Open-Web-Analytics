@@ -81,9 +81,10 @@ final class RestParamsTest extends TestCase
     }
 
     /** @return array{0: RestParamsProbe, 1: array<string, mixed>} the probe, and its answer rendered */
+    /** The probe as the route of a REST request: CoreAPI passes the route as rest_route. */
     private function ask(array $params, string $class = RestParamsProbe::class): array
     {
-        $c    = new $class($params);
+        $c    = new $class($params + ['rest_route' => ['class_name' => $class]]);
         $data = (array) $c->doAction();
 
         ob_start();
@@ -186,6 +187,32 @@ final class RestParamsTest extends TestCase
         $c->doAction();
 
         $this->assertTrue($c->ran);
+    }
+
+    /**
+     * A controller code runs in process during a REST request, such as the
+     * mail an event handler sends, is not the route, and is not refused a
+     * parameter it does not declare.
+     */
+    public function testAControllerRunInProcessIsNotTheRoute(): void
+    {
+        $c = new RestParamsProbe(['count' => '2', 'event' => 'an event']);
+        $c->doAction();
+
+        $this->assertTrue($c->ran);
+
+        $data = (array) (new RestParamsProbe(['count' => '9']))->doAction();
+        $this->assertNotSame('base.restApi', $data['view'] ?? null, 'nor answered as one');
+    }
+
+    /** A registered route's controller is the route without rest_route, as tests build it. */
+    public function testARegisteredRoutesControllerIsTheRoute(): void
+    {
+        $c = new \OWA\Module\Base\Controller\NotificationMarkReadRest(['notificationId' => 'abc']);
+
+        $this->assertTrue((new ReflectionMethod($c, 'servesRestRoute'))->invoke($c));
+        $probe = new RestParamsProbe([]);
+        $this->assertFalse((new ReflectionMethod($probe, 'servesRestRoute'))->invoke($probe));
     }
 
     /**

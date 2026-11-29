@@ -46,9 +46,20 @@ final class StatusCodeDoesNotOutliveItsActionTest extends TestCase
         return ( (array) $data->getValue( $controller ) )['status_code'] ?? null;
     }
 
+    /** @var mixed the request type an earlier test left */
+    private $priorType;
+
+    /** The login form is a screen: a REST request type left by another test would refuse its status_code. */
+    protected function setUp(): void
+    {
+        $this->priorType = \OWA\Core\CoreAPI::getSetting( 'base', 'request_type' );
+        \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', \OWA\Core\RequestType::UI );
+    }
+
     protected function tearDown(): void
     {
         $this->requestType( 'GET' );
+        \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', $this->priorType );
     }
 
     /** The redirect that carries a status_code is a GET, and must still work. */

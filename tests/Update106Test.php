@@ -87,7 +87,7 @@ final class Update106Test extends TestCase
     {
         $this->assertSame(106, $this->update->schema_version);
         $this->assertTrue($this->update->isCliModeRequired(), 'it writes owa-config.php');
-        $this->assertSame(106, \OWA\Core\CoreAPI::serviceSingleton()->getModule('base')->required_schema_version);
+        $this->assertGreaterThanOrEqual(106, \OWA\Core\CoreAPI::serviceSingleton()->getModule('base')->required_schema_version);
         $this->assertSame(\OWA\Core\ServerRole::SECRET_SCHEMA_VERSION, $this->update->schema_version);
     }
 

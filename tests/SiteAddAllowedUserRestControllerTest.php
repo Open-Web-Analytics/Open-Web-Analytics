@@ -66,7 +66,16 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
             ]);
         }
 
+        self::$priorType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'rest');
+    }
+
+    /** @var mixed the request type before this class set it to rest */
+    private static $priorType = null;
+
+    public static function tearDownAfterClass(): void
+    {
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', self::$priorType ?? \OWA\Core\RequestType::UI);
     }
 
     protected function setUp(): void
