@@ -23,7 +23,6 @@
         "base.enableEcommerceReporting",
         "base.install_complete",
         "base.is_active",
-        "base.logo_image_path",
         "base.main_absolute_url",
         "base.main_url",
         "base.maxCustomVars",
