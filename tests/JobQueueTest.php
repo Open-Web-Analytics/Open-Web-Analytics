@@ -121,6 +121,34 @@ final class JobQueueTest extends TestCase
         });
     }
 
+    /** cmd=jobs status=failed limit=1: the queue's counts, then the failed job with its attempts and last error. */
+    public function testTheJobsCommandListsTheStateAsked(): void
+    {
+        $pending = (string) JobQueue::enqueue(self::CMD, ['n' => 'pending']);
+        $failed  = (string) JobQueue::enqueue(self::CMD, ['n' => 'failed']);
+        $this->set($failed, ['status' => 'failed', 'attempts' => 2, 'last_error' => 'owatest: the job broke']);
+
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'cli');
+
+        try {
+            $cli = new class(['status' => 'failed', 'limit' => 1]) extends \OWA\Module\Base\Controller\JobsCli {
+                public array $lines = [];
+                protected function write($lines) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
+            };
+            $cli->action();
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'request_type', $was);
+        }
+
+        $this->assertCount(2, $cli->lines, implode("\n", $cli->lines));
+        $this->assertSame('Queued jobs: due 1, delayed 0, running 0, failed 1, done 0.', $cli->lines[0]);
+        $this->assertStringStartsWith($failed . '  failed   ' . self::CMD, $cli->lines[1]);
+        $this->assertStringContainsString('attempt 2/3', $cli->lines[1]);
+        $this->assertStringEndsWith("\n    owatest: the job broke", $cli->lines[1]);
+        $this->assertStringNotContainsString($pending, implode("\n", $cli->lines));
+    }
+
     public function testAJobIsQueuedPendingWithItsArgumentsAndTheDefaultPolicy(): void
     {
         $id  = JobQueue::enqueue(self::CMD, ['site' => 'abc']);
