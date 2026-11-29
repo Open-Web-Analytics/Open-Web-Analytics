@@ -314,6 +314,26 @@ describe('clickEventHandler builds the click event', () => {
         expect(beacons[0]).toMatch(/click/);
     });
 
+    test('the click beacon carries the viewport\'s width and height as p_w and p_h', () => {
+        const [width, height] = [window.innerWidth, window.innerHeight];
+        window.innerWidth = 1280;
+        window.innerHeight = 800;
+        try {
+            const t = newTracker();
+            t.setOption('logClicksAsTheyHappen', true);
+            document.body.innerHTML = '<button id="v">x</button>';
+
+            t.clickEventHandler(clickOn(document.getElementById('v')));
+
+            const q = new URLSearchParams(beacons[0].split('?')[1]);
+            expect(q.get('p_w')).toBe('1280');
+            expect(q.get('p_h')).toBe('800');
+        } finally {
+            window.innerWidth = width;
+            window.innerHeight = height;
+        }
+    });
+
     test('a click is announced to anything compiled in (tracker.click)', () => {
         const t = newTracker();
         const heard = [];
