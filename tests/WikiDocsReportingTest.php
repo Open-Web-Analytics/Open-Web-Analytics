@@ -125,7 +125,16 @@ final class WikiDocsReportingTest extends TestCase
 
             foreach ( (array) ( $d['widgets'] ?? [] ) as $widget ) {
 
+                $first = trim( explode( ',', (string) ( $widget['query']['dimensions'] ?? '' ) )[0] );
+
                 foreach ( (array) ( $widget['rowActions'] ?? [] ) as $name ) {
+
+                    // A card is never regrouped, so an action needing another first dimension is not offered on it.
+                    $needs = ConfiguredReport::rowActions()[ $name ]['first'] ?? '';
+
+                    if ( ( $widget['type'] ?? '' ) === 'grid-card' && $needs !== '' && $needs !== $first ) {
+                        continue;
+                    }
 
                     $named++;
                     $this->assertMatchesRegularExpression(
@@ -136,6 +145,19 @@ final class WikiDocsReportingTest extends TestCase
         }
 
         $this->assertGreaterThan( 0, $named, 'no shipped widget names a row action: the check is vacuous' );
+    }
+
+    /** The Pages card on Content Overview groups by pagePath, so it never offers the pagePathPlusQuery heatmap. */
+    public function testACardIsNotListedForAnActionItsDimensionNeverOffers(): void
+    {
+        $md = self::section( 'report-row-actions' );
+
+        $this->assertSame( 1, preg_match( '/^\| \*\*Heatmap\*\* \(`heatmap`\) \|.*$/m', $md, $heatmap ) );
+        $this->assertStringNotContainsString( '**Content Overview**', $heatmap[0] );
+        $this->assertStringContainsString( '**Pages**', $heatmap[0] );
+
+        $this->assertSame( 1, preg_match( '/^\| \*\*Heatmap\*\* \(`pathHeatmap`\) \|.*$/m', $md, $path ) );
+        $this->assertStringContainsString( '**Content Overview**: the **Pages** card', $path[0] );
     }
 
     public function testEveryWidgetTypeIsListedWithItsLimits(): void

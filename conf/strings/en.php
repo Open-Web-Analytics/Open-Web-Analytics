@@ -1833,7 +1833,7 @@ return [
     'The preview could not be counted.' => 'The preview could not be counted.',
     'The public URL must begin with http:// or https://.' => 'The public URL must begin with http:// or https://.',
     'The public URL must end with a slash.' => 'The public URL must end with a slash.',
-    'The purchase\'s total, in minor units of its currency (cents for USD).' => 'The purchase\'s total, in minor units of its currency (cents for USD).',
+    'The purchase\'s revenue, excluding tax and shipping, in minor units of its currency (cents for USD).' => 'The purchase\'s revenue, excluding tax and shipping, in minor units of its currency (cents for USD).',
     'The query string of the page, without its leading question mark.' => 'The query string of the page, without its leading question mark.',
     'The query string of the referring URL, without the host or path.' => 'The query string of the referring URL, without the host or path.',
     'The query string of the session\'s first page.' => 'The query string of the session\'s first page.',
