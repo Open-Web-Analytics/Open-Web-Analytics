@@ -16,6 +16,8 @@ public/
 /.php-cs-fixer.cache
 /test-results/
 /playwright-report/
+# Written by tests/e2e/docs-screenshots.spec.js, for the wiki.
+/docs-screenshots/
 owa-data/e2e-selfhost-logs/
 # The tracker build manifest (TrackerBundle::BUILD), written by npm run build.
 /modules/Base/build/

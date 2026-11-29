@@ -66,7 +66,11 @@ module.exports = defineConfig({
     // Install specs manage their own config/DB lifecycle -- never run them here.
     testIgnore: '**/install-*.spec.js',
     // access-hardening.spec.js asserts real .htaccess behavior php -S can't serve.
-    grepInvert: /@server-config/,
+    // docs-screenshots.spec.js takes the wiki's screenshots and checks nothing; it
+    // runs only from the Docs screenshots workflow, which sets OWA_E2E_DOCS_SCREENSHOTS=1.
+    grepInvert: process.env.OWA_E2E_DOCS_SCREENSHOTS === '1'
+        ? /@server-config/
+        : /@server-config|@docs-screenshots/,
 
     globalSetup: require.resolve('./tests/e2e/selfhost-global-setup.js'),
     globalTeardown: require.resolve('./tests/e2e/selfhost-global-teardown.js'),
