@@ -27,7 +27,6 @@
         "base.main_url",
         "base.maxCustomVars",
         "base.partition_detail_months",
-        "base.report_wrapper",
         "base.reserved_words",
         "base.rest_api_url",
         "base.use_32bit_hash_before_v2",
