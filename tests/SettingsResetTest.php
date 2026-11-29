@@ -114,4 +114,54 @@ final class SettingsResetTest extends TestCase
         $this->assertSame( 0, $s->saved );
         $this->assertArrayNotHasKey( 'no_such_module_installed', $s->db_settings );
     }
+
+    /**
+     * Run base.optionsReset as the dispatcher does, signed in as an
+     * administrator, with the probe standing in for the settings.
+     *
+     * @return array<string, mixed> the controller's data
+     */
+    private function postReset( SettingsResetProbe $probe, string $module ): array
+    {
+
+        $singleton = new ReflectionProperty( \OWA\Core\CoreAPI::class, 'config' );
+        $real      = $singleton->getValue();
+        $user      = \OWA\Core\CoreAPI::getCurrentUser();
+        $role      = $user->getRole();
+        $auth      = $user->isAuthenticated();
+
+        $user->setRole( 'admin' );
+        $user->setAuthStatus( true );
+        $singleton->setValue( null, $probe );
+
+        try {
+            return (array) ( new \OWA\Module\Base\Controller\OptionsReset( [ 'do' => 'base.optionsReset',
+                'nonce' => \OWA\Core\CoreAPI::createNonce( 'base.optionsReset' ), 'module' => $module ] ) )->doAction();
+        } finally {
+            $singleton->setValue( null, $real );
+            $user->setRole( $role );
+            $user->setAuthStatus( $auth );
+        }
+    }
+
+    /** The screen's reset resets the module it names and says so; naming none changes nothing. */
+    public function testTheResetScreenResetsTheModuleItNames(): void
+    {
+
+        $s    = $this->probe();
+        $data = $this->postReset( $s, 'resetprobe' );
+
+        $this->assertSame( 2503, $data['status_code'] ?? null );
+        $this->assertSame( 'base.optionsGeneral', $data['do'] ?? null );
+        $this->assertSame( 1, $s->saved );
+        $this->assertSame( [ 'schema_version' => 3, 'is_active' => true ], $s->db_settings['resetprobe'] );
+
+        $s    = $this->probe();
+        $data = $this->postReset( $s, '' );
+
+        $this->assertArrayNotHasKey( 'status_code', $data );
+        $this->assertSame( 'base.optionsGeneral', $data['do'] ?? null );
+        $this->assertSame( 0, $s->saved );
+        $this->assertSame( 'customised', $s->db_settings['resetprobe']['custom_key'] );
+    }
 }
