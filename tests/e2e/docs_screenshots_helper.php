@@ -112,8 +112,12 @@ $cmd = $argv[1] ?? '';
 switch ($cmd) {
     case 'seed':    out(seed());    break;
     case 'cleanup': out(cleanup()); break;
+    // The Reports group's pages: Goals, Heatmaps and Recordings.
+    case 'goals':      out(seedGoals());                           break;
+    case 'clicks':     out(seedClicks(argJson($argv[2] ?? '')));     break;
+    case 'recordings': out(seedRecordings(argJson($argv[2] ?? ''))); break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup | goals | clicks <json> | recordings <json>\n");
         exit(2);
 }
 
@@ -179,6 +183,8 @@ function cleanup(): array
         \OWA\Module\Base\Classes\CustomReports::delete((string) $row['id']);
         $removed++;
     }
+
+    cleanupReportsGroup($property_id);
 
     return ['removed' => $removed];
 }
@@ -569,4 +575,372 @@ function dateReport(string $id, int $days): void
 
     db()->query('UPDATE owa_custom_report SET creation_timestamp = ?, last_updated_timestamp = ? WHERE id = ?',
         [$when - 86400, $when, $id]);
+}
+
+/*
+ * ---------------------------------------------------------------------------
+ * The Reports group: goal event definitions, clicks and recordings, for the
+ * wiki's Goals and Heatmaps and Recordings pages
+ * (docs-screenshots-goals.spec.js, docs-screenshots-heatmaps-and-recordings.spec.js).
+ *
+ * Each adds events to sessions seedTraffic() already logged, so the Property's
+ * session and visitor counts stay as the other pages' screenshots show them.
+ * Each is idempotent: run again, it finds its events and logs none.
+ * ---------------------------------------------------------------------------
+ */
+
+/** The page a goal completes on, after /checkout. */
+const DOCS_THANKS_PATH  = '/checkout/thank-you';
+const DOCS_THANKS_TITLE = 'Thank you for your order';
+
+/**
+ * The definitions: name, event, all/any, how often, value in cents, active,
+ * conditions [property, operator, value].
+ */
+const DOCS_GOALS = [
+    ['Order_Completed', 'page_view', 'all', 'once_per_session', 0, 1,
+        [['page_path', 'exact', DOCS_THANKS_PATH]]],
+    ['Newsletter_Signup', 'newsletter_signup', 'all', 'once_per_event', 100, 1, []],
+    ['Tent_Guide_Read', 'page_view', 'all', 'once_per_session', 0, 0,
+        [['page_path', 'begins', '/blog/how-to-choose-a-tent']]],
+];
+
+/** A command's JSON argument, or exit. */
+function argJson(string $arg): array
+{
+    $data = json_decode($arg, true);
+
+    if (!is_array($data)) {
+        fwrite(STDERR, "[docs_screenshots_helper] expected a JSON argument.\n");
+        exit(2);
+    }
+
+    return $data;
+}
+
+/**
+ * The goal event definitions, then the events they count: an order
+ * confirmation page after most checkouts, and a newsletter signup in a third
+ * of the sessions that read the blog. The cube is built again at the end.
+ */
+function seedGoals(): array
+{
+    $property_id = propertyOfSite();
+
+    if ($property_id === '') {
+        fwrite(STDERR, "[docs_screenshots_helper] run seed first.\n");
+        exit(1);
+    }
+
+    $ids = [];
+
+    foreach (DOCS_GOALS as $i => [$name, $event, $match, $count, $value, $active, $conditions]) {
+
+        $definition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition');
+        $id         = (string) $definition->generateId('goal_event:docs:' . $name);
+
+        $definition->load($id);
+        $definition->set('property_id', $property_id);
+        $definition->set('name', $name);
+        $definition->set('trigger_event_type', $event);
+        $definition->set('condition_match', $match);
+        $definition->set('count_mode', $count);
+        $definition->set('value', $value);
+        $definition->set('is_active', $active);
+
+        if ($definition->wasPersisted()) {
+            $definition->update();
+        } else {
+            $definition->set('id', $id);
+            $definition->set('creation_date', time() - (30 - $i) * 86400);
+            $definition->create();
+        }
+
+        db()->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition')->getTableName());
+        db()->where('goal_event_definition_id', $id);
+        db()->executeQuery();
+
+        foreach ($conditions as $n => [$property, $operator, $match_value]) {
+            $condition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition');
+            $condition->set('id', $condition->generateId('goal_event_condition:' . $id . ':' . ($n + 1)));
+            $condition->set('goal_event_definition_id', $id);
+            $condition->set('sort_order', $n + 1);
+            $condition->set('condition_property', $property);
+            $condition->set('condition_operator', $operator);
+            $condition->set('condition_value', $match_value);
+            $condition->set('creation_date', time());
+            $condition->create();
+        }
+
+        $ids[$name] = $id;
+    }
+
+    \OWA\Module\Base\Classes\GoalMarking::forget();
+
+    mt_srand(20261102);
+
+    $logged = 0;
+
+    if (rawEventCount('newsletter_signup') === 0) {
+
+        foreach (sessionsThatViewed('/checkout') as $s) {
+            if (mt_rand(1, 10) <= 7) {
+                $logged += logInSession($s, 'base.page_request', DOCS_THANKS_PATH, DOCS_THANKS_TITLE, 40, [
+                    'HTTP_REFERER' => DOCS_SITE_DOMAIN . '/checkout',
+                ]);
+            }
+        }
+
+        foreach (sessionsThatViewed('/blog/', true) as $s) {
+            if (mt_rand(1, 3) === 1) {
+                $logged += logInSession($s, 'newsletter_signup', $s['page_path'], DOCS_PAGES[$s['page_path']] ?? 'Blog', 25);
+            }
+        }
+    }
+
+    $cube = buildCube($property_id);
+
+    return ['goals' => $ids, 'events' => $logged, 'cube' => $cube];
+}
+
+/**
+ * Clicks on /tents, as the heatmap draws them: each page view of it gets one or
+ * two, on the elements the spec measured on its stand-in page, at a window
+ * width of 1280.
+ *
+ * @param array $points [{x, y, w, h, weight, id, tag}] page boxes of the elements clicked
+ */
+function seedClicks(array $points): array
+{
+    $property_id = propertyOfSite();
+    $logged      = 0;
+
+    if (!$points) {
+        fwrite(STDERR, "[docs_screenshots_helper] no points to click.\n");
+        exit(2);
+    }
+
+    mt_srand(20261103);
+
+    if (rawEventCount('click') === 0) {
+
+        $weighted = array_map(static fn($p) => [max(1, (int) $p['weight']), $p], $points);
+
+        foreach (sessionsThatViewed('/tents') as $s) {
+
+            for ($k = mt_rand(1, 2); $k > 0; $k--) {
+
+                $p = weighted($weighted)[1];
+
+                $logged += logInSession($s, 'dom.click', '/tents', DOCS_PAGES['/tents'], 5 + $k * 7, [
+                    'click_x'         => (int) round($p['x'] + $p['w'] * mt_rand(25, 75) / 100),
+                    'click_y'         => (int) round($p['y'] + $p['h'] * mt_rand(25, 75) / 100),
+                    'page_width'      => 1280,
+                    'page_height'     => 800,
+                    'dom_element_id'  => (string) ($p['id'] ?? ''),
+                    'dom_element_tag' => (string) ($p['tag'] ?? 'a'),
+                    'target_url'      => DOCS_SITE_DOMAIN . (string) ($p['href'] ?? '/tents'),
+                ]);
+            }
+        }
+    }
+
+    return ['clicks' => $logged, 'cube' => buildCube($property_id)];
+}
+
+/**
+ * Recordings of the latest page views of two pages, each a short script of
+ * pointer moves, a scroll and clicks on the elements the spec measured.
+ *
+ * @param array $pages {path: {element: {x, y, w, h, tag, id}}} page boxes
+ */
+function seedRecordings(array $pages): array
+{
+    require_once dirname(__DIR__) . '/DomstreamFixtures.php';
+
+    DomstreamFixtures::ensure();
+    DomstreamFixtures::deleteSite(DOCS_SITE_ID);
+
+    mt_srand(20261104);
+
+    $made = [];
+
+    foreach ([['/tents/alpine-2', 5], ['/tents', 3]] as [$path, $count]) {
+
+        $boxes    = (array) ($pages[$path] ?? []);
+        $sessions = array_slice(array_reverse(sessionsThatViewed($path)), 0, $count);
+
+        foreach ($sessions as $n => $s) {
+
+            $samples = recordingScript($path, $boxes, $n);
+            $length  = array_sum(array_column($samples, 0));
+            $id      = (string) (1000000000 + crc32('docs-recording:' . $path . ':' . $n) % 1000000000);
+
+            DomstreamFixtures::chunk(DOCS_SITE_ID, [
+                'recording_id'  => $id,
+                'visitor_id'    => (string) $s['visitor_id'],
+                'session_id'    => (string) $s['session_id'],
+                'page_location' => DOCS_SITE_DOMAIN . $path,
+                'page_path'     => $path,
+                'ts'            => (int) $s['ts'] + 1000000,
+                'duration_ms'   => $length,
+                'viewport_w'    => 1280,
+                'viewport_h'    => 800,
+            ], $samples);
+
+            $made[] = ['recording_id' => $id, 'page_path' => $path, 'samples' => count($samples), 'ms' => $length];
+        }
+    }
+
+    return ['recordings' => $made];
+}
+
+/**
+ * One recording's samples: [ms since the one before, type, ...], as the
+ * recorder sends them. Pointer moves are relative; clicks are page positions.
+ */
+function recordingScript(string $path, array $boxes, int $variant): array
+{
+    $samples = [];
+    $x = 0;
+    $y = 0;
+
+    $moveTo = static function (array $box, int $ms) use (&$samples, &$x, &$y): void {
+        $tx = (int) round($box['x'] + $box['w'] / 2);
+        $ty = (int) round($box['y'] + $box['h'] / 2);
+
+        // Three steps, as a pointer travels.
+        for ($i = 1; $i <= 3; $i++) {
+            $nx = (int) round($x + ($tx - $x) * $i / 3);
+            $ny = (int) round($y + ($ty - $y) * $i / 3);
+            $samples[] = [$i === 1 ? $ms : 120, 'm', $nx - $x, $ny - $y];
+            $x = $nx;
+            $y = $ny;
+        }
+    };
+
+    $click = static function (array $box, int $ms) use (&$samples, &$x, &$y): void {
+        $samples[] = [$ms, 'c', $x, $y, (string) ($box['tag'] ?? 'a'), (string) ($box['id'] ?? ''), ''];
+    };
+
+    $start = ['x' => 620, 'y' => 380, 'w' => 0, 'h' => 0];
+    $moveTo($start, 400);
+
+    $order = $path === '/tents'
+        ? [['basecamp', false], ['alpine', true]]
+        : ($variant % 2 === 0
+            ? [['gallery', false], ['sand', true], ['forest', true], ['cart', true]]
+            : [['gallery', false], ['reviews', false], ['cart', true]]);
+
+    if ($variant % 2 === 1) {
+        $samples[] = [1500, 's', 420];
+        $samples[] = [1800, 's', 0];
+    }
+
+    foreach ($order as [$name, $clicks]) {
+
+        if (empty($boxes[$name])) {
+            continue;
+        }
+
+        $moveTo($boxes[$name], mt_rand(700, 1600));
+
+        if ($clicks) {
+            $click($boxes[$name], mt_rand(300, 700));
+        }
+    }
+
+    return $samples;
+}
+
+/** Events of one type logged for the docs site. */
+function rawEventCount(string $event_type): int
+{
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $row = db()->get_row(sprintf("SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type = '%s'",
+        $raw, db()->prepare(DOCS_SITE_ID), db()->prepare($event_type)));
+
+    return (int) ($row['c'] ?? 0);
+}
+
+/**
+ * The sessions with a page view of the path (or, with $prefix, of a path
+ * starting with it), oldest first: what logInSession() needs to add an event
+ * to each, as of its last page view of that path.
+ *
+ * @return list<array<string, mixed>>
+ */
+function sessionsThatViewed(string $path, bool $prefix = false): array
+{
+    $raw  = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $rows = db()->get_results(sprintf(
+        "SELECT session_id, visitor_id, MAX(ts) AS ts, MIN(page_path) AS page_path, MIN(prior_sessions) AS prior_sessions,"
+        . " MIN(visitor_fsts) AS fsts, MIN(session_start_ts) AS sts, MIN(raw_ua) AS ua, MIN(ip_address) AS ip"
+        . " FROM %s WHERE site_id = '%s' AND event_type = 'page_view' AND page_path %s '%s'"
+        . " GROUP BY session_id, visitor_id ORDER BY ts",
+        $raw, db()->prepare(DOCS_SITE_ID), $prefix ? 'LIKE' : '=',
+        db()->prepare($path) . ($prefix ? '%' : '')));
+
+    return array_map(static fn($r) => (array) $r, (array) $rows);
+}
+
+/**
+ * Log one event into a session seedTraffic() made, $after seconds after the
+ * session's page view in $s.
+ *
+ * @return int 1 if logged
+ */
+function logInSession(array $s, string $type, string $path, string $title, int $after, array $extra = []): int
+{
+    $rc  = \OWA\Core\CoreAPI::requestContainerSingleton();
+    $url = DOCS_SITE_DOMAIN . $path;
+
+    $rc->setTimestamp(intdiv((int) $s['ts'], 1000000) + $after);
+
+    $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+    $event->setEventType($type);
+    $event->setProperties([
+        'site_id'                => DOCS_SITE_ID,
+        'session_id'             => (string) $s['session_id'],
+        'visitor_id'             => (string) $s['visitor_id'],
+        'is_new_session_start'   => false,
+        'is_new_visitor_created' => false,
+        'num_prior_sessions'     => (int) $s['prior_sessions'],
+        'sts'                    => $s['sts'],
+        'fsts'                   => $s['fsts'],
+        'page_url'               => $url,
+        'page_location'          => $url,
+        'page_title'             => $title,
+        'HTTP_USER_AGENT'        => (string) ($s['ua'] ?: DOCS_USER_AGENTS[0]),
+        'ip_address'             => (string) $s['ip'],
+        'guid'                   => guid(),
+    ] + $extra);
+
+    $ok = \OWA\Core\CoreAPI::logEvent($type, $event) !== false;
+
+    $rc->setTimestamp(time());
+
+    return $ok ? 1 : 0;
+}
+
+/** Remove the goal event definitions and the recordings; the events stay, as seedTraffic()'s do. */
+function cleanupReportsGroup(string $property_id): void
+{
+    foreach (DOCS_GOALS as [$name]) {
+
+        $id = (string) \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition')
+            ->generateId('goal_event:docs:' . $name);
+
+        db()->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition')->getTableName());
+        db()->where('goal_event_definition_id', $id);
+        db()->executeQuery();
+
+        db()->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.goal_event_definition')->getTableName());
+        db()->where('id', $id);
+        db()->where('property_id', $property_id);
+        db()->executeQuery();
+    }
+
+    require_once dirname(__DIR__) . '/DomstreamFixtures.php';
+    DomstreamFixtures::deleteSite(DOCS_SITE_ID);
 }
