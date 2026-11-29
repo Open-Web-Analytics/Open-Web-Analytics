@@ -108,10 +108,10 @@ final class DbFactoryTest extends TestCase
             $this->assertTrue(\OWA\Core\CoreAPI::dbFactory()->canConnect(), 'the port named');
         }
 
-        self::set($was + ['db_user' => 'owatest-no-such-user']);
+        self::set(['db_user' => 'owatest-no-such-user'] + $was);
         $this->assertFalse(\OWA\Core\CoreAPI::dbFactory()->canConnect(), 'another user');
 
-        self::set($was + ['db_password' => $was['db_password'] . 'owatest-wrong']);
+        self::set(['db_password' => $was['db_password'] . 'owatest-wrong'] + $was);
         $this->assertFalse(\OWA\Core\CoreAPI::dbFactory()->canConnect(), 'another password');
     }
 

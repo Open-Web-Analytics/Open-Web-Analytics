@@ -76,11 +76,15 @@ final class CustomDimensionApplyCliTest extends CliControllerTestCase
         \OWA\Module\Base\Classes\DimensionRegistry::forget(self::PROPERTY);
     }
 
-    /** @return list<string> the keys registered against the Property */
+    /** @return list<string> the keys registered against the Property, sorted */
     private static function registeredKeys(): array
     {
 
-        return array_map(fn ($row) => (string) $row['dimension_key'], Dimensions::forProperty(self::PROPERTY));
+        // forProperty() orders by id, a hash of the column name, not by when each was registered.
+        $keys = array_map(fn ($row) => (string) $row['dimension_key'], Dimensions::forProperty(self::PROPERTY));
+        sort($keys);
+
+        return $keys;
     }
 
     /** @return list<string> the cube's custom dimension columns */
