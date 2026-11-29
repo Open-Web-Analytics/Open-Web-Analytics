@@ -85,6 +85,7 @@ test.describe('docs screenshots: custom-dimensions @docs-screenshots', () => {
         await page.locator('#owa-cd-label').fill('Trip length (days)');
         await page.locator('#owa-cd-scope').selectOption('event');
         await page.locator('#owa-cd-type').selectOption('integer');
+        await page.evaluate(() => document.activeElement && document.activeElement.blur());
         await settle(page);
 
         // Not submitted.

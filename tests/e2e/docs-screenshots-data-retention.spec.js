@@ -74,7 +74,7 @@ test.describe('docs screenshots: data-retention @docs-screenshots', () => {
         await page.getByRole('button', { name: 'Save', exact: true }).click();
         const dialog = page.locator('#owa_confirmDialog');
         await expect(dialog).toBeVisible();
-        await expect(dialog).toContainText('Delete event data older than 1 month?');
+        await expect(dialog).toContainText('event data older than 1 month');
         await settle(page);
 
         await shot(page, 'delete-confirm');

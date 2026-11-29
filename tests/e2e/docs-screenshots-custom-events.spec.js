@@ -67,6 +67,8 @@ test.describe('docs screenshots: custom-events @docs-screenshots', () => {
     });
 
     test('the Events report', async ({ page }) => {
+        // Tall enough for the chart and the table: the content column scrolls, not the page.
+        await page.setViewportSize({ width: 1280, height: 1400 });
         await page.goto(`?owa_do=base.report&owa_reportId=events${profile()}&owa_period=${PERIOD}`,
             { waitUntil: 'networkidle' });
         await page.waitForSelector('.owa_gridTable', { timeout: 20_000 });
@@ -74,6 +76,6 @@ test.describe('docs screenshots: custom-events @docs-screenshots', () => {
         await page.waitForSelector('.owa_reportGridItem svg, .owa_reportGridItem canvas', { timeout: 20_000 });
         await settle(page);
 
-        await shot(page, 'events-report', { fullPage: true });
+        await shot(page, 'events-report');
     });
 });
