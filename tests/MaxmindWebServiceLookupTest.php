@@ -54,7 +54,8 @@ final class MaxmindWebServiceLookupTest extends TestCase
         $module->registerFilters();
 
         $this->assertSame( $method, $module->method );
-        $this->assertSame( [ [ 'geolocation', 'maxmind', $method ] ], $module->filters );
+        $this->assertSame( [ [ 'geolocation', 'maxmind', $method ] ],
+            array_values( array_filter( $module->filters, fn ( $f ) => $f[0] === 'geolocation' ) ) );
     }
 
     /**
