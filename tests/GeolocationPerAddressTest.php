@@ -72,6 +72,51 @@ final class GeolocationPerAddressTest extends TestCase
         $this->assertSame( 'City 1', $geo->getCity() );
     }
 
+    /**
+     * With the lookup off, the filter is not called and the location is empty.
+     *
+     * @covers-setting base.geolocation_lookup
+     */
+    public function testWithTheLookupOffNothingIsAsked(): void
+    {
+
+        \OWA\Core\CoreAPI::setSetting( 'base', 'geolocation_lookup', false );
+
+        $geo = new Geolocation();
+        $geo->getGeolocationFromIp( '198.51.100.9' );
+
+        $this->assertSame( [], self::$calls );
+        $this->assertSame( '', $geo->getCity() );
+        $this->assertSame( '198.51.100.9', $geo->getProperty( 'ip_address' ) );
+    }
+
+    /**
+     * The Maxmind module registers its geolocation filter only while
+     * geolocation_service names it.
+     *
+     * @covers-setting base.geolocation_service
+     */
+    public function testTheMaxmindFilterIsRegisteredOnlyForItsService(): void
+    {
+
+        $was = \OWA\Core\CoreAPI::getSetting( 'base', 'geolocation_service' );
+
+        try {
+            $module = new GeolocationPerAddressTestMaxmindModule();
+
+            $module->registerFilters();
+            $this->assertSame( [ 'geolocation' ], $module->filters, 'the module sets the service to maxmind' );
+
+            $module->filters = [];
+            \OWA\Core\CoreAPI::setSetting( 'base', 'geolocation_service', 'owatest-other-service' );
+
+            $module->registerFilters();
+            $this->assertSame( [], $module->filters );
+        } finally {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'geolocation_service', $was );
+        }
+    }
+
     public function testAnAddressIsLookedUpOnce(): void
     {
 
@@ -112,5 +157,17 @@ final class GeolocationPerAddressTest extends TestCase
 
         $this->assertSame( 2, self::$calls['198.51.100.0'] );
         $this->assertSame( 1, self::$calls[ sprintf( '198.51.100.%d-%d', $max % 256, $max ) ] );
+    }
+}
+
+/** The Maxmind module, recording the filters it would register rather than registering them. */
+class GeolocationPerAddressTestMaxmindModule extends \OWA\Module\MaxmindGeoip\Module
+{
+    /** @var list<string> */
+    public $filters = [];
+
+    public function registerFilter( $filter_name, $handler_name, $method = '', $priority = 10, $dir = 'filters' ) {
+
+        $this->filters[] = $filter_name;
     }
 }

@@ -31,7 +31,6 @@
         "base.directory_index_pages",
         "base.disableAllEndpoints",
         "base.enableEcommerceReporting",
-        "base.geolocation_service",
         "base.install_complete",
         "base.is_active",
         "base.link_template",
