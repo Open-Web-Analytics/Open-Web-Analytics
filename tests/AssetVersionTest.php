@@ -93,4 +93,45 @@ final class AssetVersionTest extends TestCase
         $this->assertCount( 1, $urls );
         $this->assertStringContainsString( 'everyone.js', $urls[0] );
     }
+
+    /** The stylesheets a report page asks for, with additionalCss set to $value. */
+    private static function reportCss( $value ): array
+    {
+
+        $was = \OWA\Core\CoreAPI::getSetting( 'base', 'additionalCss' );
+        \OWA\Core\CoreAPI::setSetting( 'base', 'additionalCss', $value );
+
+        try {
+            $period = new \OWA\Module\Base\Classes\TimePeriod();
+            $period->set( 'today' );
+
+            $view = new \OWA\Module\Base\View\Report();
+            $view->subview = new \OWA\Core\View();
+            $view->data = [ 'period' => $period, 'params' => [], 'do' => 'base.report' ];
+            $view->render( $view->data );
+
+            return $view->css;
+        } finally {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'additionalCss', $was );
+        }
+    }
+
+    /**
+     * additionalCss adds each stylesheet it lists to the report pages, from
+     * the assets URL; a value that is not a list adds none.
+     *
+     * @covers-setting base.additionalCss
+     */
+    public function testAdditionalCssIsAddedToTheReportPages(): void
+    {
+
+        $css = self::reportCss( [ 'base/css/extra.css' ] );
+
+        $this->assertArrayHasKey( 'base/css/extra.css', $css );
+        $this->assertStringStartsWith( \OWA\Core\CoreAPI::configSingleton()->assetsUrl() . 'base/css/extra.css?version=',
+            $css['base/css/extra.css']['url'] );
+
+        $this->assertArrayNotHasKey( 'base/css/extra.css', self::reportCss( 'base/css/extra.css' ) );
+        $this->assertArrayNotHasKey( 'base/css/extra.css', self::reportCss( [] ) );
+    }
 }

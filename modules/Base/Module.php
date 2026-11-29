@@ -496,9 +496,9 @@ class Module extends \OWA\Core\Module {
         $this->registerReport( 'clicks', 'reports/clicks.json' );
         $this->registerReport( 'dom-clicks', 'reports/dom-clicks.json' );
         /*
-         * HOW FAR DOWN PEOPLE READ. Scroll events grouped by the threshold passed,
-         * site-wide and by page. Every threshold a page view crosses raises its own
-         * event, so each row's count is "how many reached at least this far".
+         * HOW FAR DOWN PEOPLE READ. Scroll events grouped by threshold, site-wide
+         * and by page, counting only each page view's deepest (isDeepestScroll),
+         * so each row's count is "how many page views stopped here".
          */
         $this->registerReport( 'scroll-depth', 'reports/scroll-depth.json' );
         /*

@@ -49,7 +49,8 @@ final class TrackerBundleTest extends TestCase
         // The whole tree, dotfiles and subdirectories too, even when clearing a setting throws.
         try {
             if (owa_test_db_available()) {
-                foreach (['tracker_clicks', 'tracker_session_cookie_days', 'tracker_honor_privacy_signals'] as $key) {
+                foreach (['tracker_clicks', 'tracker_session_cookie_days', 'tracker_honor_privacy_signals',
+                    'tracker_page_views', 'tracker_route_changes', 'tracker_download_extensions'] as $key) {
                     \OWA\Core\CoreAPI::clearScopedSetting('profile', self::SITE, 'base', $key);
                 }
             }
@@ -141,17 +142,249 @@ final class TrackerBundleTest extends TestCase
             (require \OWA\Core\Env::root() . '/modules/Base/settings.php')['settings']);
     }
 
-    /** The session window is the install's, so the tracker and the cube agree. */
+    /**
+     * The session window is the install's, so the tracker and the cube agree.
+     *
+     * @covers-setting base.session_length
+     */
     public function testTheSessionLengthIsTheInstalls(): void
     {
-        $this->assertContains(
-            ['setOption', 'sessionLength', (int) \OWA\Core\CoreAPI::getSetting('base', 'session_length')],
-            TrackerBundle::config(self::SITE)['options']);
+
+        $this->withInstallSettings(['session_length' => 900], function () {
+
+            $this->assertContains(['setOption', 'sessionLength', 900], TrackerBundle::config(self::SITE)['options']);
+        });
+
+        $this->withInstallSettings(['session_length' => 2400], function () {
+
+            $this->assertContains(['setOption', 'sessionLength', 2400], TrackerBundle::config(self::SITE)['options']);
+        });
+    }
+
+    /**
+     * Set install-level settings in memory for the length of $fn. A Profile
+     * that stores none of them reads these.
+     *
+     * @param array<string, mixed> $values base settings
+     */
+    private function withInstallSettings(array $values, callable $fn): void
+    {
+
+        $was = [];
+
+        foreach ($values as $key => $value) {
+
+            $was[$key] = \OWA\Core\CoreAPI::getSetting('base', $key);
+            \OWA\Core\CoreAPI::setSetting('base', $key, $value);
+        }
+
+        try {
+            $fn();
+        } finally {
+            foreach ($was as $key => $value) {
+
+                \OWA\Core\CoreAPI::setSetting('base', $key, $value);
+            }
+        }
+    }
+
+    /** @return list<mixed> the value of the features option */
+    private static function featuresOption(array $config): array
+    {
+
+        $features = array_values(array_filter($config['options'], fn ($c) => $c[0] === 'setOption' && $c[1] === 'features'));
+
+        self::assertCount(1, $features);
+
+        return $features[0][2];
+    }
+
+    /**
+     * Written out rather than read from FEATURE_SETTINGS, so a feature that
+     * drops out of the map fails here.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function featureSettings(): iterable
+    {
+
+        foreach ([
+            'tracker_clicks'        => 'trackClicks',
+            'tracker_forms'         => 'trackForms',
+            'tracker_scroll'        => 'trackScroll',
+            'tracker_site_search'   => 'trackSiteSearch',
+            'tracker_exceptions'    => 'trackExceptions',
+            'tracker_route_changes' => 'trackRouteChanges',
+        ] as $setting => $command) {
+
+            yield $setting => [$setting, $command];
+        }
+    }
+
+    /**
+     * Each feature setting starts its own feature and no other.
+     *
+     * @dataProvider featureSettings
+     * @covers-setting base.tracker_forms
+     * @covers-setting base.tracker_scroll
+     * @covers-setting base.tracker_site_search
+     * @covers-setting base.tracker_exceptions
+     * @covers-setting base.tracker_route_changes
+     */
+    public function testEachFeatureSettingStartsItsFeature(string $setting, string $command): void
+    {
+
+        $off = array_fill_keys(array_keys(TrackerBundle::FEATURE_SETTINGS + [$setting => $command]), false);
+
+        $this->withInstallSettings($off, function () {
+
+            $this->assertSame([], self::featuresOption(TrackerBundle::config(self::SITE)));
+        });
+
+        $this->withInstallSettings([$setting => true] + $off, function () use ($command) {
+
+            $this->assertSame([$command], self::featuresOption(TrackerBundle::config(self::SITE)));
+        });
+    }
+
+    /**
+     * Page views off: no trackPageView command, and the features the tracker
+     * starts are unchanged.
+     *
+     * @covers-setting base.tracker_page_views
+     */
+    public function testPageViewsOffSendsNoPageView(): void
+    {
+
+        $on = TrackerBundle::config(self::SITE);
+
+        $this->assertContains(['trackPageView'], $on['features']);
+
+        $this->withInstallSettings(['tracker_page_views' => false], function () use ($on) {
+
+            $off = TrackerBundle::config(self::SITE);
+
+            $this->assertNotContains(['trackPageView'], $off['features']);
+            $this->assertSame(self::featuresOption($on), self::featuresOption($off));
+        });
+    }
+
+    /**
+     * The list settings and the cookies' lifetimes become the tracker's
+     * options: split on commas, extensions lower-cased, thresholds integers.
+     *
+     * @covers-setting base.tracker_download_extensions
+     * @covers-setting base.tracker_scroll_thresholds
+     * @covers-setting base.tracker_site_search_params
+     * @covers-setting base.tracker_visitor_cookie_days
+     */
+    public function testTheListSettingsAndTheCookieDaysAreOptions(): void
+    {
+
+        $this->withInstallSettings([
+            'tracker_download_extensions' => 'PDF, zip',
+            'tracker_scroll_thresholds'   => '10, 60',
+            'tracker_site_search_params'  => 'term, k',
+            'tracker_visitor_cookie_days' => 30,
+            'tracker_session_cookie_days' => 7,
+        ], function () {
+
+            $options = TrackerBundle::config(self::SITE)['options'];
+
+            $this->assertContains(['setOption', 'downloadExtensions', ['pdf', 'zip']], $options);
+            $this->assertContains(['setOption', 'scrollThresholds', [10, 60]], $options);
+            $this->assertContains(['setSearchQueryParams', ['term', 'k']], $options);
+            $this->assertContains(['setOption', 'stateStoreExpirations', ['v' => 30, 's' => 7]], $options);
+        });
+    }
+
+    /**
+     * A cookie domain is a setCookieDomain command; none is no command.
+     *
+     * @covers-setting base.tracker_cookie_domain
+     */
+    public function testACookieDomainIsACommand(): void
+    {
+
+        $this->withInstallSettings(['tracker_cookie_domain' => ' example.org '], function () {
+
+            $this->assertContains(['setCookieDomain', 'example.org'], TrackerBundle::config(self::SITE)['options']);
+        });
+
+        $this->withInstallSettings(['tracker_cookie_domain' => ''], function () {
+
+            $this->assertNotContains('setCookieDomain', self::names(TrackerBundle::config(self::SITE)['options']));
+        });
+    }
+
+    /**
+     * A Property's cookie domain reaches the bundles of its Profiles.
+     *
+     * @covers-setting base.tracker_cookie_domain
+     */
+    public function testAPropertysCookieDomainReachesItsProfiles(): void
+    {
+
+        $this->requireDb();
+
+        [$site_id, $property_id] = $this->profileWithAProperty();
+
+        $key  = 'tracker_cookie_domain';
+        $held = [
+            'property' => [$property_id, \OWA\Core\CoreAPI::getScopedSettingRow('property', $property_id, 'base', $key)],
+            'profile'  => [$site_id, \OWA\Core\CoreAPI::getScopedSettingRow('profile', $site_id, 'base', $key)],
+        ];
+
+        try {
+            \OWA\Core\CoreAPI::clearScopedSetting('profile', $site_id, 'base', $key);
+            \OWA\Core\CoreAPI::clearScopedSetting('property', $property_id, 'base', $key);
+
+            $this->withInstallSettings([$key => ''], function () use ($site_id, $property_id, $key) {
+
+                $this->assertNotContains('setCookieDomain', self::names(TrackerBundle::config($site_id)['options']));
+
+                $this->assertTrue((bool) \OWA\Core\CoreAPI::setScopedSetting('property', $property_id, 'base', $key, 'example.org'));
+
+                $this->assertContains(['setCookieDomain', 'example.org'], TrackerBundle::config($site_id)['options']);
+            });
+        } finally {
+            foreach ($held as $type => list($id, $row)) {
+
+                \OWA\Core\CoreAPI::clearScopedSetting($type, $id, 'base', $key);
+
+                if ($row !== null) {
+
+                    \OWA\Core\CoreAPI::setScopedSetting($type, $id, 'base', $key, $row);
+                }
+            }
+        }
+    }
+
+    /** @return array{0: string, 1: string} a Profile's site_id and its Property's id */
+    private function profileWithAProperty(): array
+    {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->selectFrom(\OWA\Core\CoreAPI::entityFactory('base.site')->getTableName());
+        $db->selectColumn('site_id, property_id');
+
+        foreach ((array) $db->getAllRows() as $row) {
+
+            if (!empty($row['property_id'])) {
+
+                return [(string) $row['site_id'], (string) $row['property_id']];
+            }
+        }
+
+        $this->markTestSkipped('needs a Profile with a Property');
     }
 
     /**
      * @covers-setting base.tracker_clicks
      * @covers-setting base.tracker_session_cookie_days
+     * @covers-setting base.tracker_page_views
+     * @covers-setting base.tracker_route_changes
+     * @covers-setting base.tracker_download_extensions
      */
     public function testAProfilesOverridesChangeItsCommands(): void
     {
@@ -159,15 +392,20 @@ final class TrackerBundleTest extends TestCase
 
         \OWA\Core\CoreAPI::setScopedSetting('profile', self::SITE, 'base', 'tracker_clicks', false);
         \OWA\Core\CoreAPI::setScopedSetting('profile', self::SITE, 'base', 'tracker_session_cookie_days', 0);
+        \OWA\Core\CoreAPI::setScopedSetting('profile', self::SITE, 'base', 'tracker_page_views', false);
+        \OWA\Core\CoreAPI::setScopedSetting('profile', self::SITE, 'base', 'tracker_route_changes', true);
+        \OWA\Core\CoreAPI::setScopedSetting('profile', self::SITE, 'base', 'tracker_download_extensions', 'PDF, zip');
 
-        $config = TrackerBundle::config(self::SITE);
+        $config   = TrackerBundle::config(self::SITE);
+        $features = self::featuresOption($config);
 
-        $features = array_values(array_filter($config['options'], fn ($c) => $c[0] === 'setOption' && $c[1] === 'features'));
-
-        $this->assertCount(1, $features);
-        $this->assertNotContains('trackClicks', $features[0][2]);
-        $this->assertContains('trackScroll', $features[0][2]);
+        $this->assertNotContains('trackClicks', $features);
+        $this->assertContains('trackScroll', $features);
+        $this->assertContains('trackRouteChanges', $features);
+        $this->assertSame([], array_values(array_diff(self::names($config['features']), ['trackDomStream'])),
+            'no trackPageView');
         $this->assertContains(['setOption', 'stateStoreExpirations', ['v' => 364, 's' => 0]], $config['options']);
+        $this->assertContains(['setOption', 'downloadExtensions', ['pdf', 'zip']], $config['options']);
         // The tracker has no setTrackUrlFragments: a fragment is never part of a page.
         $this->assertNotContains(['setTrackUrlFragments', true], $config['options']);
     }

@@ -119,4 +119,32 @@ final class DeclaredTemplateTest extends TestCase
 
         \OWA\Core\CoreAPI::viewFactory( 'base.../x', [ 'templates' => [ 'base.../x' => [ 'template' => 'json.php' ] ] ] );
     }
+
+    /**
+     * A View's wrapper is report_wrapper's, reduced to a file name; none is
+     * the default wrapper.
+     *
+     * @covers-setting base.report_wrapper
+     */
+    public function testTheWrapperIsTheReportWrapperSetting(): void
+    {
+
+        $was = \OWA\Core\CoreAPI::getSetting( 'base', 'report_wrapper' );
+
+        try {
+            foreach ( [ 'wrapper_blank.php' => 'wrapper_blank.php', '../x/wrapper_public.php' => 'wrapper_public.php',
+                '' => 'wrapper_default.php' ] as $value => $file ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', 'report_wrapper', (string) $value );
+
+                $view = new \OWA\Core\View();
+                $view->setTheme();
+
+                $this->assertSame( \OWA\Core\Env::modulesDir() . 'Base/templates/' . $file,
+                    ( new ReflectionProperty( $view->t, 'file' ) )->getValue( $view->t ), var_export( $value, true ) );
+            }
+        } finally {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'report_wrapper', $was );
+        }
+    }
 }

@@ -160,6 +160,63 @@ final class InstallTimezoneTest extends TestCase
     }
 
     /**
+     * The zone is the one PHP's date functions run in after the boot, so the
+     * day an event is filed under: 23:00 UTC on 29 November is already the
+     * 30th in Chatham (UTC+13:45).
+     *
+     * @covers-setting base.timezone
+     */
+    public function testTheBootsZoneDecidesAnEventsDay(): void
+    {
+
+        $this->assertSame(['zone' => 'Pacific/Chatham', 'yyyymmdd' => '20261130'],
+            $this->bootClockWith(['OWA_TIMEZONE' => 'Pacific/Chatham']));
+        $this->assertSame(['zone' => 'UTC', 'yyyymmdd' => '20261129'],
+            $this->bootClockWith(['OWA_TIMEZONE' => 'UTC']));
+    }
+
+    /**
+     * A stored zone, with no constant, is the one a boot runs in.
+     *
+     * @covers-setting base.timezone
+     */
+    public function testAStoredZoneIsTheOneABootRunsIn(): void
+    {
+
+        if (!owa_test_db_available()) {
+
+            $this->markTestSkipped('stores the setting');
+        }
+
+        $c = \OWA\Core\CoreAPI::configSingleton();
+
+        if ($c->configFileConstantFor('base', 'timezone')) {
+
+            $this->markTestSkipped('the install\'s owa-config.php sets OWA_TIMEZONE');
+        }
+
+        $row = \OWA\Core\CoreAPI::entityFactory('base.setting');
+        $row->load($row->makeId('install', '1', 'base', 'timezone'));
+        $held = $row->wasPersisted() ? unserialize((string) $row->get('value')) : null;
+
+        try {
+            $this->assertTrue((bool) $c->persistSetting('base', 'timezone', 'Pacific/Chatham'));
+            $this->assertNotFalse($c->save());
+
+            $this->assertSame(['zone' => 'Pacific/Chatham', 'yyyymmdd' => '20261130'], $this->bootClockWith([]));
+        } finally {
+            if ($held === null) {
+
+                \OWA\Core\CoreAPI::clearScopedSetting('install', '1', 'base', 'timezone');
+            } else {
+
+                $c->persistSetting('base', 'timezone', $held);
+                $c->save();
+            }
+        }
+    }
+
+    /**
      * Validated, not trusted. date_default_timezone_set() on an unknown
      * identifier leaves every later derivation on the previous default -- the
      * silent wrong-bucket failure this whole change exists to prevent.
@@ -183,7 +240,7 @@ final class InstallTimezoneTest extends TestCase
 
         $this->assertStringContainsString("OWA_TIMEZONE", $dist);
         $this->assertMatchesRegularExpression('/not retroactive/i', $dist);
-        $this->assertMatchesRegularExpression('/IF YOU SET THIS, IT WINS/i', $dist);
+        $this->assertMatchesRegularExpression('/A constant\s+\*?\s*defined here overrides the stored value/i', $dist);
     }
 
     /**

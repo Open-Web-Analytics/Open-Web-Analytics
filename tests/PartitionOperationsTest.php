@@ -1319,6 +1319,56 @@ final class PartitionOperationsTest extends TestCase
     }
 
     /**
+     * partition-rotate's compaction plans with partition_detail_months: a
+     * dry run at 12 months leaves fewer partitions than at 72, and 0 plans as
+     * the default window does.
+     *
+     * @covers-setting base.partition_detail_months
+     */
+    public function testTheCompactionPlansWithTheDetailMonthsSetting()
+    {
+        $t = $this->historyTable(120);
+
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionRotateCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $class->getProperty('params')->setValue($cli, []);
+        $compact = new ReflectionMethod($cli, 'compactTable');
+
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'partition_detail_months');
+
+        $leaving = function ($months) use ($cli, $compact, $t) {
+
+            \OWA\Core\CoreAPI::setSetting('base', 'partition_detail_months', $months);
+
+            $e      = \OWA\Core\CoreAPI::errorSingleton();
+            $sinks  = new ReflectionProperty($e, 'sinks');
+            $held   = $sinks->getValue($e);
+            $stream = fopen('php://memory', 'w+');
+            $sinks->setValue($e, [['path' => null, 'stream' => $stream]]);
+
+            try {
+                $compact->invoke($cli, $t, ['limit' => 40, 'reason' => 'test'], true);
+            } finally {
+                $sinks->setValue($e, $held);
+            }
+
+            rewind($stream);
+            $log = (string) stream_get_contents($stream);
+
+            $this->assertSame(1, preg_match('/would reshape .* leaving (\d+) partitions/', $log, $m), "at $months: " . $log);
+
+            return (int) $m[1];
+        };
+
+        try {
+            $this->assertLessThan($leaving(72), $leaving(12), 'a narrower detail window leaves fewer partitions');
+            $this->assertSame($leaving(\OWA\Core\Db::PARTITION_DETAIL_MONTHS), $leaving(0), '0 is the default window');
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'partition_detail_months', $was);
+        }
+    }
+
+    /**
      * The block cap must bound the coarsest partition. Without it an unreachable
      * budget collapses history into one partition -- the cliff this design
      * exists to prevent.

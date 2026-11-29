@@ -3,23 +3,80 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/SettingsSingletonSnapshot.php';
 
 /**
  * The Maxmind web service lookup, which could not run at all.
  */
 final class MaxmindWebServiceLookupTest extends TestCase
 {
+
+    use SettingsSingletonSnapshot;
+
     /** @var mixed the last failure as the test found it: a failed lookup keeps one */
     private $lastFailure;
 
     protected function setUp(): void
     {
+
+        $this->snapshotSettings();
         $this->lastFailure = \OWA\Core\CoreAPI::getSetting( 'maxmind_geoip', 'ws_last_failure' );
     }
 
     protected function tearDown(): void
     {
+
         \OWA\Core\CoreAPI::setSetting( 'maxmind_geoip', 'ws_last_failure', $this->lastFailure );
+        $this->restoreSettings();
+    }
+
+    /** @return iterable<string, array{mixed, string}> */
+    public static function lookupMethods(): iterable
+    {
+
+        yield 'web service' => [ 'geoip_city_isp_org_web_service', 'getLocationFromWebService' ];
+        yield 'local database' => [ 'city_lite_db', 'getLocation' ];
+        yield 'unknown' => [ 'owatest-no-such-method', 'getLocation' ];
+    }
+
+    /**
+     * lookup_method decides which lookup the geolocation filter calls.
+     *
+     * @dataProvider lookupMethods
+     * @covers-setting maxmind_geoip.lookup_method
+     */
+    public function testTheLookupMethodDecidesWhatTheFilterCalls( $setting, string $method ): void
+    {
+
+        \OWA\Core\CoreAPI::setSetting( 'maxmind_geoip', 'lookup_method', $setting );
+
+        $module = new MaxmindWebServiceLookupTestModule();
+        $module->registerFilters();
+
+        $this->assertSame( $method, $module->method );
+        $this->assertSame( [ [ 'geolocation', 'maxmind', $method ] ],
+            array_values( array_filter( $module->filters, fn ( $f ) => $f[0] === 'geolocation' ) ) );
+    }
+
+    /**
+     * The web service client is made with ws_user_name as the account id and
+     * ws_license_key as the key.
+     *
+     * @covers-setting maxmind_geoip.ws_license_key
+     * @covers-setting maxmind_geoip.ws_user_name
+     */
+    public function testTheClientIsMadeWithTheConfiguredAccountAndKey(): void
+    {
+
+        foreach ( [ [ '42', 'owatest-ws' ], [ '7', 'owatest-other-key' ] ] as [ $user, $key ] ) {
+
+            \OWA\Core\CoreAPI::setSetting( 'maxmind_geoip', 'ws_user_name', $user );
+            \OWA\Core\CoreAPI::setSetting( 'maxmind_geoip', 'ws_license_key', $key );
+
+            ( new MaxmindWebServiceLookupTestMaxmind )->getLocationFromWebService( [ 'ip_address' => '203.0.113.7' ] );
+
+            $this->assertSame( [ $user, $key ], MaxmindWebServiceLookupTestClient::$made );
+        }
     }
 
     /**
@@ -282,7 +339,13 @@ class MaxmindWebServiceLookupTestClient
     /** @var string|null the address the last lookup asked for */
     public static $asked = null;
 
-    public function __construct( $user_name, $license_key ) {}
+    /** @var array{0: mixed, 1: mixed}|null the account id and key the last client was made with */
+    public static $made = null;
+
+    public function __construct( $user_name, $license_key ) {
+
+        self::$made = [ $user_name, $license_key ];
+    }
 
     public function city( $ip ) {
 
@@ -300,5 +363,17 @@ class MaxmindWebServiceLookupTestClient
                 ];
             }
         };
+    }
+}
+
+/** The module, recording the filters it would register rather than registering them. */
+class MaxmindWebServiceLookupTestModule extends \OWA\Module\MaxmindGeoip\Module
+{
+    /** @var list<array{0: string, 1: mixed, 2: string}> */
+    public $filters = [];
+
+    public function registerFilter( $filter_name, $handler_name, $method = '', $priority = 10, $dir = 'filters' ) {
+
+        $this->filters[] = [ $filter_name, $handler_name, $method ];
     }
 }

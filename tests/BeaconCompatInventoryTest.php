@@ -264,6 +264,47 @@ final class BeaconCompatInventoryTest extends TestCase
      * columns from the same setting -- and a definition already present is
      * left alone, so a caller's own map is never overwritten.
      */
+    /**
+     * maxCustomVars is how many 1.x cv slots a beacon may carry and the
+     * server splits: at 2, cv3 is neither admitted nor split; at 5 it is.
+     *
+     * @covers-setting base.maxCustomVars
+     */
+    public function testMaxCustomVarsBoundsTheSlotsAdmittedAndSplit(): void
+    {
+
+        $was = \OWA\Core\CoreAPI::getSetting( 'base', 'maxCustomVars' );
+
+        try {
+            foreach ( [ 2 => [ 'cv1', 'cv2' ], 5 => [ 'cv1', 'cv2', 'cv3' ] ] as $max => $split ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', 'maxCustomVars', $max );
+
+                $admitted = array_keys( Compat::contributeClientProperties( [] ) );
+
+                $this->assertSame( array_map( fn ( $i ) => 'cv' . $i, range( 1, $max ) ), $admitted, "at $max" );
+                $this->assertCount( $max * 2, Compat::contributeDerivedProperties( [] ), "at $max" );
+
+                $event = new \OWA\Module\Base\Classes\Event();
+
+                foreach ( [ 1, 2, 3 ] as $i ) {
+
+                    $event->set( 'cv' . $i, 'name' . $i . '=value' . $i );
+                }
+
+                ( new \OWA\Module\Base\Classes\TrackingEventHelpers() )->translateCustomVariables( $event );
+
+                foreach ( [ 'cv1', 'cv2', 'cv3' ] as $slot ) {
+
+                    $this->assertSame( in_array( $slot, $split, true ) ? 'value' . substr( $slot, 2 ) : false,
+                        $event->get( $slot . '_value' ), "$slot at $max" );
+                }
+            }
+        } finally {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'maxCustomVars', $was );
+        }
+    }
+
     public function testTheGeneratedCustomVariablePropertiesKeepTheirShape(): void
     {
         $max     = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'maxCustomVars' );

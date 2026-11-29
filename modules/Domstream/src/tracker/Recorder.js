@@ -72,20 +72,21 @@ const DEFAULTS = {
      */
     domstreamFlushInterval: 3000,
     /**
-     * Samples per chunk. A chunk is sent early when it reaches this.
+     * Samples per chunk, at most 1000. A chunk is sent early when it reaches
+     * this.
      *
      * @option
      */
     domstreamMaxSamples: 200,
     /**
-     * Maximum serialised size of a chunk, in characters.
+     * Maximum serialised size of a chunk, in characters, at most 28000.
      * A chunk is sent early when it reaches this.
      *
      * @option
      */
     domstreamMaxChars: 24000,
     /**
-     * Milliseconds after which a recording stops.
+     * Milliseconds after which a recording stops, at most 3600000.
      *
      * @option
      */

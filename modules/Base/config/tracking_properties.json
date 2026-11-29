@@ -456,7 +456,7 @@
         "note": "THE PAGE'S REFERRER, ON EVERY EVENT. It was briefly scoped to the page view on the grounds that nothing downstream read a click's copy -- true of today's reports, and the wrong test. A click row's referer_url is the PRIOR PAGE THAT DROVE THE EVENT, which is a question the raw store should be able to answer later; and it cannot be recovered by joining to the page_view for the same page, because one session can reach the same page twice from different referrers. Keeping the evidence is the raw store's job -- the same reason `params` rides every row so a dimension registered tomorrow can be backfilled.\nThe per-event cost is a consequence of sending one beacon per event. BATCHING is the fix for it -- page, referrer and session values carried once per request, with the batch's events carrying only what differs between them. Dropping the value was not.\npage_location (VARCHAR 1024) and page_title ride every event for a stronger reason still: they are read PER ROW. The heatmap groups clickX/clickY constrained on pagePath, and dom-clicks takes a pagePath, so a click has to carry its own page."
     },
     "target_url": {
-        "description": "The URL of the link that was clicked, its path decoded, without port, user name, password or fragment.",
+        "description": "The URL of the link that was clicked, its path decoded, without port, user name, password or fragment, and without campaign parameters, OWA's own parameters and the parameters named in the query_string_filters setting. A directory index page name, such as index.html, is removed when no query string is left, and a trailing slash is removed. A URL whose scheme is not http or https is not stored.",
         "set_by": "client",
         "from": [
             "el_lu"

@@ -9,14 +9,17 @@ jest.mock('jquery', () => {
 
 import {
     say, names, widthWord, heightWord, typeRules, newWidget,
-    reportProblem, panelProblem, applyPanel, buildDefinition,
+    reportProblem, panelProblem, applyPanel, buildDefinition, start,
 } from '../../modules/Base/src/reporting/owa.customReportEdit.js';
 import { OWA } from '../../modules/Base/src/reporting/owa.format.js';
+import '../../modules/Base/src/reporting/owa.filterpills.js';
+import '../../modules/Base/src/reporting/owa.dialog.js';
 
 /**
  * The custom report editor's rules and the definition it builds
  * (owa.customReportEdit.js), from data shaped as custom_report_edit.php hands
- * it over.
+ * it over; and the canvas's Move left and Move right, on the editor started
+ * on the markup it needs.
  */
 
 const CONFIG = {
@@ -248,5 +251,110 @@ describe('the definition posted', () => {
             title: 'My clicks', widgets: [], metrics: 'eventCount', description: 'Every click.',
             settings: { constraints: [{ dimension: 'eventName', value: 'click' }] },
         });
+    });
+});
+
+describe('a card moves left and right', () => {
+
+    // The parts of custom_report_edit.php the canvas and its start-up touch.
+    const MARKUP = `<form id="customReportForm">
+        <input id="customReportName" value="Moves"><input type="hidden" id="customReportDefinition">
+        <button id="customReportSubmit">Save</button><p id="customReportBlocker"></p>
+        <span id="widgetBudget"></span>
+        <div id="customReportCanvas"></div><p id="customReportMoved" aria-live="polite"></p>
+        <div id="typeDialog"></div>
+        <div id="widgetDialog"><select id="dlgMetrics" multiple></select><select id="dlgDimensions" multiple></select>
+            <div id="dlgFilters"></div><button id="dlgAddFilter"></button>
+            <div id="dlgFilterForm"><select id="dlgFilterDimension"></select><select id="dlgFilterOperator"></select>
+            <input id="dlgFilterValue"><button id="dlgFilterAdd"></button><button id="dlgFilterCancel"></button></div></div>
+        </form>`;
+
+    const widget = (title) => ({ type: 'grid', title, query: { metrics: 'pageViews' } });
+
+    function open(...titles) {
+        document.body.innerHTML = MARKUP;
+
+        start({
+            ...CONFIG,
+            types: { grid: 'Table' },
+            metrics: [{ name: 'pageViews', label: 'Page views' }],
+            dimensions: [],
+            definition: { widgets: titles.map(widget) },
+        });
+    }
+
+    const cards = () => Array.from(document.querySelectorAll('[data-ui="builder:block"]'));
+    const left  = (i) => cards()[i].querySelector('[data-ui="builder:move-left"]');
+    const right = (i) => cards()[i].querySelector('[data-ui="builder:move-right"]');
+
+    /** The order Save posts. */
+    function posted() {
+        document.getElementById('customReportForm').dispatchEvent(new Event('submit'));
+
+        return JSON.parse(document.getElementById('customReportDefinition').value).widgets.map((w) => w.title);
+    }
+
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test('every card has both buttons, named for it; the ends are disabled, not left out', () => {
+        open('First', 'Second', 'Third');
+
+        expect(cards()).toHaveLength(3);
+        expect(left(1).getAttribute('aria-label')).toBe('Move Second left');
+        expect(right(1).getAttribute('aria-label')).toBe('Move Second right');
+        expect(left(1).querySelector('i').className).toBe('fas fa-arrow-left');
+        expect(right(1).querySelector('i').className).toBe('fas fa-arrow-right');
+
+        expect([0, 1, 2].map((i) => left(i).disabled)).toEqual([true, false, false]);
+        expect([0, 1, 2].map((i) => right(i).disabled)).toEqual([false, false, true]);
+        expect(left(0).getAttribute('aria-disabled')).toBe('true');
+        expect(right(2).getAttribute('aria-disabled')).toBe('true');
+        expect(right(0).hasAttribute('aria-disabled')).toBe(false);
+    });
+
+    test('one widget can move neither way', () => {
+        open('Only');
+
+        expect(left(0).disabled).toBe(true);
+        expect(right(0).disabled).toBe(true);
+    });
+
+    test('a click moves the widget one place, in the order Save posts, and says where it went', () => {
+        open('First', 'Second', 'Third');
+
+        right(0).click();
+
+        expect(posted()).toEqual(['Second', 'First', 'Third']);
+        expect(document.getElementById('customReportMoved').textContent).toBe('First, position 2 of 3.');
+
+        left(2).click();
+
+        expect(posted()).toEqual(['Second', 'Third', 'First']);
+        expect(left(1).getAttribute('aria-label')).toBe('Move Third left');
+    });
+
+    test('focus stays on the same button of the moved card, then the other at the end', () => {
+        open('First', 'Second', 'Third');
+
+        right(0).focus();
+        right(0).click();
+
+        expect(document.activeElement).toBe(right(1));
+        expect(document.activeElement.getAttribute('aria-label')).toBe('Move First right');
+
+        // Moved to the end: its Move right is disabled, so focus is on its Move left.
+        document.activeElement.click();
+
+        expect(posted()).toEqual(['Second', 'Third', 'First']);
+        expect(right(2).disabled).toBe(true);
+        expect(document.activeElement).toBe(left(2));
+
+        left(2).click();
+        left(1).click();
+
+        expect(posted()).toEqual(['First', 'Second', 'Third']);
+        expect(document.activeElement).toBe(right(0));
     });
 });

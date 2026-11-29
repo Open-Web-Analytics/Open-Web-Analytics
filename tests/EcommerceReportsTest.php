@@ -191,7 +191,7 @@ final class EcommerceReportsTest extends TestCase
 
         $out = [];
 
-        foreach ( $this->runWidget( $reportId, 'dim' ) as $row ) {
+        foreach ( $this->runWidget( $reportId, 'dim', self::SITE ) as $row ) {
 
             $values = [];
 
@@ -209,7 +209,7 @@ final class EcommerceReportsTest extends TestCase
     private function trendValue( string $reportId, string $metric ): float
     {
 
-        $rows = $this->runWidget( $reportId, 'trend' );
+        $rows = $this->runWidget( $reportId, 'trend', self::SITE );
 
         $this->assertCount( 1, $rows, 'one day of fixture' );
 

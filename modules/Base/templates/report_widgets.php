@@ -165,8 +165,8 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_id        = preg_replace( '/[^A-Za-z0-9_]/', '_', $owa_prefix . (string) ( $owa_w['id'] ?? 'widget' ) );
     $owa_id        = preg_match( '/^[0-9]/', $owa_id ) ? 'w' . $owa_id : $owa_id;
     $owa_container = preg_replace( '/[^A-Za-z0-9_-]/', '_', $owa_prefix . (string) ( $owa_w['container'] ?? ( $owa_w['id'] ?? 'widget' ) ) );
-    // A widget's own query wins, so a widget CAN ask for different metrics --
-    // none does today, and the report-wide value is what a metric set replaces.
+    // A widget's own query metrics win; without them it shows the report-wide
+    // value, which is what a metric set replaces.
     /*
      * A TREND CARD NEVER INHERITS A METRIC SET.
      *

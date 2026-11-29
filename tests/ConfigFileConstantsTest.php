@@ -5,6 +5,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/SettingsSingletonSnapshot.php';
+require_once __DIR__ . '/BootsWithConstants.php';
 
 /**
  * owa-config.php only defines constants.
@@ -21,6 +22,7 @@ require_once __DIR__ . '/SettingsSingletonSnapshot.php';
 final class ConfigFileConstantsTest extends TestCase
 {
     use SettingsSingletonSnapshot;
+    use BootsWithConstants;
 
     /** @var list<string> */
     private $files = [];
@@ -284,5 +286,20 @@ final class ConfigFileConstantsTest extends TestCase
 
         $this->assertStringContainsString('editors', implode(' ', $c->configProblems()));
         $this->assertSame($before, $c->get('base', 'capabilities'), 'nothing from the constant is applied');
+    }
+
+    /**
+     * OWA_QUEUE_EVENTS, the 1.x name, still queues beacons while
+     * OWA_QUEUE_TRACKING_EVENTS is not defined; defined, the new name wins.
+     *
+     * @covers-setting base.queue_tracking_events
+     */
+    public function testTheOldQueueConstantIsReadOnlyWithoutTheNewOne(): void
+    {
+
+        $this->assertSame(['base.queue_tracking_events' => ['value' => true, 'constant' => 'OWA_QUEUE_EVENTS']],
+            $this->bootWith(['OWA_QUEUE_EVENTS' => true], 'base.queue_tracking_events'));
+        $this->assertSame(['base.queue_tracking_events' => ['value' => false, 'constant' => 'OWA_QUEUE_TRACKING_EVENTS']],
+            $this->bootWith(['OWA_QUEUE_EVENTS' => true, 'OWA_QUEUE_TRACKING_EVENTS' => false], 'base.queue_tracking_events'));
     }
 }
