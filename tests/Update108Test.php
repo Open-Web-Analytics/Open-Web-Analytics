@@ -202,7 +202,11 @@ final class Update108Test extends TestCase
         }
     }
 
-    /** Every geolocation_service row goes, at every scope, others stay; down() puts them back exactly. */
+    /**
+     * Every geolocation_service row goes, at every scope, others stay; down() puts them back exactly.
+     *
+     * @covers-setting base.retired_settings_before_108
+     */
     public function testTheRetiredRowsGoAndComeBack(): void
     {
         $this->requireDb();
