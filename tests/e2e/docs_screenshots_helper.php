@@ -112,8 +112,12 @@ $cmd = $argv[1] ?? '';
 switch ($cmd) {
     case 'seed':    out(seed());    break;
     case 'cleanup': out(cleanup()); break;
+    // The account pages: v2-User-Accounts, v2-Application-Passwords,
+    // v2-Organizations-Properties-and-Profiles, v2-Notifications.
+    case 'seed-account':    out(seedAccount());    break;
+    case 'cleanup-account': out(cleanupAccount()); break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup | seed-account | cleanup-account\n");
         exit(2);
 }
 
@@ -569,4 +573,210 @@ function dateReport(string $id, int $days): void
 
     db()->query('UPDATE owa_custom_report SET creation_timestamp = ?, last_updated_timestamp = ? WHERE id = ?',
         [$when - 86400, $when, $id]);
+}
+
+/*
+ * THE ACCOUNT PAGES (docs-screenshots-user-accounts, -application-passwords,
+ * -organizations-properties-and-profiles, -notifications).
+ *
+ * Application passwords for the admin and reporter fixture users, the
+ * reporter's access to the store's Property, and three notifications in the
+ * admin's bell. The e2e fixture notifications are dismissed for the admin only
+ * while the shots are taken; cleanup-account puts them back.
+ */
+
+// The analyst fixture user of seed_reporting_fixtures.php.
+const DOCS_REPORTER_ID = 'owa-e2e-reporter@example.test';
+
+/** user_id => list of [name, scope, days ago made, minutes ago last used or null, from]. */
+const DOCS_APP_PASSWORDS = [
+    DOCS_ADMIN_ID    => [
+        ['Nightly export script', 'read', 21, 340, '203.0.113.40'],
+        ['Dashboard sync',        'full', 9,  12,  '203.0.113.7'],
+        ['Old laptop',            'read', 64, null, ''],
+    ],
+    DOCS_REPORTER_ID => [
+        ['Weekly report export',  'read', 5,  1500, '198.51.100.20'],
+    ],
+];
+
+/** The name the spec gives the password it makes in the Add dialog. */
+const DOCS_APP_PASSWORD_MADE = 'Spreadsheet import';
+
+const DOCS_NOTICE_SOURCES = ['docs_screenshots_release', 'docs_screenshots_update', 'docs_screenshots_app_password'];
+const DOCS_E2E_NOTICE_SOURCE = 'e2e_fixture';
+
+function seedAccount(): array
+{
+    cleanupAccount();
+
+    $property_id = propertyOfSite();
+    $out         = ['app_passwords' => 0, 'notifications' => 0, 'granted' => false];
+
+    $table = \OWA\Module\Base\Classes\AppPasswords::table();
+
+    foreach (DOCS_APP_PASSWORDS as $user_id => $rows) {
+
+        foreach ($rows as [$name, $scope, $days, $used, $from]) {
+
+            $made = \OWA\Module\Base\Classes\AppPasswords::create($user_id, $name, $scope);
+
+            if (!$made) {
+                fwrite(STDERR, "[docs_screenshots_helper] app password '$name' was not made.\n");
+                exit(1);
+            }
+
+            $created = time() - $days * 86400 - 3 * 3600;
+            db()->query(sprintf('UPDATE %s SET created_at = ? WHERE lookup_id = ?', $table), [$created, $made['lookup_id']]);
+
+            if ($used !== null) {
+                \OWA\Module\Base\Classes\AppPasswords::recordUse($made['lookup_id'], $from, time() - $used * 60);
+            }
+
+            $out['app_passwords']++;
+        }
+    }
+
+    // The reporter may see the store's Property, so its Access screen has a grant ticked.
+    $reporter = reporterRowId();
+
+    if ($property_id !== '' && $reporter) {
+        \OWA\Module\Base\Classes\PropertyGrants::apply($property_id, [$reporter], [$reporter]);
+        $out['granted'] = true;
+    }
+
+    $out['notifications'] = seedAccountNotices();
+
+    return $out;
+}
+
+function cleanupAccount(): array
+{
+    $removed = ['app_passwords' => 0, 'notifications' => 0];
+
+    foreach (DOCS_APP_PASSWORDS as $user_id => $rows) {
+
+        $names = array_merge(array_column($rows, 0), [DOCS_APP_PASSWORD_MADE]);
+
+        foreach (\OWA\Module\Base\Classes\AppPasswords::forUser($user_id) as $row) {
+
+            if (in_array((string) $row['name'], $names, true)
+                && \OWA\Module\Base\Classes\AppPasswords::revoke((string) $row['lookup_id'], $user_id)) {
+                $removed['app_passwords']++;
+            }
+        }
+    }
+
+    $property_id = propertyOfSite();
+    $reporter    = reporterRowId();
+
+    if ($property_id !== '' && $reporter) {
+        \OWA\Module\Base\Classes\PropertyGrants::apply($property_id, [$reporter], []);
+    }
+
+    foreach (noticeRows() as $row) {
+
+        if (in_array((string) $row['source'], DOCS_NOTICE_SOURCES, true)
+            || (string) $row['source'] === 'app_password' && (string) $row['user_id'] === DOCS_ADMIN_ID) {
+
+            \OWA\Core\CoreAPI::entityFactory('base.notification')->delete($row['id']);
+            $removed['notifications']++;
+        }
+
+        // Every state row of these, and the admin's of the e2e fixture ones.
+        if (in_array((string) $row['source'], DOCS_NOTICE_SOURCES, true)
+            || (string) $row['source'] === 'app_password' && (string) $row['user_id'] === DOCS_ADMIN_ID) {
+            noticeStateDelete((string) $row['id'], '');
+        } elseif ((string) $row['source'] === DOCS_E2E_NOTICE_SOURCE) {
+            noticeStateDelete((string) $row['id'], DOCS_ADMIN_ID);
+        }
+    }
+
+    return $removed;
+}
+
+/** The release announcement, an update installed, and an application password notice. */
+function seedAccountNotices(): int
+{
+    $nm  = \OWA\Module\Base\Classes\NotificationManager::class;
+    $now = time();
+    $n   = 0;
+
+    $n += $nm::record([[
+        'source_key'   => '2.1.0',
+        'title'        => 'OWA 2.1.0',
+        'body'         => 'Scheduled e-mail reports, a heatmap for scroll depth, and faster cube builds on large Properties. Read the release notes before upgrading.',
+        'url'          => 'https://example.test/releases/2.1.0',
+        'published_at' => $now - 2 * 86400,
+    ]], 'docs_screenshots_release', '', $nm::TYPE_RELEASE);
+
+    if ($nm::notify([
+        'source'     => 'docs_screenshots_update',
+        'source_key' => 'installed:2.0.1',
+        'title'      => sprintf(\OWA\Core\CoreAPI::t('OWA %s is installed'), '2.0.1'),
+        'body'       => sprintf(\OWA\Core\CoreAPI::t('OWA %s is installed and its schema updates are applied.'), '2.0.1'),
+        'severity'   => 'info',
+        'email'      => false,
+    ])) {
+        $n++;
+        noticeDate('docs_screenshots_update', $now - 5 * 3600);
+    }
+
+    $n += $nm::record([[
+        'source_key'   => 'docs-made',
+        'title'        => sprintf(\OWA\Core\CoreAPI::t('An application password, %s, was made for your account.'), 'Dashboard sync'),
+        'body'         => \OWA\Core\CoreAPI::t('If you did not make it, revoke it under My application passwords.'),
+        'url'          => '',
+        'published_at' => $now - 9 * 86400,
+    ]], 'docs_screenshots_app_password', DOCS_ADMIN_ID);
+
+    foreach (noticeRows() as $row) {
+
+        // Out of the admin's bell while the shots are taken.
+        if ((string) $row['source'] === DOCS_E2E_NOTICE_SOURCE) {
+            $nm::dismiss((string) $row['id'], DOCS_ADMIN_ID);
+        }
+
+        // The oldest already read.
+        if ((string) $row['source'] === 'docs_screenshots_app_password') {
+            $nm::markRead((string) $row['id'], DOCS_ADMIN_ID);
+        }
+    }
+
+    return $n;
+}
+
+function noticeRows(): array
+{
+    db()->selectFrom('owa_notification');
+    db()->selectColumn('*');
+
+    return (array) db()->getAllRows();
+}
+
+function noticeDate(string $source, int $when): void
+{
+    db()->query('UPDATE owa_notification SET published_at = ?, created_at = ? WHERE source = ?', [$when, $when, $source]);
+}
+
+/** Delete a notification's state rows: every user's, or one user's. */
+function noticeStateDelete(string $notification_id, string $user_id): void
+{
+    if ($notification_id === '') {
+        return;
+    }
+
+    if ($user_id === '') {
+        db()->query('DELETE FROM owa_notification_state WHERE notification_id = ?', [$notification_id]);
+    } else {
+        db()->query('DELETE FROM owa_notification_state WHERE notification_id = ? AND user_id = ?', [$notification_id, $user_id]);
+    }
+}
+
+function reporterRowId(): int
+{
+    $u = \OWA\Core\CoreAPI::entityFactory('base.user');
+    $u->load(DOCS_REPORTER_ID, 'user_id');
+
+    return (int) $u->get('id');
 }
