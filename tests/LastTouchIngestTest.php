@@ -185,6 +185,35 @@ final class LastTouchIngestTest extends IngestionTestCase
             'a later beacon of the session is not stamped');
     }
 
+    /** The prior touch's ad is stamped with the rest of it. */
+    public function testADirectReturnIsStampedWithThePriorTouchsAd(): void
+    {
+        $visitor = $this->uniqueGuid();
+        $this->beacon($visitor, $this->uniqueSessionId(), 0, true,
+            ['tags' => ['source' => 'partner', 'medium' => 'cpc', 'ad' => 'banner-a']]);
+
+        $rows = $this->beacon($visitor, $this->uniqueSessionId(), 1, true);
+
+        foreach (['page_view', 'session_start'] as $type) {
+            $this->assertSame('banner-a', $rows[$type]['prior_touch_ad'], $type);
+        }
+    }
+
+    /** A referrer-only touch is stamped as its host, with no tags. */
+    public function testADirectReturnIsStampedWithThePriorTouchsReferrer(): void
+    {
+        $visitor = $this->uniqueGuid();
+        $this->beacon($visitor, $this->uniqueSessionId(), 0, true, ['referrer' => 'https://www.google.com/']);
+
+        $rows = $this->beacon($visitor, $this->uniqueSessionId(), 1, true);
+
+        foreach (['page_view', 'session_start'] as $type) {
+            $this->assertSame('www.google.com', $rows[$type]['prior_touch_referer_host'], $type);
+            $this->assertNull($rows[$type]['prior_touch_source'], $type);
+            $this->assertNull($rows[$type]['prior_touch_ad'], $type);
+        }
+    }
+
     /** A first visit has nothing before it to inherit. */
     public function testAFirstVisitIsNotStamped(): void
     {
