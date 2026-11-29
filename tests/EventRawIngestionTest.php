@@ -1054,6 +1054,8 @@ final class EventRawIngestionTest extends IngestionTestCase
             'page_location' => 'https://owa-test-site/v2/a',
             'click_x'       => '120',
             'click_y'       => '340',
+            'page_width'    => '1280',
+            'page_height'   => '800',
             'fsts'          => time(),
             'sts'           => time(),
             'num_prior_sessions' => 0,
@@ -1062,6 +1064,8 @@ final class EventRawIngestionTest extends IngestionTestCase
         $row = $this->rowsFor($this->site, $visitor, $session)['click'] ?? null;
 
         $this->assertNotNull($row, 'the click was stored');
+        $this->assertSame([1280, 800], [(int) $row['page_width'], (int) $row['page_height']],
+            'the viewport the click was made in, as sent');
         $this->assertSame($stored, [
             'element_anchor' => $row['element_anchor'] === null ? null : (string) $row['element_anchor'],
             'anchor_x'       => $row['anchor_x'] === null ? null : (int) $row['anchor_x'],
@@ -1318,6 +1322,140 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $this->assertArrayNotHasKey('search_term', $params,
             'a promoted property must leave the bag, or one fact has two authorities');
+    }
+
+    /**
+     * Fire one event of a type with the page context and read back its rows.
+     *
+     * @return array<string, array<string, mixed>> rows by event_type
+     */
+    private function fireOne(string $type, array $props, ?string $visitor = null, ?string $session = null): array
+    {
+        $visitor = $visitor ?? $this->uniqueGuid();
+        $session = $session ?? $this->uniqueSessionId();
+
+        $this->fireEvent($type, $props + [
+            'site_id'            => $this->site,
+            'visitor_id'         => $visitor,
+            'session_id'         => $session,
+            'page_url'           => 'https://owa-test-site/v2/signup',
+            'page_location'      => 'https://owa-test-site/v2/signup',
+            'fsts'               => time(),
+            'sts'                => time(),
+            'num_prior_sessions' => 0,
+        ]);
+
+        return $this->rowsFor($this->site, $visitor, $session);
+    }
+
+    /**
+     * An uncaught error: its message and file in params as text, its line as
+     * a number, on one exception row.
+     */
+    public function testAnExceptionStoresItsDescriptionSourceAndLine(): void
+    {
+        $visitor = $this->uniqueGuid();
+        $session = $this->uniqueSessionId();
+
+        $row = $this->fireOne('exception', [
+            'eps_description' => 'TypeError: cart is undefined',
+            'eps_source'      => 'https://owa-test-site/js/app.js',
+            'epn_line'        => '42',
+        ], $visitor, $session)['exception'] ?? null;
+
+        $this->assertNotNull($row, 'the exception is stored');
+
+        $count = \OWA\Core\CoreAPI::dbSingleton()->get_row(sprintf(
+            "SELECT COUNT(*) AS n FROM owa_event_raw WHERE site_id = '%s' AND visitor_id = %d AND session_id = %d"
+          . " AND event_type = 'exception'", $this->site, (int) $visitor, (int) $session));
+        $this->assertSame(1, (int) ((array) $count)['n'], 'one row');
+
+        $params = (array) json_decode((string) $row['params'], true);
+
+        $this->assertSame('TypeError: cart is undefined', $params['description'] ?? null);
+        $this->assertSame('https://owa-test-site/js/app.js', $params['source'] ?? null);
+        $this->assertSame(42, $params['line'] ?? null, 'the line is a number');
+    }
+
+    /** The scroll depth is a column, and not also in params. */
+    public function testTheScrollDepthIsAColumn(): void
+    {
+        $row = $this->fireOne('scroll', ['scroll_depth' => '50'])['scroll'] ?? null;
+
+        $this->assertNotNull($row, 'the scroll is stored');
+        $this->assertSame(50, (int) $row['scroll_depth']);
+        $this->assertArrayNotHasKey('scroll_depth', (array) json_decode((string) $row['params'], true));
+    }
+
+    /**
+     * A form's beacons, form_start then form_submit, as the tracker sends them:
+     * each property in params under its own key, the counts as numbers, and
+     * each event only with the properties it declares.
+     */
+    public function testAFormsStartAndSubmitStoreTheirPropertiesInParams(): void
+    {
+        $visitor = $this->uniqueGuid();
+        $session = $this->uniqueSessionId();
+        $form = [
+            'form_id'          => 'signup',
+            'form_name'        => 'newsletter-signup',
+            'form_length'      => '4',
+            'form_destination' => 'https://owa-test-site/v2/send?owa_state=v.1.s.2&keep=1#done',
+        ];
+
+        $this->fireOne('form_start', $form + [
+            'first_field_id'       => 'signup-email',
+            'first_field_name'     => 'email',
+            'first_field_type'     => 'email',
+            'first_field_position' => '2',
+            'form_submit_text'     => 'not on a start',
+        ], $visitor, $session);
+
+        $rows = $this->fireOne('form_submit', $form + [
+            'form_submit_text' => 'Join now',
+            'first_field_id'   => 'not on a submit',
+        ], $visitor, $session);
+
+        $this->assertArrayHasKey('form_start', $rows);
+        $this->assertArrayHasKey('form_submit', $rows);
+
+        $start  = (array) json_decode((string) $rows['form_start']['params'], true);
+        $submit = (array) json_decode((string) $rows['form_submit']['params'], true);
+
+        foreach (['form_start' => $start, 'form_submit' => $submit] as $type => $params) {
+            $this->assertSame('signup', $params['form_id'] ?? null, $type);
+            $this->assertSame('newsletter-signup', $params['form_name'] ?? null, $type);
+            $this->assertSame(4, $params['form_length'] ?? null, "$type: the length is a number");
+            $this->assertSame('https://owa-test-site/v2/send?keep=1', $params['form_destination'] ?? null,
+                "$type: the destination is filtered as a page URL is");
+        }
+
+        $this->assertSame('signup-email', $start['first_field_id'] ?? null);
+        $this->assertSame('email', $start['first_field_name'] ?? null);
+        $this->assertSame('email', $start['first_field_type'] ?? null);
+        $this->assertSame(2, $start['first_field_position'] ?? null, 'the position is a number');
+        $this->assertArrayNotHasKey('form_submit_text', $start, 'form_start does not declare it');
+
+        $this->assertSame('Join now', $submit['form_submit_text'] ?? null);
+        $this->assertArrayNotHasKey('first_field_id', $submit, 'form_submit does not declare it');
+    }
+
+    /** A form count that is not a number is absent, not 0. */
+    public function testAFormCountThatIsNotANumberIsAbsent(): void
+    {
+        $row = $this->fireOne('form_start', [
+            'form_id'              => 'signup',
+            'form_length'          => 'four',
+            'first_field_position' => 'abc',
+        ])['form_start'] ?? null;
+
+        $this->assertNotNull($row, 'the form_start is stored');
+
+        $params = (array) json_decode((string) $row['params'], true);
+
+        $this->assertSame('signup', $params['form_id'] ?? null);
+        $this->assertArrayNotHasKey('form_length', $params);
+        $this->assertArrayNotHasKey('first_field_position', $params);
     }
 
     /**
