@@ -1,0 +1,91 @@
+name: Docs screenshots
+
+# The wiki's screenshots, taken from a throwaway install by
+# tests/e2e/docs-screenshots.spec.js and uploaded as the `docs-screenshots`
+# artifact. Copy its contents into the wiki's images/v2/ directory.
+#
+# By hand only, from the branch chosen in the Run workflow form: the screens
+# change when the UI does, not on every push.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Take the docs screenshots (self-hosted, php -S + MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # As the e2e job in ci.yml: a throwaway MySQL for the scratch install the
+    # self-hosted runner creates and drops.
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      OWA_E2E_DB_HOST: 127.0.0.1
+      OWA_E2E_DB_PORT: '3306'
+      OWA_E2E_DB_USER: root
+      OWA_E2E_DB_PASSWORD: ''
+      OWA_E2E_DB_NAME: owa_e2e_selfhost
+      # Lets playwright.selfhost.config.js run the @docs-screenshots spec.
+      OWA_E2E_DOCS_SCREENSHOTS: '1'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.2'
+          extensions: mbstring, intl, json, mysqli, gd
+          tools: composer:v2
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build JS bundles
+        run: npm run build
+
+      # No --with-deps, as in ci.yml: the runner image has Chromium's libraries.
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        run: npx playwright install chromium
+
+      - name: Take the screenshots
+        run: npx playwright test --config=playwright.selfhost.config.js --grep @docs-screenshots
+
+      - name: Upload the screenshots
+        uses: actions/upload-artifact@v6
+        with:
+          name: docs-screenshots
+          path: docs-screenshots/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
