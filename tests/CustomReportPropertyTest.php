@@ -351,6 +351,40 @@ final class CustomReportPropertyTest extends TestCase
         $this->assertSame('Renamed by an admin', $this->row($someone)['name']);
     }
 
+    /** The funnel editor opens for a funnel's author and an administrator, and refuses another user. */
+    public function testAFunnelIsOpenedForEditingByItsAuthorOnly(): void
+    {
+        $viewer  = $this->viewer();
+        $someone = $this->storeFunnel(self::P);
+
+        CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET user_id = ? WHERE id = ?', [self::AUTHOR, $someone]);
+
+        $open = function (string $id): array {
+            $edit = new \OWA\Module\Base\Controller\VisualizationEdit(['visualizationId' => $id, 'propertyId' => self::P]);
+            $edit->action();
+
+            return $this->data($edit);
+        };
+
+        [$refused, $own, $ownOpened] = $this->asUser($viewer, function () use ($open, $someone) {
+            $own = $this->storeFunnel(self::P);
+
+            return [$open($someone), $own, $open($own)];
+        });
+
+        $this->assertSame(2515, $refused['status_code'] ?? null, 'That funnel belongs to another user.');
+        $this->assertSame('base.customReports', $refused['do'] ?? null);
+        $this->assertArrayNotHasKey('visualization', $refused, 'no editor is drawn');
+
+        $this->assertArrayNotHasKey('status_code', $ownOpened);
+        $this->assertSame($own, (string) ($ownOpened['visualization']['id'] ?? ''), 'its author gets the editor');
+
+        $admin = $open($someone);
+
+        $this->assertArrayNotHasKey('status_code', $admin, 'an administrator may');
+        $this->assertSame($someone, (string) ($admin['visualization']['id'] ?? ''));
+    }
+
     // ---- listing ----------------------------------------------------------
 
     public function testTheRosterListsItsPropertysReportsOnly(): void
