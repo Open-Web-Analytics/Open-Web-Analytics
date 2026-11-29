@@ -1816,8 +1816,10 @@ li.constraintRow {
     color: #9a3d0c;
 }
 
+/* Wraps on a narrow card: the tools go below the span, still at the right. */
 .owa .owa_builderBlockFoot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: auto;
@@ -1829,6 +1831,13 @@ li.constraintRow {
     display: flex;
     gap: 2px;
     margin-left: auto;
+}
+
+/* Move left on the first card, Move right on the last. */
+.owa .owa_builderBlockTools .owa_iconButton:disabled {
+    background: transparent;
+    color: #9ca3af;
+    cursor: default;
 }
 
 .owa .owa_builderBlock.is-editing .owa_builderEdit {
@@ -2214,6 +2223,11 @@ li.constraintRow {
 
     .owa .owa_builderBlock {
         grid-column: 1 / -1;
+    }
+
+    /* The cards are one column here, so earlier is up and later is down. */
+    .owa .owa_builderStep i {
+        transform: rotate(90deg);
     }
 
     .owa .owa_editorActions {

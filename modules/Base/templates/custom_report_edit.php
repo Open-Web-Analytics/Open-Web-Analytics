@@ -7,7 +7,7 @@
  * they will be drawn, each as wide as it will be -- so the arrangement on this
  * screen is the arrangement on the report. Add a widget asks what kind; a
  * card's pencil opens a panel at the right holding everything about that one
- * widget, and its handle moves it.
+ * widget, and its handle or its Move left and Move right buttons move it.
  *
  * The behaviour is owa.customReportEdit.js, started from the data at the
  * foot of this template.

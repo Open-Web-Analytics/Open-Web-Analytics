@@ -1516,7 +1516,7 @@ test.describe('custom reports', () => {
 
             const names = () => page.locator('.owa_builderBlockName').allInnerTexts();
 
-            await expect(page.locator('#widgetBudget')).toContainText('drag to reorder');
+            await expect(page.locator('#widgetBudget')).toContainText('drag or use the arrows to reorder');
 
             // Third dragged onto First takes its place. Both in view first: the
             // page scrolls inside its content column, and a scroll Playwright
@@ -1552,6 +1552,48 @@ test.describe('custom reports', () => {
             });
 
             expect(JSON.parse(definition).widgets.map((w) => w.title)).toEqual(['First', 'Second', 'Third']);
+        });
+
+        /**
+         * Each card's Move left and Move right move it one place in the order;
+         * at the ends they are disabled. The order is saved and comes back.
+         */
+        test('a card moves with its Move left and Move right, and the order is saved', async ({ page }) => {
+            const name = reportName('Stepped');
+
+            await openBuilder(page);
+            await page.fill('#customReportName', name);
+
+            for (const title of ['First', 'Second', 'Third']) {
+                await addWidget(page, 'grid', { title, metrics: ['pageViews'] });
+            }
+
+            await expect(page.locator('#widgetBudget')).toContainText('drag or use the arrows to reorder');
+
+            // The cards in order, by the name their Move left carries.
+            const order = () => ui(page, 'builder:move-left')
+                .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')));
+
+            expect(await order()).toEqual(['Move First left', 'Move Second left', 'Move Third left']);
+
+            await expect(page.getByRole('button', { name: 'Move First left' })).toBeDisabled();
+            await expect(page.getByRole('button', { name: 'Move Third right' })).toBeDisabled();
+            await expect(page.getByRole('button', { name: 'Move Second left' })).toBeEnabled();
+
+            await page.getByRole('button', { name: 'Move First right' }).click();
+
+            expect(await order()).toEqual(['Move Second left', 'Move First left', 'Move Third left']);
+            await expect(page.getByRole('button', { name: 'Move First right' })).toBeFocused();
+            await expect(page.locator('#customReportMoved')).toHaveText('First, position 2 of 3.');
+            await expect(page.getByRole('button', { name: 'Move Second left' })).toBeDisabled();
+
+            await page.click('#customReportSubmit');
+            await page.waitForLoadState('networkidle');
+
+            await page.getByRole('link', { name: 'Edit report', exact: true }).click();
+            await page.waitForSelector('#customReportCanvas');
+
+            expect(await order()).toEqual(['Move Second left', 'Move First left', 'Move Third left']);
         });
 
         /**
