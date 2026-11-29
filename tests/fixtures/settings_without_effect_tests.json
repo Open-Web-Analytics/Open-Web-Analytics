@@ -17,7 +17,6 @@
         "base.configuration_id",
         "base.cookie_persistence",
         "base.cube_rebuild_window_days",
-        "base.currencyLocal",
         "base.db_supported_types",
         "base.directory_index_pages",
         "base.enableEcommerceReporting",
