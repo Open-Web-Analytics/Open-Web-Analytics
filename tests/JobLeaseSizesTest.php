@@ -45,7 +45,7 @@ final class JobLeaseSizesTest extends CliControllerTestCase
         \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base',
             \OWA\Module\Base\Classes\Cube\Builder::LAST_BUILD_SETTING);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }

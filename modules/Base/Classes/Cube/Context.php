@@ -52,6 +52,18 @@ class Context {
     /** @var list<Row> rows the candidate pass returned */
     public $candidates = [];
 
+    /** @var string the build's lists table, which SiteLists::lookup() reads */
+    public $lists = '';
+
+    /**
+     * The SQL expressions SiteLists::lookup() was given, as keys: the values
+     * the builder has to collect into the lists table before the statement
+     * that reads them runs.
+     *
+     * @var array<string, true>
+     */
+    public $listed = [];
+
     /**
      * How far back a direct session may take the visitor's last non-direct
      * touch, in microseconds: the Property's attribution_lookback_days

@@ -136,7 +136,7 @@ final class CubeFirstBuildBackfillTest extends TestCase
 
             $cube = Cubes::tableFor($property_id);
 
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $cube, $suffix));
             }
         }
@@ -297,7 +297,7 @@ final class CubeFirstBuildBackfillTest extends TestCase
 
     private function dropCube(int $property_id): void
     {
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor($property_id), $suffix));
         }
     }

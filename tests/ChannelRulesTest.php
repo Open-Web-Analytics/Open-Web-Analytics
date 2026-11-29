@@ -17,9 +17,14 @@ use OWA\Module\Base\Classes\Cube\SourceStep;
  * Each case runs the steps' real SQL against the server with the inputs as
  * literals, so every rule is checked on whichever server the suite runs on --
  * MySQL and MariaDB compare and match differently, and the build runs there.
+ *
+ * The site list lookups read a lists table, filled as the build fills it:
+ * the values the SQL looks up, classified by SiteLists::listsOf().
  */
 final class ChannelRulesTest extends TestCase
 {
+    private const LISTS = 'owa_phpunit_channel_rules_lists';
+
     private Context $context;
 
     protected function setUp(): void
@@ -28,7 +33,22 @@ final class ChannelRulesTest extends TestCase
             $this->markTestSkipped('This runs the SQL on the server.');
         }
 
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->query('DROP TABLE IF EXISTS ' . self::LISTS);
+        $this->assertNotFalse($db->query(sprintf(
+            'CREATE TABLE %1$s (%2$s VARCHAR(255) NOT NULL, %3$s VARCHAR(16) NOT NULL, PRIMARY KEY (%2$s)) %4$s',
+            self::LISTS, SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN, $db->tableOptions())),
+            $db->lastQueryError());
+
         $this->context = new Context(['name' => 'p', 'start' => 20260101, 'end' => 20260102], 1, 1);
+        $this->context->lists = self::LISTS;
+    }
+
+    protected function tearDown(): void
+    {
+        if (owa_test_db_available()) {
+            \OWA\Core\CoreAPI::dbSingleton()->query('DROP TABLE IF EXISTS ' . self::LISTS);
+        }
     }
 
     private static function lit(?string $value): string
@@ -38,7 +58,22 @@ final class ChannelRulesTest extends TestCase
 
     private function value(string $sql): ?string
     {
-        $db  = \OWA\Core\CoreAPI::dbSingleton();
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        $db->query('DELETE FROM ' . self::LISTS);
+
+        $values = [];
+        foreach (array_keys($this->context->listed) as $expression) {
+            $values[] = (string) ($db->get_row('SELECT ' . $expression . ' AS v')['v'] ?? '');
+        }
+        $this->context->listed = [];
+
+        foreach (SiteLists::listsOf(array_unique($values)) as $value => $list) {
+            $this->assertNotFalse($db->query(sprintf('INSERT INTO %s (%s, %s) VALUES (?, ?)',
+                self::LISTS, SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN), [(string) $value, $list]),
+                $db->lastQueryError());
+        }
+
         $row = $db->get_row('SELECT ' . $sql . ' AS v');
 
         $this->assertIsArray($row, 'the server refused it: ' . $db->lastQueryError());
@@ -190,7 +225,7 @@ final class ChannelRulesTest extends TestCase
 
         foreach (['mail.google.com', 'gemini.google.com', 'www.google.com', 'olive.example', 'm.facebook.com'] as $value) {
             $this->assertSame((string) SiteLists::listOf($value),
-                $this->value(SiteLists::classify(self::lit($value), $this->context)), "SQL and PHP agree on $value");
+                $this->value(SiteLists::lookup(self::lit($value), $this->context)), "SQL and PHP agree on $value");
         }
     }
 

@@ -9,8 +9,9 @@ use OWA\Module\Base\Classes\Cube\SiteLists;
 /**
  * A host or tagged source is on one site list at most: the list of the longest
  * entry it matches as whole labels, whatever order the lists and their entries
- * are in. The SQL classifier (classify()) and the PHP one (listOf()) are the
- * same ranking; ChannelRulesTest runs the SQL against the database.
+ * are in. listOf() decides it; the build's SQL looks the answer up
+ * (SiteLists::lookup()), and ChannelRulesTest runs that SQL against the
+ * database.
  */
 final class SiteListsTest extends TestCase
 {
@@ -108,8 +109,20 @@ final class SiteListsTest extends TestCase
         $this->assertSame($sorted, $lengths);
     }
 
-    /** The SQL tests each entry once, in the ranking's order. */
-    public function testTheSqlFollowsTheRanking(): void
+    /** The values on a list, with their longest entry's list; a value on none is left out. */
+    public function testListsOfKeepsOnlyListedValues(): void
+    {
+        $this->assertSame([
+            'mail.google.com'   => 'webmail',
+            'gemini.google.com' => 'ai',
+            'www.google.com'    => 'search',
+            't.co'              => 'social',
+        ], SiteLists::listsOf(['mail.google.com', 'gemini.google.com', 'www.google.com', 'olive.example',
+            't.co', 'microsoft.com', '']));
+    }
+
+    /** The SQL is a key lookup in the build's lists table, and records what it looked up. */
+    public function testTheSqlLooksTheValueUp(): void
     {
         // Quoting without a connection, so the shape is checked here rather than in CI only.
         $context = new class(['name' => 'p20260901', 'start' => '20260901', 'less_than' => '20261001'], 1, 1)
@@ -119,22 +132,22 @@ final class SiteListsTest extends TestCase
                 return "'" . addslashes((string) $value) . "'";
             }
         };
+        $context->lists = 'owa_event_1_lists';
 
-        $sql = SiteLists::classify('h', $context);
+        $sql = SiteLists::lookup('LOWER(s.h)', $context);
 
-        $this->assertStringStartsWith('CASE WHEN ', $sql);
-        $this->assertStringEndsWith("ELSE '' END", $sql);
+        $this->assertSame("COALESCE((SELECT sl.sl_list FROM owa_event_1_lists sl WHERE sl.sl_value = LOWER(s.h)), '')", $sql);
+        $this->assertSame(['LOWER(s.h)' => true], $context->listed);
+        $this->assertSame(sprintf("(%s = 'webmail')", $sql), SiteLists::matches('LOWER(s.h)', 'webmail', $context));
+    }
 
-        $at = [];
-        foreach (array_keys(SiteLists::ranked()) as $entry) {
-            $at[] = strpos($sql, $context->literal('%.' . addcslashes((string) $entry, '\\%_') . '.%'));
-        }
+    /** A lookup outside a build, with no lists table to read, is refused. */
+    public function testALookupNeedsAListsTable(): void
+    {
+        $context = new \OWA\Module\Base\Classes\Cube\Context(['name' => 'p', 'start' => '20260901', 'less_than' => '20261001'], 1, 1);
 
-        $this->assertNotContains(false, $at, 'every entry is tested');
-        $sorted = $at;
-        sort($sorted);
-        $this->assertSame($sorted, $at, 'in the ranking\'s order');
+        $this->expectException(\RuntimeException::class);
 
-        $this->assertSame(sprintf("(%s = 'webmail')", $sql), SiteLists::matches('h', 'webmail', $context));
+        SiteLists::lookup('h', $context);
     }
 }

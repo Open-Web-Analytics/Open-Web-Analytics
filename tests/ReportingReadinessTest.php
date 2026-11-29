@@ -111,7 +111,7 @@ final class ReportingReadinessTest extends TestCase
         foreach ([self::READY_PROPERTY, self::WAITING_PROPERTY] as $property_id) {
             owa_test_remove_property($property_id);
 
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor($property_id), $suffix));
             }
         }
@@ -188,7 +188,7 @@ final class ReportingReadinessTest extends TestCase
 
             $this->assertTrue(Cubes::exists(self::WAITING_PROPERTY), 'and the next request sees the cube');
         } finally {
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s%s',
                     Cubes::tableFor(self::WAITING_PROPERTY), $suffix));
             }

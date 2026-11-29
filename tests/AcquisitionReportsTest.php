@@ -351,7 +351,7 @@ final class AcquisitionReportsTest extends TestCase
 
         owa_test_remove_property( self::PROPERTY );
 
-        foreach ( [ '', '_rebuild', '_computed' ] as $suffix ) {
+        foreach ( [ '', '_rebuild', '_computed', '_lists' ] as $suffix ) {
             \OWA\Core\CoreAPI::dbSingleton()->query( sprintf( 'DROP TABLE IF EXISTS %s%s', Cubes::tableFor( self::PROPERTY ), $suffix ) );
         }
     }
