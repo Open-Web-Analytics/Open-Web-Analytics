@@ -1054,6 +1054,20 @@ final class PartitionCliTest extends CliControllerTestCase
         );
     }
 
+    /** Named on the command line, a table that is not partitioned is a usage error, and nothing is reported. */
+    public function testStatusOfATableItDoesNotPartitionIsAUsageError()
+    {
+        \OWA\Core\Controller\Cli::$exit_code = 0;
+
+        $cli = $this->statusCli(['table' => 'owa_user']);
+        $log = $this->logDuring(fn () => $cli->doAction());
+
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertStringContainsString('"owa_user" is not a partitioned table. Partitioning applies to: ', $log);
+        $this->assertStringNotContainsString('Partition status,', $log);
+    }
+
     /**
      * A module's partitioned entity is maintained in the shape it is created
      * in: the daily lead it declares is found by its table name, as Base's are.
