@@ -144,7 +144,7 @@ final class SettingsResetTest extends TestCase
         }
     }
 
-    /** The screen's reset resets the module it names and says so; naming none changes nothing. */
+    /** The screen's reset resets the module it names and says so; naming none changes nothing and says so. */
     public function testTheResetScreenResetsTheModuleItNames(): void
     {
 
@@ -159,9 +159,25 @@ final class SettingsResetTest extends TestCase
         $s    = $this->probe();
         $data = $this->postReset( $s, '' );
 
-        $this->assertArrayNotHasKey( 'status_code', $data );
+        $this->assertSame( 3020, (int) ( $data['status_code'] ?? 0 ), 'not "reset"' );
         $this->assertSame( 'base.optionsGeneral', $data['do'] ?? null );
         $this->assertSame( 0, $s->saved );
         $this->assertSame( 'customised', $s->db_settings['resetprobe']['custom_key'] );
+    }
+
+    /** The Reset screen says when nothing was reset, rather than nothing at all. */
+    public function testTheResetScreenReportsARefusal(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'Settings need a booted install.' );
+        }
+
+        $c = new \OWA\Module\Base\Controller\OptionsReset( [ 'module' => 'no_such_module_installed' ] );
+        $c->action();
+
+        $this->assertSame( 3020, (int) $c->data['status_code'] );
+        $this->assertSame( 'base.optionsGeneral', $c->data['do'] ?? null );
+        $this->assertSame( 'The settings were not reset: the module is not installed, or the save failed. The error log says which.',
+            $c->getMsg( 3020 )['message'] );
     }
 }

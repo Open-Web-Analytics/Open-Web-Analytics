@@ -7,9 +7,10 @@ use OWA\Module\Base\Classes\TrackingEventHelpers as Helpers;
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
- * The device and OS readings of a user agent: device type (an Android
- * without the Mobile token is a tablet), and the brand, model and OS version
- * a reduced user agent reports for every device, which are absent.
+ * The device and OS readings of a user agent: browser, browser version and
+ * OS, device type (an Android without the Mobile token is a tablet), and the
+ * brand, model and OS version a reduced user agent reports for every device,
+ * which are absent.
  *
  * Through the bundled ua-parser rules, as ingest reads them.
  */
@@ -30,6 +31,7 @@ final class DeviceDerivationTest extends TestCase
     const CHROMEBOOK  = 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
     const GOOGLEBOT   = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
     const GOOGLEBOT_PHONE = 'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+    const UNKNOWN     = 'NoSuchAgent/1.0';
 
     private function event(string $ua): Event
     {
@@ -91,5 +93,48 @@ final class DeviceDerivationTest extends TestCase
         $this->assertSame('13', Helpers::resolveOsVersion(null, $this->event(self::GALAXY_TAB)));
         $this->assertSame('17.1', Helpers::resolveOsVersion(null, $this->event(self::IPHONE)));
         $this->assertSame('7', Helpers::resolveOsVersion(null, $this->event(self::WINDOWS_7)));
+    }
+
+    /** @return array<string, array{0: string, 1: string|null}> */
+    public static function browserTypes(): array
+    {
+        return [
+            'Windows Chrome'          => [self::WINDOWS, 'Chrome'],
+            'a reduced Chrome phone'  => [self::REDUCED_PHONE, 'Chrome Mobile'],
+            'iPhone'                  => [self::IPHONE, 'Mobile Safari'],
+            'Mac Safari'              => [self::MAC_SAFARI, 'Safari'],
+            'an agent no rule knows'  => [self::UNKNOWN, null],
+        ];
+    }
+
+    /** @dataProvider browserTypes */
+    public function testTheBrowserType(string $ua, ?string $type): void
+    {
+        $this->assertSame($type, Helpers::resolveBrowserType(null, $this->event($ua)));
+    }
+
+    /** @return array<string, array{0: string, 1: string|null}> */
+    public static function operatingSystems(): array
+    {
+        return [
+            'Windows'                 => [self::WINDOWS, 'Windows'],
+            'macOS'                   => [self::MAC_SAFARI, 'Mac OS X'],
+            'iPhone'                  => [self::IPHONE, 'iOS'],
+            'Android'                 => [self::GALAXY_TAB, 'Android'],
+            'ChromeOS'                => [self::CHROMEBOOK, 'Chrome OS'],
+            'an agent no rule knows'  => [self::UNKNOWN, null],
+        ];
+    }
+
+    /** @dataProvider operatingSystems */
+    public function testTheOperatingSystem(string $ua, ?string $os): void
+    {
+        $this->assertSame($os, Helpers::resolveOs(null, $this->event($ua)));
+    }
+
+    public function testTheBrowserVersionIsTheBareVersion(): void
+    {
+        $this->assertSame('120.0.0', Helpers::resolveBrowserVersion(null, $this->event(self::WINDOWS)));
+        $this->assertSame('17.1', Helpers::resolveBrowserVersion(null, $this->event(self::IPHONE)));
     }
 }

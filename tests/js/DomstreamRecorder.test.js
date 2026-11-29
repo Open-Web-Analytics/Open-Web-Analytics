@@ -329,6 +329,74 @@ test('the options are held to the server\'s limits', () => {
     expect(r.option('domstreamMaxSamples')).toBe(50);
 });
 
+describe('domstreamFlushInterval', () => {
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    /** One sample, then the chunks sent after ms more. */
+    function chunksAfter(t, chunks, r, ms) {
+        r.tick(150);
+        r.onMove({ pageX: 1, pageY: 1 });
+        jest.advanceTimersByTime(ms);
+        return chunks().length;
+    }
+
+    test('a chunk is sent each interval', () => {
+        const t = newTracker();
+        const chunks = chunksOf(t);
+        t.setOption('domstreamFlushInterval', 2000);
+        const r = started(t);
+
+        expect(chunksAfter(t, chunks, r, 1999)).toBe(0);
+        jest.advanceTimersByTime(1);
+        expect(chunks()).toHaveLength(1);
+        r.stop();
+    });
+
+    test.each(['x', 0, -1])('a value that is not a positive number (%p) is the default, 3000', (value) => {
+        const t = newTracker();
+        const chunks = chunksOf(t);
+        t.setOption('domstreamFlushInterval', value);
+        const r = started(t);
+
+        expect(r.option('domstreamFlushInterval')).toBe(3000);
+        expect(chunksAfter(t, chunks, r, 2999)).toBe(0);
+        jest.advanceTimersByTime(1);
+        expect(chunks()).toHaveLength(1);
+        r.stop();
+    });
+
+    test('a value past the longest recording is held to it', () => {
+        const t = newTracker();
+        t.setOption('domstreamFlushInterval', 9e9);
+
+        expect(recorderFor(t).option('domstreamFlushInterval')).toBe(3600000);
+    });
+});
+
+test('a recording stops at domstreamMaxDurationMsec, and nothing is sent after', () => {
+    const t = newTracker();
+    const chunks = chunksOf(t);
+    t.setOption('domstreamMaxDurationMsec', 1000);
+    const r = started(t);
+
+    r.tick(500);
+    r.onMove({ pageX: 1, pageY: 1 });
+    r.tick(501);
+    r.onMove({ pageX: 2, pageY: 2 });
+
+    expect(r.recording).toBe(false);
+    // Stopping sends what had accrued: the sample before the limit.
+    expect(chunks()).toHaveLength(1);
+    expect(JSON.parse(chunks()[0].samples)).toEqual([[500, 'm', 1, 1]]);
+
+    r.tick(200);
+    r.onMove({ pageX: 3, pageY: 3 });
+    r.flush();
+
+    expect(chunks()).toHaveLength(1);
+});
+
 test('a chunk is passive: no engagement, no pending flags; the next event takes them', () => {
     const t = newTracker();
     const sent = [];
@@ -438,7 +506,11 @@ test('a chunk at domstreamMaxChars fits a keepalive body once encoded', () => {
     t.setOption('domstreamMaxSamples', 1000);
     t.trackPageView();
     const bodies = [];
-    t.sendLargeRequest = (data) => { bodies.push(Util.buildPostBody(data)); };
+    const counts = [];
+    t.sendLargeRequest = (data) => {
+        bodies.push(Util.buildPostBody(data));
+        counts.push(JSON.parse(data.samples).length);
+    };
     const r = started(t);
     document.body.innerHTML = '<input id="field-with-a-long-id" name="customer_address_line">';
     const field = document.getElementById('field-with-a-long-id');
@@ -456,5 +528,7 @@ test('a chunk at domstreamMaxChars fits a keepalive body once encoded', () => {
     expect(bodies).toHaveLength(1);
     expect(bodies[0].length).toBeGreaterThan(28000);
     expect(bodies[0].length).toBeLessThan(OWATracker.MAX_BEACON_BODY_BYTES);
+    // The characters sent it, not the sample count.
+    expect(counts[0]).toBeLessThan(1000);
     r.stop();
 });

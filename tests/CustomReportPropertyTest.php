@@ -980,6 +980,53 @@ final class CustomReportPropertyTest extends TestCase
     }
 
     /**
+     * A user's own version of a shipped report is drawn through the report
+     * page, for them, on its Property: the page reads the Property pre()
+     * resolved. A version on another Property, or another user's, leaves the
+     * shipped report drawn.
+     */
+    public function testYourVersionOfAShippedReportIsDrawnOnItsPropertyForYouAlone(): void
+    {
+        $shipped = \OWA\Module\Base\Classes\ReportOverrides::shipped('dashboard');
+        $edited  = $shipped;
+        $dropped = array_pop($edited['widgets'])['id'];
+
+        $reader    = $this->viewer();
+        $other     = $this->viewer();
+        $elsewhere = $this->viewer();
+
+        foreach ([[$reader, self::P], [$elsewhere, self::Q]] as [$user, $property]) {
+            $saved = \OWA\Module\Base\Classes\ReportOverrides::save(
+                'dashboard', '', $edited, (string) $user->get('user_id'), $property);
+
+            $this->assertTrue($saved['ok'], (string) $saved['error']);
+            $this->reports[] = $saved['id'];
+
+            if ($user === $reader) {
+                $mine = $saved['id'];
+            }
+        }
+
+        $ids = fn (array $data): array => array_column((array) ($data['widgets'] ?? []), 'id');
+
+        [$data] = $this->asUser($reader, fn () => $this->reportPage('dashboard'));
+
+        $this->assertSame($mine, (string) ($data['report_override']['id'] ?? ''), 'the reader\'s version is the one drawn');
+        $this->assertSame(self::P, (string) ($data['currentPropertyId'] ?? ''));
+        $this->assertNotContains($dropped, $ids($data));
+        $this->assertCount(count($edited['widgets']), $ids($data));
+        $this->assertContains('Edited', (array) ($data['title_tags'] ?? []));
+
+        foreach (['another user' => $other, 'a version on another Property' => $elsewhere] as $case => $user) {
+            [$data] = $this->asUser($user, fn () => $this->reportPage('dashboard'));
+
+            $this->assertArrayNotHasKey('report_override', $data, $case);
+            $this->assertContains($dropped, $ids($data), $case);
+            $this->assertNotContains('Edited', (array) ($data['title_tags'] ?? []), $case);
+        }
+    }
+
+    /**
      * Signed out, a custom report id is answered with the login form whether
      * or not a report has it, and nothing about the report is shown.
      */
