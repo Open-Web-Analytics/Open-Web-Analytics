@@ -19,7 +19,6 @@
         "base.is_active",
         "base.main_absolute_url",
         "base.main_url",
-        "base.partition_detail_months",
         "base.reserved_words",
         "base.rest_api_url",
         "base.use_32bit_hash_before_v2",

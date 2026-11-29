@@ -192,6 +192,29 @@ final class CubeRotateTest extends TestCase
         }
     }
 
+    /**
+     * The partition commands' detail window is partition_detail_months; 0 or
+     * less is the default.
+     *
+     * @covers-setting base.partition_detail_months
+     */
+    public function testTheDetailWindowIsTheSetting(): void
+    {
+
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'partition_detail_months');
+
+        try {
+            foreach ([12 => 12, 72 => 72, 0 => \OWA\Core\Db::PARTITION_DETAIL_MONTHS, -5 => \OWA\Core\Db::PARTITION_DETAIL_MONTHS] as $set => $months) {
+
+                \OWA\Core\CoreAPI::setSetting('base', 'partition_detail_months', $set);
+
+                $this->assertSame($months, $this->call('detailMonths', []), "set to $set");
+            }
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'partition_detail_months', $was);
+        }
+    }
+
     public function testASpanKnowsWhetherItIsADayOrAMonth(): void
     {
         // Read from the bounds, not the name: a monthly partition and the first
