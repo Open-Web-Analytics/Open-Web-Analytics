@@ -284,7 +284,7 @@ error, and without one it counted all time.
 
 For module and template authors:
 
-- A funnel definition may hold `constraints`, in the format a widget's take.
+- A funnel definition may hold `constraints`: filter parts, as a widget does.
 - `OWA.filterPills` (with the `filter_pills.php` markup) is the Filter button,
   pills and form both builders use.
 - `base.visualizationPreview` answers the counts for steps sent to it, as JSON.

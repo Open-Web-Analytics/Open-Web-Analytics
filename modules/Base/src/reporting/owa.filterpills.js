@@ -13,9 +13,12 @@ import './owa.fieldchooser.js';
  * filters of the funnel and recordings reports, over the markup in
  * filter_pills.php.
  *
- * The STORED format is the constraints string every report uses --
- * `name==value`, comma separated. parse() and stringify() are the only place
- * it is read or written, so the syntax is not something an author has to know.
+ * Two forms of what they hold. A definition STORES a filter as parts
+ * ({dimension, operator, value}; ConstraintParts on the server): fromParts()
+ * and toParts(), through setParts() and getParts(). A URL carries it as the
+ * constraints string -- `name==value`, comma separated: parse() and
+ * stringify(), through set() and get(). Those are the only places either is
+ * read or written, so neither syntax is something an author has to know.
  *
  *   ids         the element ids: pills, add, form, dimension, operator,
  *               value, addFilter, cancel
@@ -173,6 +176,70 @@ OWA.filterPills.stringify = function ( filters ) {
     return OWA.dataGrid.formatConstraints( filters.map( OWA.filterPills.clause ) );
 };
 
+/**
+ * A part's empty tests ({empty, notEmpty}) and the pill operator each is
+ * (`==(not set)`, `!=(not set)`): the server's, which config_dom.php puts in
+ * OWA.config. Read when called, not when this file loads.
+ */
+OWA.filterPills.partTests = function () {
+
+    return OWA.getSetting( 'constraint_empty_tests' ) || {};
+};
+
+/**
+ * Stored parts as pills. `==` when a part names no operator; an empty test
+ * has no value. A string, from a definition stored before filters were
+ * parts, is read as the constraints string.
+ */
+OWA.filterPills.fromParts = function ( parts ) {
+
+    if ( typeof parts === 'string' ) {
+        return OWA.filterPills.parse( parts );
+    }
+
+    var tests = OWA.filterPills.partTests();
+
+    return ( Array.isArray( parts ) ? parts : [] ).map( function ( part ) {
+
+        var op = String( part.operator || '==' );
+
+        if ( tests.hasOwnProperty( op ) ) {
+            return { name: String( part.dimension || '' ), op: tests[ op ], value: '' };
+        }
+
+        return { name: String( part.dimension || '' ), op: op, value: String( part.value === undefined ? '' : part.value ) };
+    } );
+};
+
+/** Pills as stored parts: `==` left out, an empty test by its name and with no value. */
+OWA.filterPills.toParts = function ( filters ) {
+
+    var tests = OWA.filterPills.partTests();
+    var names = {};
+
+    Object.keys( tests ).forEach( function ( name ) {
+        names[ tests[ name ] ] = name;
+    } );
+
+    return filters.map( function ( f ) {
+
+        var part = { dimension: f.name };
+
+        if ( names.hasOwnProperty( f.op ) ) {
+            part.operator = names[ f.op ];
+            return part;
+        }
+
+        if ( f.op !== '==' ) {
+            part.operator = f.op;
+        }
+
+        part.value = f.value;
+
+        return part;
+    } );
+};
+
 /** A pill's filter in the report grid's shape ({name, operator, value}); an empty test has no value. */
 OWA.filterPills.clause = function ( f ) {
 
@@ -257,7 +324,7 @@ OWA.filterPills.prototype = {
         } );
     },
 
-    /** Show these filters, from the stored string, with the form shut. */
+    /** Show these filters, from a constraints string, with the form shut. */
     set : function ( str ) {
 
         this.filters = OWA.filterPills.parse( str );
@@ -267,6 +334,18 @@ OWA.filterPills.prototype = {
 
     get : function () {
         return OWA.filterPills.stringify( this.filters );
+    },
+
+    /** Show these filters, from stored parts, with the form shut. */
+    setParts : function ( parts ) {
+
+        this.filters = OWA.filterPills.fromParts( parts );
+        this.close();
+        this.render();
+    },
+
+    getParts : function () {
+        return OWA.filterPills.toParts( this.filters );
     },
 
     render : function () {

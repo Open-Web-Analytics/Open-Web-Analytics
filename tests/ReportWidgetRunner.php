@@ -1,6 +1,5 @@
 <?php
 
-use OWA\Core\ConfiguredReport;
 use OWA\Core\MetricSets;
 
 /**
@@ -72,37 +71,24 @@ trait ReportWidgetRunner
         }
 
         $query['constraints'] = implode( ',', array_filter( [
-            $this->constraintString( $report['settings']['constraints'] ?? '' ),
-            $this->constraintString( $widget['constraints'] ?? '' ),
+            $this->constraintString( $report['settings']['constraints'] ?? [] ),
+            $this->constraintString( $widget['constraints'] ?? [] ),
         ], static fn ( $part ) => $part !== '' ) );
 
         return $query + [ 'sort' => '', 'resultsPerPage' => 100 ];
     }
 
-    /** A definition's constraint, string or array form, as the string the API takes. */
+    /** A definition's constraint parts as the string the API takes. */
     private function constraintString( $constraints ): string
     {
 
-        if ( ! is_array( $constraints ) ) {
-
-            return (string) $constraints;
-        }
-
-        $out = [];
-
-        foreach ( $constraints as $part ) {
+        foreach ( (array) $constraints as $part ) {
 
             $this->assertArrayNotHasKey( 'fromParam', $part,
                 'a constraint read from a request parameter needs a value this runner does not supply' );
-
-            $operator = $part['operator'] ?? '==';
-
-            $out[] = isset( ConfiguredReport::EMPTY_TESTS[ $operator ] )
-                ? $part['dimension'] . ConfiguredReport::EMPTY_TESTS[ $operator ]
-                : $part['dimension'] . $operator . ( $part['value'] ?? '' );
         }
 
-        return implode( ',', $out );
+        return \OWA\Module\Base\Classes\ConstraintParts::toText( (array) $constraints );
     }
 
     /** The named widget's query, run with the report's own constraints, for today on one Profile. */

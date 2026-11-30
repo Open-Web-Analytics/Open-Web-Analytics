@@ -256,7 +256,7 @@ final class WikiDocsReportingTest extends TestCase
             $this->assertStringContainsString( "| `$operator` | $meaning |", $md );
         }
 
-        foreach ( ConfiguredReport::EMPTY_TESTS as $name => $form ) {
+        foreach ( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS as $name => $form ) {
             $this->assertMatchesRegularExpression( '/^\| `' . preg_quote( $form, '/' ) . '` \|.*`' . $name . '`/m', $md );
         }
     }

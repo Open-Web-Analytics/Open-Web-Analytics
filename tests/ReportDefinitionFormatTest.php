@@ -259,13 +259,14 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->assertSame( 'sessionCampaign!=(not set),sessionAd==(not set)', $d['constraints'] );
     }
 
-    /** A plain string is still a constraint, which is what most reports use. */
-    public function testAStringConstraintIsUsedAsIs(): void
+    /** A literal value is escaped as a constraint value, so a comma in it stays its own. */
+    public function testALiteralValueIsEscaped(): void
     {
         $d = $this->declared(
-            $this->base( [ 'settings' => [ 'constraints' => 'medium==referral' ] ] ) );
+            $this->base( [ 'settings' => [ 'constraints' => [
+                [ 'dimension' => 'pageTitle', 'operator' => '=@', 'value' => 'a,b 5%' ] ] ] ] ) );
 
-        $this->assertSame( 'medium==referral', $d['constraints'] );
+        $this->assertSame( 'pageTitle=@a%2Cb 5%25', $d['constraints'] );
     }
 
     /**
@@ -299,6 +300,18 @@ final class ReportDefinitionFormatTest extends TestCase
                 $base + [ 'settings' => [ 'constraints' => [
                     [ 'dimension' => 'ad', 'operator' => 'notEmpty', 'value' => 'x' ] ] ] ],
                 'takes no value' ],
+
+            'constraints as text' => [
+                $base + [ 'settings' => [ 'constraints' => 'medium==referral' ] ],
+                '"constraints" must be a list of parts' ],
+
+            'a widget\'s constraints as text' => [
+                $base + [ 'widgets' => [ [ 'type' => 'grid', 'constraints' => 'medium==referral' ] ] ],
+                'widget 0: "constraints" must be a list of parts' ],
+
+            'constraint with an unknown operator' => [
+                $base + [ 'settings' => [ 'constraints' => [ [ 'dimension' => 'ad', 'operator' => '~~', 'value' => 'x' ] ] ] ],
+                'unknown operator "~~"' ],
 
             'constraint with no value' => [
                 $base + [ 'settings' => [ 'constraints' => [ [ 'dimension' => 'ad' ] ] ] ],
@@ -1539,7 +1552,8 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         $definitions = self::shippedById();
 
-        $this->assertSame( 'attributedAd!=(not set)', $definitions['creative-performance']['settings']['constraints'] ?? null );
+        $this->assertSame( [ [ 'dimension' => 'attributedAd', 'operator' => 'notEmpty' ] ],
+            $definitions['creative-performance']['settings']['constraints'] ?? null );
         $this->assertSame( $definitions['ads']['settings']['constraints'] ?? null,
             $definitions['creative-performance']['settings']['constraints'] ?? null );
     }
