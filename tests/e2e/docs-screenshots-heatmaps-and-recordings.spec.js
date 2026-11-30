@@ -244,9 +244,8 @@ test.describe('docs screenshots: heatmaps and recordings @docs-screenshots', () 
         await page.goto(`?owa_do=base.report&owa_reportId=pages&owa_siteId=${fx.site_id}&owa_period=${PERIOD}`,
             { waitUntil: 'networkidle' });
 
-        const row = page.locator('[data-ui="widget:dim"] [data-ui="grid-row"]')
-            .filter({ has: page.locator('td', { hasText: /^\s*\/tents\s*$/ }) }).first();
-        await row.getByRole('button', { name: /^Actions for / }).click();
+        await page.locator('[data-ui="widget:dim"]')
+            .getByRole('button', { name: 'Actions for /tents', exact: true }).click();
         const href = await page.locator('[role="menu"] a[data-action="pathHeatmap"]').getAttribute('href');
 
         await routeStore(page, installRoot(testInfo.project.use.baseURL));
