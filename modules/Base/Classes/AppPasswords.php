@@ -307,8 +307,8 @@ class AppPasswords {
             NotificationManager::record( [ [
                 'source_key'   => (string) $made['lookup_id'],
                 'title'        => sprintf( \OWA\Core\CoreAPI::t( 'An application password, %s, was made for your account.' ), $made['name'] ),
-                'body'         => \OWA\Core\CoreAPI::t( 'If you did not make it, revoke it under My application passwords.' ),
-                'url'          => '',
+                'body'         => \OWA\Core\CoreAPI::t( 'If you did not make it, revoke it in Application passwords, under My preferences.' ),
+                'url'          => self::screenUrl(),
                 'published_at' => (int) $made['created_at'],
             ] ], 'app_password', (string) $user_id );
         }
@@ -341,10 +341,20 @@ class AppPasswords {
             'title'        => sprintf( \OWA\Core\CoreAPI::tn(
                 'Your password was changed. Review your %d application password.',
                 'Your password was changed. Review your %d application passwords.', $count ), $count ),
-            'body'         => \OWA\Core\CoreAPI::t( 'Application passwords keep working after a password change. Under My application passwords, revoke any you do not recognise.' ),
-            'url'          => rtrim( (string) \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' ), '/' ) . '/index.php?owa_do=base.myAppPasswords',
+            'body'         => \OWA\Core\CoreAPI::t( 'Application passwords keep working after a password change. Revoke any you do not recognise in Application passwords, under My preferences.' ),
+            'url'          => self::screenUrl(),
             'published_at' => $now,
         ] ], 'app_password_review', (string) $user_id ) > 0;
+    }
+
+    /**
+     * The account's Application passwords screen, which a notice links to.
+     *
+     * @return string
+     */
+    private static function screenUrl() {
+
+        return rtrim( (string) \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' ), '/' ) . '/index.php?owa_do=base.myAppPasswords';
     }
 
     /**
