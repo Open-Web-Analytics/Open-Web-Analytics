@@ -278,12 +278,14 @@ final class DimensionRegistryTest extends TestCase
         $this->assertStringContainsString('cd_plan', CustomReports::validate($definition, self::B));
         $this->assertStringContainsString('cd_plan', CustomReports::validate($definition));
 
-        $this->assertSame('', CustomReports::constraintsProblem('cd_plan==gold', 'The funnel', self::A));
-        $this->assertStringContainsString('cd_plan',
-            CustomReports::constraintsProblem('cd_plan==gold', 'The funnel', self::B));
+        $gold = [['dimension' => 'cd_plan', 'value' => 'gold']];
 
-        $this->assertSame(['Plan is gold'], CustomReports::constraintsInWords('cd_plan==gold', self::A));
-        $this->assertSame(['cd_plan is gold'], CustomReports::constraintsInWords('cd_plan==gold', self::B));
+        $this->assertSame('', CustomReports::constraintsProblem($gold, 'The funnel', self::A));
+        $this->assertStringContainsString('cd_plan',
+            CustomReports::constraintsProblem($gold, 'The funnel', self::B));
+
+        $this->assertSame(['Plan is gold'], CustomReports::constraintsInWords($gold, self::A));
+        $this->assertSame(['cd_plan is gold'], CustomReports::constraintsInWords($gold, self::B));
     }
 
     /**

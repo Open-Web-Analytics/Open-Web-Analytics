@@ -13,7 +13,8 @@ namespace OWA\Module\Base\Controller;
  *
  *   steps          JSON: [{name, event, match, conditions: [{property, operator, value}]}],
  *                  the event already the one named, for "another event of yours"
- *   funnelFilter   the funnel's own filter, in the stored constraints format
+ *   funnelFilter   the funnel's own filter: the JSON of its parts, as the
+ *                  builder saves it (VisualizationSave::filterFromForm())
  *
  * Answers {data: {scope, steps: [{name, reached}]}} or {error}.
  */
@@ -27,7 +28,7 @@ class VisualizationPreview extends VisualizationFunnel {
     }
 
     /**
-     * @return array{name: string, definition: array{steps: list<array<string, mixed>>, constraints: string}}
+     * @return array{name: string, definition: array{steps: list<array<string, mixed>>, constraints: mixed}}
      */
     protected function visualization() {
 
@@ -38,7 +39,7 @@ class VisualizationPreview extends VisualizationFunnel {
             'name'       => '',
             'definition' => [
                 'steps'       => VisualizationSave::stepsFromForm( array_values( array_filter( $posted, 'is_array' ) ) ),
-                'constraints' => (string) $this->getParam( 'funnelFilter' ),
+                'constraints' => VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ) ?? [],
             ],
         ];
     }
@@ -57,7 +58,7 @@ class VisualizationPreview extends VisualizationFunnel {
         }
 
         $problem = \OWA\Module\Base\Classes\CustomReports::constraintsProblem(
-            (string) $this->getParam( 'funnelFilter' ), \OWA\Core\CoreAPI::t( 'The funnel' ),
+            VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ), \OWA\Core\CoreAPI::t( 'The funnel' ),
             (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {

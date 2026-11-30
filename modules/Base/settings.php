@@ -479,6 +479,8 @@ return [
         'owa_secret_before_106' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         // Set by Update108: the geolocation_service rows it deleted, for its down().
         'retired_settings_before_108' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update109: where it wrote a filter as parts in users' versions of shipped reports, for its down().
+        'filters_as_text_before_109' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         'reserved_words' => [ 'config_constant' => 'OWA_RESERVED_WORDS', 'default' => [ 'do' => 'action' ], 'description' => 'Request parameters read under another name, as name => alias. By default a parameter named action is read as do.' ],
         'scheduled_jobs' => [ 'default' => [], 'description' => 'Changes to the scheduled jobs, keyed by job name: a different schedule or params, a job turned off, or a job of your own.' ],
         'server_role' => [ 'default' => 'full', 'description' => 'What this server does, set by OWA_SERVER_ROLE: full (everything, and the only role that runs the scheduler; the default), collector (receives beacons and queues them, with no database) or api (the REST API). A comma list combines roles, such as collector,api.' ],

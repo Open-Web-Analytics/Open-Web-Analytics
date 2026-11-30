@@ -125,7 +125,9 @@ class Update061 extends \OWA\Core\Update {
                 continue;
             }
 
-            $error = \OWA\Module\Base\Classes\CustomReports::validate( $result['definition'] );
+            // As it is drawn once Update109 has stored its filters as parts.
+            $error = \OWA\Module\Base\Classes\CustomReports::validate(
+                Update109::toParts( $result['definition'] ) ?? $result['definition'] );
 
             if ( $error !== '' ) {
 

@@ -475,16 +475,21 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * cannot drift into accepting different things -- a widget constraint
      * reading an undeclared parameter fails as loudly as a report's.
      *
-     * @param mixed $constraints the declared value; a string is used as-is
+     * @param mixed $constraints the declared value: parts (Classes\ConstraintParts), or nothing
      * @param array<mixed> $declared the report's declared params
      * @param string $where a prefix naming the widget, empty for the report
      * @return string the first problem found, or '' if there is none
      */
     private static function constraintsError( $constraints, array $declared, $where ) {
 
-        if ( ! is_array( $constraints ) ) {
+        if ( $constraints === null ) {
 
             return '';
+        }
+
+        if ( ! is_array( $constraints ) ) {
+
+            return sprintf( '%s"constraints" must be a list of parts, not %s', $where, gettype( $constraints ) );
         }
 
         foreach ( $constraints as $i => $part ) {
@@ -494,7 +499,14 @@ class ConfiguredReport extends \OWA\Core\ReportController {
                 return sprintf( '%sconstraint %s needs a "dimension"', $where, $i );
             }
 
-            if ( isset( self::EMPTY_TESTS[ $part['operator'] ?? '' ] ) ) {
+            $operator = $part['operator'] ?? '==';
+
+            if ( ! is_string( $operator ) ) {
+
+                return sprintf( '%sconstraint on "%s" has an operator that is not a string', $where, $part['dimension'] );
+            }
+
+            if ( isset( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
 
                 if ( array_key_exists( 'fromParam', $part ) || array_key_exists( 'value', $part ) ) {
 
@@ -503,6 +515,12 @@ class ConfiguredReport extends \OWA\Core\ReportController {
                 }
 
                 continue;
+            }
+
+            if ( ! isset( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS[ $operator ] ) ) {
+
+                return sprintf( '%sconstraint on "%s" has the unknown operator "%s"',
+                    $where, $part['dimension'], $operator );
             }
 
             if ( ! array_key_exists( 'fromParam', $part ) && ! array_key_exists( 'value', $part ) ) {
@@ -788,11 +806,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          * because a widget's own constraint is ADDED to this one and so has to
          * exist before the widgets are.
          */
-        $constraints = isset( $d['settings']['constraints'] ) ? $d['settings']['constraints'] : '';
-
-        $constraints = is_array( $constraints )
-            ? self::buildConstraints( $constraints, $values )
-            : self::interpolate( (string) $constraints, $values );
+        $constraints = \OWA\Module\Base\Classes\ConstraintParts::toText(
+            (array) ( $d['settings']['constraints'] ?? [] ), $values );
 
         if ( isset( $d['deprecated'] ) ) {
 
@@ -860,7 +875,6 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             if ( ! is_array( $constraints ) ) {
 
-                // A plain string constrains on nothing that varies.
                 return;
             }
 
@@ -1071,12 +1085,12 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * to, and a widget author should not have to restate the report's
      * constraint to add one of their own.
      *
-     * Joining here rather than in the template keeps the two kinds of value
-     * encoded in one place -- see buildConstraints() -- and means the template
-     * receives a widget whose query is already complete.
+     * Joined here rather than in the template: parts become text in one place
+     * (Classes\ConstraintParts::toText()), and the template receives a widget
+     * whose query is already complete.
      *
      * @param  array<mixed>          $widgets
-     * @param  string                $reportConstraints the report's, interpolated
+     * @param  string                $reportConstraints the report's, as text
      * @param  array<string, string> $values            parameter name => value
      * @return list<array<mixed>>
      */
@@ -1090,9 +1104,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             if ( isset( $widget['constraints'] ) ) {
 
-                $own = is_array( $widget['constraints'] )
-                    ? self::buildConstraints( $widget['constraints'], $values )
-                    : self::interpolate( (string) $widget['constraints'], $values );
+                $own = \OWA\Module\Base\Classes\ConstraintParts::toText( (array) $widget['constraints'], $values );
 
                 $query = (array) ( isset( $widget['query'] ) ? $widget['query'] : [] );
 
@@ -1117,80 +1129,5 @@ class ConfiguredReport extends \OWA\Core\ReportController {
         }
 
         return $out;
-    }
-
-    /**
-     * The unary operators a definition's array form accepts, and the string
-     * form each builds. ResultSetManager::emptyTestFor() reads that form back
-     * as the empty test; "(not set)" is the label for NULL and '', never a
-     * stored value.
-     */
-    const EMPTY_TESTS = [
-        'empty'    => '==(not set)',
-        'notEmpty' => '!=(not set)',
-    ];
-
-    /**
-     * A widget's constraints as the string ResultSetManager reads, in either
-     * form a definition may give them: the array form built, a string as it is.
-     * The report editor and the save rules read only the string form.
-     *
-     * @param array<array<string, mixed>>|string $constraints
-     * @param array<string, string> $values parameter name => value, for a part's fromParam
-     * @return string
-     */
-    public static function constraintsString( $constraints, array $values = [] ) {
-
-        return is_array( $constraints ) ? self::buildConstraints( $constraints, $values ) : (string) $constraints;
-    }
-
-    /**
-     * Build a constraint string from its parts.
-     *
-     * Structured rather than a string with placeholders, because the two kinds
-     * of value are written differently: a value taken from the request is
-     * escaped as a constraint value (ResultSetManager::constraintValue()), so a
-     * comma or % in it stays its own, and a literal is not. Expressed as one
-     * template string, that difference would have to be spelled with a filter
-     * -- and every author would have to remember which side of the '==' they
-     * were on. The string is not URL-encoded here: the link that carries it is
-     * (Template::makeLink()).
-     *
-     * `constraints` may still be a plain string, which is used as-is. Most
-     * reports constrain on nothing that varies.
-     *
-     * @param array<array<string, mixed>> $parts
-     * @param array<string, string> $values
-     * @return string
-     */
-    private static function buildConstraints( array $parts, array $values ) {
-
-        $out = [];
-
-        foreach ( $parts as $part ) {
-
-            $operator = isset( $part['operator'] ) ? $part['operator'] : '==';
-
-            if ( isset( self::EMPTY_TESTS[ $operator ] ) ) {
-
-                $out[] = $part['dimension'] . self::EMPTY_TESTS[ $operator ];
-                continue;
-            }
-
-            if ( array_key_exists( 'fromParam', $part ) ) {
-
-                $name  = $part['fromParam'];
-                $value = \OWA\Module\Base\Classes\ResultSetManager::constraintValue(
-                    isset( $values[ $name ] ) ? $values[ $name ] : '' );
-
-            } else {
-
-                $value = isset( $part['value'] ) ? $part['value'] : '';
-            }
-
-            $out[] = $part['dimension'] . $operator . $value;
-        }
-
-        return implode( ',', $out );
     }
 }

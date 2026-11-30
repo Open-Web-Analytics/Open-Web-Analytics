@@ -174,26 +174,26 @@ final class ReportOverridesTest extends TestCase
         $this->assertNull(ReportOverrides::forReader('dashboard', self::READER, self::PROPERTY));
     }
 
-    /** The filter a shipped report applies is kept with the reader's version of it. */
-    public function testTheEditorOpensAShippedWidgetFilterAsTheStringItReads(): void
+    /**
+     * The shipped Dashboard opens in the editor with its widget filters as the
+     * parts it ships, and saved as opened it is stored unchanged.
+     */
+    public function testTheEditorOpensAShippedDashboardAsPartsAndSavesItUnchanged(): void
     {
+        $shipped = \OWA\Core\ConfiguredReport::translated(ReportOverrides::shipped('dashboard'));
+
         // As CustomReportEdit opens it.
-        $opened = CustomReports::drawable(\OWA\Core\ConfiguredReport::translated(ReportOverrides::shipped('dashboard')));
+        $opened = CustomReports::drawable($shipped);
 
-        foreach ($opened['widgets'] as $i => $widget) {
-            if (isset($widget['constraints'])) {
-                $this->assertIsString($widget['constraints'], 'widget ' . ($i + 1));
-            }
-        }
-
-        $this->assertSame('sessionMedium==referral', $opened['widgets'][5]['constraints']);
-        $this->assertSame('sessionStartTime!=(not set)', $opened['widgets'][6]['constraints']);
+        $this->assertSame($shipped['widgets'], $opened['widgets']);
+        $this->assertSame([['dimension' => 'sessionMedium', 'value' => 'referral']], $opened['widgets'][5]['constraints']);
+        $this->assertSame([['dimension' => 'sessionStartTime', 'operator' => 'notEmpty']], $opened['widgets'][6]['constraints']);
 
         $saved = ReportOverrides::save('dashboard', 'Dashboard', $opened, self::READER, self::PROPERTY);
 
         $this->assertTrue($saved['ok'], $saved['error']);
-        $this->assertSame('sessionStartTime!=(not set)',
-            ReportOverrides::forReader('dashboard', self::READER, self::PROPERTY)['definition']['widgets'][6]['constraints']);
+        $this->assertSame($opened['widgets'],
+            ReportOverrides::forReader('dashboard', self::READER, self::PROPERTY)['definition']['widgets']);
     }
 
     public function testAFilteredReportKeepsItsFilter(): void

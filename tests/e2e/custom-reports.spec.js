@@ -582,14 +582,14 @@ test.describe('custom reports', () => {
             });
 
             expect(JSON.parse(definition).widgets[0].constraints)
-                .toBe('sessionMedium==organic');
+                .toEqual([{ dimension: 'sessionMedium', value: 'organic' }]);
         });
 
         /**
-         * "has a value" takes no value and stores the `(not set)` form.
+         * "has a value" takes no value and stores the empty test.
          *
          * The value field hides, the filter is complete without one, and the
-         * clause written is `!=(not set)` -- which the server reads as "has a
+         * part written is `notEmpty` -- which the server reads as "has a
          * value", not as a comparison with the label.
          */
         test('a "has a value" filter needs no value and stores the empty test', async ({ page }) => {
@@ -616,7 +616,7 @@ test.describe('custom reports', () => {
             });
 
             expect(JSON.parse(definition).widgets[0].constraints)
-                .toBe('sessionCampaign!=(not set)');
+                .toEqual([{ dimension: 'sessionCampaign', operator: 'notEmpty' }]);
         });
 
         /** A widget with no filters stores none. */
@@ -1143,7 +1143,10 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints).toBe('pagePath=@/,browserType==Chrome');
+            expect(JSON.parse(definition).widgets[0].constraints).toEqual([
+                { dimension: 'pagePath', operator: '=@', value: '/' },
+                { dimension: 'browserType', value: 'Chrome' },
+            ]);
 
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');

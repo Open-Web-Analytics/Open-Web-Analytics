@@ -172,15 +172,13 @@ final class FormsReportTest extends TestCase
     }
 
     /**
-     * The report's constraint string, built by ConfiguredReport itself: the
+     * The report's constraint string, built as ConfiguredReport builds it: the
      * regular expression has to survive that string and its parse back, and a
      * hand-built copy could not show it does.
      */
     private function constraints( array $report ): string
     {
-        $build = new \ReflectionMethod( \OWA\Core\ConfiguredReport::class, 'buildConstraints' );
-
-        return $build->invoke( null, $report['settings']['constraints'], [] );
+        return \OWA\Module\Base\Classes\ConstraintParts::toText( $report['settings']['constraints'] );
     }
 
     /** The named widget's query, run with the report's own constraints. */

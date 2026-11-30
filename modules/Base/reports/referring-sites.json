@@ -23,6 +23,11 @@
         }
     ],
     "settings": {
-        "constraints": "sessionMedium==referral"
+        "constraints": [
+            {
+                "dimension": "sessionMedium",
+                "value": "referral"
+            }
+        ]
     }
 }
