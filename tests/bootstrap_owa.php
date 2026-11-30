@@ -270,3 +270,28 @@ function owa_test_page_fieldsets( string $do, string $class ): array
     return \OWA\Module\Base\Classes\SettingsForm::pageFieldSets(
         $do, [ $module->getAdminPanels() ] );
 }
+
+/**
+ * A controller built as its request would build it. A CLI command's
+ * constructor exits outside a CLI request, so one is built with the request
+ * type set to cli, and the type is put back after.
+ *
+ * @param class-string $class
+ * @param array<string, mixed> $params
+ * @return object
+ */
+function owa_test_controller( string $class, array $params ): object {
+
+    if ( ! is_subclass_of( $class, \OWA\Core\Controller\Cli::class ) ) {
+        return new $class( $params );
+    }
+
+    $was = \OWA\Core\CoreAPI::getSetting( 'base', 'request_type' );
+    \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', \OWA\Core\RequestType::CLI );
+
+    try {
+        return new $class( $params );
+    } finally {
+        \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', $was );
+    }
+}

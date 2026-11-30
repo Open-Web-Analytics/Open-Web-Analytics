@@ -373,7 +373,7 @@ final class PropertyScopedReportingTest extends TestCase
     /** Whether a controller of the class, built from the params, lets the user in. */
     private function admits(string $class, array $params, \OWA\Module\Base\Classes\ServiceUser $su): bool
     {
-        $controller = new $class($params);
+        $controller = owa_test_controller($class, $params);
 
         return (bool) (new ReflectionMethod($controller, 'isCurrentUserCapable'))->invoke($controller, $su);
     }
