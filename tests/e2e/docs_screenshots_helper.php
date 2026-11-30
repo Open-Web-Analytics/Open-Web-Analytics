@@ -589,21 +589,27 @@ function dateReport(string $id, int $days): void
  * ---------------------------------------------------------------------------
  */
 
-/** The page a goal completes on, after /checkout. */
-const DOCS_THANKS_PATH  = '/checkout/thank-you';
-const DOCS_THANKS_TITLE = 'Thank you for your order';
-
 /**
  * The definitions: name, event, all/any, how often, value in cents, active,
- * conditions [property, operator, value].
+ * conditions [property, operator, value]. A function, not a const: the switch
+ * above runs before a const down here is defined.
  */
-const DOCS_GOALS = [
-    ['Order_Completed', 'page_view', 'all', 'once_per_session', 0, 1,
-        [['page_path', 'exact', DOCS_THANKS_PATH]]],
-    ['Newsletter_Signup', 'newsletter_signup', 'all', 'once_per_event', 100, 1, []],
-    ['Tent_Guide_Read', 'page_view', 'all', 'once_per_session', 0, 0,
-        [['page_path', 'begins', '/blog/how-to-choose-a-tent']]],
-];
+function docsGoals(): array
+{
+    return [
+        ['Order_Completed', 'page_view', 'all', 'once_per_session', 0, 1,
+            [['page_path', 'exact', docsThanksPath()]]],
+        ['Newsletter_Signup', 'newsletter_signup', 'all', 'once_per_event', 100, 1, []],
+        ['Tent_Guide_Read', 'page_view', 'all', 'once_per_session', 0, 0,
+            [['page_path', 'begins', '/blog/how-to-choose-a-tent']]],
+    ];
+}
+
+/** The page a goal completes on, after /checkout. */
+function docsThanksPath(): string
+{
+    return '/checkout/thank-you';
+}
 
 /** A command's JSON argument, or exit. */
 function argJson(string $arg): array
@@ -634,7 +640,7 @@ function seedGoals(): array
 
     $ids = [];
 
-    foreach (DOCS_GOALS as $i => [$name, $event, $match, $count, $value, $active, $conditions]) {
+    foreach (docsGoals() as $i => [$name, $event, $match, $count, $value, $active, $conditions]) {
 
         $definition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition');
         $id         = (string) $definition->generateId('goal_event:docs:' . $name);
@@ -685,7 +691,7 @@ function seedGoals(): array
 
         foreach (sessionsThatViewed('/checkout') as $s) {
             if (mt_rand(1, 10) <= 7) {
-                $logged += logInSession($s, 'base.page_request', DOCS_THANKS_PATH, DOCS_THANKS_TITLE, 40, [
+                $logged += logInSession($s, 'base.page_request', docsThanksPath(), 'Thank you for your order', 40, [
                     'HTTP_REFERER' => DOCS_SITE_DOMAIN . '/checkout',
                 ]);
             }
@@ -926,7 +932,7 @@ function logInSession(array $s, string $type, string $path, string $title, int $
 /** Remove the goal event definitions and the recordings; the events stay, as seedTraffic()'s do. */
 function cleanupReportsGroup(string $property_id): void
 {
-    foreach (DOCS_GOALS as [$name]) {
+    foreach (docsGoals() as [$name]) {
 
         $id = (string) \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition')
             ->generateId('goal_event:docs:' . $name);
