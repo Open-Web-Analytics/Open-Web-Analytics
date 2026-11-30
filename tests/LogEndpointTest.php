@@ -134,14 +134,14 @@ PHP;
     }
 
     /**
-     * Nothing ahead of the finish call loads an OWA class but the response,
-     * which reads no setting, so nothing there reads a setting.
+     * Nothing ahead of the finish call loads an OWA class, so nothing there
+     * reads a setting, and updater.php is asked before any OWA file loads.
      */
     public function testNothingBeforeTheFinishReadsASetting(): void
     {
         $at = $this->runLogPhp('fastcgi_finish_request');
 
-        $this->assertSame([\OWA\Core\Response::class], $at['finish']['classes']);
+        $this->assertSame([], $at['finish']['classes']);
         $this->assertNotSame([], $at['shutdown']['classes'], 'the run reached the boot');
         $this->assertNotContains(realpath(dirname(__DIR__) . '/blank.php'), $at['shutdown']['files']);
     }
@@ -174,12 +174,13 @@ PHP;
         }
         ksort($sent);
 
-        $this->assertSame([
-            'cache-control'    => 'private, no-store',
+        $expected = array_change_key_case(\OWA\Core\Response::SETS[\OWA\Core\Response::PIXEL]) + [
             'content-encoding' => 'none',
             'content-length'   => '43',
-            'content-type'     => 'image/gif',
-        ], $sent, $headers);
+        ];
+        ksort($expected);
+
+        $this->assertSame($expected, $sent, $headers);
     }
 
     /** A POST beacon's 204 carries no pixel headers. */

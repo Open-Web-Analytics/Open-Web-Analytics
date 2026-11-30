@@ -8,8 +8,9 @@ use PHPUnit\Framework\TestCase;
  * header_remove() anywhere else in Core/, modules/, api/ or the entry points.
  * Everything else sets them on Response::current().
  *
- * updater.php is not checked: it answers while a release's files may be part
- * old and part new, and loads no OWA file.
+ * updater.php and log.php are not checked: they answer while a release's
+ * files may be part old and part new, before any OWA file is loaded
+ * (log.php's pixel is Core\\Response's pixel set; LogEndpointTest keeps them equal).
  */
 final class ResponseOwnsHeadersTest extends TestCase
 {
@@ -17,7 +18,7 @@ final class ResponseOwnsHeadersTest extends TestCase
 
     private const OWNER = 'Core/Response.php';
 
-    private const NOT_CHECKED = ['updater.php'];
+    private const NOT_CHECKED = ['updater.php', 'log.php'];
 
     /** @return array<string, string> relative path => source */
     private static function sources(): array

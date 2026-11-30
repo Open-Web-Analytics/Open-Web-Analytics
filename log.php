@@ -19,13 +19,16 @@ if (ob_get_level() == 0) {
        ob_start();
 }
 
-// Loads no other OWA file: nothing else is loaded before the response has ended.
-require_once __DIR__ . '/Core/Response.php';
-
-$response = \OWA\Core\Response::current();
+/*
+ * THE RESPONSE IS WRITTEN HERE, with header(), not through Core\Response:
+ * no OWA file is loaded before the response has ended and updater.php has
+ * been asked (the files may be part old and part new while an update
+ * installs). The headers are Core\Response's pixel set; LogEndpointTest
+ * keeps the two equal.
+ */
 
 // removing any content encoding like gzip etc.
-$response->setHeader( 'Content-Encoding', 'none' );
+header( 'Content-Encoding: none' );
 
 /*
  * A POST is a beacon sent by sendBeacon() or a keepalive fetch, or a 1.x
@@ -35,7 +38,7 @@ $response->setHeader( 'Content-Encoding', 'none' );
  */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    $response->setStatus( 204 );
+    http_response_code( 204 );
 
 } else {
     // return 1x1 pixel gif: 43 bytes
@@ -44,23 +47,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         71,73,70,56,57,97,1,0,1,0,128,255,0,192,192,192,0,0,0,33,249,4,1,0,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,59
     );
 
-    $response->setKind( \OWA\Core\Response::PIXEL );
+    header( 'Content-Type: image/gif' );
+    header( 'Cache-Control: private, no-store' );
     /*
      * The real length, so the header survives and the response is not sent
      * chunked -- which a client can only see the end of when the script ends,
      * ingest and all.
      */
-    $response->setHeader( 'Content-Length', (string) strlen( $pixel ) );
-}
-
-$response->emit();
-
-if ( isset( $pixel ) ) {
+    header( 'Content-Length: ' . strlen( $pixel ) );
 
     echo $pixel;
 }
 
-unset( $response, $pixel );
+unset( $pixel );
 
 /*
  * End the response here, before anything is loaded: the visitor's browser
