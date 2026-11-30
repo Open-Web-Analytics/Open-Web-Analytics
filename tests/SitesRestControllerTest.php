@@ -5,8 +5,8 @@ require_once(__DIR__ . '/RestControllerTestCase.php');
 /**
  * Contract + auth tests for the tracked-sites REST endpoints:
  *
- *   GET  /owa/api/base/v1/sites   -> owa_sitesRestController   (view_site_list)
- *   POST /owa/api/base/v1/sites   -> owa_addSiteRestController  (edit_sites + nonce)
+ *   GET  /owa/api/base/v1/sites   -> Controller\SitesRest    (view_site_list)
+ *   POST /owa/api/base/v1/sites   -> Controller\AddSiteRest  (edit_sites)
  *
  * GET returns the roster the current user is allowed to see; the roster is
  * unscoped for admins/anon-would-be-rejected and scoped to assigned sites for
@@ -43,7 +43,7 @@ final class SitesRestControllerTest extends RestControllerTestCase
         );
 
         $this->assertSame(200, $resp['status'], 'GET /sites should return 200 for an admin.');
-        $this->assertSame('base.sitesRest', $resp['view']);
+        $this->assertSame('base.restApi', $resp['view']);
         $this->assertIsArray($resp['data'], 'The roster payload should be an array.');
 
         // The freshly created site must appear in the admin roster, keyed by site_id.

@@ -2,67 +2,48 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * POST v1/sites: adds a Profile (Classes\AddsProfile), under an existing
- * Property or a new one.
+ * POST base/v1/sites: adds a Profile (Traits\ProfilesCreate), with the v1
+ * names.
  */
-class AddSiteRest extends \OWA\Module\Base\Controller\SitesAdd {
+class AddSiteRest extends \OWA\Core\Controller\Rest\V1 {
+
+    use \OWA\Module\Base\Controller\Traits\ProfilesCreate {
+        \OWA\Module\Base\Controller\Traits\ProfilesCreate::params as profilesParams;
+    }
 
     /**
+     * The trait's, with v1's name for propertyName, and site_family, which
+     * 2.0 does not take.
+     *
      * @return array<string, array<string, mixed>>
      */
     public static function params() {
 
-        $text = [ 'type' => 'string', 'value' => '<text>' ];
-
-        return [
-            'domain' => [
+        return self::v1Params( self::profilesParams(), [
+            'site_family' => [
                 'type'        => 'string',
-                'value'       => '<url>',
-                'description' => 'Required for a web Profile. Its domain: an http:// or https:// prefix and trailing slashes are dropped, and a port or a path is kept.',
-            ],
-            'propertyId' => [
-                'type'        => 'property',
-                'description' => 'The Property to add the Profile to. Without it, the live Property with the same domain, else a new one.',
-            ],
-            'name' => $text + [
-                'description' => 'Required when a new Property is made: its name.',
-            ],
-            'streamType' => [
-                'type'        => 'select',
-                'options'     => [ \OWA\Module\Base\Entity\Site::STREAM_WEB, \OWA\Module\Base\Entity\Site::STREAM_APP ],
-                'default'     => \OWA\Module\Base\Entity\Site::STREAM_WEB,
-                'description' => 'What the Profile observes.',
-            ],
-            'appId' => [
-                'type'        => 'string',
-                'value'       => '<id>',
-                'description' => 'Required for an app Profile: its bundle ID or package name.',
-            ],
-            'description' => $text + [
+                'value'       => '<text>',
                 'description' => 'Stored on the Profile.',
             ],
-            'site_family' => $text + [
-                'description' => 'Stored on the Profile.',
-            ],
-        ];
+        ] );
     }
 
-    /** 201 with the new Profile; 422 when createSite() made none. */
-    public function success() {
+    /**
+     * @return array<string, string>
+     */
+    protected static function v1Names() {
 
-        if ( empty( $this->data['site']['site_id'] ) ) {
-
-            $this->set( 'error_msg', $this->getMsg( 3203 ) );
-            $this->restResponse( 422, 'site' );
-
-            return;
-        }
-
-        $this->restResponse( 201, 'site' );
+        return [ 'name' => 'propertyName' ];
     }
 
-    public function errorAction() {
+    /**
+     * v1's: the new Profile's public columns; [] when none was made.
+     *
+     * @param  \OWA\Module\Base\Entity\Site|null $site
+     * @return array<string, mixed>
+     */
+    protected function createdProfile( $site ) {
 
-        $this->restResponse( 422, 'site' );
+        return $site ? (array) $site->getPublicProperties() : [];
     }
 }

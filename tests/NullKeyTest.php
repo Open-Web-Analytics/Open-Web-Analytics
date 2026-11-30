@@ -29,9 +29,12 @@ final class NullKeyTest extends TestCase
         $site = \OWA\Core\CoreAPI::entityFactory('base.site');
         $site->set('site_id', 'null-key-probe');
 
-        $view = new \OWA\Module\Base\View\SitesRest();
-        $row  = (new \ReflectionMethod($view, 'addPropertyNames'))->invoke($view, ['null-key-probe' => $site])['null-key-probe'];
+        foreach ([\OWA\Module\Base\Controller\SitesRest::class, \OWA\Module\Base\Controller\ProfilesRestV2::class] as $class) {
+            $c    = new $class([]);
+            $rows = (new \ReflectionMethod($c, 'profileRows'))->invoke($c, ['null-key-probe' => $site], ['1' => 'A Property']);
+            $row  = $rows['null-key-probe'] ?? $rows[0];
 
-        $this->assertSame('', $row['property_name']);
+            $this->assertSame('', $row['property_name'] ?? $row['propertyName'], $class);
+        }
     }
 }

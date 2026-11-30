@@ -5,6 +5,10 @@
  *
  * `class` is the controller, PSR-4 autoloadable; `conf` is the route's
  * configuration (params_order names the path segments after the route).
+ *
+ * A v2 route's controller extends Core\Controller\Rest\V2. Of v1, only sites
+ * is on Core\Controller\Rest\V1; the other v1 routes are screens' controllers
+ * and take the session cookies with a nonce as well.
  * Base\Module::registerApiMethods() registers each one with
  * registerRestApiRoute().
  */
@@ -43,6 +47,14 @@ return [
 
         'retentionPreview' => [
             'GET' => [ 'class' => 'OWA\\Module\\Base\\Controller\\RetentionPreviewRest' ],
+        ],
+    ],
+
+    'v2' => [
+
+        'profiles' => [
+            'GET'  => [ 'class' => 'OWA\\Module\\Base\\Controller\\ProfilesRestV2' ],
+            'POST' => [ 'class' => 'OWA\\Module\\Base\\Controller\\AddProfileRestV2' ],
         ],
     ],
 ];

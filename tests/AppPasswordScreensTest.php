@@ -207,8 +207,9 @@ final class AppPasswordScreensTest extends RestControllerTestCase
 
         $r = $this->create(['name' => 'Admin script', 'scope' => 'admin']);
 
-        $this->assertSame(422, $r['status']);
-        $this->assertSame('The application password could not be created.', $r['json']['error']);
+        // A declared parameter's value it does not take (MyAppPasswordCreateAjax::params()).
+        $this->assertSame(400, $r['status']);
+        $this->assertStringContainsString('scope=admin', $r['json']['error']);
         $this->assertSame([], AppPasswords::forUser($me['user_id']));
     }
 

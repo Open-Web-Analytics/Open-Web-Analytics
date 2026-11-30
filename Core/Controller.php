@@ -161,6 +161,17 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * Whether params() declares the name.
+     *
+     * @param  string $name
+     * @return bool
+     */
+    protected function declaresParam( $name ) {
+
+        return array_key_exists( (string) $name, \OWA\Core\Params::declarations( static::params() ) );
+    }
+
+    /**
      * A request parameter as code shared by a screen and its REST route reads
      * it: param()'s typed value when this controller declares params(), else
      * getParam()'s. A screen declares none; its REST route declares every
@@ -175,9 +186,10 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
-     * The parameters every REST request carries, accepted on every route:
-     * the route (module, version, do, or rest_params, which CoreAPI resolves
-     * to rest_route) and the nonce of a session-cookie request.
+     * The parameters every REST request carries, accepted on every route not
+     * yet on Controller\Rest: the route (module, version, do, or rest_params,
+     * which CoreAPI resolves to rest_route) and the nonce of a session-cookie
+     * request. Controller\Rest takes Rest::ROUTE_PARAMS: no nonce.
      */
     const REST_REQUEST_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route', 'nonce' ];
 
@@ -193,21 +205,36 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
-     * Why a REST request's parameters are refused: name => message. A
-     * parameter that is neither declared (params()), carried by every request
-     * (REST_REQUEST_PARAMS) nor passed through (passThroughParams()) is
-     * refused, naming those the route takes. Then each declared one is
-     * checked (Core\Params::problems()). A null or false value is one a
-     * controller set itself, not one the request carried.
+     * Why a REST request's parameters are refused (strictParamProblems()): a
+     * route that is not yet on Controller\Rest also takes the
+     * REST_REQUEST_PARAMS and what it passes through (passThroughParams()).
      *
      * @param  array<mixed> $params
      * @return array<string, string>
      */
     public static function restParamProblems( array $params ) {
 
+        return static::strictParamProblems( $params,
+            array_merge( self::REST_REQUEST_PARAMS, array_keys( static::passThroughParams() ) ) );
+    }
+
+    /**
+     * Why a request's parameters are refused: name => message. A parameter
+     * that is neither declared (params()) nor one of $transport, the names
+     * every request to this kind of controller carries, is refused, naming
+     * those it takes. Then each declared one is checked
+     * (Core\Params::problems()). A null or false value is one a controller
+     * set itself, not one the request carried.
+     *
+     * @param  array<mixed> $params
+     * @param  list<string> $transport
+     * @return array<string, string>
+     */
+    public static function strictParamProblems( array $params, array $transport ) {
+
         $given    = array_filter( $params, static fn ( $v ) => $v !== null && $v !== false );
         $declared = array_keys( \OWA\Core\Params::declarations( static::params() ) );
-        $accepted = array_merge( $declared, self::REST_REQUEST_PARAMS, array_keys( static::passThroughParams() ) );
+        $accepted = array_merge( $declared, $transport );
         $problems = [];
 
         foreach ( array_keys( $given ) as $name ) {
@@ -226,10 +253,41 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * Why this request's parameters are refused (doAction()): name => message.
+     * A route not yet on Controller\Rest is held to restParamProblems(); any
+     * other controller checks only the parameters it declares. Controller\Rest
+     * and Controller\Ajax refuse every parameter they do not declare.
+     *
+     * @return array<string, string>
+     */
+    protected function paramProblems() {
+
+        return $this->servesRestRoute()
+            ? static::restParamProblems( (array) $this->params )
+            : \OWA\Core\Params::problems( static::params(), (array) $this->params );
+    }
+
+    /**
+     * The answer refusing the request for its transport -- its method, its
+     * Content-Type, its body -- or null to go on. doAction() asks once the
+     * user is signed in and before the parameters are checked. None here;
+     * Controller\Rest and Controller\Ajax refuse.
+     *
+     * @return mixed
+     */
+    protected function transportRefusal() {
+
+        return null;
+    }
+
+    /**
      * Whether this controller answers the REST request: the route's (CoreAPI
      * passes it rest_route), or one of a registered route's class. A
      * controller code runs in process during a REST request, such as an
      * event handler's, is not, and is not held to REST's parameter rules.
+     *
+     * Read for the routes not yet on Controller\Rest, which take the session
+     * cookies and a nonce as well as an application password.
      *
      * @return bool
      */
@@ -412,11 +470,16 @@ class Controller extends \OWA\Core\Base {
             }
         }
 
-        // The declared parameters (params()), each refused here when its value is not one it takes;
-        // on a REST route, any other parameter too.
-        $problems = $this->servesRestRoute()
-            ? static::restParamProblems( (array) $this->params )
-            : \OWA\Core\Params::problems( static::params(), (array) $this->params );
+        // What the transport refuses: the method, the body (Controller\Rest, Controller\Ajax).
+        $refusal = $this->transportRefusal();
+
+        if ( $refusal !== null ) {
+
+            return $this->refused( $refusal );
+        }
+
+        // The declared parameters (params()), each refused here when its value is not one it takes.
+        $problems = $this->paramProblems();
 
         if ( $problems ) {
 

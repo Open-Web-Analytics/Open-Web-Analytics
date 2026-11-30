@@ -4,7 +4,8 @@ namespace OWA\Module\Base\Classes;
 /**
  * Adding an Observation Profile, under an existing Property or a new one:
  * the input rules and the creation, shared by the Add Profile screen
- * (Controller\SitesAdd) and cmd=add-site (Controller\SitesAddCli).
+ * (Controller\SitesAdd), cmd=add-site (Controller\SitesAddCli) and the REST
+ * routes (Controller\Traits\ProfilesCreate).
  *
  * For a controller: it reads the request through profileInput() and adds
  * its rules with addValidation().
@@ -138,7 +139,7 @@ trait AddsProfile {
      * Create the Profile, and its Property when there is none; the created
      * row's public properties go in 'site', [] when none was created.
      *
-     * @return void
+     * @return \OWA\Module\Base\Entity\Site|null the Profile; null when none was created
      */
     protected function addProfile() {
 
@@ -191,5 +192,7 @@ trait AddsProfile {
 
         // createSite() answers null when it could not create one.
         $this->set( 'site', $site ? $site->getPublicProperties() : [] );
+
+        return $site ?: null;
     }
 }
