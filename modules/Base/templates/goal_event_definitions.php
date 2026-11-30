@@ -63,7 +63,7 @@
                         <?php if ( $owa_i ):?>
                         <span class="owa_goalEventJoin"><?php $view->out( $owa_ke['condition_match'] === 'any' ? \OWA\Core\CoreAPI::t( 'or' ) : \OWA\Core\CoreAPI::t( 'and' ) );?></span>
                         <?php endif;?>
-                        <span class="owa_goalEventProperty"><?php $view->out( $owa_cond['property'] );?></span>
+                        <span class="owa_goalEventProperty"><?php $view->out( \OWA\Module\Base\Classes\GoalVocabulary::label( $owa_cond['property'] ) );?></span>
                         <span class="owa_goalEventOperator"><?php $view->out(
                             \OWA\Module\Base\Entity\GoalEventDefinition::operators()[ $owa_cond['operator'] ] ?? $owa_cond['operator'] );?></span>
                         <span class="owa_goalEventValue"><?php $view->out( $owa_cond['value'] );?></span>
