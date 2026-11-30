@@ -51,8 +51,15 @@ test.describe('docs screenshots: realtime @docs-screenshots', () => {
             { timeout: 20_000 }).toBeGreaterThan(10);
         await expect(page.locator('.owa_realtimeBar')).toHaveCount(30);
         await expect(page.locator('.owa_realtimeTable[data-card="pages"] tbody tr')).not.toHaveCount(0);
+        await expect(page.locator('.owa_realtimeTable[data-card="countries"] tbody tr')).not.toHaveCount(0);
+
+        // The screen scrolls inside its own container, so a full-page shot stops at the
+        // first screen: make the window as tall as the report instead.
+        const height = await page.evaluate(() =>
+            Math.max(...Array.from(document.querySelectorAll('*'), (el) => el.scrollHeight)));
+        await page.setViewportSize({ width: 1280, height: Math.min(height + 40, 4000) });
         await settle(page);
 
-        await lib.shot(SHOTS, page, 'realtime', { fullPage: true });
+        await lib.shot(SHOTS, page, 'realtime');
     });
 });

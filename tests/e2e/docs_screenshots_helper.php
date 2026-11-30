@@ -99,6 +99,18 @@ const DOCS_USER_AGENTS = [
 /** The addresses of the Realtime page's visitors (seedRealtime()), which nothing else uses. */
 const DOCS_REALTIME_IP = '192.0.2.';
 
+/** Where the Realtime page's visitors are, and how often: country, code, region, city. */
+const DOCS_REALTIME_PLACES = [
+    [5, 'United States', 'US', 'Colorado', 'Denver'],
+    [3, 'United States', 'US', 'Washington', 'Seattle'],
+    [2, 'United States', 'US', 'California', 'San Francisco'],
+    [3, 'Canada', 'CA', 'British Columbia', 'Vancouver'],
+    [2, 'United Kingdom', 'GB', 'England', 'Manchester'],
+    [2, 'Germany', 'DE', 'Bavaria', 'Munich'],
+    [1, 'Australia', 'AU', 'New South Wales', 'Sydney'],
+    [1, 'New Zealand', 'NZ', 'Canterbury', 'Christchurch'],
+];
+
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
 new owa(['tracking_mode' => true, 'request_type' => 'tracking']);
@@ -1691,6 +1703,12 @@ function seedRealtime(): array
 
             $at += mt_rand(40, 110);
         }
+
+        // Where the visitor is, as the MaxMind GeoIP module would record it.
+        [, $country, $code, $region, $city] = weighted(DOCS_REALTIME_PLACES);
+        db()->query(sprintf('UPDATE %s SET country = ?, country_code = ?, region = ?, city = ? WHERE site_id = ? AND visitor_id = ?',
+            \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName()),
+            [$country, $code, $region, $city, DOCS_SITE_ID, $visitor]);
     }
 
     $rc->setTimestamp(time());
