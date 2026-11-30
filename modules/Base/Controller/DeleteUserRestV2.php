@@ -25,7 +25,7 @@ class DeleteUserRestV2 extends \OWA\Core\Controller\Rest\V2 {
                 'type'        => 'string',
                 'value'       => '<user name>',
                 'required'    => true,
-                'description' => 'The user to delete: the path segment after users/.',
+                'description' => 'The user to delete.',
             ],
         ];
     }

@@ -78,6 +78,8 @@ function owa_wiki_rest_param( array $d, array $path, $route ) {
         $value = (string) $d['pattern_problem'];
     } elseif ( $d['type'] === 'string' && isset( $d['value'] ) && $d['value'] !== '<text>' ) {
         $value = '`' . $d['value'] . '`';
+    } elseif ( in_array( $d['type'], [ 'object', 'objects' ], true ) && isset( $d['value'] ) ) {
+        $value = ( $d['type'] === 'objects' ? 'A JSON list: ' : 'A JSON object: ' ) . '`' . $d['value'] . '`';
     }
 
     if ( ! empty( $d['blank'] ) ) {

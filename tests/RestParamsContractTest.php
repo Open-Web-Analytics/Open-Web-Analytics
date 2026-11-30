@@ -183,6 +183,9 @@ final class RestParamsContractTest extends TestCase
         $this->assertStringContainsString('Also the path segment: `base/v2/users/<userId>`.', $section('delete-base-v2-users'));
         $this->assertStringContainsString('Also the path segment: `base/v2/profiles/<profileId>/users`.', $section('post-base-v2-profiles-users'));
         $this->assertStringContainsString('Also accepted and not read: `format`.', $section('get-base-v1-reports'));
+        $this->assertStringContainsString('| `dimensionFilters` | A JSON list: `[{"dimension": <name>', $section('post-base-v2-reports'));
+        $this->assertStringContainsString('| `rowValues` | A JSON object: `{<dimension>: [<value>, ...], ...}` |', $section('post-base-v2-reports'));
+        $this->assertStringContainsString('| Required | The user to delete. Also the path segment', $section('delete-base-v2-users'));
         $this->assertStringContainsString('#### `GET domstream/v1/domstreams`', $section());
 
         $this->expectException(RuntimeException::class);
