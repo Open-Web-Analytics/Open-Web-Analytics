@@ -99,8 +99,11 @@ class PlayerLauncher extends \OWA\Core\AdminController {
 
     /**
      * The fragment's overlay params: the player's data link with a fresh
-     * token, and the player's text translated (playerStrings()), base64 and
-     * urlencoded.
+     * token, and the player's text translated (playerStrings()). The JSON is
+     * urlencoded, then base64, then urlencoded again: the tracker
+     * (checkForOverlaySession()) url-decodes the fragment, decodes the base64
+     * and url-decodes the result before it reads the JSON, so a literal `%`
+     * in the JSON, as in `Pointer at %1$s`, would stop it.
      *
      * @param  string $site_id
      * @param  string $recording_id
@@ -118,11 +121,11 @@ class PlayerLauncher extends \OWA\Core\AdminController {
             'do'           => 'recording',
         ], 'recording_id' );
 
-        return rawurlencode( base64_encode( (string) json_encode( [
+        return rawurlencode( base64_encode( rawurlencode( (string) json_encode( [
             'action'  => 'loadPlayer',
             'api_url' => $api_url,
             'strings' => self::playerStrings(),
-        ] ) ) );
+        ] ) ) ) );
     }
 
     /**
