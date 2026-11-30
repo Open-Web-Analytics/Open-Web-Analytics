@@ -53,7 +53,7 @@ $owa_password_row = function ( array $owa_row ) use ( $view, $owa_scopes ) {
     <p><?php $view->out( \OWA\Core\CoreAPI::t( 'An application password lets a script or another application use the REST API as you, without your login password. It has your role\'s access, or less if it is read only. Revoke one and anything using it stops working immediately.' ) ); ?><?php if ( $view->require_https ): ?> <?php $view->out( \OWA\Core\CoreAPI::t( 'Requests must use HTTPS.' ) ); ?><?php endif; ?></p>
     <p><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'Send it in the %s header:' ), '<code>Authorization</code>' ); ?></p>
     <pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>curl -H "Authorization: Bearer &lt;password&gt;" "<?php
-        $view->out( $view->api_url ); ?>?owa_rest_params=base/v1/sites"</code></pre>
+        $view->out( $view->api_url ); ?>?rest_params=base/v2/profiles"</code></pre>
 </div>
 
 <p><button type="button" class="owa-button owa_appPasswordAdd"><?php $view->out( \OWA\Core\CoreAPI::t( 'Add Application Password' ) ); ?></button></p>
