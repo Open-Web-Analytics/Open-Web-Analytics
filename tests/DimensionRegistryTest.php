@@ -217,11 +217,11 @@ final class DimensionRegistryTest extends TestCase
         $this->assertSame('gold', $a->getConstraint('cd_plan')['value'] ?? null);
     }
 
-    /** The REST route checks the request's names against its Property before it sets the filter. */
+    /** A report query checks the request's names against its Property before it sets the filter. */
     public function testTheRestRouteChecksNamesAgainstTheRequestsProperty(): void
     {
         $rest = function (array $params) {
-            return (new \OWA\Module\Base\Controller\ReportsRest($params + ['metrics' => 'pageViews']))
+            return (new \OWA\Module\Base\Classes\ReportQueryRunner($params + ['metrics' => 'pageViews'], $params['constraints'] ?? ''))
                 ->resultSetManager();
         };
 
@@ -247,11 +247,10 @@ final class DimensionRegistryTest extends TestCase
      */
     public function testASiteIdConstraintDoesNotOverrideTheSiteParam(): void
     {
-        $rsm = (new \OWA\Module\Base\Controller\ReportsRest([
+        $rsm = (new \OWA\Module\Base\Classes\ReportQueryRunner([
             'metrics'     => 'pageViews',
             'siteId'      => self::SITE_A,
-            'constraints' => 'siteId==some-other-site,cd_plan==gold',
-        ]))->resultSetManager();
+        ], 'siteId==some-other-site,cd_plan==gold'))->resultSetManager();
 
         $this->assertSame([], $rsm->request_errors);
         $this->assertSame(self::SITE_A, $rsm->getConstraint('siteId')['value'] ?? null);

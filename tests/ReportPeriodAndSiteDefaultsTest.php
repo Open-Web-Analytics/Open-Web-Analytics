@@ -167,7 +167,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      * The web and the API validate against the same list.
      *
      * They did not: this class accepted the picker's labels plus date_range,
-     * while ReportsRest built its own from the labels alone -- so
+     * while the REST route built its own from the labels alone -- so
      * `period=date_range` was valid over the web and rejected over the API, and
      * a custom range could only be requested by omitting the parameter.
      *
@@ -190,29 +190,29 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
         // The REST controller accepts exactly that list.
         foreach ( $valid as $period ) {
             $this->assertNotContains( 'period', $this->restRefuses( $period ),
-                "ReportsRest refuses \"$period\", which the web accepts" );
+                "POST v2/reports refuses \"$period\", which the web accepts" );
         }
 
         foreach ( [ 'all_time', 'not_a_period' ] as $period ) {
-            $this->assertContains( 'period', $this->restRefuses( $period ), "ReportsRest accepts \"$period\"" );
+            $this->assertContains( 'period', $this->restRefuses( $period ), "POST v2/reports accepts \"$period\"" );
         }
     }
 
     /**
-     * @return list<string> the fields ReportsRest refuses for a resultset of this period: by its
+     * @return list<string> the fields POST v2/reports refuses for a resultset of this period: by its
      *                      declared parameters, then its validation
      */
     private function restRefuses( string $period ): array
     {
         $params = [ 'metrics' => 'pageViews', 'period' => $period, 'startDate' => '20260801', 'endDate' => '20260815' ];
 
-        $rest = new \OWA\Module\Base\Controller\ReportsRest( $params );
+        $rest = new \OWA\Module\Base\Controller\ReportQueryRestV2( $params );
         $rest->validate();
 
         $v = ( new \ReflectionProperty( \OWA\Core\Controller::class, 'v' ) )->getValue( $rest );
         $v->doValidations();
 
-        return array_merge( array_keys( \OWA\Module\Base\Controller\ReportsRest::restParamProblems( $params ) ),
+        return array_merge( array_keys( \OWA\Core\Params::problems( \OWA\Module\Base\Controller\ReportQueryRestV2::params(), $params ) ),
             array_keys( (array) $v->getErrorMsgs() ) );
     }
 
