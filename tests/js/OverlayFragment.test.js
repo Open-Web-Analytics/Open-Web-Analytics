@@ -39,7 +39,7 @@ describe('the overlay fragment on a tracked page', () => {
     });
 
     test('a link to this OWA server starts the overlay and pauses tracking', () => {
-        openWithOverlay({ action: 'loadHeatmap', api_url: `${OWA_SERVER}api/index.php?owa_do=reports` });
+        openWithOverlay({ action: 'loadHeatmap', api_url: `${OWA_SERVER}api/index.php?owa_do=clicks` });
 
         const t = new OWATracker({ baseUrl: OWA_SERVER });
 

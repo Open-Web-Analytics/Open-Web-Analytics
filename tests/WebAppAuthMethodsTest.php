@@ -271,9 +271,9 @@ final class WebAppAuthMethodsTest extends RestControllerTestCase
 
         $this->assertNull($this->screen()->acceptedAuthMethods());
 
-        // The heatmap's reports route names its one credential: the overlay's token.
+        // The heatmap's clicks route names its one credential: the overlay's token.
         $this->assertSame(['overlay_token'],
-            (new \OWA\Module\Base\Controller\ReportsRest([]))->acceptedAuthMethods());
+            (new \OWA\Module\Base\Controller\OverlayClicks([]))->acceptedAuthMethods());
     }
 
     /** A CLI command is an AdminController too, and runs as the user the CLI signs in. */

@@ -348,7 +348,7 @@ function registerHarnessSite(string $repoRoot): void
      * the next getTableName() throws -- so any test that reached reporting
      * through the default site failed on the scratch install while passing on
      * a developer's, which is exactly the difference the isolation sweep runs
-     * on a scratch install to find. Two cases in ReportsRestControllerTest
+     * on a scratch install to find. Two cases in the heatmap route's test
      * were red for this reason and neither was about site creation.
      */
     $php = escapeshellarg(PHP_BINARY);

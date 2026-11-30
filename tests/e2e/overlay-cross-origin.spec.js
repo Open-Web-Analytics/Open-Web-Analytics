@@ -141,7 +141,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
             action: 'loadHeatmap',
             // An ordinary dimensional query: clicks grouped by coordinate,
             // constrained on the page.
-            apiQuery: 'owa_do=reports&owa_module=base&owa_version=v1'
+            apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
                 + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
                 + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
@@ -249,7 +249,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
 
             const { fetches } = await runOverlay(page, testInfo, {
                 action: 'loadHeatmap',
-                apiQuery: 'owa_do=reports&owa_module=base&owa_version=v1'
+                apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
                     + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
                     + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                     + '&owa_siteId=' + encodeURIComponent(fx.site_id)
@@ -291,7 +291,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
     test('the player fetches its recording from another origin', async ({ page }, testInfo) => {
         const { fetches, consoleErrors } = await runOverlay(page, testInfo, {
             action: 'loadPlayer',
-            apiQuery: 'owa_do=domstreams&owa_module=domstream&owa_version=v1'
+            apiQuery: 'owa_do=recording&owa_module=domstream&owa_version=overlay'
                 // siteId is what makeOverlayApiLink's add_state contributes; the
                 // controller declares it required.
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
@@ -325,7 +325,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
 
         await runOverlay(page, testInfo, {
             action: 'loadPlayer',
-            apiQuery: 'owa_do=domstreams&owa_module=domstream&owa_version=v1'
+            apiQuery: 'owa_do=recording&owa_module=domstream&owa_version=overlay'
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
                 + '&owa_recording_id=' + encodeURIComponent(fx.recording_id)
                 + '&owa_overlayToken=' + encodeURIComponent(fx.player_token),
@@ -367,7 +367,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         // unit test: the heatmap token names one page.
         const { fetches } = await runOverlay(page, testInfo, {
             action: 'loadHeatmap',
-            apiQuery: 'owa_do=reports&owa_module=base&owa_version=v1'
+            apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
                 + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
                 + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
@@ -385,7 +385,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         const { fetches } = await runOverlay(page, testInfo, {
             action: 'loadHeatmap',
             apiOnPage: true,
-            apiQuery: 'owa_do=reports&owa_module=base&owa_version=v1'
+            apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
                 + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
         });

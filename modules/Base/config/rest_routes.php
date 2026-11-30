@@ -8,9 +8,10 @@
  * A route named <route>/<child> is reached at <route>/<id>/<child>: its
  * params_order names the id first.
  *
- * A v2 route's controller extends Core\Controller\Rest\V2. Of v1, sites is
- * on Core\Controller\Rest\V1, and reports serves the heatmap overlay alone,
- * signed in by its overlay token (Controller\ReportsRest).
+ * A v2 route's controller extends Core\Controller\Rest\V2, a v1 route's
+ * (sites alone) Core\Controller\Rest\V1. An `overlay` route is not part of
+ * the API: the heatmap overlay fetches it with its token, and its controller
+ * extends Core\Controller\Rest\Overlay.
  * Base\Module::registerApiMethods() registers each one with
  * registerRestApiRoute().
  */
@@ -21,10 +22,6 @@ return [
         'sites' => [
             'GET'  => [ 'class' => 'OWA\\Module\\Base\\Controller\\SitesRest' ],
             'POST' => [ 'class' => 'OWA\\Module\\Base\\Controller\\AddSiteRest' ],
-        ],
-
-        'reports' => [
-            'GET' => [ 'class' => 'OWA\\Module\\Base\\Controller\\ReportsRest', 'conf' => [ 'params_order' => [ 'report_name' ] ] ],
         ],
     ],
 
@@ -47,6 +44,13 @@ return [
 
         'reports' => [
             'POST' => [ 'class' => 'OWA\\Module\\Base\\Controller\\ReportQueryRestV2' ],
+        ],
+    ],
+
+    'overlay' => [
+
+        'clicks' => [
+            'GET' => [ 'class' => 'OWA\\Module\\Base\\Controller\\OverlayClicks' ],
         ],
     ],
 ];

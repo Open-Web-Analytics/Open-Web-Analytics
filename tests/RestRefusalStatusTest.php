@@ -145,40 +145,19 @@ final class RestRefusalStatusTest extends TestCase
         $this->assertSame('owatest-site', $this->rendered($data)['data']['site_id']);
     }
 
-    public function testAReportReadAnswers200(): void
-    {
-        $c = new class([]) extends \OWA\Module\Base\Controller\ReportsRest {
-            public function answer($response): void
-            {
-                $this->set('response', $response);
-                $this->success();
-            }
-        };
-
-        $c->answer(new \OWA\Module\Base\Classes\PaginatedResultSet());
-
-        $this->assertSame(200, \OWA\Core\Response::current()->status());
-    }
-
-    public function testARecordingReadAnswers200(): void
-    {
-        $c = new \OWA\Module\Domstream\Controller\DomstreamsRestController([]);
-        $c->success();
-
-        $this->assertSame(200, \OWA\Core\Response::current()->status());
-    }
-
-    public function testAReportNameIsRefusedInPlainWords(): void
-    {
-        $this->assertSame(
-            ['report_name' => 'report_name is not supported. Ask for metrics and dimensions instead.'],
-            \OWA\Module\Base\Controller\ReportsRest::restParamProblems(['report_name' => 'clickstream', 'metrics' => 'pageViews']));
-    }
-
     /** A parameter a route does not take answers 400 with the envelope, naming it. */
     public function testARefusedParameterAnswers400(): void
     {
-        $c = new class(['metrics' => 'pageViews', 'page' => '0']) extends \OWA\Module\Base\Controller\ReportsRest {
+        // A module's route not on Controller\Rest (servesRestRoute(): it carries rest_route).
+        $c = new class(['metrics' => 'pageViews', 'page' => '0', 'rest_route' => []]) extends \OWA\Core\Controller {
+            public static function params()
+            {
+                return [
+                    'metrics' => ['type' => 'string', 'description' => 'The metrics.'],
+                    'page'    => ['type' => 'integer', 'min' => 1, 'description' => 'The page.'],
+                ];
+            }
+
             public function refuse(): array
             {
                 return $this->paramsRefused(static::restParamProblems($this->params));

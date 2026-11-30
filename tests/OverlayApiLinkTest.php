@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  *
  *   - the player's controller declares siteId required, so it answered 422 and
  *     the overlay was visibly broken;
- *   - the heatmap's reports route does not, so it answered *200* for a query
+ *   - the heatmap's clicks route does not, so it answered *200* for a query
  *     with no site filter and a defaulted period. Wrong clicks, reported as
  *     success -- no status code, no console error, and nothing in the DOM to
  *     tell a passing overlay from one plotting another site's data.
@@ -58,8 +58,8 @@ final class OverlayApiLinkTest extends TestCase
             'dimensions'  => 'clickX,clickY',
             'constraints' => 'pagePath==/pricing,eventName==click',
             'module'      => 'base',
-            'version'     => 'v1',
-            'do'          => 'reports',
+            'version'     => 'overlay',
+            'do'          => 'clicks',
         ], 'constraints');
     }
 
@@ -67,7 +67,7 @@ final class OverlayApiLinkTest extends TestCase
     {
         $link = $this->heatmapLink($this->reportTemplate());
 
-        // Without this the reports route still answers 200, for the wrong site.
+        // Without this the clicks route still answers 200, for the wrong site.
         $this->assertStringContainsString('siteId=site-under-report', $link);
     }
 
@@ -78,11 +78,11 @@ final class OverlayApiLinkTest extends TestCase
         $link = $t->makeOverlayApiLink([
             'recording_id' => '4921417228',
             'module'       => 'domstream',
-            'version'      => 'v1',
-            'do'           => 'domstreams',
+            'version'      => 'overlay',
+            'do'           => 'recording',
         ], 'recording_id');
 
-        // DomstreamsRestController::validate() declares siteId required.
+        // OverlayRecording::params() declares siteId required.
         $this->assertStringContainsString('siteId=', $link);
         $this->assertStringContainsString('site-under-report', $link);
     }
@@ -98,7 +98,7 @@ final class OverlayApiLinkTest extends TestCase
 
         $this->assertStringContainsString('metrics=eventCount', $link);
         $this->assertStringContainsString('constraints=', $link);
-        $this->assertStringContainsString('do=reports', $link);
+        $this->assertStringContainsString('do=clicks', $link);
         $this->assertStringContainsString('overlayToken=', $link);
     }
 
@@ -123,7 +123,7 @@ final class OverlayApiLinkTest extends TestCase
 
         $permitted = \OWA\Core\OverlayToken::permits(
             $token,
-            'reports',
+            'clicks',
             static fn($name) => (string) ($q[$name] ?? '')
         );
 
@@ -135,7 +135,7 @@ final class OverlayApiLinkTest extends TestCase
             $edited = array_merge($q, [$key => $value]);
 
             $this->assertFalse(\OWA\Core\OverlayToken::permits(
-                $token, 'reports', static fn($name) => (string) ($edited[$name] ?? '')
+                $token, 'clicks', static fn($name) => (string) ($edited[$name] ?? '')
             ), "the token accepted its link with $key changed");
         }
     }
@@ -158,7 +158,7 @@ final class OverlayApiLinkTest extends TestCase
 
         $token = $q['overlayToken'] ?? '';
 
-        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'reports',
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'clicks',
             static fn($name) => (string) ($q[$name] ?? '')), 'the minted token does not permit its own link');
 
         foreach ([
@@ -171,7 +171,7 @@ final class OverlayApiLinkTest extends TestCase
             $edited = array_merge($q, [$key => $value]);
 
             $this->assertFalse(\OWA\Core\OverlayToken::permits(
-                $token, 'reports', static fn($name) => (string) ($edited[$name] ?? '')
+                $token, 'clicks', static fn($name) => (string) ($edited[$name] ?? '')
             ), "the token accepted its link with $key changed");
         }
     }

@@ -2,30 +2,28 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * GET base/v1/reports: the heatmap overlay's clicks (OverlayLauncher), a
+ * GET base/overlay/clicks: the heatmap overlay's clicks (OverlayLauncher), a
  * report query (Classes\ReportQueryRunner) signed in by the overlay's token
- * alone. The token binds the query (Core\OverlayToken::SCOPE), its
- * constraints the resource. Reports are otherwise asked of
- * base.reportQueryAjax and POST base/v2/reports.
+ * (Controller\Rest\Overlay). The token binds the query
+ * (Core\OverlayToken::SCOPE), its constraints the resource. Reports are
+ * otherwise asked of base.reportQueryAjax and POST base/v2/reports.
  *
- * report_name (also the path segment after reports/) is refused.
+ * view_reports, and access to the Property the request names. A siteId
+ * filters to that Profile.
  */
-class ReportsRest extends \OWA\Core\ReportController {
+class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
 
-    /** A siteId filters to that Profile. */
-    protected $filters_by_site = true;
+    use \OWA\Core\PropertyScopedAccess;
 
-    public function __construct($params) {
+    /**
+     * @param array<string, mixed> $params
+     */
+    public function __construct( $params ) {
 
-        parent::__construct($params);
-        $this->setRequiredCapability('view_reports');
+        $this->setRequiredCapability( 'view_reports' );
 
-        // The overlay runs on the tracked site, which holds no OWA session.
-        $this->setAuthMethods( [ 'overlay_token' ] );
+        parent::__construct( $params );
     }
-
-    /** The most rows a request may ask for a page of (ReportQueryRunner). */
-    const MAX_RESULTS_PER_PAGE = \OWA\Module\Base\Classes\ReportQueryRunner::MAX_RESULTS_PER_PAGE;
 
     /**
      * @return array<string, array<string, mixed>>
@@ -108,10 +106,6 @@ class ReportsRest extends \OWA\Core\ReportController {
                 'not_before'  => 'compareStartDate',
                 'description' => 'The comparison\'s last day, with compare=date_range.',
             ],
-            // No named report is served; a name, also the path segment after reports/, is refused.
-            'report_name' => [
-                'retired'     => \OWA\Core\CoreAPI::t( 'report_name is not supported. Ask for metrics and dimensions instead.' ),
-            ],
             'overlayToken' => [
                 'type'        => 'string',
                 'value'       => '<token>',
@@ -121,30 +115,16 @@ class ReportsRest extends \OWA\Core\ReportController {
     }
 
     /**
-     * `format`, which the heatmap overlay's link carries. Every answer is JSON.
-     *
-     * @return array<string, string>
+     * @return void
      */
-    public static function passThroughParams() {
-
-        return [ 'format' => 'Carried by the heatmap overlay\'s link. Every answer is JSON.' ];
-    }
-
     public function validate() {
-        
-        /*
-         * The same range rule the web path enforces, from the same place, so the
-         * two cannot drift on what a date range is.
-         *
-         * Applied to every report this controller serves, not just the generic
-         * resultset branch.
-         */
+
         $range = new \OWA\Core\Validation\DateRange();
 
         $range->setValues( [
-            'period'    => $this->param('period'),
-            'startDate' => $this->param('startDate'),
-            'endDate'   => $this->param('endDate'),
+            'period'    => $this->param( 'period' ),
+            'startDate' => $this->param( 'startDate' ),
+            'endDate'   => $this->param( 'endDate' ),
         ] );
 
         $this->setValidation( 'dateRange', $range );
@@ -152,82 +132,48 @@ class ReportsRest extends \OWA\Core\ReportController {
         $compare = new \OWA\Core\Validation\CompareRange();
 
         $compare->setValues( [
-            'compare'          => $this->param('compare'),
-            'compareStartDate' => $this->param('compareStartDate'),
-            'compareEndDate'   => $this->param('compareEndDate'),
+            'compare'          => $this->param( 'compare' ),
+            'compareStartDate' => $this->param( 'compareStartDate' ),
+            'compareEndDate'   => $this->param( 'compareEndDate' ),
         ] );
 
         $this->setValidation( 'compareRange', $compare );
-
-        // A missing metrics, a period not in the list and any report_name are refused before this, by params().
     }
-    
+
     /**
-     * The overlay's query (ReportQueryRunner::run()).
+     * The result set (ReportQueryRunner::run()), with its status: 422 for a
+     * query it refuses, 409 before the Property's first build, 503 when the
+     * database could not answer.
      *
-     * @return void
+     * @return array<string, mixed> answer()'s data
      */
     public function action() {
 
-        $this->set( 'response', $this->runner()->run() );
+        if ( (string) $this->param( 'propertyId' ) === '' && (string) $this->param( 'siteId' ) === '' ) {
+
+            return $this->answer( 422, \OWA\Core\CoreAPI::t( 'Name the Property with propertyId, or a Profile with siteId.' ) );
+        }
+
+        $response = $this->runner()->run();
+
+        return $this->answer( \OWA\Module\Base\Classes\ReportQueryRunner::statusOf( $response ),
+            \OWA\Module\Base\Classes\ReportQueryRunner::errorOf( $response ), $response );
     }
 
     /**
-     * 200 with the result set; 422 for a query it refuses, 409 before the
-     * Property's first build, 503 when the database could not answer
-     * (ReportQueryRunner::statusOf()).
-     *
-     * @return void
-     */
-    public function success() {
-
-        // set() writes the view's data; get() reads a request parameter.
-        $this->restResponse( \OWA\Module\Base\Classes\ReportQueryRunner::statusOf( $this->data['response'] ?? null ), 'response' );
-    }
-
-    public function errorAction() {
-
-        $this->restResponse( 422 );
-    }
-
-    /**
-     * The request's query.
+     * The request's query: a siteId is a filter.
      *
      * @return \OWA\Module\Base\Classes\ReportQueryRunner
      */
-    public function runner() {
+    protected function runner() {
 
         $values = [];
 
         foreach ( array_keys( self::params() ) as $name ) {
 
-            if ( $name !== 'report_name' ) {
-
-                $values[ $name ] = $this->param( $name );
-            }
+            $values[ $name ] = $this->param( $name );
         }
 
         return new \OWA\Module\Base\Classes\ReportQueryRunner( $values, (string) $this->param( 'constraints' ) );
-    }
-
-    /**
-     * The request's query, set up and not yet run (ReportQueryRunner::resultSetManager()).
-     *
-     * @param  array<string, mixed> $overrides
-     * @return \OWA\Module\Base\Classes\ResultSetManager|false
-     */
-    public function resultSetManager( array $overrides = [] ) {
-
-        return $this->runner()->resultSetManager( $overrides );
-    }
-
-    /**
-     * The request's result set (ReportQueryRunner::getResultSet()).
-     *
-     * @return object|false
-     */
-    public function getResultSet() {
-
-        return $this->runner()->getResultSet();
     }
 }

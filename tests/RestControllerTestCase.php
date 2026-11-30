@@ -283,8 +283,9 @@ abstract class RestControllerTestCase extends TestCase
      * and return the decoded response array:
      *   ['status' => int, 'json' => array, 'raw' => string, 'data' => mixed]
      *
-     * 'json' is the decoded top-level envelope (requestId/httpResponse/error/data),
-     * 'data' is the payload (json['data']).
+     * 'json' is the decoded top-level envelope (requestId/httpResponse/error/data,
+     * or data/error), 'data' is the payload (json['data']). 'status' is the
+     * v1 envelope's, else the response's.
      */
     protected function callEndpoint(string $class, string $controllerFile, array $params): array
     {
@@ -301,7 +302,7 @@ abstract class RestControllerTestCase extends TestCase
         $json = json_decode($raw, true);
 
         return [
-            'status'    => is_array($json) ? ($json['httpResponse']['status_code'] ?? null) : null,
+            'status'    => is_array($json) ? ($json['httpResponse']['status_code'] ?? \OWA\Core\Response::current()->status()) : null,
             'json'      => is_array($json) ? $json : [],
             'raw'       => $raw,
             'data'      => is_array($json) ? ($json['data'] ?? null) : null,

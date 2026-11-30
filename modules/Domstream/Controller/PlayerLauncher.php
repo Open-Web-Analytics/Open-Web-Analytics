@@ -114,8 +114,8 @@ class PlayerLauncher extends \OWA\Core\AdminController {
             'recording_id' => (string) $recording_id,
             'siteId'       => (string) $site_id,
             'module'       => 'domstream',
-            'version'      => 'v1',
-            'do'           => 'domstreams',
+            'version'      => 'overlay',
+            'do'           => 'recording',
         ], 'recording_id' );
 
         return rawurlencode( base64_encode( (string) json_encode( [

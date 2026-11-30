@@ -266,7 +266,7 @@ function recordings(string $site_id): array
         $chunk = (array) $chunk;
         $id = (string) $chunk['recording_id'];
 
-        $out[$id] = $out[$id] ?? ['chunks' => [], 'samples' => \OWA\Module\Domstream\Controller\DomstreamsRestController::recording($site_id, $id)['samples']];
+        $out[$id] = $out[$id] ?? ['chunks' => [], 'samples' => \OWA\Module\Domstream\Controller\OverlayRecording::recording($site_id, $id)['samples']];
         $out[$id]['chunks'][] = $chunk;
     }
 

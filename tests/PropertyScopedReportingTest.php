@@ -476,7 +476,7 @@ final class PropertyScopedReportingTest extends TestCase
 
         // The discovery found the trait's users, not nothing.
         foreach ([\OWA\Module\Base\Controller\SitesProfile::class, \OWA\Module\Base\Controller\SitesAdd::class,
-                  \OWA\Module\Base\Controller\PropertyAccess::class, \OWA\Module\Base\Controller\ReportsRest::class,
+                  \OWA\Module\Base\Controller\PropertyAccess::class, \OWA\Module\Base\Controller\OverlayClicks::class,
                   \OWA\Module\Base\Controller\CustomReportMarkFavorite::class, \OWA\Core\ConfiguredReport::class] as $known) {
             $this->assertContains($known, $classes);
         }
@@ -672,12 +672,15 @@ final class PropertyScopedReportingTest extends TestCase
             'the screen kept the siteId, so its links would carry one Profile');
     }
 
-    public function testTheRestRouteKeepsASiteIdAsAFilter(): void
+    public function testTheHeatmapsQueryKeepsASiteIdAsAFilter(): void
     {
-        $p = new ReflectionProperty(\OWA\Core\ReportController::class, 'filters_by_site');
+        $c   = new \OWA\Module\Base\Controller\OverlayClicks(['metrics' => 'eventCount', 'siteId' => self::TWO, 'period' => 'today']);
+        $rsm = (new ReflectionMethod($c, 'runner'))->invoke($c)->resultSetManager();
 
-        $this->assertTrue($p->getValue(new \OWA\Module\Base\Controller\ReportsRest([])),
-            'a client asking the API for one site\'s numbers would get the whole Property\'s');
+        $this->assertSame(self::TWO, $rsm->query_params['siteId'] ?? null,
+            'the heatmap of one Profile would plot the whole Property\'s clicks');
+
+        $p = new ReflectionProperty(\OWA\Core\ReportController::class, 'filters_by_site');
         $this->assertFalse($p->getValue(new \OWA\Core\ConfiguredReport([])));
     }
 

@@ -231,32 +231,34 @@ class Heatmap {
     }
 
     /**
-     * Fetches data via ajax request
+     * Fetches a page of clicks: the API URL the overlay session carries, with
+     * `page` for any page after the first. The token on it does not bind the
+     * page.
      */
     fetchData(page) {
-		
+
         OWA_instance.debug("fetchData will fetch page %s", page);
- 
-        if ( page != 1 ) {
-	        // get the next url from the last result set
-	        var url = this.clicks.next;
-	        
-        } else {
-	        // Overlay params live in memory for this page's lifetime;
-	        // they are never written to a cookie on the tracked site.
-	        var params = OWA_instance.getOverlayParams() || {};
-	        var url = params.api_url;
-        }
-        
+
+        // Overlay params live in memory for this page's lifetime;
+        // they are never written to a cookie on the tracked site.
+        var params = OWA_instance.getOverlayParams() || {};
+        var url = params.api_url;
+
         OWA_instance.debug( 'fetch data using api url: ' + url);
 
-        // Every page, the next ones included, from the OWA server only: the
-        // next page's URL comes from the response.
+        // From the OWA server only.
         if ( ! OWA_instance.isOwaServerUrl( url ) ) {
 
             OWA_instance.debug( 'Heatmap data not fetched: the URL is not this OWA server.' );
 
             return;
+        }
+
+        if ( page > 1 ) {
+
+            var next = new URL( url );
+            next.searchParams.set( 'page', String( page ) );
+            url = next.toString();
         }
 
         // A plain cross-origin GET for JSON, not JSONP: JSONP returns the body as a

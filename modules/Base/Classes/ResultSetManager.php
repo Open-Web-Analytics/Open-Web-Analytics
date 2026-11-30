@@ -687,7 +687,7 @@ class ResultSetManager extends \OWA\Core\Base {
      * Property and Profile it reads.
      *
      * For a caller that validates names (setConstraints(), setSegment()) before
-     * it sets the Property and the siteId filter, as ReportsRest does. The
+     * it sets the Property and the siteId filter, as ReportQueryRunner does. The
      * siteId filter is applied last on purpose: setSiteId() then replaces any
      * siteId constraint the request itself carried. Setting the siteId first
      * to get its Property's vocabulary would let that constraint win instead.
