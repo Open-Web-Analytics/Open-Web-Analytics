@@ -58,7 +58,10 @@ const BASE_URL = execFileSync('php', [HARNESS, 'baseurl'], { encoding: 'utf8' })
 // a single-threaded server can deadlock if a request makes a same-server subrequest;
 // give it a small worker pool so a page + its assets/beacons can be served together.
 const SERVER_URL = BASE_URL.replace(/index\.php.*$/, '');
-const { hostname, port } = new URL(SERVER_URL);
+const serverUrl = new URL(SERVER_URL);
+const hostname = serverUrl.hostname;
+// URL leaves out a scheme's default port (OWA_E2E_PORT=80); php -S needs it.
+const port = serverUrl.port || '80';
 
 module.exports = defineConfig({
     testDir: './tests/e2e',
@@ -66,8 +69,11 @@ module.exports = defineConfig({
     // Install specs manage their own config/DB lifecycle -- never run them here.
     testIgnore: '**/install-*.spec.js',
     // access-hardening.spec.js asserts real .htaccess behavior php -S can't serve.
-    // docs-screenshots.spec.js takes the wiki's screenshots and checks nothing; it
-    // runs only from the Docs screenshots workflow, which sets OWA_E2E_DOCS_SCREENSHOTS=1.
+    // The docs-screenshots*.spec.js take the wiki's screenshots and check nothing;
+    // they run only from the Docs screenshots workflow, which sets
+    // OWA_E2E_DOCS_SCREENSHOTS=1, and then alone: that install has none of the
+    // e2e fixtures (selfhost-global-setup.js).
+    grep: process.env.OWA_E2E_DOCS_SCREENSHOTS === '1' ? /@docs-screenshots/ : /.*/,
     grepInvert: process.env.OWA_E2E_DOCS_SCREENSHOTS === '1'
         ? /@server-config/
         : /@server-config|@docs-screenshots/,

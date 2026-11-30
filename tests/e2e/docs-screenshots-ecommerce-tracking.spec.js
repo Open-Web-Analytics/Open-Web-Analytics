@@ -11,7 +11,7 @@
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, PERIOD } = lib;
 

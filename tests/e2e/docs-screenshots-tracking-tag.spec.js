@@ -8,12 +8,12 @@
  * see docs-screenshots.spec.js.
  *
  * The Profile is docs_screenshots_helper.php's store site, its bundle
- * published by the helper as the scheduler would. Signed in as the admin
- * fixture user. Nothing is saved.
+ * published by the helper as the scheduler would. Signed in as the
+ * store's admin. Nothing is saved.
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle } = lib;
 
@@ -69,6 +69,8 @@ test.describe('docs screenshots: tracking tag @docs-screenshots', () => {
         const thresholds = page.locator('[data-ui="setting:base.tracker_scroll_thresholds"]');
         await thresholds.getByRole('switch').check();
         await thresholds.getByRole('textbox').fill('25, 50, 75, 100');
+        // No focus ring on the field in the shot.
+        await page.evaluate(() => document.activeElement && document.activeElement.blur());
         await page.mouse.move(5, 795);
 
         await shot(scroll, 'settings');

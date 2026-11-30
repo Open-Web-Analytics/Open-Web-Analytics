@@ -41,6 +41,8 @@ module.exports = async () => {
     //    anyway, so a hiccup here doesn't matter, but do it for symmetry/logs).
     if (!configIsOurs(harness)) {
         console.error('[selfhost-global-teardown] owa-config.php is not the scratch config: fixtures not removed.');
+    } else if (process.env.OWA_E2E_DOCS_SCREENSHOTS === '1') {
+        // The docs screenshots run seeds no fixtures (selfhost-global-setup.js).
     } else {
         try {
             execFileSync('php', [seeder, 'teardown'], { stdio: 'inherit' });

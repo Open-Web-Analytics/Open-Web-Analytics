@@ -12,11 +12,13 @@
  *
  * The clicks and the recordings are seeded on the elements of those pages:
  * beforeAll opens each page (without the tag), measures where its buttons and
- * links are, and hands the boxes to docs_screenshots_helper.php.
+ * links are, and hands the boxes to docs_screenshots_helper.php, with each
+ * element's anchor as the tracker computes it (ElementAnchor.js).
  */
 const fs = require('fs');
+const { join } = require('path');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, PERIOD } = lib;
 
@@ -152,9 +154,15 @@ async function routeStore(page, root) {
     });
 }
 
-/** The page boxes of a page's elements, by name: {x, y, w, h, tag, id, href}. */
-async function measure(page, path, ids) {
-    await page.goto(`http://${SITE}${path}`, { waitUntil: 'load' });
+/** The tracker's ElementAnchor module, as a script that sets window.ElementAnchor. */
+const ELEMENT_ANCHOR = fs.readFileSync(
+    join(__dirname, '..', '..', 'modules', 'Base', 'src', 'tracker', 'ElementAnchor.js'), 'utf8')
+    .replace('export const ElementAnchor =', 'window.ElementAnchor =');
+
+/** The page boxes of a page's elements, by name: {x, y, w, h, tag, id, href, anchor}. */
+async function measure(page, pagePath, ids) {
+    await page.goto(`http://${SITE}${pagePath}`, { waitUntil: 'load' });
+    await page.addScriptTag({ content: ELEMENT_ANCHOR });
 
     return page.evaluate((wanted) => {
         const out = {};
@@ -166,6 +174,7 @@ async function measure(page, path, ids) {
                 x: Math.round(r.left + scrollX), y: Math.round(r.top + scrollY),
                 w: Math.round(r.width), h: Math.round(r.height),
                 tag: el.tagName.toLowerCase(), id, href: el.getAttribute('href') || '',
+                anchor: window.ElementAnchor.hash(window.ElementAnchor.path(el)),
             };
         }
         return out;

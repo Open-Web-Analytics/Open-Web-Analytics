@@ -8,12 +8,11 @@
  *
  * The notifications are docs_screenshots_helper.php seed-account's: a release
  * announcement, an update installed, and an application password notice the
- * admin fixture user has read. The e2e fixture notifications are dismissed for
- * that user until cleanup-account.
+ * store's admin has read.
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, PERIOD } = lib;
 

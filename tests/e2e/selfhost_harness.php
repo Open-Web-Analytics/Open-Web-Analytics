@@ -100,12 +100,16 @@ switch ($cmd) {
 
 // -----------------------------------------------------------------------------
 
-/** The php -S origin (repo root), with trailing slash. This is OWA's public_url. */
+/**
+ * The php -S origin (repo root), with trailing slash. This is OWA's public_url.
+ * Port 80 is left out, as a browser shows it: the Docs screenshots workflow
+ * serves the install as http://analytics.example.com/.
+ */
 function publicUrl(): string
 {
     $host = getenv('OWA_E2E_HOST') ?: DEFAULT_HOST;
     $port = getenv('OWA_E2E_PORT') ?: DEFAULT_PORT;
-    return "http://{$host}:{$port}/";
+    return $port === '80' ? "http://{$host}/" : "http://{$host}:{$port}/";
 }
 
 /** The base URL the specs target (public_url + index.php front controller). */

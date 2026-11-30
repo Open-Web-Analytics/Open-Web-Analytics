@@ -7,9 +7,24 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { expect } = require('@playwright/test');
+const { loginAs } = require('./fixtures');
 
 const HELPER = path.join(__dirname, 'docs_screenshots_helper.php');
 const PERIOD = 'last_thirty_days';
+
+/**
+ * The store's users, as docs_screenshots_helper.php prepare makes them
+ * (docsUsers() there). The e2e fixture users are not seeded for these runs.
+ */
+const DOCS_USERS = {
+    admin: { id: 'admin@example.test', password: 'docs-Admin-Pass-1!' },
+    analyst: { id: 'marketing@example.test', password: 'docs-Marketing-Pass-1!' },
+};
+
+/** Sign in as the store's admin. */
+async function adminLogin(page) {
+    await loginAs(page, DOCS_USERS.admin.id, DOCS_USERS.admin.password);
+}
 
 /** Run a docs_screenshots_helper.php command and return its JSON. */
 function helper(cmd, ...args) {
@@ -59,4 +74,4 @@ async function clickAndWait(page, locator) {
     ]);
 }
 
-module.exports = { helper, shotsDir, shot, settle, noFlash, clickAndWait, PERIOD };
+module.exports = { helper, shotsDir, shot, settle, noFlash, clickAndWait, adminLogin, DOCS_USERS, PERIOD };

@@ -5,6 +5,7 @@
  * built on it.
  *
  * Usage (from the repo root, under the self-hosted e2e runner only):
+ *   php tests/e2e/docs_screenshots_helper.php prepare   # once, after the install: the store's users only
  *   php tests/e2e/docs_screenshots_helper.php seed      # prints the ids as JSON
  *   php tests/e2e/docs_screenshots_helper.php cleanup   # removes the reports and favorites
  *   php tests/e2e/docs_screenshots_helper.php admin spam,events,dimensions,currency,overrides
@@ -15,8 +16,7 @@
  * Property's cube is built from them at the end.
  *
  * Seeded with a fixed random seed, so every run draws the same traffic. The
- * reports' authors other than the admin fixture user are user ids nobody signs
- * in as.
+ * reports' authors other than the store's admin are user ids nobody signs in as.
  *
  * Cleanup removes what a rerun on the same install would duplicate. The site
  * and its events stay until the self-host teardown drops the scratch database.
@@ -34,8 +34,8 @@ const DOCS_SITE_DOMAIN = 'https://www.example.com';
 const DOCS_SITE_ID     = 'OWA-docs-screenshots';
 const DOCS_SITE_NAME   = 'Example Outdoor Supply';
 
-// The admin fixture user of seed_reporting_fixtures.php, whom the spec signs in as.
-const DOCS_ADMIN_ID = 'owa-e2e-admin@example.test';
+// The store's administrator, whom the specs sign in as (docsUsers(), made by `prepare`).
+const DOCS_ADMIN_ID = 'admin@example.test';
 
 const DOCS_PAGES = [
     '/'                                => 'Example Outdoor Supply - Gear for every trail',
@@ -84,7 +84,7 @@ const DOCS_SOURCES = [
     [7,  'https://www.facebook.com/', ''],
     [5,  'https://www.reddit.com/r/hiking/', ''],
     [4,  'https://www.trailguides.example.org/gear', ''],
-    [10, '', 'source=newsletter&medium=email&campaign=spring-sale'],
+    [10, '', 'source=newsletter&medium=email&campaign=spring_sale'],
 ];
 
 const DOCS_USER_AGENTS = [
@@ -127,8 +127,10 @@ switch ($cmd) {
     case 'goals':      out(seedGoals());                           break;
     case 'clicks':     out(seedClicks(argJson($argv[2] ?? '')));     break;
     case 'recordings': out(seedRecordings(argJson($argv[2] ?? ''))); break;
+    // Once, from the self-host global setup, in place of the e2e fixtures.
+    case 'prepare':    out(prepare());                             break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup | seed-account | cleanup-account | admin | seed-ecommerce | publish-tracker | goals | clicks <json> | recordings <json>\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: prepare | seed | cleanup | seed-account | cleanup-account | admin | seed-ecommerce | publish-tracker | goals | clicks <json> | recordings <json>\n");
         exit(2);
 }
 
@@ -596,10 +598,8 @@ function dateReport(string $id, int $days): void
  * THE ACCOUNT PAGES (docs-screenshots-user-accounts, -application-passwords,
  * -organizations-properties-and-profiles, -notifications).
  *
- * Application passwords for the admin and reporter fixture users, the
- * reporter's access to the store's Property, and three notifications in the
- * admin's bell. The e2e fixture notifications are dismissed for the admin only
- * while the shots are taken; cleanup-account puts them back.
+ * Application passwords for the store's admin and analyst, the analyst's
+ * access to the store's Property, and three notifications in the admin's bell.
  */
 
 /*
@@ -607,10 +607,10 @@ function dateReport(string $id, int $days): void
  * a const declared here would not be defined yet when its command runs.
  */
 
-/** The analyst fixture user of seed_reporting_fixtures.php. */
+/** The analyst of docsUsers() who is granted the store's Property. */
 function docsReporterId(): string
 {
-    return 'owa-e2e-reporter@example.test';
+    return 'marketing@example.test';
 }
 
 /** user_id => list of [name, scope, days ago made, minutes ago last used or null, from]. */
@@ -638,12 +638,6 @@ function docsAppPasswordTyped(): string
 function docsNoticeSources(): array
 {
     return ['docs_screenshots_release', 'docs_screenshots_update', 'docs_screenshots_app_password'];
-}
-
-/** The e2e fixture notifications' source (E2E_NOTIFICATION_SOURCE in seed_reporting_fixtures.php). */
-function docsE2eNoticeSource(): string
-{
-    return 'e2e_fixture';
 }
 
 function seedAccount(): array
@@ -723,12 +717,10 @@ function cleanupAccount(): array
             $removed['notifications']++;
         }
 
-        // Every state row of these, and the admin's of the e2e fixture ones.
+        // Every state row of these.
         if (in_array((string) $row['source'], docsNoticeSources(), true)
             || (string) $row['source'] === 'app_password' && (string) $row['user_id'] === DOCS_ADMIN_ID) {
             noticeStateDelete((string) $row['id'], '');
-        } elseif ((string) $row['source'] === docsE2eNoticeSource()) {
-            noticeStateDelete((string) $row['id'], DOCS_ADMIN_ID);
         }
     }
 
@@ -771,11 +763,6 @@ function seedAccountNotices(): int
     ]], 'docs_screenshots_app_password', DOCS_ADMIN_ID);
 
     foreach (noticeRows() as $row) {
-
-        // Out of the admin's bell while the shots are taken.
-        if ((string) $row['source'] === docsE2eNoticeSource()) {
-            $nm::dismiss((string) $row['id'], DOCS_ADMIN_ID);
-        }
 
         // The oldest already read.
         if ((string) $row['source'] === 'docs_screenshots_app_password') {
@@ -1259,7 +1246,7 @@ function docsGoals(): array
             [['page_path', 'exact', docsThanksPath()]]],
         ['Newsletter_Signup', 'page_view', 'all', 'once_per_event', 100, 1,
             [['page_path', 'exact', '/newsletter/thanks']]],
-        ['Size_Guide_Opened', 'size_guide_opened', 'all', 'once_per_event', 0, 0, []],
+        ['Size_Guide_Opened', 'size_guide_open', 'all', 'once_per_event', 0, 0, []],
     ];
 }
 
@@ -1378,9 +1365,10 @@ function seedGoals(): array
 /**
  * Clicks on /tents, as the heatmap draws them: each page view of it gets one or
  * two, on the elements the spec measured on its stand-in page, at a window
- * width of 1280.
+ * width of 1280. Each carries the element's anchor and where in its box the
+ * click landed, in thousandths, as the tracker records them (ElementAnchor.of()).
  *
- * @param array $points [{x, y, w, h, weight, id, tag}] page boxes of the elements clicked
+ * @param array $points [{x, y, w, h, weight, id, tag, anchor}] page boxes of the elements clicked
  */
 function seedClicks(array $points): array
 {
@@ -1404,10 +1392,16 @@ function seedClicks(array $points): array
 
                 $p = weighted($weighted)[1];
 
+                // Near the middle of the element, on a few points, so the busiest elements are the hottest.
+                $x = (int) round($p['x'] + $p['w'] / 2) + mt_rand(-2, 2) * 4;
+                $y = (int) round($p['y'] + $p['h'] / 2) + mt_rand(-1, 1) * 3;
+
                 $logged += logInSession($s, 'dom.click', '/tents', DOCS_PAGES['/tents'], 5 + $k * 7, [
-                    // Near the middle of the element, on a few points, so the busiest elements are the hottest.
-                    'click_x'         => (int) round($p['x'] + $p['w'] / 2) + mt_rand(-2, 2) * 4,
-                    'click_y'         => (int) round($p['y'] + $p['h'] / 2) + mt_rand(-1, 1) * 3,
+                    'click_x'         => $x,
+                    'click_y'         => $y,
+                    'element_anchor'  => (string) $p['anchor'],
+                    'anchor_x'        => (int) round(max(0, min(1, ($x - $p['x']) / max(1, $p['w']))) * 1000),
+                    'anchor_y'        => (int) round(max(0, min(1, ($y - $p['y']) / max(1, $p['h']))) * 1000),
                     'page_width'      => 1280,
                     'page_height'     => 800,
                     'dom_element_id'  => (string) ($p['id'] ?? ''),
@@ -1616,4 +1610,102 @@ function cleanupReportsGroup(string $property_id): void
 
     require_once dirname(__DIR__) . '/DomstreamFixtures.php';
     DomstreamFixtures::deleteSite(DOCS_SITE_ID);
+}
+
+/*
+ * ---------------------------------------------------------------------------
+ * The install the screenshots are taken on (case 'prepare').
+ *
+ * The self-host global setup runs this in place of seed_reporting_fixtures.php
+ * when OWA_E2E_DOCS_SCREENSHOTS=1: the store's users are made, and the
+ * install's own admin, site and Property are deleted, so the user lists, the
+ * Property chooser and the access screens show the store's data only.
+ * ---------------------------------------------------------------------------
+ */
+
+/** user_id => [password, role, real name]. The first is the admin the specs sign in as (docs-screenshots-lib.js). */
+function docsUsers(): array
+{
+    return [
+        DOCS_ADMIN_ID            => ['docs-Admin-Pass-1!', 'admin', 'Store Admin'],
+        docsReporterId()         => ['docs-Marketing-Pass-1!', 'analyst', 'Marketing Team'],
+        'content@example.test'   => ['docs-Content-Pass-1!', 'analyst', 'Content Team'],
+        'agency@example.test'    => ['docs-Agency-Pass-1!', 'viewer', 'Web Agency'],
+    ];
+}
+
+function prepare(): array
+{
+    $out = ['users' => 0, 'users_deleted' => 0, 'sites_deleted' => 0, 'properties_deleted' => 0];
+    $sm  = new \OWA\Module\Base\Classes\SiteManager();
+
+    foreach (docsUsers() as $user_id => [$password, $role, $name]) {
+
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
+        $u->load($user_id, 'user_id');
+
+        if ($u->wasPersisted()) {
+            continue;
+        }
+
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
+
+        if (!$u->createNewUser($user_id, $role, $password, $user_id, $name)) {
+            fwrite(STDERR, "[docs_screenshots_helper] user '$user_id' was not made.\n");
+            exit(1);
+        }
+
+        $u->load($user_id, 'user_id');
+        $u->set('organization_id', $sm->ensureOrganization());
+        $u->update();
+        $out['users']++;
+    }
+
+    $um = new \OWA\Module\Base\Classes\UserManager();
+
+    db()->selectFrom(\OWA\Core\CoreAPI::entityFactory('base.user')->getTableName());
+    db()->selectColumn('user_id');
+
+    foreach ((array) db()->getAllRows() as $row) {
+
+        if (!isset(docsUsers()[(string) $row['user_id']]) && $um->deleteUser((string) $row['user_id'], DOCS_ADMIN_ID)) {
+            $out['users_deleted']++;
+        }
+    }
+
+    $site     = \OWA\Core\CoreAPI::entityFactory('base.site');
+    $siteUser = \OWA\Core\CoreAPI::entityFactory('base.site_user');
+
+    db()->selectFrom($site->getTableName());
+    db()->selectColumn('id');
+    db()->selectColumn('site_id');
+
+    foreach ((array) db()->getAllRows() as $row) {
+
+        if ((string) $row['site_id'] === DOCS_SITE_ID) {
+            continue;
+        }
+
+        db()->deleteFrom($siteUser->getTableName());
+        db()->where('site_id', $row['id']);
+        db()->executeQuery();
+
+        \OWA\Core\CoreAPI::entityFactory('base.site')->delete($row['id']);
+        $out['sites_deleted']++;
+    }
+
+    $property = \OWA\Core\CoreAPI::entityFactory('base.property');
+
+    db()->selectFrom($property->getTableName());
+    db()->selectColumn('id');
+
+    foreach ((array) db()->getAllRows() as $row) {
+
+        if ((string) $row['id'] !== propertyOfSite()) {
+            \OWA\Core\CoreAPI::entityFactory('base.property')->delete($row['id']);
+            $out['properties_deleted']++;
+        }
+    }
+
+    return $out;
 }

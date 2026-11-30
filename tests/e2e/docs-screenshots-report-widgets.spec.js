@@ -7,7 +7,7 @@
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, PERIOD } = lib;
 
@@ -63,7 +63,15 @@ test.describe('docs screenshots: report widgets @docs-screenshots', () => {
     test('info boxes, a trend chart, a share chart and a table card', async ({ page }) => {
         await openReport(page, 'overview');
 
+        // The whole report: the window made as tall as its last widget reaches.
+        const last = page.locator('[data-ui="widget:overview3"]');
+        await expect(last).toBeVisible({ timeout: 20_000 });
+        const bottom = await last.evaluate((el) => el.getBoundingClientRect().bottom + window.scrollY);
+        await page.setViewportSize({ width: 1280, height: Math.ceil(bottom) + 40 });
+        await settle(page);
+
         await shot(page, 'report');
+        await page.setViewportSize({ width: 1280, height: 800 });
         await shot(await widget(page, 'overview0'), 'info-boxes');
         await shot(await widget(page, 'overview1'), 'trend-chart');
         await shot(await widget(page, 'overview2'), 'share-chart');

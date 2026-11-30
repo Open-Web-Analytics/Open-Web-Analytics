@@ -42,6 +42,10 @@ jobs:
       OWA_E2E_DB_NAME: owa_e2e_selfhost
       # Lets playwright.selfhost.config.js run the @docs-screenshots spec.
       OWA_E2E_DOCS_SCREENSHOTS: '1'
+      # The install's address, as the screens show it (tracking tag, API examples):
+      # php -S serves it on 127.0.0.1 by this name (see "Serve the install as ...").
+      OWA_E2E_HOST: analytics.example.com
+      OWA_E2E_PORT: '80'
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -72,6 +76,13 @@ jobs:
       - name: Install Playwright Chromium
         timeout-minutes: 10
         run: npx playwright install chromium
+
+      # The name resolves to 127.0.0.1 for php -S, PHP and Chromium alike, and
+      # php -S may bind port 80 without root.
+      - name: Serve the install as analytics.example.com
+        run: |
+          echo "127.0.0.1 ${OWA_E2E_HOST}" | sudo tee -a /etc/hosts
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
 
       - name: Take the screenshots
         run: npx playwright test --config=playwright.selfhost.config.js --grep @docs-screenshots

@@ -6,15 +6,15 @@
  * and writes a PNG of each to docs-screenshots/user-accounts/. Run only by the
  * Docs screenshots workflow; see docs-screenshots.spec.js.
  *
- * The accounts are the e2e fixture users. Signed in as the admin fixture user;
- * the edit screen shown is the reporter fixture user's, with the application
- * password docs_screenshots_helper.php seed-account gives it.
+ * The accounts are the store's users (docs_screenshots_helper.php prepare).
+ * Signed in as its admin; the edit screen shown is its analyst's, with the
+ * application password docs_screenshots_helper.php seed-account gives it.
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { FIXTURE, adminLogin, logout } = require('./fixtures');
+const { logout } = require('./fixtures');
 const lib = require('./docs-screenshots-lib.js');
-const { helper, settle } = lib;
+const { helper, settle, adminLogin, DOCS_USERS } = lib;
 
 const SELFHOST = process.env.OWA_E2E_SELFHOST === '1';
 const SHOTS = lib.shotsDir('user-accounts');
@@ -62,7 +62,7 @@ test.describe('docs screenshots: user accounts @docs-screenshots', () => {
     });
 
     test('editing a user', async ({ page }) => {
-        await page.goto(`?owa_do=base.usersProfile&owa_edit=1&owa_user_id=${encodeURIComponent(FIXTURE.userId)}${on()}`,
+        await page.goto(`?owa_do=base.usersProfile&owa_edit=1&owa_user_id=${encodeURIComponent(DOCS_USERS.analyst.id)}${on()}`,
             { waitUntil: 'networkidle' });
         await expect(page.locator('tr[data-lookup-id]', { hasText: 'Weekly report export' })).toBeVisible();
         await settle(page);

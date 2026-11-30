@@ -6,12 +6,12 @@
  * shows and writes a PNG of each to docs-screenshots/reports/. Run only by the
  * Docs screenshots workflow, as docs-screenshots.spec.js is.
  *
- * The data is docs_screenshots_helper.php's seed. Signed in as the admin
- * fixture user.
+ * The data is docs_screenshots_helper.php's seed. Signed in as the
+ * store's admin.
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const { fieldChooser } = require('./field-chooser.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, PERIOD } = lib;

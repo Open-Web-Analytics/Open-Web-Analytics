@@ -6,12 +6,12 @@
  * and writes a PNG of each to docs-screenshots/application-passwords/. Run only
  * by the Docs screenshots workflow; see docs-screenshots.spec.js.
  *
- * Signed in as the admin fixture user, whose passwords docs_screenshots_helper.php
+ * Signed in as the store's admin, whose passwords docs_screenshots_helper.php
  * seed-account makes. The dialog is filled in and left without creating one.
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle } = lib;
 

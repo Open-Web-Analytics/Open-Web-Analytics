@@ -13,6 +13,10 @@
  *      write a config pointing at the php -S URL, run the CLI installer.
  *   2. seed_reporting_fixtures.php seed -- the same deterministic fixtures the
  *      live-server runner uses (site, users, pageviews) that the specs assert on.
+ *      With OWA_E2E_DOCS_SCREENSHOTS=1, docs_screenshots_helper.php prepare
+ *      instead: the wiki's screenshots show the docs store's users and
+ *      Property only, so the e2e fixtures are not seeded, and the install's own
+ *      admin, site and Property are deleted.
  *
  * Playwright's webServer block starts `php -S` BEFORE globalSetup runs; its router
  * (selfhost_router.php) runs nothing of OWA until `up` has written the scratch
@@ -53,7 +57,11 @@ module.exports = async () => {
     execFileSync('php', [harness, 'up'], { stdio: 'inherit' });
 
     // 2. Seed the deterministic fixtures the specs characterize.
-    execFileSync('php', [seeder, 'seed'], { stdio: 'inherit' });
+    if (process.env.OWA_E2E_DOCS_SCREENSHOTS === '1') {
+        execFileSync('php', [path.join(__dirname, 'docs_screenshots_helper.php'), 'prepare'], { stdio: 'inherit' });
+    } else {
+        execFileSync('php', [seeder, 'seed'], { stdio: 'inherit' });
+    }
 };
 
 module.exports.missingBuild = missingBuild;

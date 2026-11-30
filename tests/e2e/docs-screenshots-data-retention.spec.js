@@ -3,13 +3,13 @@
  * Screenshots for the wiki's Data Retention page (v2-Data-Retention).
  *
  * Not a test of behaviour: see docs-screenshots.spec.js for how these run.
- * The data is docs_screenshots_helper.php's seed. Signed in as the admin
- * fixture user. The wiki references each file by the name given to shot()
+ * The data is docs_screenshots_helper.php's seed. Signed in as the
+ * store's admin. The wiki references each file by the name given to shot()
  * below, under images/v2/data-retention/.
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, noFlash, PERIOD } = lib;
 

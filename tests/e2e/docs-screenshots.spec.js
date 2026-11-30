@@ -15,7 +15,7 @@
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const { pickField, selectCondition } = require('./field-chooser.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, noFlash, clickAndWait, PERIOD } = lib;
@@ -164,7 +164,7 @@ test.describe('docs screenshots: custom reports @docs-screenshots', () => {
     });
 
     /*
-     * Last, as it changes the Dashboard for the admin fixture user until Reset.
+     * Last, as it changes the Dashboard for the store's admin until Reset.
      *
      * The Edited tag is a soft check: in v2 at b7393079 a saved version is
      * stored but not drawn (ConfiguredReport::action() reads the Property from

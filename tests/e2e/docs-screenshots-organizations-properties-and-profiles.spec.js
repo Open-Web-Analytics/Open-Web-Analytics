@@ -8,12 +8,12 @@
  * Run only by the Docs screenshots workflow; see docs-screenshots.spec.js.
  *
  * The Property is docs_screenshots_helper.php's store, which seed-account
- * grants to the reporter fixture user. Signed in as the admin fixture user.
+ * grants to the store's analyst. Signed in as the store's admin.
  * Nothing is saved.
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, PERIOD } = lib;
 

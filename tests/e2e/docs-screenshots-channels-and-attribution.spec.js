@@ -11,7 +11,7 @@
  */
 const fs = require('fs');
 const { test, expect } = require('@playwright/test');
-const { adminLogin } = require('./fixtures');
+const { adminLogin } = require('./docs-screenshots-lib.js');
 const lib = require('./docs-screenshots-lib.js');
 const { helper, settle, PERIOD } = lib;
 
@@ -39,6 +39,9 @@ test.describe('docs screenshots: channels and attribution @docs-screenshots', ()
         fx = helper('seed');
         const shop = helper('seed-ecommerce');
         expect(shop.orders, 'a purchase for each seeded checkout').toBeGreaterThan(0);
+        // The goals, so Model Comparison's Goal Events column counts something.
+        const goals = helper('goals');
+        expect(goals.stored.length, 'goal events stored').toBeGreaterThan(0);
     });
 
     test.afterAll(() => {
