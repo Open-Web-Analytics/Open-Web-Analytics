@@ -63,7 +63,6 @@ test.describe('docs screenshots: application passwords @docs-screenshots', () =>
         await expect(modal).toBeVisible();
 
         await modal.getByRole('textbox', { name: 'Name' }).fill('Spreadsheet import');
-        await modal.getByLabel('Access').selectOption({ label: 'Read only' });
         await modal.getByLabel('Your password').fill('example-password');
         await page.mouse.move(5, 795);
 

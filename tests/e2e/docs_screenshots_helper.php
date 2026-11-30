@@ -631,17 +631,17 @@ function docsReporterId(): string
     return 'marketing@example.test';
 }
 
-/** user_id => list of [name, scope, days ago made, minutes ago last used or null, from]. */
+/** user_id => list of [name, days ago made, minutes ago last used or null, from]. */
 function docsAppPasswords(): array
 {
     return [
         DOCS_ADMIN_ID    => [
-            ['Nightly export script', 'read', 21, 340,  '203.0.113.40'],
-            ['Dashboard sync',        'full', 9,  12,   '203.0.113.7'],
-            ['Old laptop',            'read', 64, null, ''],
+            ['Nightly export script', 21, 340,  '203.0.113.40'],
+            ['Dashboard sync',        9,  12,   '203.0.113.7'],
+            ['Old laptop',            64, null, ''],
         ],
         docsReporterId() => [
-            ['Weekly report export',  'read', 5,  1500, '198.51.100.20'],
+            ['Weekly report export',  5,  1500, '198.51.100.20'],
         ],
     ];
 }
@@ -669,9 +669,9 @@ function seedAccount(): array
 
     foreach (docsAppPasswords() as $user_id => $rows) {
 
-        foreach ($rows as [$name, $scope, $days, $used, $from]) {
+        foreach ($rows as [$name, $days, $used, $from]) {
 
-            $made = \OWA\Module\Base\Classes\AppPasswords::create($user_id, $name, $scope);
+            $made = \OWA\Module\Base\Classes\AppPasswords::create($user_id, $name);
 
             if (!$made) {
                 fwrite(STDERR, "[docs_screenshots_helper] app password '$name' was not made.\n");
