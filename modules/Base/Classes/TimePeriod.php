@@ -694,7 +694,7 @@ class TimePeriod {
 
             /*
              * A period with no dates, refused as ReportController and
-             * ReportsRest refuse a request naming it. set() reaches here
+             * the report queries refuse a request naming it. set() reaches here
              * unchecked; setFromMap() has already put the default in its place.
              */
             default:

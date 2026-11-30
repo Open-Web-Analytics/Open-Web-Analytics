@@ -24,7 +24,7 @@ final class RestParamsContractTest extends TestCase
     {
         $routes = array_map(static fn ($r) => $r['class'], owa_wiki_rest_routes());
 
-        $this->assertArrayHasKey('GET domstream/v1/domstreams', $routes);
+        $this->assertArrayHasKey('GET domstream/overlay/recording', $routes);
         $this->assertArrayHasKey('DELETE base/v2/users', $routes);
 
         return $routes;
@@ -143,7 +143,7 @@ final class RestParamsContractTest extends TestCase
         }
     }
 
-    /** Only the two routes overlay links reach pass parameters through, and say why. */
+    /** Only the recording player's route passes parameters through (its link's period), and says why. */
     public function testOnlyTheOverlayRoutesPassParametersThrough(): void
     {
         $through = [];
@@ -159,8 +159,7 @@ final class RestParamsContractTest extends TestCase
             }
         }
 
-        $this->assertSame(['GET base/v1/reports', 'GET domstream/v1/domstreams'], $through);
-        $this->assertSame(['format'], array_keys(\OWA\Module\Base\Controller\ReportsRest::passThroughParams()));
+        $this->assertSame(['GET domstream/overlay/recording'], $through);
     }
 
     /** Each route's path segments are parameters it declares. */
@@ -182,13 +181,30 @@ final class RestParamsContractTest extends TestCase
         $this->assertStringContainsString('| `streamType` | One of `web`, `app`. | `web` |', $section('post-base-v1-sites'));
         $this->assertStringContainsString('Also the path segment: `base/v2/users/<userId>`.', $section('delete-base-v2-users'));
         $this->assertStringContainsString('Also the path segment: `base/v2/profiles/<profileId>/users`.', $section('post-base-v2-profiles-users'));
-        $this->assertStringContainsString('Also accepted and not read: `format`.', $section('get-base-v1-reports'));
         $this->assertStringContainsString('| `dimensionFilters` | A JSON list: `[{"dimension": <name>', $section('post-base-v2-reports'));
         $this->assertStringContainsString('| `rowValues` | A JSON object: `{<dimension>: [<value>, ...], ...}` |', $section('post-base-v2-reports'));
         $this->assertStringContainsString('| Required | The user to delete. Also the path segment', $section('delete-base-v2-users'));
-        $this->assertStringContainsString('#### `GET domstream/v1/domstreams`', $section());
+        $this->assertStringContainsString('#### `POST base/v1/sites`', $section());
 
         $this->expectException(RuntimeException::class);
         $section('get-base-v1-nosuchroute');
+    }
+
+    /** An overlay's route (Controller\Rest\Overlay) is not part of the API, so the reference leaves it out. */
+    public function testTheReferenceLeavesTheOverlayRoutesOut(): void
+    {
+        $section = require __DIR__ . '/tools/wiki/sections/rest.php';
+
+        $this->assertArrayHasKey('GET base/overlay/clicks', $this->routes());
+        $this->assertStringNotContainsString('overlay', $section());
+
+        foreach (['get-base-overlay-clicks', 'get-domstream-overlay-recording'] as $route) {
+            try {
+                $section($route);
+                $this->fail("$route is in the reference");
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('no route by that name', $e->getMessage());
+            }
+        }
     }
 }

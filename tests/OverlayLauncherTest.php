@@ -177,6 +177,10 @@ final class OverlayLauncherTest extends TestCase
 
         parse_str((string) parse_url($params['api_url'], PHP_URL_QUERY), $q);
 
+        // GET base/overlay/clicks, and nothing the route does not take.
+        $this->assertSame(['base', 'overlay', 'clicks'], [$q['module'] ?? null, $q['version'] ?? null, $q['do'] ?? null]);
+        $this->assertSame([], \OWA\Module\Base\Controller\OverlayClicks::restParamProblems($q));
+
         $this->assertSame('pagePathPlusQuery==/pricing,eventName==click', $q['constraints'] ?? null);
         $this->assertSame('elementAnchor,anchorX,anchorY,clickX,clickY,viewportWidth', $q['dimensions'] ?? null,
             'the overlay draws a click on its element, and needs the window width for one with no anchor');
@@ -193,7 +197,7 @@ final class OverlayLauncherTest extends TestCase
         // cannot change.
         $this->assertSame('elementAnchor,anchorX,anchorY,clickX,clickY,viewportWidth', $q['sort'] ?? null);
 
-        $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'reports',
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'clicks',
             static fn($name) => (string) ($q[$name] ?? '')), 'the token does not accept its own data request');
 
         // The query string travels to the page and into the constraint. No
@@ -217,7 +221,7 @@ final class OverlayLauncherTest extends TestCase
         parse_str((string) parse_url($params['api_url'], PHP_URL_QUERY), $q);
 
         $this->assertSame('pagePath==/pricing,eventName==click', $q['constraints'] ?? null);
-        $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'reports',
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'clicks',
             static fn($name) => (string) ($q[$name] ?? '')), 'the token does not accept its own data request');
 
         // A path has no query string, and one that says it has is refused.

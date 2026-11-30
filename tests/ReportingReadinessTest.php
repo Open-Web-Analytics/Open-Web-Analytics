@@ -211,8 +211,7 @@ final class ReportingReadinessTest extends TestCase
 
         foreach ([\OWA\Module\Base\Controller\CustomReportEdit::class,
                   \OWA\Module\Base\Controller\VisualizationEdit::class,
-                  \OWA\Module\Base\Controller\CustomReports::class,
-                  \OWA\Module\Base\Controller\ReportsRest::class] as $class) {
+                  \OWA\Module\Base\Controller\CustomReports::class] as $class) {
             $this->assertFalse($reads($class), "$class works without a cube");
         }
     }

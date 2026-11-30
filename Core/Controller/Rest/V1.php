@@ -17,6 +17,8 @@ namespace OWA\Core\Controller\Rest;
  */
 abstract class V1 extends \OWA\Core\Controller\Rest {
 
+    final public const AUTH_METHODS = [ 'app_password' ];
+
     /**
      * A v1 parameter's name => the trait's name for it, where they differ.
      *

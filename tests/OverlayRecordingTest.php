@@ -4,16 +4,18 @@ require_once(__DIR__ . '/RestControllerTestCase.php');
 require_once(__DIR__ . '/DomstreamFixtures.php');
 
 /**
- * GET domstreams: one recording's samples, for the player.
+ * GET domstream/overlay/recording: one recording's samples, for the player
+ * (Controller\OverlayRecording). The refusals every overlay's route gives are
+ * RestOverlayTest's.
  *
- * Reached through callEndpoint(), which loads the controller from its file, so
+ * Reached through callEndpoint(), which builds the controller by its class, so
  * these run whether or not the Domstream module is active.
  *
- * success() -> 200 (base.restApi); a parameter params() refuses -> 400.
+ * 200 with the recording ({ data, error }); a parameter params() refuses -> 400.
  */
-final class DomstreamsRestControllerTest extends RestControllerTestCase
+final class OverlayRecordingTest extends RestControllerTestCase
 {
-    private const CTRL = \OWA\Module\Domstream\Controller\DomstreamsRestController::class;
+    private const CTRL = \OWA\Module\Domstream\Controller\OverlayRecording::class;
 
     private const RECORDING = '9100000000000000301';
 
@@ -37,7 +39,7 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
 
     private function ctrlFile(): string
     {
-        return \OWA\Core\Env::modulesDir() . 'Domstream/Controller/DomstreamsRestController.php';
+        return \OWA\Core\Env::modulesDir() . 'Domstream/Controller/OverlayRecording.php';
     }
 
     /** Two chunks, stored out of order. */
@@ -61,8 +63,10 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
     {
         $site = $this->makeSite();
 
-        $this->assertNotAuthenticated(
-            $this->call(['siteId' => $site['site_id'], 'recording_id' => self::RECORDING]), 'GET /domstreams');
+        $resp = $this->call(['siteId' => $site['site_id'], 'recording_id' => self::RECORDING]);
+
+        $this->assertSame(401, $resp['status']);
+        $this->assertSame(['data' => null, 'error' => \OWA\Core\Controller::notAuthenticatedMessage()], $resp['json']);
     }
 
     public function testSiteAndRecordingAreRequired(): void
@@ -105,12 +109,12 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
         DomstreamFixtures::chunk($site['site_id'], ['recording_id' => self::RECORDING,
             'seq' => \OWA\Module\Domstream\Classes\Chunk::MAX_SEQ + 1], [[0, 'm', 99, 99]]);
 
-        $all = \OWA\Module\Domstream\Controller\DomstreamsRestController::recording($site['site_id'], self::RECORDING);
+        $all = \OWA\Module\Domstream\Controller\OverlayRecording::recording($site['site_id'], self::RECORDING);
 
         $this->assertCount(6, $all['samples']);
         $this->assertFalse($all['truncated']);
 
-        $small = new class([]) extends \OWA\Module\Domstream\Controller\DomstreamsRestController {
+        $small = new class([]) extends \OWA\Module\Domstream\Controller\OverlayRecording {
             const READ_BATCH  = 2;
             const MAX_SAMPLES = 5;
         };
@@ -130,9 +134,11 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
 
         $resp = $this->call(['siteId' => $site['site_id'], 'recording_id' => self::RECORDING]);
 
-        $this->assertEnvelope($resp, 200);
+        $this->assertSame(200, $resp['status']);
+        $this->assertSame(['data', 'error'], array_keys($resp['json']));
+        $this->assertNull($resp['json']['error']);
 
-        $recording = \OWA\Module\Domstream\Controller\DomstreamsRestController::recording(
+        $recording = \OWA\Module\Domstream\Controller\OverlayRecording::recording(
             $site['site_id'], self::RECORDING);
 
         $this->assertSame(json_decode(json_encode($recording), true), $resp['data'], 'the payload is the recording');
@@ -157,7 +163,7 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
 
         $this->assertSame(200, $resp['status']);
         $this->assertStringNotContainsString('"buy"', $resp['raw']);
-        $this->assertSame([], \OWA\Module\Domstream\Controller\DomstreamsRestController::recording(
+        $this->assertSame([], \OWA\Module\Domstream\Controller\OverlayRecording::recording(
             $siteB['site_id'], self::RECORDING)['samples']);
     }
 
@@ -167,7 +173,7 @@ final class DomstreamsRestControllerTest extends RestControllerTestCase
         $this->seedRecording($site);
 
         foreach (["0", "-1", self::RECORDING . ' OR 1=1', 'abc'] as $id) {
-            $this->assertSame([], \OWA\Module\Domstream\Controller\DomstreamsRestController::recording(
+            $this->assertSame([], \OWA\Module\Domstream\Controller\OverlayRecording::recording(
                 $site['site_id'], $id)['samples'], $id);
         }
     }

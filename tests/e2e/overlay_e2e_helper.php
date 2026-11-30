@@ -183,11 +183,11 @@ function provision(): array
     }
     // The player's route and tables are the Domstream module's, and a stock
     // install activates 'base' only (Settings.php: 'modules' => array('base')).
-    // Without this the /domstreams route simply does not exist, and the request
+    // Without this the overlay/recording route simply does not exist, and the request
     // fails during authentication rather than at routing -- the API answers 401
     // "Not authenticated", which reads as a broken credential and is not one.
     // Worth stating because it cost a real debugging detour: the heatmap half of
-    // this spec passed throughout, since 'reports' is a Base route.
+    // this spec passed throughout, since 'clicks' is a Base route.
     //
     // INSTALLED, not merely activated: activation flips is_active and creates
     // no tables, which is what the admin UI and cmd=activate both avoid.
@@ -236,7 +236,7 @@ function provision(): array
         'heatmap_metrics'    => OVERLAY_HEATMAP_METRICS,
         'heatmap_dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
         'heatmap_token'  => \OWA\Core\OverlayToken::mint(
-            $user_id, 'reports', 'constraints', OVERLAY_CONSTRAINTS, 600,
+            $user_id, 'clicks', 'constraints', OVERLAY_CONSTRAINTS, 600,
             [
                 'siteId'     => $site_id,
                 'metrics'    => OVERLAY_HEATMAP_METRICS,
@@ -244,7 +244,7 @@ function provision(): array
             ]
         ),
         'player_token'   => \OWA\Core\OverlayToken::mint(
-            $user_id, 'domstreams', 'recording_id', $recording_id, 600,
+            $user_id, 'recording', 'recording_id', $recording_id, 600,
             [ 'siteId' => $site_id ]
         ),
     ];

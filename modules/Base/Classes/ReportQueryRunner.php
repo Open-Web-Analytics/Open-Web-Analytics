@@ -5,7 +5,7 @@ namespace OWA\Module\Base\Classes;
  * A report query: metrics by dimensions over a period, filtered, sorted and
  * paged, with an optional comparison period. What base.reportQueryAjax,
  * POST base/v2/reports (Controller\Traits\ReportQuery) and the heatmap
- * overlay's GET base/v1/reports (Controller\ReportsRest) answer with.
+ * overlay's GET base/overlay/clicks (Controller\OverlayClicks) answer with.
  *
  * Built from the request's values, by the names Traits\ReportQuery
  * declares, and its filters as text (ConstraintParts::toText()).

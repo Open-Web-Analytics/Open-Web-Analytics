@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 use OWA\Core\Controller\Ajax;
 use OWA\Core\Controller\Rest;
+use OWA\Core\Controller\Rest\Overlay;
 use OWA\Core\Controller\Rest\V1;
 use OWA\Core\Controller\Rest\V2;
 
@@ -11,22 +12,12 @@ require_once __DIR__ . '/tools/wiki/lib/rest.php';
 
 /**
  * The transports by the registries: every REST route's controller is a
- * Controller\Rest\V1 or Rest\V2, every Ajax action's a Controller\Ajax; each
- * declares its parameters and reads them through param(); only the bases
- * decide the transport.
+ * Controller\Rest\V1, Rest\V2 or Rest\Overlay by its version, every Ajax
+ * action's a Controller\Ajax; each declares its parameters and reads them
+ * through param(); only the bases decide the transport.
  */
 final class RestRegistryTest extends TestCase
 {
-    /**
-     * The routes an overlay fetches from the tracked site (Core\OverlayToken):
-     * the heatmap's clicks and the recording player's recording. Not on
-     * Controller\Rest, and signed in by the overlay's token alone.
-     */
-    private const OVERLAY_ROUTES = [
-        'GET base/v1/reports',
-        'GET domstream/v1/domstreams',
-    ];
-
     /** The only routes on Rest\V1: the ones PHP SDK 1.2.0 and the WordPress plugin call. */
     private const ON_V1 = ['GET base/v1/sites', 'POST base/v1/sites'];
 
@@ -54,7 +45,7 @@ final class RestRegistryTest extends TestCase
 
     /** The classes whose methods are the transport's. */
     private const BASES = [
-        \OWA\Core\Controller::class, \OWA\Core\AdminController::class, Rest::class, V1::class, V2::class, Ajax::class,
+        \OWA\Core\Controller::class, \OWA\Core\AdminController::class, Rest::class, V1::class, V2::class, Overlay::class, Ajax::class,
     ];
 
     /** @return array<string, string> "<METHOD> <module>/<version>/<route>" => class */
@@ -86,45 +77,57 @@ final class RestRegistryTest extends TestCase
             array_values(self::ajaxActions()))));
     }
 
-    public function testEveryRouteIsOnAVersionsBase(): void
+    public function testEveryRouteIsOnItsVersionsBase(): void
     {
-        $legacy = [];
+        $bases  = ['v1' => V1::class, 'v2' => V2::class, Overlay::VERSION => Overlay::class];
+        $routes = owa_wiki_rest_routes();
 
-        foreach (self::routes() as $route => $class) {
+        $versions = array_values(array_unique(array_column($routes, 'version')));
+        sort($versions);
 
-            if (is_subclass_of($class, V1::class) || is_subclass_of($class, V2::class)) {
-                continue;
+        $this->assertSame(['overlay', 'v1', 'v2'], $versions);
+
+        foreach ($routes as $route => $r) {
+            $this->assertArrayHasKey($r['version'], $bases, "$route is of no version");
+            $this->assertTrue(is_subclass_of($r['class'], $bases[$r['version']]), "$route is not on " . $bases[$r['version']]);
+        }
+    }
+
+    /** Every Rest\Overlay a module ships is registered under overlay, as a GET. */
+    public function testEveryOverlayIsAnOverlayRoute(): void
+    {
+        $overlays = array_filter(self::routes(), static fn ($c) => is_subclass_of($c, Overlay::class));
+
+        $this->assertSame(['GET base/overlay/clicks', 'GET domstream/overlay/recording'], array_keys($overlays));
+
+        $found = [];
+
+        foreach (glob(dirname(__DIR__) . '/modules/*/Controller/*.php') as $file) {
+            $class = 'OWA\\Module\\' . basename(dirname($file, 2)) . '\\Controller\\' . basename($file, '.php');
+
+            if (class_exists($class) && is_subclass_of($class, Overlay::class)) {
+                $found[] = $class;
             }
-
-            $this->assertFalse(is_subclass_of($class, Rest::class), "$route is a Rest of no version");
-            $legacy[] = $route;
         }
 
-        sort($legacy);
+        sort($found);
+        $registered = array_values($overlays);
+        sort($registered);
 
-        $this->assertSame(self::OVERLAY_ROUTES, $legacy, 'Every route but an overlay\'s is on Rest\V1 or Rest\V2.');
+        $this->assertSame($registered, $found, 'an Overlay that is not registered under overlay');
     }
 
-    /** An overlay's route takes its token and no other credential. */
-    public function testAnOverlayRouteTakesTheOverlayTokenAlone(): void
+    /** Each version's base names its one credential; a route cannot name another. */
+    public function testEachVersionTakesItsOneCredential(): void
     {
-        $routes = self::routes();
-
-        foreach (self::OVERLAY_ROUTES as $route) {
-            $this->assertSame(['overlay_token'], (new $routes[$route]([]))->acceptedAuthMethods(), $route);
+        foreach (self::routes() as $route => $class) {
+            $this->assertSame(is_subclass_of($class, Overlay::class) ? ['overlay_token'] : ['app_password'],
+                (new $class([]))->acceptedAuthMethods(), $route);
         }
-    }
 
-    /** The v1 routes are the SDK's and the WordPress plugin's (sites) and the overlays'. */
-    public function testV1IsSitesAndTheOverlaysAlone(): void
-    {
-        $v1 = array_keys(array_filter(self::routes(), static fn ($c, $route) => str_contains($route, '/v1/'), ARRAY_FILTER_USE_BOTH));
-
-        sort($v1);
-        $expected = array_merge(self::ON_V1, self::OVERLAY_ROUTES);
-        sort($expected);
-
-        $this->assertSame($expected, $v1);
+        foreach ([V1::class, V2::class, Overlay::class] as $base) {
+            $this->assertTrue((new ReflectionClassConstant($base, 'AUTH_METHODS'))->isFinal(), $base);
+        }
     }
 
     /** The UI's report query and POST v2/reports are one trait, so they answer alike. */
@@ -149,17 +152,7 @@ final class RestRegistryTest extends TestCase
         }
     }
 
-    public function testEveryV2RouteIsOnV2(): void
-    {
-        $v2 = array_filter(self::routes(), static fn ($c, $route) => str_contains($route, '/v2/'), ARRAY_FILTER_USE_BOTH);
-
-        $this->assertNotEmpty($v2);
-
-        foreach ($v2 as $route => $class) {
-            $this->assertTrue(is_subclass_of($class, V2::class), $route);
-        }
-    }
-
+    /** v1 is the routes PHP SDK 1.2.0 and the WordPress plugin call: sites. */
     public function testOnlySitesIsOnV1(): void
     {
         $onV1 = array_keys(array_filter(self::routes(), static fn ($c) => is_subclass_of($c, V1::class)));
@@ -272,7 +265,7 @@ final class RestRegistryTest extends TestCase
     /** The bases' own answers cannot be replaced. */
     public function testTheBasesAnswersAreFinal(): void
     {
-        foreach ([V1::class, V2::class, Ajax::class] as $base) {
+        foreach ([V1::class, V2::class, Overlay::class, Ajax::class] as $base) {
             foreach (['doAction' => false, 'acceptedAuthMethods' => true, 'transportRefusal' => true, 'paramProblems' => true,
                       'answer' => true, 'paramsRefused' => true, 'notAuthenticatedAction' => true, 'nonceFailedAction' => true,
                       'authenticatedButNotCapableAction' => true, 'updateAction' => true, 'errorAction' => true] as $method => $final) {

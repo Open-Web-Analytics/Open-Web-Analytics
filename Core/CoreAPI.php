@@ -3286,9 +3286,10 @@ class CoreAPI {
      * of a genuine auth failure for the same credentials, so the two cannot be
      * told apart.
      *
-     * A v2 request is answered in v2's envelope (Controller\Rest\V2), so an
-     * unknown v2 route answers as a v2 route does a request without
-     * credentials.
+     * A v2 or overlay request is answered in their envelope (Controller\Rest\V2,
+     * Controller\Rest\Overlay), so an unknown route answers as a route of its
+     * version does a request without credentials; an overlay's, with the CORS
+     * headers.
      *
      * @param  int    $code     400 for a malformed request, 401 otherwise.
      * @param  string $version  the version the request names
@@ -3314,7 +3315,12 @@ class CoreAPI {
 
         \OWA\Core\Response::current()->setStatus( $code );
 
-        if ( $version === 'v2' ) {
+        if ( $version === \OWA\Core\Controller\Rest\Overlay::VERSION ) {
+
+            \OWA\Core\View\RestApi::addCorsHeaders();
+        }
+
+        if ( $version === 'v2' || $version === \OWA\Core\Controller\Rest\Overlay::VERSION ) {
 
             return self::displayView( [ 'ajax_error' => $error_msg['msg'], 'ajax_data' => null ], 'base.ajax' );
         }

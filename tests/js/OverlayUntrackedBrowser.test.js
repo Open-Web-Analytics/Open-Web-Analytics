@@ -48,7 +48,7 @@ function spyOnTransports() {
 }
 
 /** Open the page on an overlay link whose data comes from this OWA server. */
-function openOverlayLink(apiUrl = BASE_URL + 'api/index.php?owa_do=reports') {
+function openOverlayLink(apiUrl = BASE_URL + 'api/index.php?owa_do=clicks') {
     const { Util } = require('../../modules/Base/src/common/Util.js');
     const params = encodeURIComponent(Util.base64_encode(JSON.stringify({ action: 'loadTestOverlay', api_url: apiUrl })));
 

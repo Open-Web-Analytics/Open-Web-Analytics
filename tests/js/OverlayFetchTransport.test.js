@@ -32,7 +32,7 @@ describe('the overlay fetches over CORS, not JSONP', () => {
         OWA.overlayParams = {
             action: 'loadHeatmap',
             api_url: 'https://reporting.example.com/owa/api/index.php'
-                + '?owa_do=reports&owa_document_id=doc-1&owa_overlayToken=tok',
+                + '?owa_do=clicks&owa_module=base&owa_version=overlay&owa_overlayToken=tok',
         };
     });
 
@@ -191,10 +191,23 @@ describe('the overlay fetches over CORS, not JSONP', () => {
         expect(String(calls[0].url)).not.toMatch(/callback=/i);
     });
 
-    test('a next page on another host is not fetched', async () => {
+    /** The token on the link does not bind the page; the answer's own links are not followed. */
+    test('a later page is the link with its page number', async () => {
         const h = await heatmap();
         h.clicks = { next: 'https://evil.example/x.js?cb=?' };
 
+        h.fetchData(2);
+        await settle();
+
+        expect(calls).toHaveLength(1);
+        expect(calls[0].url).toBe(OWA.overlayParams.api_url + '&page=2');
+    });
+
+    test('a link to another server is not fetched, for any page', async () => {
+        OWA.overlayParams = { action: 'loadHeatmap', api_url: 'https://evil.example/api/index.php?owa_do=clicks' };
+        const h = await heatmap();
+
+        h.fetchData(1);
         h.fetchData(2);
         await settle();
 

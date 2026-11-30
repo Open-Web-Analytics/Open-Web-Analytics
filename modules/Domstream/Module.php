@@ -211,7 +211,8 @@ class Module extends \OWA\Core\Module {
 
     public function registerApiMethods() {
 
-        $this->registerRestApiRoute( 'v1', 'domstreams', 'GET',
-            'OWA\\Module\\Domstream\\Controller\\DomstreamsRestController' );
+        // The recording player's fetch (Core\Controller\Rest\Overlay): not part of the API.
+        $this->registerRestApiRoute( 'overlay', 'recording', 'GET',
+            'OWA\\Module\\Domstream\\Controller\\OverlayRecording' );
     }
 }

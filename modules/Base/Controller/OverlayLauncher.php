@@ -87,9 +87,9 @@ class OverlayLauncher extends \OWA\Core\Controller {
         $template = new \OWA\Core\Template();
 
         $api = $template->makeOverlayApiLink( [
-            'do'             => 'reports',
+            'do'             => 'clicks',
             'module'         => 'base',
-            'version'        => 'v1',
+            'version'        => 'overlay',
             'propertyId'     => $propertyId,
             'metrics'        => 'eventCount',
             'dimensions'     => self::HEATMAP_DIMENSIONS,
@@ -100,7 +100,6 @@ class OverlayLauncher extends \OWA\Core\Controller {
             // between pages when the cube is rebuilt, its position cannot.
             'sort'           => self::HEATMAP_DIMENSIONS,
             'resultsPerPage' => 1000,
-            'format'         => 'json',
         ] + $period, 'constraints' );
 
         $overlay = base64_encode( $template->makeParamString(

@@ -43,6 +43,7 @@ final class PropertyScopedAccessContractTest extends TestCase
         \OWA\Module\Base\Controller\GoalEventDefinitionEdit::class,
         \OWA\Module\Base\Controller\GoalEventDefinitionSave::class,
         \OWA\Module\Base\Controller\GoalEventDefinitions::class,
+        \OWA\Module\Base\Controller\OverlayClicks::class,
         \OWA\Module\Base\Controller\ProfileSettings::class,
         \OWA\Module\Base\Controller\PropertyAccess::class,
         \OWA\Module\Base\Controller\PropertyAccessUpdate::class,
@@ -56,7 +57,6 @@ final class PropertyScopedAccessContractTest extends TestCase
         \OWA\Module\Base\Controller\RealtimeAjax::class,
         \OWA\Module\Base\Controller\ReportQueryAjax::class,
         \OWA\Module\Base\Controller\ReportQueryRestV2::class,
-        \OWA\Module\Base\Controller\ReportsRest::class,
         \OWA\Module\Base\Controller\RetentionPreviewAjax::class,
         \OWA\Module\Base\Controller\SitesAdd::class,
         \OWA\Module\Base\Controller\SitesDelete::class,
@@ -67,7 +67,7 @@ final class PropertyScopedAccessContractTest extends TestCase
         \OWA\Module\Base\Controller\SitesProfile::class,
         \OWA\Module\Base\Controller\VisualizationEdit::class,
         \OWA\Module\Base\Controller\VisualizationSave::class,
-        \OWA\Module\Domstream\Controller\DomstreamsRestController::class,
+        \OWA\Module\Domstream\Controller\OverlayRecording::class,
         \OWA\Module\Domstream\Controller\ReportDomstreams::class,
     ];
 

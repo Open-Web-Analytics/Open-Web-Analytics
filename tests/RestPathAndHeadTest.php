@@ -73,10 +73,10 @@ final class RestPathAndHeadTest extends TestCase
 
     public function testAHeadRequestTakesTheGetRoute(): void
     {
-        $get = \OWA\Core\CoreAPI::lookupRestRoute('GET', 'base', 'v1', 'reports');
+        $get = \OWA\Core\CoreAPI::lookupRestRoute('GET', 'base', 'v2', 'profiles');
 
         $this->assertNotEmpty($get, 'the GET route is registered at boot');
-        $this->assertSame($get, \OWA\Core\CoreAPI::lookupRestRoute('HEAD', 'base', 'v1', 'reports'));
+        $this->assertSame($get, \OWA\Core\CoreAPI::lookupRestRoute('HEAD', 'base', 'v2', 'profiles'));
     }
 
     public function testAHeadRequestTakesNoOtherMethodsRoute(): void
