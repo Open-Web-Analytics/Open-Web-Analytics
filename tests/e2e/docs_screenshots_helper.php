@@ -757,7 +757,7 @@ function seedAccountNotices(): int
     $n += $nm::record([[
         'source_key'   => 'docs-made',
         'title'        => sprintf(\OWA\Core\CoreAPI::t('An application password, %s, was made for your account.'), 'Dashboard sync'),
-        'body'         => \OWA\Core\CoreAPI::t('If you did not make it, revoke it under My application passwords.'),
+        'body'         => \OWA\Core\CoreAPI::t('If you did not make it, revoke it in Application passwords, under My preferences.'),
         'url'          => '',
         'published_at' => $now - 9 * 86400,
     ]], 'docs_screenshots_app_password', DOCS_ADMIN_ID);
