@@ -101,30 +101,23 @@ return function () {
 
         $constrained = [];
 
-        $c = $d['settings']['constraints'] ?? '';
+        $c = (array) ( $d['settings']['constraints'] ?? [] );
 
-        if ( is_string( $c ) && $c !== '' ) {
+        foreach ( $c as $part ) {
 
-            $constrained[] = $code( $c );
+            $op = $part['operator'] ?? '==';
 
-        } elseif ( is_array( $c ) ) {
+            if ( isset( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $op ] ) ) {
 
-            foreach ( $c as $part ) {
+                $constrained[] = $code( $part['dimension'] . \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $op ] );
 
-                $op = $part['operator'] ?? '==';
+            } elseif ( isset( $part['fromParam'] ) ) {
 
-                if ( isset( \OWA\Core\ConfiguredReport::EMPTY_TESTS[ $op ] ) ) {
+                $constrained[] = $code( $part['dimension'] . $op ) . ' the ' . $code( $part['fromParam'] ) . ' URL parameter';
 
-                    $constrained[] = $code( $part['dimension'] . \OWA\Core\ConfiguredReport::EMPTY_TESTS[ $op ] );
+            } else {
 
-                } elseif ( isset( $part['fromParam'] ) ) {
-
-                    $constrained[] = $code( $part['dimension'] . $op ) . ' the ' . $code( $part['fromParam'] ) . ' URL parameter';
-
-                } else {
-
-                    $constrained[] = $code( $part['dimension'] . $op . ( $part['value'] ?? '' ) );
-                }
+                $constrained[] = $code( $part['dimension'] . $op . ( $part['value'] ?? '' ) );
             }
         }
 
@@ -132,7 +125,7 @@ return function () {
         // still required: a widget's constraint reads it.
         foreach ( array_keys( (array) ( $d['params'] ?? [] ) ) as $p ) {
 
-            if ( ! in_array( $p, is_array( $c ) ? array_column( $c, 'fromParam' ) : [], true ) ) {
+            if ( ! in_array( $p, array_column( $c, 'fromParam' ), true ) ) {
                 $constrained[] = 'the ' . $code( $p ) . ' URL parameter';
             }
         }

@@ -91,7 +91,7 @@ final class FunnelBuilderTest extends TestCase
 
         $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [
             'steps'        => json_encode( $sent ),
-            'funnelFilter' => 'pagePath=@/blog/',
+            'funnelFilter' => '[{"dimension":"pagePath","operator":"=@","value":"/blog/"}]',
         ] );
 
         $visualization = $this->call( $preview, 'visualization' );
@@ -107,7 +107,8 @@ final class FunnelBuilderTest extends TestCase
                 'conditions' => [], 'step_number' => 3 ],
         ], $visualization['definition']['steps'] );
 
-        $this->assertSame( 'pagePath=@/blog/', $visualization['definition']['constraints'] );
+        $this->assertSame( [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ] ],
+            $visualization['definition']['constraints'] );
 
         $many = new \OWA\Module\Base\Controller\VisualizationPreview( [
             'steps' => json_encode( array_fill( 0, 15, self::page( '/x' ) ) ),
@@ -150,11 +151,42 @@ final class FunnelBuilderTest extends TestCase
         }
     }
 
+    /**
+     * The preview's filter is parts, as a save stores it; text is refused
+     * before anything is counted. Counted, the parts narrow the segment as
+     * text.
+     */
+    public function testThePreviewFilterIsPartsAndReachesTheSegmentAsText(): void
+    {
+        $steps = json_encode( [ self::page( '/blog/' ) ] );
+
+        $text = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'funnelFilter' => 'pagePath=@/blog/' ] );
+        $text->action();
+
+        $this->assertSame( 'The funnel does not give its filters as a list.', $text->data['ajax_error'] ?? null );
+        $this->assertArrayNotHasKey( 'funnel', $text->data, 'nothing was counted' );
+
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'counting the preview reads the cube' );
+        }
+
+        $parts = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'period' => 'last_thirty_days',
+            'funnelFilter' => '[{"dimension":"pagePath","operator":"=@","value":"/a,b"},{"dimension":"sessionMedium","operator":"notEmpty"}]' ] );
+        $parts->action();
+
+        $saved = new ReflectionProperty( \OWA\Module\Base\Controller\VisualizationFunnel::class, 'savedConstraints' );
+
+        $this->assertSame( 'pagePath=@/a%2Cb,sessionMedium!=(not set)', $saved->getValue( $parts ) );
+    }
+
     /** A funnel says what its own filter is, in words. */
     public function testASavedFilterReadsAsWords(): void
     {
-        $words = \OWA\Module\Base\Classes\CustomReports::constraintsInWords(
-            'pagePath=@/blog/,sessionCampaign!=(not set),pagePath!=/x' );
+        $words = \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [
+            [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ],
+            [ 'dimension' => 'sessionCampaign', 'operator' => 'notEmpty' ],
+            [ 'dimension' => 'pagePath', 'operator' => '!=', 'value' => '/x' ],
+        ] );
 
         $this->assertSame( [
             'Page Path contains /blog/',
@@ -163,7 +195,8 @@ final class FunnelBuilderTest extends TestCase
         ], $words );
 
         $this->assertStringEndsWith( ' has a value', $words[1] );
-        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( '' ) );
+        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [] ) );
+        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( null ) );
     }
 
     /** Every operator reads as its pill does, translated, and a value reads as it was typed. */
@@ -174,14 +207,19 @@ final class FunnelBuilderTest extends TestCase
             'Page Path matches ^/a',
             'Page Path is /a,b',
             'Page Path at least 5%',
-        ], \OWA\Module\Base\Classes\CustomReports::constraintsInWords(
-            'pagePath!@/blog/,pagePath=~^/a,pagePath==/a%2Cb,pagePath>=5%25' ) );
+        ], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [
+            [ 'dimension' => 'pagePath', 'operator' => '!@', 'value' => '/blog/' ],
+            [ 'dimension' => 'pagePath', 'operator' => '=~', 'value' => '^/a' ],
+            [ 'dimension' => 'pagePath', 'value' => '/a,b' ],
+            [ 'dimension' => 'pagePath', 'operator' => '>=', 'value' => '5%' ],
+        ] ) );
 
         \OWA\Core\Strings::useTranslations( [ 'does not contain' => 'ne contient pas' ] );
 
         try {
             $this->assertSame( [ 'Page Path ne contient pas /x' ],
-                \OWA\Module\Base\Classes\CustomReports::constraintsInWords( 'pagePath!@/x' ) );
+                \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [
+                    [ 'dimension' => 'pagePath', 'operator' => '!@', 'value' => '/x' ] ] ) );
         } finally {
             \OWA\Core\Strings::useTranslations( null );
         }

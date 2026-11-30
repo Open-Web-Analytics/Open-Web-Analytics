@@ -183,14 +183,17 @@ final class FunnelStepValidationTest extends TestCase
             $this->errors( [ [ 'event' => 'click', 'conditions' => array_fill( 0, $max + 1, $one ) ] ] ) );
     }
 
-    /** A funnel's filter is checked the way a widget's is. */
+    /** A funnel's filter is posted as the JSON of its parts, and checked the way a widget's is. */
     public function testAFilterThatNamesNothingIsRefused(): void
     {
         $basket = [ 1 => $this->step( '', '/basket' ) ];
 
-        $this->assertFalse( $this->refuses( $basket, 'pagePath=@/blog/' ) );
-        $this->assertTrue( $this->refuses( $basket, 'notADimension==x' ) );
-        $this->assertTrue( $this->refuses( $basket, 'pagePath==' ) );
+        $this->assertFalse( $this->refuses( $basket, '[{"dimension":"pagePath","operator":"=@","value":"/blog/"}]' ) );
+        $this->assertFalse( $this->refuses( $basket, '[]' ) );
+        $this->assertTrue( $this->refuses( $basket, '[{"dimension":"notADimension","value":"x"}]' ) );
+        $this->assertTrue( $this->refuses( $basket, '[{"dimension":"pagePath","value":""}]' ) );
+        $this->assertSame( [ 'constraints' => 'The funnel does not give its filters as a list.' ],
+            $this->errors( $basket, 'pagePath=@/blog/' ), 'text' );
     }
 
     /**
@@ -404,8 +407,10 @@ final class FunnelStepValidationTest extends TestCase
                 "another Property's" );
 
             // The funnel's filter may name the Property's too, and only its.
-            $this->assertSame( [], $save( $plan, 'cd_plan==gold' ), 'a filter on one applied to this Property' );
-            $this->assertNotSame( [], $save( $plan, 'cd_seat==x' ), "a filter on another Property's" );
+            $this->assertSame( [], $save( $plan, '[{"dimension":"cd_plan","value":"gold"}]' ),
+                'a filter on one applied to this Property' );
+            $this->assertNotSame( [], $save( $plan, '[{"dimension":"cd_seat","value":"x"}]' ),
+                "a filter on another Property's" );
 
         } finally {
             $db->query( sprintf( 'DELETE FROM %s WHERE property_id IN (?, ?)', $table ), [ $mine, $theirs ] );

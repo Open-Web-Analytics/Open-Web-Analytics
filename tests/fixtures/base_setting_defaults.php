@@ -59,6 +59,7 @@ return [
     'enableEcommerceReporting' => false,
     'error_log_file' => '',
     'excluded_ips' => '',
+    'filters_as_text_before_109' => [],
     'funnel_steps_before_079' => [],
     'geolocation_lookup' => false,
     'goal_event_names_before_075' => [],

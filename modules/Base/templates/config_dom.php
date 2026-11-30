@@ -14,6 +14,8 @@ $owa_config = [
     'link_template'        => (string) \OWA\Core\CoreAPI::getSetting( 'base', 'link_template' ),
     // The operators a constraints string is parsed with, in the server's order (OWA.dataGrid.operators()).
     'constraint_operators' => array_keys( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS ),
+    // A filter part's empty tests, and the clause tail each is as text (OWA.filterPills.fromParts()).
+    'constraint_empty_tests' => \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS,
     // The most rows one report request returns (OWA.dataGrid.maxRows()).
     'max_results_per_page' => (int) \OWA\Module\Base\Controller\ReportsRest::MAX_RESULTS_PER_PAGE,
     // The install's locale as a language tag (OWA.locale()): dates and numbers are written in it.

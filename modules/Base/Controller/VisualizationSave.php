@@ -102,13 +102,35 @@ class VisualizationSave extends \OWA\Core\AdminController {
          * here rather than every time the funnel is opened.
          */
         $problem = \OWA\Module\Base\Classes\CustomReports::constraintsProblem(
-            (string) $this->getParam( 'constraints' ), \OWA\Core\CoreAPI::t( 'The funnel' ),
+            self::filterFromForm( $this->getParam( 'constraints' ) ), \OWA\Core\CoreAPI::t( 'The funnel' ),
             (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {
 
             $this->addValidationError( 'constraints', $problem );
         }
+    }
+
+    /**
+     * The funnel's filter as the builder posts it: the JSON of its parts
+     * (Classes\ConstraintParts). Null for none; the posted text itself when it
+     * is not JSON, which CustomReports::constraintsProblem() refuses.
+     *
+     * @param  mixed $posted
+     * @return mixed
+     */
+    public static function filterFromForm( $posted ) {
+
+        $posted = trim( (string) $posted );
+
+        if ( $posted === '' ) {
+
+            return null;
+        }
+
+        $decoded = json_decode( $posted, true );
+
+        return json_last_error() === JSON_ERROR_NONE ? $decoded : $posted;
     }
 
     /**
@@ -277,9 +299,9 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
         $definition = [ 'steps' => $steps ];
 
-        $constraints = trim( (string) $this->getParam( 'constraints' ) );
+        $constraints = self::filterFromForm( $this->getParam( 'constraints' ) );
 
-        if ( $constraints !== '' ) {
+        if ( is_array( $constraints ) && $constraints ) {
 
             $definition['constraints'] = $constraints;
         }

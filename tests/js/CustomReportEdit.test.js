@@ -156,7 +156,7 @@ describe('the widget the panel writes', () => {
     const panel = (over) => Object.assign({
         index: 0, title: 'Top browsers', colspan: 6, rowspan: 2,
         metrics: ['visits', 'pageViews'], dimensions: ['browserType'],
-        sort: 'visits', sortDesc: true, constraints: '', linkTo: '', moreTo: '', moreLabel: '',
+        sort: 'visits', sortDesc: true, constraints: [], linkTo: '', moreTo: '', moreLabel: '',
     }, over);
 
     test('a card keeps its span, its fields in the author\'s order and its sort', () => {
@@ -197,13 +197,19 @@ describe('the widget the panel writes', () => {
     test('a link, filters and a full-report link the panel no longer holds are dropped', () => {
         const widget = applyPanel(rules, CONFIG, {
             type: 'grid',
-            link: { linkColumn: 'x' }, constraints: 'a==b', more: { reportId: 'r' },
+            link: { linkColumn: 'x' }, constraints: [{ dimension: 'a', value: 'b' }], more: { reportId: 'r' },
         }, panel({ linkTo: 'browser-detail' }));
 
         expect(widget.link).toBeUndefined();
         expect(widget.constraints).toBeUndefined();
         expect(widget.more).toBeUndefined();
         expect(widget.colspan).toBeUndefined();
+    });
+
+    test('the filters are written as the parts the panel holds', () => {
+        const parts = [{ dimension: 'sessionMedium', value: 'referral' }, { dimension: 'sessionStartTime', operator: 'notEmpty' }];
+
+        expect(applyPanel(rules, CONFIG, { type: 'grid' }, panel({ constraints: parts })).constraints).toEqual(parts);
     });
 
     test('a full-report link says the default unless the author wrote other words', () => {

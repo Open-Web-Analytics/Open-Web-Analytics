@@ -406,16 +406,18 @@ final class CustomReportsTest extends TestCase
         $this->assertSame('', CustomReports::validate($definition), 'a filter as a shipped report writes one');
 
         $definition['settings'] = ['constraints' => 'sessionMedium==referral'];
-        $this->assertSame('', CustomReports::validate($definition), 'a filter as a string');
-
-        $definition['settings'] = ['constraints' => 'noSuchDimension==x'];
-        $this->assertNotSame('', CustomReports::validate($definition), 'a string filter naming nothing');
+        $this->assertStringContainsString('not give its filters as a list', CustomReports::validate($definition),
+            'a filter as text');
 
         $definition['settings'] = ['constraints' => [['dimension' => 'noSuchDimension', 'value' => 'x']]];
         $this->assertStringContainsString('noSuchDimension', CustomReports::validate($definition));
 
         $definition['settings'] = ['constraints' => [['dimension' => 'pagePath', 'fromParam' => 'pagePath']]];
         $this->assertStringContainsString('parameter', CustomReports::validate($definition));
+
+        // A widget's filter may name a metric; the report's, applied to every widget, may not.
+        $definition['settings'] = ['constraints' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '5']]];
+        $this->assertSame('The report filter names "pageViews", which is not a dimension.', CustomReports::validate($definition));
 
         $definition['settings'] = ['title_actions' => [['url' => 'https://example.test/']]];
         $this->assertStringContainsString('title_actions', CustomReports::validate($definition));
@@ -999,31 +1001,21 @@ final class CustomReportsTest extends TestCase
     }
 
     // ------------------------------------------------------------------
-    // Constraints, clause by clause
+    // Constraints, part by part
     // ------------------------------------------------------------------
 
     /**
-     * A constraint resolves through the registry, like every other name.
+     * A filter is stored as parts, and each part resolves through the
+     * registry, like every other name.
      *
-     * It was the ONE thing in a definition that did not. Metrics, dimensions,
-     * sorts, chart metrics and link targets were all checked at save time and a
-     * constraint was not, and it failed two different ways depending on whether
-     * the engine could parse the clause at all.
-     *
-     * A clause it CAN parse but not resolve is refused by ResultSetManager at
-     * QUERY time -- the right answer at the wrong moment, told to every reader
-     * who opens the report rather than to the author who can fix it.
-     *
-     * A clause it cannot parse is worse: parseConstraintsString() finds no
-     * operator, contributes nothing, and the widget runs completely unfiltered
-     * with no error raised anywhere. A widget meant to show organic search
-     * shows the site total and nothing says so. Those are the last three cases
-     * below, and they are the reason this validation exists rather than being
-     * left to the query layer.
+     * A part that names nothing, or has no value, is refused by
+     * ResultSetManager at QUERY time -- the right answer at the wrong moment,
+     * told to every reader who opens the report rather than to the author who
+     * can fix it. Text is refused whole: a definition stores parts.
      *
      * @dataProvider badConstraintProvider
      */
-    public function testAMalformedConstraintIsRefused(string $constraint, string $expected): void
+    public function testAMalformedConstraintIsRefused($constraint, string $expected): void
     {
         $definition = $this->definition();
 
@@ -1032,7 +1024,7 @@ final class CustomReportsTest extends TestCase
         $error = CustomReports::validate($definition);
 
         $this->assertNotSame('', $error,
-            sprintf('"%s" must be refused at save time', $constraint));
+            sprintf('%s must be refused at save time', json_encode($constraint)));
         $this->assertStringContainsString('Widget 2', $error,
             'the message has to say which widget');
         $this->assertStringContainsString($expected, $error);
@@ -1041,31 +1033,46 @@ final class CustomReportsTest extends TestCase
     public static function badConstraintProvider(): array
     {
         return [
+            'text' => [
+                'sessionMedium==organic-search', 'does not give its filters as a list'],
+
+            'an object, not a list' => [
+                ['dimension' => 'sessionMedium', 'value' => 'x'], 'does not give its filters as a list'],
+
+            'a part that is not an object' => [
+                ['sessionMedium==x'], 'filter 1, which is not an object'],
+
             // Parseable, but the name resolves to nothing. Refused at query
             // time already; refused here so the author hears it first.
             'unknown name' => [
-                'notADimension==direct', 'not a dimension or a metric'],
+                [['dimension' => 'notADimension', 'value' => 'direct']], 'not a dimension or a metric'],
 
             'unknown name beside a good one' => [
-                'sessionMedium==organic-search,notADimension==x', 'notADimension'],
+                [['dimension' => 'sessionMedium', 'value' => 'organic-search'],
+                 ['dimension' => 'notADimension', 'value' => 'x']], 'notADimension'],
 
-            // Parseable, but no value. "A missing value is not a request for
-            // everything" -- ResultSetManager's own words.
+            'no dimension' => [
+                [['value' => 'x']], 'constrains on ""'],
+
+            // "A missing value is not a request for everything" --
+            // ResultSetManager's own words.
             'no value' => [
-                'sessionMedium==', 'gives no value'],
+                [['dimension' => 'sessionMedium']], 'gives no value'],
 
-            /*
-             * NOT PARSEABLE AT ALL. Each of these contributes no constraint and
-             * raises no error, so the widget silently answers unfiltered.
-             */
-            'no operator' => [
-                'sessionMedium', 'names no operator'],
-
-            'operator but no name' => [
-                '==direct', 'names nothing to constrain on'],
+            'an empty value' => [
+                [['dimension' => 'sessionMedium', 'value' => ' ']], 'gives no value'],
 
             'an operator that does not exist' => [
-                'medium~~x', 'names no operator'],
+                [['dimension' => 'sessionMedium', 'operator' => '~~', 'value' => 'x']], 'unknown operator'],
+
+            'an empty test given a value' => [
+                [['dimension' => 'sessionMedium', 'operator' => 'notEmpty', 'value' => 'x']], 'takes no value'],
+
+            'a parameter' => [
+                [['dimension' => 'pagePath', 'fromParam' => 'pagePath']], 'reads a parameter'],
+
+            'an unknown key' => [
+                [['dimension' => 'sessionMedium', 'value' => 'x', 'match' => 'all']], 'unknown keys: match'],
         ];
     }
 
@@ -1080,34 +1087,39 @@ final class CustomReportsTest extends TestCase
      *
      * @dataProvider goodConstraintProvider
      */
-    public function testALegitimateConstraintIsAccepted(string $constraint): void
+    public function testALegitimateConstraintIsAccepted(array $constraint): void
     {
         $definition = $this->definition();
 
         $definition['widgets'][1]['constraints'] = $constraint;
 
         $this->assertSame('', CustomReports::validate($definition),
-            sprintf('"%s" is a constraint the engine can run', $constraint));
+            sprintf('%s is a constraint the engine can run', json_encode($constraint)));
     }
 
     public static function goodConstraintProvider(): array
     {
         return [
-            'equality'                 => ['sessionMedium==organic-search'],
-            'a metric'                 => ['pageViews>5'],
-            'contains, not in the UI'  => ['sessionMedium=@news'],
-            'gte, not in the UI'       => ['pageViews>=5'],
-            'two of them'              => ['sessionMedium==organic-search,browserType=@Chrome'],
-            'a trailing comma'         => ['sessionMedium==organic-search,'],
+            'equality'                 => [[['dimension' => 'sessionMedium', 'value' => 'organic-search']]],
+            'equality, said'           => [[['dimension' => 'sessionMedium', 'operator' => '==', 'value' => 'organic-search']]],
+            'a metric'                 => [[['dimension' => 'pageViews', 'operator' => '>', 'value' => '5']]],
+            'a number'                 => [[['dimension' => 'pageViews', 'operator' => '>', 'value' => 5]]],
+            'contains, not in the UI'  => [[['dimension' => 'sessionMedium', 'operator' => '=@', 'value' => 'news']]],
+            'has a value'              => [[['dimension' => 'sessionMedium', 'operator' => 'notEmpty']]],
+            'is not set'               => [[['dimension' => 'sessionMedium', 'operator' => 'empty']]],
+            'a comma in a value'       => [[['dimension' => 'pageTitle', 'value' => 'a,b']]],
+            'two of them'              => [[['dimension' => 'sessionMedium', 'value' => 'organic-search'],
+                                            ['dimension' => 'browserType', 'operator' => '=@', 'value' => 'Chrome']]],
+            'none'                     => [[]],
         ];
     }
 
     /**
      * The operator list comes from the ENGINE, not from a copy.
      *
-     * ResultSetManager is what actually parses these strings. A list of our own
-     * would drift, and the symptom of drift is precisely the bug this checks
-     * for: a clause accepted here and then dropped there.
+     * ResultSetManager is what runs these. A list of our own would drift, and
+     * the symptom of drift is precisely the bug this checks for: a part
+     * accepted here and then refused there.
      */
     public function testTheOperatorsCheckedAreTheOnesTheEngineParses(): void
     {
@@ -1117,7 +1129,8 @@ final class CustomReportsTest extends TestCase
 
             $definition = $this->definition();
 
-            $definition['widgets'][1]['constraints'] = 'sessionMedium' . $operator . 'organic-search';
+            $definition['widgets'][1]['constraints'] = [
+                ['dimension' => 'sessionMedium', 'operator' => $operator, 'value' => 'organic-search']];
 
             $this->assertSame('', CustomReports::validate($definition),
                 sprintf('the engine parses "%s", so validation must accept it', $operator));
