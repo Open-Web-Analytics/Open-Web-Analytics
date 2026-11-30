@@ -7,8 +7,8 @@
     <form method="POST" action="<?php echo $view->makeLink( [ 'do' => 'base.propertyRetentionUpdate' ] );?>"
           data-owa-retention-form="property"
           data-owa-retention-property="<?php $view->out( $view->property['id'] ?? '' );?>"
-          data-owa-retention-preview="<?php $view->out( $view->makeApiLink( [
-              'do' => 'retentionPreview', 'module' => 'base', 'version' => 'v1' ] ) ); ?>">
+          data-owa-retention-preview="<?php $view->out( $view->makeAjaxLink( 'base.retentionPreviewAjax' ) ); ?>"
+          data-owa-retention-preview-nonce="<?php $view->out( $view->ajaxNonce( 'base.retentionPreviewAjax' ) ); ?>">
         <?php echo $view->createNonceFormField( 'base.propertyRetentionUpdate' );?>
         <input type="hidden" name="propertyId" value="<?php $view->out( $view->property['id'] ?? '' );?>">
         <?php

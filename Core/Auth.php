@@ -233,6 +233,28 @@ class Auth extends \OWA\Core\Base {
     }
 
     /**
+     * Whether the request's REST route, by this method, only reads: its
+     * registration's conf says `reads`, as POST base/v2/reports does, whose
+     * query is a JSON body.
+     *
+     * @param  string $method
+     * @return bool
+     */
+    public static function routeOnlyReads( $method ) {
+
+        $parts = explode( '/', (string) \OWA\Core\CoreAPI::getRequestParam( 'rest_params' ) );
+
+        if ( count( $parts ) < 3 ) {
+
+            return false;
+        }
+
+        $route = \OWA\Core\CoreAPI::lookupRestRoute( (string) $method, $parts[0], $parts[1], $parts[2] );
+
+        return is_array( $route ) && ! empty( $route['conf']['reads'] );
+    }
+
+    /**
      * Authenticates an overlay request (the heatmap, or a module's).
      *
      * These run on the *tracked* site and call back to the OWA origin, so they
@@ -375,7 +397,8 @@ class Auth extends \OWA\Core\Base {
      *
      * The password acts as its user with that user's role now, so a role
      * change or a deleted user takes effect on the next request. A read-only
-     * password authenticates only a GET.
+     * password authenticates only a GET, or a route that only reads
+     * (routeOnlyReads()).
      *
      * @param  string      $token
      * @param  string|null $user_id the Basic auth user, which must be the password's own
@@ -428,7 +451,8 @@ class Auth extends \OWA\Core\Base {
         $method = \OWA\Core\CoreAPI::serviceSingleton()->request->getRequestType();
 
         if ( $password['scope'] === \OWA\Module\Base\Classes\AppPasswords::SCOPE_READ
-             && ! in_array( $method, \OWA\Module\Base\Classes\AppPasswords::READ_METHODS, true ) ) {
+             && ! in_array( $method, \OWA\Module\Base\Classes\AppPasswords::READ_METHODS, true )
+             && ! self::routeOnlyReads( $method ) ) {
 
             \OWA\Core\CoreAPI::debug( "Read-only application password refused for a $method request." );
 

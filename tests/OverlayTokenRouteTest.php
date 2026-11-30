@@ -43,7 +43,7 @@ final class OverlayTokenRouteTest extends RestControllerTestCase
 
     public function testTheRoutedActionIsTheOneThatRuns(): void
     {
-        $this->request(['rest_params' => 'base/v1/users', 'do' => 'reports']);
+        $this->request(['rest_params' => 'base/v2/users', 'do' => 'reports']);
         $this->assertSame('users', Auth::routedAction());
 
         $this->request(['do' => 'reports']);
@@ -62,7 +62,7 @@ final class OverlayTokenRouteTest extends RestControllerTestCase
         $this->assertTrue($auth->authenticateUser(['overlay_token'])['auth_status']);
 
         // `do` names its route while rest_params routes elsewhere.
-        $this->request($base + ['rest_params' => 'base/v1/users', 'do' => 'reports']);
+        $this->request($base + ['rest_params' => 'base/v2/users', 'do' => 'reports']);
         $this->assertNotTrue($auth->authenticateUser(['overlay_token'])['auth_status']);
 
         // A controller that accepts any credential does not take a token.
@@ -73,10 +73,11 @@ final class OverlayTokenRouteTest extends RestControllerTestCase
     public function testOnlyTheOverlayRoutesNameTheToken(): void
     {
         foreach ([\OWA\Module\Base\Controller\ReportsRest::class, \OWA\Module\Domstream\Controller\DomstreamsRestController::class] as $class) {
-            $this->assertContains('overlay_token', (array) (new $class([]))->acceptedAuthMethods(), $class);
+            $this->assertSame(['overlay_token'], (new $class([]))->acceptedAuthMethods(), $class);
         }
 
-        $users = new \OWA\Module\Base\Controller\UsersRest([]);
-        $this->assertNotContains('overlay_token', (array) $users->acceptedAuthMethods());
+        foreach ([\OWA\Module\Base\Controller\UsersRestV2::class, \OWA\Module\Base\Controller\ReportQueryAjax::class] as $class) {
+            $this->assertNotContains('overlay_token', (array) (new $class([]))->acceptedAuthMethods(), $class);
+        }
     }
 }

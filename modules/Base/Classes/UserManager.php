@@ -228,7 +228,7 @@ class UserManager extends \OWA\Core\Base {
      * they did with others. A custom report or funnel they shared stays on
      * everyone's list, and passes to $new_owner.
      *
-     * base.usersDelete and DELETE base/v1/users both come here; whether the
+     * base.usersDelete and DELETE base/v2/users both come here; whether the
      * account may be deleted is deleteRefusal()'s answer, asked first.
      *
      * Rows keyed by the user_id are keyed by the user name, so anything left

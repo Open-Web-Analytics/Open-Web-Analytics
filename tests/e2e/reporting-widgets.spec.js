@@ -99,19 +99,20 @@ test.describe('every configured report renders in a browser', () => {
     /**
      * The Forms report constrains on a regular expression,
      * eventName=~^form_(start|submit)$, the only shipped report that does. The
-     * pattern rides the widgets' query strings to the REST endpoint, so this
-     * watches those requests: each must carry the pattern intact and come back
-     * without an error.
+     * pattern rides the widgets' queries to base.reportQueryAjax as a
+     * dimension filter, so this watches those requests: each must carry the
+     * pattern intact and come back without an error.
      */
     test('the Forms report queries through its pattern constraint', async ({ page }) => {
 
         const queries = [];
 
         page.on('response', (r) => {
-            const url = decodeURIComponent(r.url());
+            const request = r.request();
 
-            if (url.includes('form_(start|submit)')) {
-                queries.push({ url, response: r });
+            if (/[?&](owa_)?do=base\.reportQueryAjax(&|$)/.test(r.url())
+                    && (request.postData() || '').includes('form_(start|submit)')) {
+                queries.push({ body: JSON.parse(request.postData()), response: r });
             }
         });
 
@@ -123,16 +124,18 @@ test.describe('every configured report renders in a browser', () => {
 
         for (const q of queries) {
 
-            expect(q.url, 'the pattern lost its anchors on the way')
-                .toContain('eventName=~^form_(start|submit)$');
-            // The REST endpoint answers a report query with 200.
-            expect(q.response.ok(), q.url).toBe(true);
+            const asked = JSON.stringify(q.body);
+
+            expect(q.body.dimensionFilters, 'the pattern lost its anchors on the way')
+                .toContainEqual({ dimension: 'eventName', operator: '=~', value: '^form_(start|submit)$' });
+            // The action answers a report query with 200.
+            expect(q.response.ok(), asked).toBe(true);
 
             const body = await q.response.json();
 
-            expect(body.error, q.url).toEqual([]);
-            expect(body.data.errors, q.url).toEqual([]);
-            expect(body.data.request_errors || [], q.url).toEqual([]);
+            expect(body.error, asked).toBeNull();
+            expect(body.data.errors, asked).toEqual([]);
+            expect(body.data.request_errors || [], asked).toEqual([]);
             // ...and the server read the same pattern the browser sent.
             expect(body.data.queryParams.constraints).toBe('eventName=~^form_(start|submit)$');
         }

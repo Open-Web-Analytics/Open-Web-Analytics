@@ -46,7 +46,7 @@ final class EcommerceReportAccessTest extends TestCase
     /** ...and may query an e-commerce metric over REST. */
     public function testAViewerMayQueryEcommerceMetricsOverRest(): void
     {
-        $rest = new \OWA\Module\Base\Controller\ReportsRest( [
+        $rest = new \OWA\Module\Base\Controller\ReportQueryRestV2( [
             'metrics'    => 'transactions,transactionRevenue',
             'dimensions' => 'date',
             'siteId'     => self::SITE,

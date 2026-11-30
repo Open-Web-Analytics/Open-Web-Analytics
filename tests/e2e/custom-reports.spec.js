@@ -18,6 +18,7 @@
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, loginAs, ui } = require('./fixtures');
 const { fieldChooser, pickField, selectCondition } = require('./field-chooser.js');
+const { isReportQuery, queryOf, filtersOf } = require('./report-query.js');
 
 /** A name unique to this run, so reruns do not collide on the roster. */
 const reportName = (label) => `E2E ${label} ${Date.now()}`;
@@ -1113,8 +1114,7 @@ test.describe('custom reports', () => {
             const asked = [];
 
             page.on('request', (r) => {
-                const u = decodeURIComponent(r.url().replace(/\+/g, ' '));
-                if (u.includes('constraints=')) { asked.push(u); }
+                if (isReportQuery(r)) { asked.push(filtersOf(queryOf(r))); }
             });
 
             const askedFor = (...clauses) => expect.poll(

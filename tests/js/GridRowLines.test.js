@@ -116,8 +116,8 @@ describe( 'asking for the rows', () => {
         chart.redraw = jest.fn();
 
         const answers = [];
-        const getJSON = $.getJSON;
-        $.getJSON = ( url, d, done ) => {
+        const getJSON = OWA.reportQuery.getJSON;
+        OWA.reportQuery.getJSON = ( url, d, done ) => {
             const def = $.Deferred();
             answers.push( { fail: () => def.reject( { status: 500 }, 'error' ), done: ( data ) => { done( data ); def.resolve(); } } );
             return def.promise();
@@ -144,7 +144,7 @@ describe( 'asking for the rows', () => {
             expect( $( '#trend .owa_loadError' ).length ).toBe( 0 );
             expect( chart.redraw ).toHaveBeenCalledTimes( 1 );
         } finally {
-            $.getJSON = getJSON;
+            OWA.reportQuery.getJSON = getJSON;
         }
     } );
 
@@ -154,15 +154,15 @@ describe( 'asking for the rows', () => {
         chart.xDimension = 'date';
 
         const asked = [];
-        const getJSON = $.getJSON;
-        $.getJSON = ( url ) => { asked.push( url ); return $.Deferred().promise(); };
+        const getJSON = OWA.reportQuery.getJSON;
+        OWA.reportQuery.getJSON = ( url ) => { asked.push( url ); return $.Deferred().promise(); };
 
         try {
             expect( chart.plotRows( [ 'browserType' ], ROWS ) ).toBe( true );
             // The same rows again ask for nothing.
             expect( chart.plotRows( [ 'browserType' ], ROWS ) ).toBe( false );
         } finally {
-            $.getJSON = getJSON;
+            OWA.reportQuery.getJSON = getJSON;
         }
 
         expect( asked ).toHaveLength( 1 );

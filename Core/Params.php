@@ -25,6 +25,10 @@ namespace OWA\Core;
  *   retired      a message: the parameter is gone, and naming it is refused
  *                with this. It is left out of the reference.
  *   blank        true: an empty value is taken, and read as ''
+ *   keys         objects: the keys an item may have, each a scalar value or null
+ *
+ * `object` and `objects` take a JSON body's values: an object, and a list
+ * of objects. Neither is read from a query string.
  *
  * Each type is checked with Core\Validation classes (validators()). A
  * parameter given with no value, `name=` or `--name` for a type that is not
@@ -35,7 +39,7 @@ class Params {
     /** The types a parameter can be. */
     const TYPES = [
         'integer', 'duration', 'flag', 'select', 'string', 'date', 'email',
-        'property', 'profile', 'module', 'user',
+        'property', 'profile', 'module', 'user', 'object', 'objects',
     ];
 
     /** What a flag takes: on, then off. */
@@ -53,6 +57,8 @@ class Params {
         'profile'  => '<id>',
         'module'   => '<name>',
         'user'     => '<user id>',
+        'object'   => '{...}',
+        'objects'  => '[{...}]',
     ];
 
     /**
@@ -375,9 +381,59 @@ class Params {
             case 'module':
 
                 return [ [ 'moduleExists', $v, [] ] ];
+
+            case 'object':
+            case 'objects':
+
+                $problem = self::structureProblem( $d, $value );
+
+                return $problem === null ? [] : [ [ 'required', null, [ 'errorMsg' => $problem ] ] ];
         }
 
         return [];
+    }
+
+    /**
+     * Why a value is not the object or the list of objects the declaration
+     * takes; null when it is.
+     *
+     * @param  array<string, mixed> $d
+     * @param  mixed                $value
+     * @return string|null
+     */
+    protected static function structureProblem( array $d, $value ) {
+
+        if ( $d['type'] === 'object' ) {
+
+            return is_array( $value ) && ( ! $value || ! array_is_list( $value ) )
+                ? null : \OWA\Core\CoreAPI::t( 'Not a JSON object.' );
+        }
+
+        if ( ! is_array( $value ) || ! array_is_list( $value ) ) {
+
+            return \OWA\Core\CoreAPI::t( 'Not a list of JSON objects.' );
+        }
+
+        $keys = array_map( 'strval', (array) ( $d['keys'] ?? [] ) );
+
+        foreach ( $value as $item ) {
+
+            if ( ! is_array( $item ) || ( $item && array_is_list( $item ) ) ) {
+
+                return \OWA\Core\CoreAPI::t( 'Not a list of JSON objects.' );
+            }
+
+            foreach ( $item as $key => $v ) {
+
+                // A null value is one the request's cleaning emptied (Sanitize::cleanInput()).
+                if ( ( $keys && ! in_array( (string) $key, $keys, true ) ) || ( $v !== null && ! is_scalar( $v ) ) ) {
+
+                    return sprintf( \OWA\Core\CoreAPI::t( 'Each item takes %s, each a single value.' ), implode( ', ', $keys ) );
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -436,6 +492,11 @@ class Params {
         if ( $value === '' && ! empty( $d['blank'] ) ) {
 
             return '';
+        }
+
+        if ( $type === 'object' || $type === 'objects' ) {
+
+            return self::structureProblem( $d, $value ) === null ? $value : null;
         }
 
         if ( ! is_scalar( $value ) || $value === '' || is_bool( $value ) ) {
@@ -522,6 +583,11 @@ class Params {
         if ( $value === true ) {
 
             return '--' . $name;
+        }
+
+        if ( is_array( $value ) ) {
+
+            return $name;
         }
 
         return $dashes . $name . '=' . ( is_scalar( $value ) ? (string) $value : '' );

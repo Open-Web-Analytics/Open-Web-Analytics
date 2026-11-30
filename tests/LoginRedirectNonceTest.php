@@ -115,8 +115,8 @@ final class LoginRedirectNonceTest extends TestCase
      * The list is write VERBS on purpose. `Read` is deliberately absent: it is
      * the word that signals read-only, and admitting it would blunt the check
      * this whole test exists to make. A controller that writes a read FLAG has
-     * to say so in its name -- NotificationMarkReadRest, not
-     * NotificationReadRest -- which is what `Mark` covers.
+     * to say so in its name -- NotificationMarkReadAjax, not
+     * NotificationReadAjax -- which is what `Mark` covers.
      *
      * `Save`, `Create`, `Revoke`, `Flush` and `Reset` are write verbs in the
      * same sense as the rest: nothing named with one is read-only.

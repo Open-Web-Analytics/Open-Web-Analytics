@@ -18,21 +18,12 @@ require_once __DIR__ . '/tools/wiki/lib/rest.php';
 final class RestRegistryTest extends TestCase
 {
     /**
-     * The v1 routes not yet on Controller\Rest. They take the session cookies
-     * and a nonce besides an application password, and are held to
-     * Controller::restParamProblems(). This list only shrinks.
+     * The routes an overlay fetches from the tracked site (Core\OverlayToken):
+     * the heatmap's clicks and the recording player's recording. Not on
+     * Controller\Rest, and signed in by the overlay's token alone.
      */
-    private const NOT_YET_ON_REST = [
-        'GET base/v1/users',
-        'POST base/v1/users',
-        'DELETE base/v1/users',
-        'POST base/v1/siteUsers',
-        'GET base/v1/notifications',
-        'POST base/v1/notifications',
-        'DELETE base/v1/notifications',
-        'GET base/v1/realtime',
+    private const OVERLAY_ROUTES = [
         'GET base/v1/reports',
-        'GET base/v1/retentionPreview',
         'GET domstream/v1/domstreams',
     ];
 
@@ -43,6 +34,11 @@ final class RestRegistryTest extends TestCase
     private const PAIRS = [
         'GET base/v1/sites'  => 'GET base/v2/profiles',
         'POST base/v1/sites' => 'POST base/v2/profiles',
+    ];
+
+    /** An Ajax action and the v2 route it is: the same trait answers both. */
+    private const AJAX_PAIRS = [
+        'base.reportQueryAjax' => 'POST base/v2/reports',
     ];
 
     /**
@@ -105,10 +101,52 @@ final class RestRegistryTest extends TestCase
         }
 
         sort($legacy);
-        $expected = self::NOT_YET_ON_REST;
+
+        $this->assertSame(self::OVERLAY_ROUTES, $legacy, 'Every route but an overlay\'s is on Rest\V1 or Rest\V2.');
+    }
+
+    /** An overlay's route takes its token and no other credential. */
+    public function testAnOverlayRouteTakesTheOverlayTokenAlone(): void
+    {
+        $routes = self::routes();
+
+        foreach (self::OVERLAY_ROUTES as $route) {
+            $this->assertSame(['overlay_token'], (new $routes[$route]([]))->acceptedAuthMethods(), $route);
+        }
+    }
+
+    /** The v1 routes are the SDK's and the WordPress plugin's (sites) and the overlays'. */
+    public function testV1IsSitesAndTheOverlaysAlone(): void
+    {
+        $v1 = array_keys(array_filter(self::routes(), static fn ($c, $route) => str_contains($route, '/v1/'), ARRAY_FILTER_USE_BOTH));
+
+        sort($v1);
+        $expected = array_merge(self::ON_V1, self::OVERLAY_ROUTES);
         sort($expected);
 
-        $this->assertSame($expected, $legacy, 'A route moved to Rest\V1 or Rest\V2 leaves NOT_YET_ON_REST; a new route is on one.');
+        $this->assertSame($expected, $v1);
+    }
+
+    /** The UI's report query and POST v2/reports are one trait, so they answer alike. */
+    public function testEachAjaxActionOfAV2RouteSharesItsTrait(): void
+    {
+        $routes = self::routes();
+        $ajax   = self::ajaxActions();
+
+        foreach (self::AJAX_PAIRS as $action => $route) {
+
+            $this->assertArrayHasKey($action, $ajax);
+            $this->assertArrayHasKey($route, $routes);
+            $this->assertContains(\OWA\Module\Base\Controller\Traits\ReportQuery::class, self::routeTraits($ajax[$action]), $action);
+            $this->assertContains(\OWA\Module\Base\Controller\Traits\ReportQuery::class, self::routeTraits($routes[$route]), $route);
+
+            foreach (['params', 'action'] as $method) {
+                $this->assertSame((new ReflectionMethod($ajax[$action], $method))->getFileName(),
+                    (new ReflectionMethod($routes[$route], $method))->getFileName(), "$action and $route: $method");
+            }
+
+            $this->assertSame((new $ajax[$action]([]))->getRequiredCapability(), (new $routes[$route]([]))->getRequiredCapability(), $action);
+        }
     }
 
     public function testEveryV2RouteIsOnV2(): void

@@ -115,6 +115,30 @@ class PaginatedResultSet {
     public $previous;
 
     /**
+     * The query that produced these results, as base.reportQueryAjax and
+     * POST base/v2/reports take it, with this page and page size: in place
+     * of self, next and previous on those (echoQuery()). Null otherwise.
+     *
+     * @var array<string, mixed>|null
+     */
+    public $query = null;
+
+    /** @var array<string, list<array<string, string>>>|null the filters `query` echoes; null for links */
+    private $echo_filters = null;
+
+    /**
+     * The result set carries its query (`query`) in place of the links, with
+     * the filters as the request gave them.
+     *
+     * @param  array<string, list<array<string, string>>> $filters field => parts
+     * @return void
+     */
+    public function echoQuery( array $filters ) {
+
+        $this->echo_filters = $filters;
+    }
+
+    /**
      * The base API URL that is used to construct client side pagination links.
      * Does not contain any 'page' params.
      *
@@ -402,7 +426,28 @@ class PaginatedResultSet {
      * @return void
      */
     public function setResultSetUrls( $query_params ) {
-        
+
+        if ( $this->echo_filters !== null ) {
+
+            $this->setQueryParams( $query_params );
+
+            unset( $query_params['constraints'] );
+
+            $this->query = $query_params + array_filter( $this->echo_filters );
+
+            if ( $this->page ) {
+
+                $this->query['page'] = (int) $this->page;
+            }
+
+            if ( $this->resultsPerPage ) {
+
+                $this->query['resultsPerPage'] = (int) $this->resultsPerPage;
+            }
+
+            return;
+        }
+
         $urls = [];
         $auth = \OWA\Core\Auth::get_instance();
         $api_url = \OWA\Core\CoreAPI::getSetting('base', 'rest_api_url');

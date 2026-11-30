@@ -1061,7 +1061,7 @@ describe('a card\'s explorer', () => {
 
         const asked = [];
 
-        jest.spyOn($, 'getJSON').mockImplementation((u, d, done) => {
+        jest.spyOn(OWA.reportQuery, 'getJSON').mockImplementation((u, d, done) => {
             asked.push(u);
             const q = new URL(u).searchParams;
             const per = parseInt(q.get('resultsPerPage'), 10);
@@ -1454,7 +1454,7 @@ describe('the scroll cue', () => {
 });
 
 /**
- * A compared grid lists the rows of both periods (ReportsRest): the period's
+ * A compared grid lists the rows of both periods (ReportQueryRunner): the period's
  * own, then the rows only the comparison has. In those a count is 0 and
  * changed by -100%, and any other metric has no value; the comparison's
  * number is in the change's title.

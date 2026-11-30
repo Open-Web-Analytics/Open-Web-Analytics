@@ -106,9 +106,10 @@ final class BaseModuleRegistriesTest extends TestCase
     {
         $fixture = self::fixture();
 
-        $this->assertCount(128, $fixture['actions']);
+        $this->assertCount(134, $fixture['actions']);
         $this->assertCount(40, $fixture['cli_commands']);
-        $this->assertSame(12, array_sum(array_map('count', $fixture['rest_routes']['base']['v1'])), 'REST routes');
+        $this->assertSame(3, array_sum(array_map('count', $fixture['rest_routes']['base']['v1'])), 'v1 REST routes');
+        $this->assertSame(7, array_sum(array_map('count', $fixture['rest_routes']['base']['v2'])), 'v2 REST routes');
         $this->assertCount(8, $fixture['jobs']);
         $this->assertCount(6, $fixture['admin_panels']);
         $this->assertCount(19, $fixture['fieldsets']);

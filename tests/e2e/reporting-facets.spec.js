@@ -14,8 +14,9 @@
  * metrics, dimensions, sort, a link template -- so testing the engine's facets
  * covers what all of them do.
  *
- * Asserted through the REST API rather than the UI: it is the same engine the
- * grids read from, and the numbers are the thing under test. One case at the end
+ * Asserted through the REST API (POST base/v2/reports) rather than the UI: it
+ * is the same query the grids post to base.reportQueryAjax, and the numbers are
+ * the thing under test. One case at the end
  * does go through the rendered page, because the URL the page emits is part of
  * the path.
  */
@@ -53,24 +54,38 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
         apiRoot = installRoot(testInfo.project.use.baseURL);
     });
 
-    /** Query the reports API and return the parsed resultset. */
+    /**
+     * Query POST base/v2/reports and return the parsed resultset. The params
+     * are as a link writes them (owa_ names, constraints as `name==value`);
+     * they are sent as v2's JSON body, the constraints as dimensionFilters.
+     * A refusal's message is the resultset's `errors`.
+     */
     async function report(request, params) {
-        const q = new URLSearchParams(Object.assign({
-            owa_do: 'reports',
-            owa_module: 'base',
-            owa_version: 'v1',
-            owa_siteId: fx.site_id,
-            owa_period: 'today',
-        }, params));
+        const body = { siteId: fx.site_id, period: 'today' };
+
+        for (const [name, value] of Object.entries(params)) {
+            body[name.replace(/^owa_/, '')] = value;
+        }
+
+        if (body.constraints !== undefined) {
+            body.dimensionFilters = String(body.constraints).split(',').map((clause) => {
+                const [dimension, value] = clause.split('==');
+                return { dimension, value };
+            });
+            delete body.constraints;
+        }
 
         // An application password, over https as the proxy reports it.
-        const url = apiRoot + 'api/index.php?' + q.toString();
-
-        const res = await request.fetch(url, { method: 'GET', headers: {
-            Authorization: 'Bearer ' + fx.token,
-            'X-Forwarded-Proto': 'https',
-        } });
-        const body = await res.text();
+        const res = await request.fetch(apiRoot + 'api/index.php?owa_rest_params=base/v2/reports', {
+            method: 'POST',
+            headers: {
+                Authorization: 'Bearer ' + fx.token,
+                'X-Forwarded-Proto': 'https',
+                'Content-Type': 'application/json',
+            },
+            data: JSON.stringify(body),
+        });
+        const text = await res.text();
 
         /*
          * 422 is a legitimate answer, not a transport failure: a request the
@@ -79,11 +94,16 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
          * with numbers computed without the filter. The tests below assert on
          * which of the two came back.
          */
-        expect([200, 422], `report request failed: ${body.slice(0, 200)}`)
+        expect([200, 422], `report request failed: ${text.slice(0, 200)}`)
             .toContain(res.status());
 
-        const json = JSON.parse(body);
-        expect(json.error, `API returned errors: ${JSON.stringify(json.error)}`).toEqual([]);
+        const json = JSON.parse(text);
+
+        if (res.status() === 422) {
+            return Object.assign({}, json.data || {}, { errors: [json.error] });
+        }
+
+        expect(json.error, `API returned an error: ${JSON.stringify(json.error)}`).toBeNull();
 
         return json.data;
     }
@@ -157,11 +177,11 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
             ? Number(data.aggregates.sessions.value)
             : null;
 
-        expect(/constraint/i.test(errors),
+        expect(/no value/i.test(errors),
             `an empty constraint value produced no error saying so. errors=${errors}`
         ).toBe(true);
 
-        const silent = value === fx.expected.total_visits && !/constraint/i.test(errors);
+        const silent = value === fx.expected.total_visits && !/no value/i.test(errors);
 
         expect(silent,
             `an empty constraint value returned the unconstrained total (${value}) with no `

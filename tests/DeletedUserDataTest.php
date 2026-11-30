@@ -5,7 +5,7 @@ require_once __DIR__ . '/RestControllerTestCase.php';
 
 /**
  * Deleting a user (UserManager::deleteUser(), which base.usersDelete and
- * DELETE base/v1/users call) removes what was stored for them alone: their
+ * DELETE base/v2/users call) removes what was stored for them alone: their
  * private custom reports and funnels, their versions of shipped reports,
  * their favourites, and the notifications addressed to them. A report they
  * shared stays, owned by the admin who deleted them. A new account given the

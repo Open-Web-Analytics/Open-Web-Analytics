@@ -187,7 +187,8 @@ final class CapabilitiesAndPropertyAccessTest extends TestCase
         foreach ( [
             \OWA\Module\Base\Controller\CustomReports::class,
             \OWA\Module\Base\Controller\CustomReportMarkFavorite::class,
-            \OWA\Module\Base\Controller\RealtimeRest::class,
+            \OWA\Module\Base\Controller\RealtimeAjax::class,
+            \OWA\Module\Base\Controller\ReportQueryAjax::class,
         ] as $class ) {
             $this->assertFalse( $this->allows( $class, [ 'propertyId' => self::PROPERTY_B ], $editor ), $class );
         }
@@ -238,7 +239,7 @@ final class CapabilitiesAndPropertyAccessTest extends TestCase
             $this->assertFalse( $this->allows( $class, [ 'propertyId' => self::PROPERTY_B ], $editor ), $class . ' on B' );
         }
 
-        $this->assertFalse( $this->allows( \OWA\Module\Base\Controller\RetentionPreviewRest::class,
+        $this->assertFalse( $this->allows( \OWA\Module\Base\Controller\RetentionPreviewAjax::class,
             [ 'property_id' => self::PROPERTY_B ], $editor ), 'the preview names its Property as property_id' );
         $this->assertTrue( $this->allows( \OWA\Module\Base\Controller\OptionsGeneral::class, [], $editor ),
             'an install screen needs no Property' );

@@ -50,7 +50,7 @@ describe( 'a broken-out trend\'s Total', () => {
 
     test( 'is asked for by the x axis alone, every row of it', () => {
         const asked = [];
-        jest.spyOn( $, 'getJSON' ).mockImplementation( ( u ) => asked.push( u ) );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( u ) => asked.push( u ) );
 
         const chart = new OWA.areaChart();
         chart.seriesByDimension( byMedium( 'distinct_count' ), 'date', 'totalUsers', 'medium' );
@@ -66,7 +66,7 @@ describe( 'a broken-out trend\'s Total', () => {
 
     test( 'of a distinct count is none until its own query answers, then that answer', () => {
         let answer;
-        jest.spyOn( $, 'getJSON' ).mockImplementation( ( u, d, done ) => { answer = done; } );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( u, d, done ) => { answer = done; } );
 
         const chart = new OWA.areaChart();
         chart.redraw = jest.fn();
@@ -84,7 +84,7 @@ describe( 'a broken-out trend\'s Total', () => {
     } );
 
     test( 'of a count is the sum of the rows until its own query answers', () => {
-        jest.spyOn( $, 'getJSON' ).mockImplementation( () => {} );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( () => {} );
 
         const built = new OWA.areaChart().seriesByDimension( byMedium( 'count' ), 'date', 'totalUsers', 'medium' );
 

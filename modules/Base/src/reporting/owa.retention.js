@@ -4,7 +4,7 @@
  * Shortening the event-data window deletes data at the next maintenance run;
  * shortening or lengthening a reporting window changes what reports show, and
  * lengthening one queues a rebuild. Before such a save the form asks the server
- * what it would do (GET v1/retentionPreview, Classes\Retention::preview()) and
+ * what it would do (base.retentionPreviewAjax, Classes\Retention::preview()) and
  * shows the answer in OWA.confirmAction(). The wording is the server's, so what
  * is said is what is stored; this file only decides when to ask.
  *
@@ -17,6 +17,7 @@
  */
 
 import { OWA } from './owa.format.js';
+import { postAjax } from './owa.ajax.js';
 
 const RAW = 'base.raw_retention_months';
 const CUBE = 'base.cube_retention_months';
@@ -99,22 +100,6 @@ export function previewParams( initial, now, propertyId ) {
     return params;
 }
 
-/**
- * The preview URL with the parameters appended to what makeApiLink() built.
- *
- * @param {string} base
- * @param {Object} params
- * @return {string}
- */
-export function previewUrl( base, params ) {
-
-    const query = Object.keys( params )
-        .map( ( k ) => encodeURIComponent( k ) + '=' + encodeURIComponent( params[ k ] ) )
-        .join( '&' );
-
-    return base + ( base.indexOf( '?' ) === -1 ? '?' : '&' ) + query;
-}
-
 /** Asked when the preview could not be fetched: no answer is not a yes. */
 export function unknownPreview() {
 
@@ -192,9 +177,9 @@ function bind( form ) {
             ? window.OWA.confirmAction
             : function ( o, go ) { if ( window.confirm( o.title ) ) { go(); } };
 
-        fetch( previewUrl( form.getAttribute( 'data-owa-retention-preview' ), params ), { credentials: 'same-origin' } )
-            .then( ( r ) => ( r.ok ? r.json() : null ) )
-            .then( ( data ) => decide( ( data && data.data && data.data.preview ) || unknownPreview(), confirm, submit ) )
+        postAjax( form.getAttribute( 'data-owa-retention-preview' ),
+            form.getAttribute( 'data-owa-retention-preview-nonce' ), params )
+            .then( ( r ) => decide( ( r.ok && r.json.data && r.json.data.preview ) || unknownPreview(), confirm, submit ) )
             .catch( () => decide( unknownPreview(), confirm, submit ) );
     } );
 }

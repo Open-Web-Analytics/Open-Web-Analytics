@@ -5,8 +5,9 @@ require_once __DIR__ . '/RestControllerTestCase.php';
 
 /**
  * A REST request the session signs in carries a nonce for its route AND its
- * HTTP method. The notifications routes share one name and differ by method:
- * the nonce of the read a page embeds does not mark read or dismiss.
+ * HTTP method: the nonce of a read does not write. No route of OWA's takes
+ * the session (v1/sites and v2 take an application password, the overlays'
+ * routes their token); a module's route on a screen's controller does.
  */
 final class RestNonceMethodTest extends RestControllerTestCase
 {
@@ -35,25 +36,18 @@ final class RestNonceMethodTest extends RestControllerTestCase
         parent::tearDown();
     }
 
-    private const CONTROLLERS = [
-        'GET'    => \OWA\Module\Base\Controller\NotificationsRest::class,
-        'POST'   => \OWA\Module\Base\Controller\NotificationMarkReadRest::class,
-        'DELETE' => \OWA\Module\Base\Controller\NotificationDismissRest::class,
-    ];
-
     /** Whether a request by $method with the nonce minted for $mintedFor is refused as unauthenticated. */
     private function refused(string $method, string $mintedFor): bool
     {
         \OWA\Core\CoreAPI::serviceSingleton()->request->request_type = $method;
         \OWA\Core\Response::begin();
 
-        // The GET takes no notificationId; the POST and DELETE answer 404 for one addressed to nobody.
-        $resp = $this->callEndpoint(self::CONTROLLERS[$method], 'notificationsRestController.php', [
-            'do'             => 'notifications',
-            'module'         => 'base',
-            'version'        => 'v1',
-            'nonce'          => \OWA\Core\CoreAPI::createRestApiNonce('v1', 'base', 'notifications', $mintedFor),
-        ] + ($method === 'GET' ? [] : ['notificationId' => '1']));
+        $resp = $this->callEndpoint(RestNonceMethodModuleRoute::class, 'RestNonceMethodModuleRoute.php', [
+            'do'      => 'things',
+            'module'  => 'example',
+            'version' => 'v1',
+            'nonce'   => \OWA\Core\CoreAPI::createRestApiNonce('v1', 'example', 'things', $mintedFor),
+        ]);
 
         return $resp['status'] === 401;
     }
@@ -74,5 +68,21 @@ final class RestNonceMethodTest extends RestControllerTestCase
         $this->assertFalse($this->refused('POST', 'POST'));
         $this->assertFalse($this->refused('DELETE', 'DELETE'));
         $this->assertTrue($this->refused('GET', 'DELETE'), 'a GET took the DELETE nonce');
+    }
+}
+
+/** A module's REST route on a screen's controller: it takes the session, with a nonce. */
+final class RestNonceMethodModuleRoute extends \OWA\Core\AdminController
+{
+    public function __construct($params)
+    {
+        parent::__construct($params);
+        $this->setRequiredCapability('view_site_list');
+    }
+
+    public function success()
+    {
+        $this->set('rest_v1_data', ['ok' => true]);
+        $this->restResponse(200, 'rest_v1_data');
     }
 }
