@@ -2,32 +2,22 @@
 /**
  * The campaign parameters OWA reads off a landing URL: each role's own
  * parameter (CoreAPI::NS plus the role,
- * TrackingEventHelpers::CAMPAIGN_KEYS), its utm_ counterpart (UTM_KEYS), and
- * the raw column the value is stored in, from the property registry
- * (modules/Base/config/tracking_properties.json).
+ * TrackingEventHelpers::CAMPAIGN_KEYS) and its utm_ counterpart (UTM_KEYS).
  */
 
 use OWA\Module\Base\Classes\TrackingEventHelpers;
 
 return function () {
 
-    $ns       = \OWA\Core\CoreAPI::NS;
-    $registry = json_decode( (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/config/tracking_properties.json' ), true );
-
-    if ( ! is_array( $registry ) ) {
-        throw new RuntimeException( 'Could not read the property registry.' );
-    }
-
-    $out = "| Role | OWA parameter | `utm_` parameter | Stored in |\n|---|---|---|---|\n";
+    $ns  = \OWA\Core\CoreAPI::NS;
+    $out = "| Role | OWA parameter | `utm_` parameter |\n|---|---|---|\n";
 
     foreach ( TrackingEventHelpers::CAMPAIGN_KEYS as $role => $property ) {
 
-        $utm    = array_keys( TrackingEventHelpers::UTM_KEYS, $property, true );
-        $column = $registry[ $property ]['column'] ?? null;
+        $utm = array_keys( TrackingEventHelpers::UTM_KEYS, $property, true );
 
-        $out .= sprintf( "| `%s` | `%s` | %s | %s |\n", $role, $ns . $role,
-            $utm ? '`' . implode( '`, `', $utm ) . '`' : '—',
-            $column ? '`' . $column . '`' : 'not stored' );
+        $out .= sprintf( "| `%s` | `%s` | %s |\n", $role, $ns . $role,
+            $utm ? '`' . implode( '`, `', $utm ) . '`' : '—' );
     }
 
     return $out;

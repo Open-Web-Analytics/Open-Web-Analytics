@@ -10,7 +10,7 @@ use OWA\Module\Base\Classes\AppPasswords;
 
 return static function () {
 
-    $out = "| Access | `scope=` | Allows |\n|---|---|---|\n";
+    $out = "| Access | Allows |\n|---|---|\n";
 
     foreach ( AppPasswords::scopes() as $scope => $label ) {
 
@@ -18,7 +18,7 @@ return static function () {
             ? '`' . implode( '` and `', AppPasswords::READ_METHODS ) . '` requests'
             : 'Every request the user\'s role allows';
 
-        $out .= sprintf( "| **%s** | `%s` | %s |\n", $label, $scope, $allows );
+        $out .= sprintf( "| **%s** | %s |\n", $label, $allows );
     }
 
     return $out;

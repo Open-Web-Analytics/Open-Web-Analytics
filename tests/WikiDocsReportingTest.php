@@ -56,6 +56,19 @@ final class WikiDocsReportingTest extends TestCase
         }
     }
 
+    public function testTheUserVariantListsEveryPeriodWithoutItsValue(): void
+    {
+        $md = self::section( 'report-periods-user' );
+
+        $this->assertStringStartsWith( "| Predefined period | Covers |\n", $md );
+
+        foreach ( ( new TimePeriod() )->getPeriodLabels() as $period => $p ) {
+
+            $this->assertStringContainsString( "| {$p['label']} | {$p['covers']} |", $md );
+            $this->assertStringNotContainsString( "`$period`", $md );
+        }
+    }
+
     /**
      * The date picker has no list of periods of its own: it is handed the
      * server's (ReportController::periodPickerConfig), so it cannot offer one
@@ -95,7 +108,15 @@ final class WikiDocsReportingTest extends TestCase
             $this->assertMatchesRegularExpression(
                 '/^\| \*\*' . preg_quote( $set['label'], '/' ) . '\*\* \| ' . preg_quote( MetricSets::SHOWN_WHEN[ $key ], '/' ) . ' \| /m',
                 $md, "metric set $key is not on the page" );
+
+            $this->assertStringNotContainsString( '`', MetricSets::SHOWN_WHEN[ $key ], "metric set $key names a key, not what the screens show" );
         }
+
+        $label = \OWA\Core\Module::settingsRegistry()['fields']['base|enableEcommerceReporting']['label'] ?? '';
+
+        $this->assertNotSame( '', $label );
+        $this->assertStringContainsString( '**' . $label . '**', MetricSets::SHOWN_WHEN['ecommerce'],
+            'the Ecommerce tab is named by the setting\'s label' );
 
         $this->assertStringContainsString( 'Goal Events', $md, 'metrics are shown by label' );
     }
@@ -170,7 +191,8 @@ final class WikiDocsReportingTest extends TestCase
         foreach ( CustomReports::WIDGET_TYPES as $type => $label ) {
 
             $this->assertStringContainsString(
-                "| **$label** (`$type`) | " . CustomReports::WIDGET_TYPE_HINTS[ $type ] . ' | ', $md );
+                "| **$label** | " . CustomReports::WIDGET_TYPE_HINTS[ $type ] . ' | ', $md );
+            $this->assertStringNotContainsString( "`$type`", $md, "the end-user table names the $type type id" );
         }
 
         $this->assertStringContainsString( 'up to ' . CustomReports::MAX_WIDGETS . ' widgets', $md );

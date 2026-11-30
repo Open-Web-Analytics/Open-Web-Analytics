@@ -59,8 +59,8 @@ return function () {
             $width .= ', always';
         }
 
-        $out .= sprintf( "| **%s** (`%s`) | %s | %s | %s | %s |\n",
-            $cell( $label ), $type, $cell( CR::WIDGET_TYPE_HINTS[ $type ] ?? '' ) ?: '—',
+        $out .= sprintf( "| **%s** | %s | %s | %s | %s |\n",
+            $cell( $label ), $cell( CR::WIDGET_TYPE_HINTS[ $type ] ?? '' ) ?: '—',
             $metrics, $dimensions, $width );
     }
 
