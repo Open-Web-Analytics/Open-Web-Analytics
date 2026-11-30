@@ -255,6 +255,17 @@ final class DomstreamReportListTest extends TestCase
         $this->assertStringNotContainsString('overlayToken', json_encode($row['play']['value']));
     }
 
+    /** Every column has a heading of its own; the grid falls back to the column's name, such as "play", without one. */
+    public function testEveryColumnHasAHeading(): void
+    {
+        $set = $this->call('asResultSet', [], array_values($this->recordings()), 3);
+
+        $this->assertSame(
+            ['recorded' => 'Recorded', 'page' => 'Page', 'length' => 'Length', 'clicks' => 'Clicks',
+                'keypresses' => 'Key Presses', 'samples' => 'Events', 'play' => 'Play'],
+            array_map(static function ($cell) { return $cell['label']; }, $set['resultsRows'][0]));
+    }
+
     /**
      * The list is of the Property: a recording on any of its Profiles is in
      * it, and is played back through the Profile it was recorded on.
