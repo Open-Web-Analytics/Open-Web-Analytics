@@ -599,9 +599,9 @@ function docsGoals(): array
     return [
         ['Order_Completed', 'page_view', 'all', 'once_per_session', 0, 1,
             [['page_path', 'exact', docsThanksPath()]]],
-        ['Newsletter_Signup', 'newsletter_signup', 'all', 'once_per_event', 100, 1, []],
-        ['Tent_Guide_Read', 'page_view', 'all', 'once_per_session', 0, 0,
-            [['page_path', 'begins', '/blog/how-to-choose-a-tent']]],
+        ['Newsletter_Signup', 'page_view', 'all', 'once_per_event', 100, 1,
+            [['page_path', 'exact', '/newsletter/thanks']]],
+        ['Size_Guide_Opened', 'size_guide_opened', 'all', 'once_per_event', 0, 0, []],
     ];
 }
 
@@ -626,8 +626,8 @@ function argJson(string $arg): array
 
 /**
  * The goal event definitions, then the events they count: an order
- * confirmation page after most checkouts, and a newsletter signup in a third
- * of the sessions that read the blog. The cube is built again at the end.
+ * confirmation page after most checkouts, and the newsletter's thank-you page
+ * in a third of the sessions that read the blog. The cube is built again at the end.
  */
 function seedGoals(): array
 {
@@ -687,7 +687,7 @@ function seedGoals(): array
 
     $logged = 0;
 
-    if (rawEventCount('newsletter_signup') === 0) {
+    if (!sessionsThatViewed(docsThanksPath())) {
 
         foreach (sessionsThatViewed('/checkout') as $s) {
             if (mt_rand(1, 10) <= 7) {
@@ -699,7 +699,9 @@ function seedGoals(): array
 
         foreach (sessionsThatViewed('/blog/', true) as $s) {
             if (mt_rand(1, 3) === 1) {
-                $logged += logInSession($s, 'newsletter_signup', $s['page_path'], DOCS_PAGES[$s['page_path']] ?? 'Blog', 25);
+                $logged += logInSession($s, 'base.page_request', '/newsletter/thanks', 'You are subscribed', 25, [
+                    'HTTP_REFERER' => DOCS_SITE_DOMAIN . $s['page_path'],
+                ]);
             }
         }
     }
@@ -709,7 +711,7 @@ function seedGoals(): array
     $raw  = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
     $kept = db()->get_results(sprintf(
         "SELECT event_type, is_goal_event, COUNT(*) AS n FROM %s WHERE site_id = '%s'"
-        . " AND (is_goal_event = 1 OR event_type = 'newsletter_signup') GROUP BY event_type, is_goal_event",
+        . " AND is_goal_event = 1 GROUP BY event_type, is_goal_event",
         $raw, db()->prepare(DOCS_SITE_ID)));
 
     return ['goals' => $ids, 'events' => $logged, 'stored' => $kept, 'cube' => $cube];
