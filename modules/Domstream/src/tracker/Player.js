@@ -18,8 +18,29 @@ import { OverlayDom } from '../../../Base/src/tracker/OverlayDom.js';
 /** Longest pause replayed as-is; anything longer is shortened to this. */
 const MAX_PAUSE_MSEC = 2000;
 
-/** The status line when the recording is not fetched, without the launcher's translation. */
-const FETCH_FAILED = 'The recording could not be loaded.';
+/**
+ * The player's text in English. The launcher sends each one translated
+ * (PlayerLauncher::playerStrings(), the overlay params' strings); a key it
+ * does not send is shown in English.
+ */
+const STRINGS = {
+    fetchFailed:      'The recording could not be loaded.',
+    ready:            'Ready.',
+    noSamples:        'This recording has no samples.',
+    playing:          'Playing...',
+    finished:         'Finished.',
+    pointerAt:        'Pointer at %1$s, %2$s',
+    scrolledTo:       'Scrolled to %s',
+    clickAt:          'Click at %1$s, %2$s',
+    clicked:          'Clicked:',
+    thePage:          'the page',
+    keyPressedIn:     'Key pressed in %s',
+    keyPressedInPage: 'Key pressed in the page',
+    play:             'Play',
+    pause:            'Pause',
+    hide:             'Hide',
+    showPlayer:       'Show the player',
+};
 
 class Player {
 
@@ -52,7 +73,7 @@ class Player {
         this.x       = 0;
         this.y       = 0;
 
-        this.setStatus( this.samples.length ? 'Ready.' : 'This recording has no samples.' );
+        this.setStatus( Player.text( this.samples.length ? 'ready' : 'noSamples' ) );
     }
 
     /**
@@ -66,7 +87,7 @@ class Player {
         if ( ! OWA_instance.isOwaServerUrl( params.api_url ) ) {
 
             OWA_instance.debug( 'Recording not fetched: the URL is not this OWA server.' );
-            this.setStatus( Player.fetchFailedMessage( params ) );
+            this.setStatus( Player.text( 'fetchFailed' ) );
 
             return;
         }
@@ -74,22 +95,30 @@ class Player {
         // A plain cross-origin GET for JSON: the credentials ride the query
         // string, so this stays a CORS simple request.
         OverlayDom.getJson( params.api_url, ( data ) => this.load( data ),
-            () => this.setStatus( Player.fetchFailedMessage( params ) ) );
+            () => this.setStatus( Player.text( 'fetchFailed' ) ) );
     }
 
     /**
-     * The status line for a recording not fetched: the launcher's translation
-     * (PlayerLauncher::overlayParams(), strings.fetchFailed), else the English.
+     * One of STRINGS, as the launcher translated it, else in English, with
+     * its %s (or %1$s, %2$s) replaced by values in order.
      *
-     * @param {Object} params the overlay session's
+     * @param {string} key    a key of STRINGS
+     * @param {...*}   values
      * @return {string}
      */
-    static fetchFailedMessage( params ) {
+    static text( key, ...values ) {
 
-        var strings = params && params.strings;
-        var message = strings && typeof strings === 'object' ? strings.fetchFailed : '';
+        var params  = OWA_instance.getOverlayParams() || {};
+        var strings = params.strings && typeof params.strings === 'object' ? params.strings : {};
+        var text    = typeof strings[ key ] === 'string' && strings[ key ] !== '' ? strings[ key ] : STRINGS[ key ];
+        var next    = 0;
 
-        return typeof message === 'string' && message !== '' ? message : FETCH_FAILED;
+        return String( text ).replace( /%(?:(\d+)\$)?s/g, function ( _match, position ) {
+
+            var value = values[ position ? Number( position ) - 1 : next++ ];
+
+            return value === undefined ? '' : String( value );
+        } );
     }
 
     play() {
@@ -107,7 +136,7 @@ class Player {
         }
 
         this.playing = true;
-        this.setStatus( 'Playing...' );
+        this.setStatus( Player.text( 'playing' ) );
         this.next();
     }
 
@@ -128,7 +157,7 @@ class Player {
             start.classList.remove( 'active' );
         }
 
-        this.setStatus( 'Ready.' );
+        this.setStatus( Player.text( 'ready' ) );
     }
 
     next() {
@@ -141,7 +170,7 @@ class Player {
         if ( this.step >= this.samples.length ) {
 
             this.playing = false;
-            this.setStatus( 'Finished.' );
+            this.setStatus( Player.text( 'finished' ) );
 
             return;
         }
@@ -189,13 +218,13 @@ class Player {
             cursor.style.left = x + 'px';
         }
 
-        this.setStatus( 'Pointer at ' + x + ', ' + y );
+        this.setStatus( Player.text( 'pointerAt', x, y ) );
     }
 
     scrollViewport( y ) {
 
         window.scroll( 0, y );
-        this.setStatus( 'Scrolled to ' + y );
+        this.setStatus( Player.text( 'scrolledTo', y ) );
     }
 
     /** A CSS selector for an element the recording names, or '' if it names none. */
@@ -224,10 +253,10 @@ class Player {
         marker.style.zIndex   = '89';
         document.body.appendChild( marker );
 
-        var label = Player.selector( tag, id, name ) || tag || 'the page';
+        var label = Player.selector( tag, id, name ) || tag || Player.text( 'thePage' );
 
-        this.setStatus( 'Click at ' + x + ', ' + y );
-        this.showNotification( label, 'Clicked:' );
+        this.setStatus( Player.text( 'clickAt', x, y ) );
+        this.showNotification( label, Player.text( 'clicked' ) );
     }
 
     keyPressed( tag, id, name ) {
@@ -241,7 +270,9 @@ class Player {
             setTimeout( () => node.classList.remove( 'owa-key-pressed' ), 300 );
         }
 
-        this.setStatus( 'Key pressed in ' + ( selector || tag || 'the page' ) );
+        this.setStatus( selector || tag
+            ? Player.text( 'keyPressedIn', selector || tag )
+            : Player.text( 'keyPressedInPage' ) );
     }
 
     /**
@@ -253,9 +284,9 @@ class Player {
 
         var panel = OverlayDom.element( 'div', { id: 'owa_overlay' }, [
             OverlayDom.element( 'div', { id: 'owa_overlay_logo' } ),
-            OverlayDom.control( 'owa_player_start', 'Play' ),
-            OverlayDom.control( 'owa_player_stop', 'Pause' ),
-            OverlayDom.control( 'owa_player_close', 'Hide' ),
+            OverlayDom.control( 'owa_player_start', Player.text( 'play' ) ),
+            OverlayDom.control( 'owa_player_stop', Player.text( 'pause' ) ),
+            OverlayDom.control( 'owa_player_close', Player.text( 'hide' ) ),
             OverlayDom.element( 'div', { id: 'owa-overlay-status', 'data-ui': 'overlay:status' }, [ '...' ] )
         ] );
 
@@ -263,7 +294,7 @@ class Player {
             id: 'owa_overlay_hidden',
             role: 'button',
             tabindex: '0',
-            'aria-label': 'Show the player',
+            'aria-label': Player.text( 'showPlayer' ),
             hidden: true
         } );
 

@@ -74,6 +74,24 @@ final class DomstreamPlayerLauncherTest extends TestCase
             $this->params()['strings']['fetchFailed'] );
     }
 
+    /** Every string Player.js shows is sent translated, under the key Player.js reads. */
+    public function testTheParamsCarryEveryPlayerString(): void
+    {
+        $source = (string) file_get_contents( __DIR__ . '/../modules/Domstream/src/tracker/Player.js' );
+
+        $this->assertSame( 1, preg_match( '/const STRINGS = \{(.*?)\n\};/s', $source, $m ), 'Player.js declares STRINGS' );
+        preg_match_all( "/^\s*(\w+):\s*'((?:[^'\\\\]|\\\\.)*)',?\s*$/m", $m[1], $pairs, PREG_SET_ORDER );
+
+        $english = [];
+        foreach ( $pairs as $pair ) {
+            $english[ $pair[1] ] = stripslashes( $pair[2] );
+        }
+
+        $this->assertNotEmpty( $english );
+        $this->assertSame( $english, PlayerLauncher::playerStrings(), 'the English matches, key for key' );
+        $this->assertSame( PlayerLauncher::playerStrings(), $this->params()['strings'] );
+    }
+
     public function testARecordingIdThatIsNotOneOpensNothing(): void
     {
         foreach ( [ '', '0', '-1', 'abc', '1 OR 1=1', str_repeat( '9', 20 ) ] as $id ) {
