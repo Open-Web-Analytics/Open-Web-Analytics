@@ -201,7 +201,7 @@ final class ParamsTest extends TestCase
             'filters' => ['type' => 'objects', 'keys' => ['dimension', 'value']],
         ];
 
-        $taken = ['rows' => ['pagePath' => ['/a']], 'filters' => [['dimension' => 'pagePath', 'value' => '/a'], []]];
+        $taken = ['rows' => ['pagePath' => ['/a']], 'filters' => [['dimension' => 'pagePath', 'value' => '/a'], [], ['dimension' => 'pageTitle', 'value' => null]]];
 
         $this->assertSame([], Params::problems($declared, $taken));
         $this->assertSame($taken, Params::values($declared, $taken));

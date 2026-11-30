@@ -2,18 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openDashboard, openReport } = require('./fixtures');
 const { fieldChooser, pickField } = require('./field-chooser.js');
 
-/** Whether a request is a report widget's query: a POST to base.reportQueryAjax. */
-const isReportQuery = (r) => /[?&](owa_)?do=base\.reportQueryAjax(&|$)/.test(r.url());
-
-/** A report query's JSON body. */
-const queryOf = (r) => JSON.parse(r.postData() || '{}');
-
-/** A report query's filters as a link writes them: `name<op>value`, comma separated. */
-const filtersOf = (body) => [
-    ...(body.dimensionFilters || []).map((p) => [p.dimension, p]),
-    ...(body.metricFilters || []).map((p) => [p.metric, p]),
-].map(([name, p]) => name + ({ empty: '==(not set)', notEmpty: '!=(not set)' }[p.operator]
-    || (p.operator || '==') + (p.value === undefined ? '' : p.value))).join(',');
+const { isReportQuery, queryOf, filtersOf } = require('./report-query.js');
 
 /**
  * A visits table's Visit Start cells, asserting it is the first column after

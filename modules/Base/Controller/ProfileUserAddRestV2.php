@@ -39,22 +39,14 @@ class ProfileUserAddRestV2 extends \OWA\Core\Controller\Rest\V2 {
     }
 
     /**
-     * The Property of the Profile the path names; null for none.
+     * The Profile the path names, as PropertyScopedAccess reads a siteId: its
+     * Property's access is checked, or the Profile's when it has none.
      *
-     * @return string|null
+     * @return string
      */
-    protected function requestObjectPropertyId() {
+    protected function getCurrentSiteId() {
 
-        $profileId = (string) $this->param( 'profileId' );
-
-        if ( $profileId === '' ) {
-
-            return null;
-        }
-
-        $site = \OWA\Module\Base\Entity\Site::forSiteId( $profileId );
-
-        return $site->wasPersisted() ? (string) $site->get( 'property_id' ) : null;
+        return (string) $this->param( 'profileId' );
     }
 
     /**

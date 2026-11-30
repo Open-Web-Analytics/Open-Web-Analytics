@@ -25,7 +25,7 @@ namespace OWA\Core;
  *   retired      a message: the parameter is gone, and naming it is refused
  *                with this. It is left out of the reference.
  *   blank        true: an empty value is taken, and read as ''
- *   keys         objects: the keys an item may have, each a scalar value
+ *   keys         objects: the keys an item may have, each a scalar value or null
  *
  * `object` and `objects` take a JSON body's values: an object, and a list
  * of objects. Neither is read from a query string.
@@ -425,7 +425,8 @@ class Params {
 
             foreach ( $item as $key => $v ) {
 
-                if ( ( $keys && ! in_array( (string) $key, $keys, true ) ) || ! is_scalar( $v ) ) {
+                // A null value is one the request's cleaning emptied (Sanitize::cleanInput()).
+                if ( ( $keys && ! in_array( (string) $key, $keys, true ) ) || ( $v !== null && ! is_scalar( $v ) ) ) {
 
                     return sprintf( \OWA\Core\CoreAPI::t( 'Each item takes %s, each a single value.' ), implode( ', ', $keys ) );
                 }

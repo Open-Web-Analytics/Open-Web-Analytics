@@ -184,19 +184,45 @@ final class UsersV2RestTest extends RestControllerTestCase
         $this->assertSame(1, $this->countSiteUserRows($site['id']));
     }
 
+    /** A Profile of no Property is granted as one of a Property is; an empty body is refused for its type (415), not a 500. */
+    public function testAProfileOfNoPropertyTakesAGrant(): void
+    {
+        $domain = 'https://owatest-v2noprop-' . $this->tok . '.example.com';
+        $site   = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $site->set('id', $site->generateId($domain));
+        $site->set('site_id', $site->generateId($domain));
+        $site->set('domain', $domain);
+        $site->set('name', 'No Property');
+        $this->assertNotFalse($site->create());
+        $this->trackForCleanup('base.site', $site->get('id'), 'id');
+        $this->trackForCleanup('base.site_user', $site->get('id'), 'site_id');
+
+        $target = $this->makeUser('viewer', 'noprop');
+        $admin  = $this->bearer();
+        $path   = 'base/v2/profiles/' . $site->get('site_id') . '/users';
+
+        $this->assertSame(415, $this->http('POST', ['owa_rest_params' => $path], $admin)['status']);
+
+        $r = $this->json('POST', $path, ['userId' => $target['user_id']], $admin);
+
+        $this->assertSame(201, $r['status'], $r['raw']);
+        $this->assertSame(1, $this->countSiteUserRows($site->get('id')));
+    }
+
     public function testAGrantNamesAProfileAndAUserThatExist(): void
     {
         $site   = $this->makeSite('v2grantbad');
         $target = $this->makeUser('viewer', 'grantbad');
         $admin  = $this->bearer();
 
+        // A path naming no Profile names no Property to be allowed on (403); a user that is not is a refused parameter (400).
         foreach ([
-            'base/v2/profiles/owatest-no-such-profile/users' => ['userId' => $target['user_id']],
-            'base/v2/profiles/' . $site['site_id'] . '/users' => ['userId' => 'owatest-no-such-user'],
-        ] as $path => $body) {
+            'base/v2/profiles/owatest-no-such-profile/users' => [['userId' => $target['user_id']], 403],
+            'base/v2/profiles/' . $site['site_id'] . '/users' => [['userId' => 'owatest-no-such-user'], 400],
+        ] as $path => [$body, $status]) {
             $r = $this->json('POST', $path, $body, $admin);
 
-            $this->assertSame(400, $r['status'], $path . ' ' . $r['raw']);
+            $this->assertSame($status, $r['status'], $path . ' ' . $r['raw']);
         }
 
         $this->assertSame(0, $this->countSiteUserRows($site['id']));
