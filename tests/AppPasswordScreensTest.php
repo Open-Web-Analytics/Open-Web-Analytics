@@ -369,6 +369,9 @@ final class AppPasswordScreensTest extends RestControllerTestCase
         $this->assertStringContainsString('id="owa_appPasswordDialog"', $html);
         $this->assertStringContainsString('class="owa_appPasswordToken"', $html);
 
+        // The example request is a 2.0 route.
+        $this->assertStringContainsString('https://owa.example.com/api/index.php?rest_params=base/v2/profiles', $html);
+
         $this->assertStringContainsString('name="lookup_id" data-field="lookup_id" value="abcdefghijkl"', $html);
         $this->assertStringContainsString('Never', $html);
 
