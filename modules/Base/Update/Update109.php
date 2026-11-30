@@ -15,8 +15,34 @@ namespace OWA\Module\Base\Update;
  *
  * Every row of owa_custom_report is read: a report's settings.constraints and
  * each widget's constraints, and a funnel's constraints. A filter already
- * parts is left alone, so up() can run twice. down() writes each one back as
+ * parts is left alone, so up() can run twice. down() writes a filter back as
  * text (ConstraintParts::toText()), which is the string the editor wrote.
+ *
+ * WHICH FILTERS WERE PARTS BEFORE. down() turns back into text only what was
+ * text before up():
+ *
+ *   custom reports and funnels  (replaces '') every filter. The application
+ *                               wrote none as parts: the editor wrote a
+ *                               widget's filter as text (applyPanel(), from
+ *                               OWA.filterPills.get()) and a new report starts
+ *                               with no settings; the funnel builder posted
+ *                               its filter as text and VisualizationSave
+ *                               stored it so; Update061 writes 1.x filters as
+ *                               text.
+ *   a user's version of a       (replaces set) only the filters up() wrote as
+ *   shipped report              parts, kept by row id and place in the
+ *                               filters_as_text_before_109 setting. The
+ *                               editor passed a shipped report's settings
+ *                               through as the shipped JSON gave them -- parts
+ *                               for campaigns, clicks, forms, scroll-depth and
+ *                               site-search -- and a widget it was not asked
+ *                               to change kept its filter as it opened: parts
+ *                               (content, dashboard, goals, latest-visits,
+ *                               traffic) when saved before the editor read a
+ *                               shipped widget's parts as text (#1724), text
+ *                               after. So the shipped files alone cannot say
+ *                               which a version held. down() removes the
+ *                               record.
  *
  * A row is LEFT AS IT IS, and named in the notice, when its definition does
  * not decode, or when a clause of one of its filters has no operator after a
@@ -42,7 +68,15 @@ namespace OWA\Module\Base\Update;
  */
 class Update109 extends \OWA\Core\Update {
 
+    use SettingRows;
+
     public $schema_version = 109;
+
+    /** What up() wrote as parts in users' versions of shipped reports: { rows: id => [ place, ... ] }. */
+    const BEFORE = 'filters_as_text_before_109';
+
+    /** Settings::INSTALL_SCOPE_ID, spelled out as Update043 does. */
+    const INSTALL_SCOPE_ID = '1';
 
     /** The shipped reports whose settings.constraints was text before this release, and that text. */
     const SHIPPED_TEXT = [
@@ -96,25 +130,56 @@ class Update109 extends \OWA\Core\Update {
     }
 
     /**
-     * A definition with every filter that is parts made text. Pure.
+     * A definition with every filter that is parts made text, or only those
+     * at $places. Pure.
      *
      * @param  array<string, mixed> $definition decoded
+     * @param  list<string>|null    $places     textPlaces()'s names; null for every filter
      * @return array<string, mixed>
      */
-    public static function toText( array $definition ) {
+    public static function toText( array $definition, $places = null ) {
 
-        return self::mapFilters( $definition, static function ( $filter ) {
+        return self::mapFilters( $definition, static function ( $filter, $place ) use ( $places ) {
+
+            if ( $places !== null && ! in_array( $place, $places, true ) ) {
+
+                return $filter;
+            }
 
             return is_array( $filter ) ? \OWA\Module\Base\Classes\ConstraintParts::toText( $filter ) : $filter;
         } );
     }
 
     /**
-     * The definition with $map applied to each filter it holds: settings,
-     * each widget's, and a funnel's.
+     * Where a definition holds a filter as text: `settings`, `constraints` (a
+     * funnel's) or `widgets.<key>`. Pure.
+     *
+     * @param  array<string, mixed> $definition decoded
+     * @return list<string>
+     */
+    public static function textPlaces( array $definition ) {
+
+        $places = [];
+
+        self::mapFilters( $definition, static function ( $filter, $place ) use ( &$places ) {
+
+            if ( is_string( $filter ) ) {
+
+                $places[] = $place;
+            }
+
+            return $filter;
+        } );
+
+        return $places;
+    }
+
+    /**
+     * The definition with $map applied to each filter it holds, with the name
+     * of its place: settings, each widget's, and a funnel's.
      *
      * @param  array<string, mixed> $definition
-     * @param  callable(mixed): mixed $map
+     * @param  callable(mixed, string): mixed $map
      * @return array<string, mixed>
      */
     private static function mapFilters( array $definition, callable $map ) {
@@ -122,19 +187,19 @@ class Update109 extends \OWA\Core\Update {
         if ( isset( $definition['settings'] ) && is_array( $definition['settings'] )
              && array_key_exists( 'constraints', $definition['settings'] ) ) {
 
-            $definition['settings']['constraints'] = $map( $definition['settings']['constraints'] );
+            $definition['settings']['constraints'] = $map( $definition['settings']['constraints'], 'settings' );
         }
 
         if ( array_key_exists( 'constraints', $definition ) ) {
 
-            $definition['constraints'] = $map( $definition['constraints'] );
+            $definition['constraints'] = $map( $definition['constraints'], 'constraints' );
         }
 
         foreach ( (array) ( $definition['widgets'] ?? [] ) as $i => $widget ) {
 
             if ( is_array( $widget ) && array_key_exists( 'constraints', $widget ) ) {
 
-                $definition['widgets'][ $i ]['constraints'] = $map( $widget['constraints'] );
+                $definition['widgets'][ $i ]['constraints'] = $map( $widget['constraints'], 'widgets.' . $i );
             }
         }
 
@@ -146,11 +211,12 @@ class Update109 extends \OWA\Core\Update {
      * stored in; the stored text itself when nothing changes, and null when
      * it cannot be converted.
      *
-     * @param  string $stored  as the column holds it
-     * @param  bool   $toParts up() or down()
+     * @param  string            $stored  as the column holds it
+     * @param  bool              $toParts up() or down()
+     * @param  list<string>|null $places  down() only: the filters to make text; null for every one
      * @return string|null
      */
-    public static function rewriteStored( $stored, $toParts ) {
+    public static function rewriteStored( $stored, $toParts, $places = null ) {
 
         $stored  = (string) $stored;
         $decoded = html_entity_decode( $stored, ENT_QUOTES );
@@ -161,7 +227,7 @@ class Update109 extends \OWA\Core\Update {
             return null;
         }
 
-        $after = $toParts ? self::toParts( $before ) : self::toText( $before );
+        $after = $toParts ? self::toParts( $before ) : self::toText( $before, $places );
 
         if ( $after === null ) {
 
@@ -179,7 +245,10 @@ class Update109 extends \OWA\Core\Update {
     }
 
     /**
-     * Convert every stored definition that has a filter.
+     * Convert every stored definition that has a filter: up() each one held
+     * as text, keeping the places of those in users' versions of shipped
+     * reports; down() every filter of a custom report or funnel, and of a
+     * version only the kept places.
      *
      * @param  bool $toParts
      * @return bool
@@ -187,24 +256,40 @@ class Update109 extends \OWA\Core\Update {
     private function rewriteAll( $toParts ) {
 
         $db    = \OWA\Core\CoreAPI::dbSingleton();
-        $table = \OWA\Core\CoreAPI::entityFactory( 'base.custom_report' )->getTableName();
+        $table = $this->tableFor( 'base.custom_report' );
 
         // Narrowed by text, decided by structure.
-        $rows = (array) $db->get_results( sprintf( 'SELECT id, name, definition FROM %s WHERE definition LIKE ?', $table ),
+        $rows = (array) $db->get_results( sprintf( 'SELECT id, name, replaces, definition FROM %s WHERE definition LIKE ?', $table ),
             [ '%constraints%' ] );
 
-        $rewritten = 0;
+        $record = $this->record();
+        $kept   = isset( $record['rows'] ) && is_array( $record['rows'] ) ? $record['rows'] : [];
+        $writes = [];
 
         foreach ( $rows as $row ) {
 
-            $row    = (array) $row;
-            $stored = (string) $row['definition'];
-            $text   = self::rewriteStored( $stored, $toParts );
+            $row     = (array) $row;
+            $id      = (string) $row['id'];
+            $stored  = (string) $row['definition'];
+            $version = (string) ( $row['replaces'] ?? '' ) !== '';
+            $places  = null;
+
+            if ( ! $toParts && $version ) {
+
+                $places = isset( $kept[ $id ] ) ? array_values( (array) $kept[ $id ] ) : [];
+
+                if ( ! $places ) {
+
+                    continue;
+                }
+            }
+
+            $text = self::rewriteStored( $stored, $toParts, $places );
 
             if ( $text === null ) {
 
                 $this->e->notice( sprintf( 'Custom report "%s" (%s): its definition or a filter in it cannot be read; left as it is.',
-                    $row['name'], $row['id'] ) );
+                    $row['name'], $id ) );
 
                 continue;
             }
@@ -214,20 +299,45 @@ class Update109 extends \OWA\Core\Update {
                 continue;
             }
 
-            if ( $db->query( sprintf( 'UPDATE %s SET definition = ? WHERE id = ?', $table ), [ $text, $row['id'] ] ) === false ) {
+            if ( $toParts && $version ) {
 
-                $this->e->notice( sprintf( 'Rewriting the filters of custom report %s failed.', $row['id'] ) );
+                $decoded     = (array) json_decode( html_entity_decode( $stored, ENT_QUOTES ), true );
+                $kept[ $id ] = array_values( array_unique( array_merge(
+                    (array) ( $kept[ $id ] ?? [] ), self::textPlaces( $decoded ) ) ) );
+            }
+
+            $writes[ $id ] = $text;
+        }
+
+        // Kept before anything changes, so a run that stops part way can still be undone.
+        if ( $toParts && $kept && ! $this->writeRecord( serialize( [ 'rows' => $kept ] ) ) ) {
+
+            $this->e->notice( sprintf( 'Keeping the converted filters in %s failed.', self::BEFORE ) );
+
+            return false;
+        }
+
+        foreach ( $writes as $id => $text ) {
+
+            if ( $db->query( sprintf( 'UPDATE %s SET definition = ? WHERE id = ?', $table ), [ $text, $id ] ) === false ) {
+
+                $this->e->notice( sprintf( 'Rewriting the filters of custom report %s failed.', $id ) );
 
                 return false;
             }
-
-            $rewritten++;
         }
 
-        if ( $rewritten ) {
+        if ( ! $toParts && $record && ! $this->deleteRecord() ) {
+
+            $this->e->notice( sprintf( 'Removing %s failed.', self::BEFORE ) );
+
+            return false;
+        }
+
+        if ( $writes ) {
 
             $this->e->notice( sprintf( 'Filters written as %s in %d saved %s.', $toParts ? 'parts' : 'text',
-                $rewritten, \OWA\Core\Lib::plural( $rewritten, 'report', 'reports' ) ) );
+                count( $writes ), \OWA\Core\Lib::plural( count( $writes ), 'report', 'reports' ) ) );
         }
 
         return true;
@@ -244,7 +354,7 @@ class Update109 extends \OWA\Core\Update {
     private function rehash( $toParts ) {
 
         $db    = \OWA\Core\CoreAPI::dbSingleton();
-        $table = \OWA\Core\CoreAPI::entityFactory( 'base.custom_report' )->getTableName();
+        $table = $this->tableFor( 'base.custom_report' );
 
         foreach ( self::SHIPPED_TEXT as $report_id => $text ) {
 

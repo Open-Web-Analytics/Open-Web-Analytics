@@ -9,11 +9,14 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * Update109: saved filters are stored as parts, not as text.
  *
  * The conversion is pure and tested without a database. The update itself is
- * run up, up again, down, down again and up, against fixture rows, so the
- * database the suite runs against ends where it started.
+ * run against scratch copies of owa_custom_report and owa_setting, so the
+ * install's own rows are neither read nor changed.
  */
 final class Update109Test extends TestCase
 {
+    const REPORTS  = 'owa_custom_report_update109_test';
+    const SETTINGS = 'owa_setting_update109_test';
+
     const REPORT     = '1090000000000109001';
     const ENCODED    = '1090000000000109002';
     const FUNNEL     = '1090000000000109003';
@@ -21,12 +24,27 @@ final class Update109Test extends TestCase
     const PARTS      = '1090000000000109005';
     const VERSION    = '1090000000000109006';
     const OLDER      = '1090000000000109007';
+    const CLICKS     = '1090000000000109008';
+    const DASHBOARD  = '1090000000000109009';
 
     private Update109 $update;
 
     protected function setUp(): void
     {
         $this->update = new Update109();
+
+        if (!owa_test_db_available()) {
+            return;
+        }
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach ([self::REPORTS => 'base.custom_report', self::SETTINGS => 'base.setting'] as $scratch => $entity) {
+            $db->query('DROP TABLE IF EXISTS ' . $scratch);
+            $db->query(sprintf('CREATE TABLE %s LIKE %s', $scratch, \OWA\Core\CoreAPI::entityFactory($entity)->getTableName()));
+        }
+
+        $this->update->tables = ['base.custom_report' => self::REPORTS, 'base.setting' => self::SETTINGS];
     }
 
     protected function tearDown(): void
@@ -35,11 +53,16 @@ final class Update109Test extends TestCase
             return;
         }
 
-        $this->update->up();
+        foreach ([self::REPORTS, self::SETTINGS] as $scratch) {
+            \OWA\Core\CoreAPI::dbSingleton()->query('DROP TABLE IF EXISTS ' . $scratch);
+        }
+    }
 
-        \OWA\Core\CoreAPI::dbSingleton()->query(
-            'DELETE FROM owa_custom_report WHERE id IN (?, ?, ?, ?, ?, ?, ?)',
-            [self::REPORT, self::ENCODED, self::FUNNEL, self::UNREADABLE, self::PARTS, self::VERSION, self::OLDER]);
+    private function requireDb(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('rewrites scratch copies of owa_custom_report and owa_setting');
+        }
     }
 
     public function testTheModuleAsksForIt(): void
@@ -112,9 +135,7 @@ final class Update109Test extends TestCase
 
     public function testUpTwiceThenDownTwiceThenUpAgain(): void
     {
-        if (!owa_test_db_available()) {
-            $this->markTestSkipped('rewrites owa_custom_report');
-        }
+        $this->requireDb();
 
         $plain   = json_encode($this->oldReport());
         $encoded = htmlspecialchars($plain, ENT_QUOTES);
@@ -161,6 +182,97 @@ final class Update109Test extends TestCase
         $this->assertSame($hashes['parts'], $this->stored(self::VERSION, 'replaces_hash'));
     }
 
+    /**
+     * A table as it stood before Update109: a custom report and a funnel with
+     * filters as text, which the editor and the funnel builder wrote; a
+     * version of clicks whose settings filter the editor passed through as the
+     * parts clicks.json gave; a version of referring-sites whose settings
+     * filter was text; and a version of the Dashboard saved before #1724, one
+     * widget keeping its shipped parts and one the author edited as text.
+     *
+     * up() then down() gives every row back byte for byte, and a second up()
+     * changes nothing.
+     *
+     * @covers-setting base.filters_as_text_before_109
+     */
+    public function testDownGivesBackThePre109TableExactly(): void
+    {
+        $this->requireDb();
+
+        $custom = json_encode($this->oldReport());
+        $funnel = json_encode($this->oldFunnel());
+        $clicks = json_encode([
+            'title'    => 'Clicks',
+            'widgets'  => [['type' => 'grid', 'query' => ['metrics' => 'eventCount', 'dimensions' => 'pagePath']]],
+            'settings' => ['constraints' => [['dimension' => 'eventName', 'value' => 'click']]],
+        ]);
+        $referring = json_encode([
+            'title'    => 'Referring Sites',
+            'widgets'  => [['type' => 'grid', 'query' => ['metrics' => 'sessions', 'dimensions' => 'sessionSource'],
+                            'constraints' => 'sessionSource!=(not set)']],
+            'settings' => ['constraints' => 'sessionMedium==referral'],
+        ]);
+        $dashboard = json_encode([
+            'title'   => 'Dashboard',
+            'widgets' => [
+                ['type' => 'grid', 'query' => ['metrics' => 'sessions', 'dimensions' => 'sessionSource'],
+                 'constraints' => [['dimension' => 'sessionMedium', 'value' => 'referral']]],
+                ['type' => 'grid', 'query' => ['metrics' => 'sessions', 'dimensions' => 'pagePath'],
+                 'constraints' => 'sessionStartTime!=(not set),pageTitle=@a%2Cb'],
+            ],
+        ]);
+
+        $this->report(self::REPORT, $custom);
+        $this->report(self::FUNNEL, $funnel, 'visualization');
+        $this->report(self::CLICKS, $clicks, 'report', 'clicks', 'clicks-hash');
+        $this->report(self::VERSION, $referring, 'report', 'referring-sites', 'referring-hash');
+        $this->report(self::DASHBOARD, $dashboard, 'report', 'dashboard', 'dashboard-hash');
+
+        $before = $this->table();
+
+        $this->assertTrue($this->update->up());
+
+        $up = $this->table();
+
+        $this->assertSame([['dimension' => 'sessionMedium', 'value' => 'referral']],
+            json_decode($this->stored(self::VERSION), true)['settings']['constraints']);
+        $this->assertSame([['dimension' => 'sessionStartTime', 'operator' => 'notEmpty'],
+                           ['dimension' => 'pageTitle', 'operator' => '=@', 'value' => 'a,b']],
+            json_decode($this->stored(self::DASHBOARD), true)['widgets'][1]['constraints']);
+        $this->assertSame($clicks, $this->stored(self::CLICKS), 'parts are left as they are');
+
+        $this->assertTrue($this->update->up());
+        $this->assertSame($up, $this->table(), 'the second up() changes nothing');
+
+        $this->assertTrue($this->update->down());
+        $this->assertSame($before, $this->table(), 'down() gives back every row byte for byte');
+        $this->assertSame(0, (int) ((array) \OWA\Core\CoreAPI::dbSingleton()->get_row(
+            'SELECT COUNT(*) AS n FROM ' . self::SETTINGS))['n'], 'and removes its record');
+
+        $this->assertTrue($this->update->down(), 'twice');
+        $this->assertSame($before, $this->table());
+    }
+
+    /**
+     * A version saved after the update keeps its parts through down(): the
+     * code before it drew a version's parts. A custom report's parts are
+     * text again, as only the editor's text was stored before.
+     */
+    public function testDownLeavesAVersionsNewPartsAndMakesACustomReportsText(): void
+    {
+        $this->requireDb();
+
+        $parts = json_encode($this->newReport());
+
+        $this->report(self::DASHBOARD, $parts, 'report', 'dashboard', 'dashboard-hash');
+        $this->report(self::PARTS, $parts);
+
+        $this->assertTrue($this->update->down());
+
+        $this->assertSame($parts, $this->stored(self::DASHBOARD));
+        $this->assertSame(json_encode($this->oldReport()), $this->stored(self::PARTS));
+    }
+
     /** A converted report is one the builder's rules accept, and draws. */
     public function testAConvertedReportValidates(): void
     {
@@ -183,7 +295,7 @@ final class Update109Test extends TestCase
                 ['type' => 'grid', 'query' => ['metrics' => 'sessions', 'dimensions' => 'sessionSource'],
                  'constraints' => 'sessionSource!=(not set)'],
             ],
-            'settings' => ['constraints' => 'attributedAd==(not set),pageViews>=2'],
+            'settings' => ['constraints' => 'attributedAd==(not set),sessionSource!@goo'],
         ];
     }
 
@@ -198,7 +310,7 @@ final class Update109Test extends TestCase
         $report['widgets'][2]['constraints'] = [['dimension' => 'sessionSource', 'operator' => 'notEmpty']];
         $report['settings']['constraints']   = [
             ['dimension' => 'attributedAd', 'operator' => 'empty'],
-            ['dimension' => 'pageViews', 'operator' => '>=', 'value' => '2'],
+            ['dimension' => 'sessionSource', 'operator' => '!@', 'value' => 'goo'],
         ];
 
         return $report;
@@ -226,13 +338,25 @@ final class Update109Test extends TestCase
     private function report(string $id, string $definition, string $type = 'report', string $replaces = '', string $hash = ''): void
     {
         $this->assertTrue((bool) \OWA\Core\CoreAPI::dbSingleton()->query(
-            'INSERT INTO owa_custom_report (id, name, report_type, definition, replaces, replaces_hash) VALUES (?, ?, ?, ?, ?, ?)',
+            sprintf('INSERT INTO %s (id, name, report_type, definition, replaces, replaces_hash) VALUES (?, ?, ?, ?, ?, ?)', self::REPORTS),
             [$id, 'Update109 probe', $type, $definition, $replaces, $hash]));
     }
 
     private function stored(string $id, string $column = 'definition'): string
     {
         return (string) ((array) \OWA\Core\CoreAPI::dbSingleton()->get_row(
-            sprintf('SELECT %s FROM owa_custom_report WHERE id = ?', $column), [$id]))[$column];
+            sprintf('SELECT %s FROM %s WHERE id = ?', $column, self::REPORTS), [$id]))[$column];
+    }
+
+    /** @return array<string, array<string, mixed>> every row, every column, by id */
+    private function table(): array
+    {
+        $rows = [];
+
+        foreach ((array) \OWA\Core\CoreAPI::dbSingleton()->get_results(sprintf('SELECT * FROM %s ORDER BY id', self::REPORTS)) as $row) {
+            $rows[(string) $row['id']] = (array) $row;
+        }
+
+        return $rows;
     }
 }

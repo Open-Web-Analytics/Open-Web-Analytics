@@ -696,7 +696,8 @@ class CustomReports {
      * else -- its title actions, its header -- would be theirs to set, on a
      * report others open.
      *
-     * A constraint reads no parameter: a saved report declares none.
+     * A constraint reads no parameter: a saved report declares none. It
+     * names a dimension, not a metric.
      *
      * @param Definition  $definition
      * @param string|null $property_id whose dimensions; see validate()
@@ -717,8 +718,25 @@ class CustomReports {
                 implode( ', ', self::SETTINGS_KEYS ), implode( ', ', $unknown ) );
         }
 
-        return self::constraintsProblem( $definition['settings']['constraints'] ?? null,
-            \OWA\Core\CoreAPI::t( 'The report filter' ), $property_id );
+        $constraints = $definition['settings']['constraints'] ?? null;
+        $where       = \OWA\Core\CoreAPI::t( 'The report filter' );
+        $error       = self::constraintsProblem( $constraints, $where, $property_id );
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
+
+        // Dimensions only: the report's filter applies to every widget.
+        foreach ( (array) $constraints as $part ) {
+
+            if ( ! self::isDimension( (string) $part['dimension'], $property_id ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%s names "%s", which is not a dimension.' ), $where, $part['dimension'] );
+            }
+        }
+
+        return '';
     }
 
     /**

@@ -171,6 +171,7 @@ return [
     '%s links from "%s", which it does not show. Its dimensions: %s.' => '%s links from "%s", which it does not show. Its dimensions: %s.',
     '%s links to report "%s", which is not registered.' => '%s links to report "%s", which is not registered.',
     '%s must be a list of IP addresses and CIDR ranges.' => '%s must be a list of IP addresses and CIDR ranges.',
+    '%s names "%s", which is not a dimension.' => '%s names "%s", which is not a dimension.',
     '%s names "%s", which is not a known dimension.' => '%s names "%s", which is not a known dimension.',
     '%s names "%s", which is not a known metric.' => '%s names "%s", which is not a known metric.',
     '%s names %d dimensions; the most is %d.' => '%s names %d dimensions; the most is %d.',

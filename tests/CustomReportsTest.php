@@ -415,6 +415,10 @@ final class CustomReportsTest extends TestCase
         $definition['settings'] = ['constraints' => [['dimension' => 'pagePath', 'fromParam' => 'pagePath']]];
         $this->assertStringContainsString('parameter', CustomReports::validate($definition));
 
+        // A widget's filter may name a metric; the report's, applied to every widget, may not.
+        $definition['settings'] = ['constraints' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '5']]];
+        $this->assertSame('The report filter names "pageViews", which is not a dimension.', CustomReports::validate($definition));
+
         $definition['settings'] = ['title_actions' => [['url' => 'https://example.test/']]];
         $this->assertStringContainsString('title_actions', CustomReports::validate($definition));
     }
