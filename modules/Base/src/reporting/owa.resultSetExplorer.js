@@ -16,6 +16,175 @@ OWA.resultSet = function( attributes ) {
 
         this[attribute] = attributes[attribute];
     }
+
+    // base.reportQueryAjax answers with its query; the widgets keep it as a URL (OWA.reportQuery).
+    if ( this.query && ! this.self ) {
+
+        this.self = OWA.reportQuery.url( this.query );
+
+        if ( this.more ) {
+            this.next = OWA.reportQuery.url( Object.assign( {}, this.query, { page: ( parseInt( this.query.page, 10 ) || 1 ) + 1 } ) );
+        }
+
+        if ( ( parseInt( this.query.page, 10 ) || 1 ) >= 2 ) {
+            this.previous = OWA.reportQuery.url( Object.assign( {}, this.query, { page: parseInt( this.query.page, 10 ) - 1 } ) );
+        }
+    }
+};
+
+/**
+ * A report query (base.reportQueryAjax) as the widgets hold it: a URL, the
+ * query's parameters on the action's own (report_query_url), its filters
+ * as the constraints string. That is the state the grid's controls change.
+ * Fetched, the URL becomes the action's JSON body (body()): the constraints
+ * string as dimensionFilters and metricFilters, rowValues as an object, and
+ * the page's nonce (report_query_nonce).
+ */
+OWA.reportQuery = {
+
+    /** The URL of a query: its parameters, its filters (parts) as the constraints string. */
+    url : function ( query ) {
+
+        var url     = OWA.reportQuery.action();
+        var clauses = [];
+
+        Object.keys( query || {} ).forEach( function ( key ) {
+
+            var value = query[ key ];
+
+            if ( key === 'dimensionFilters' || key === 'metricFilters' ) {
+
+                ( Array.isArray( value ) ? value : [] ).forEach( function ( part ) {
+                    clauses.push( OWA.reportQuery.clause( part, key === 'metricFilters' ? 'metric' : 'dimension' ) );
+                } );
+
+                return;
+            }
+
+            if ( value === null || value === undefined || value === '' ) {
+                return;
+            }
+
+            url.searchParams.set( key, typeof value === 'object' ? JSON.stringify( value ) : String( value ) );
+        } );
+
+        if ( clauses.length && ! url.searchParams.get( 'constraints' ) ) {
+            url.searchParams.set( 'constraints', OWA.dataGrid.formatConstraints( clauses ) );
+        }
+
+        return url.href;
+    },
+
+    /** A filter part as a constraint {name, operator, value}: an empty test as its clause tail. */
+    clause : function ( part, kind ) {
+
+        var tests = OWA.getSetting( 'constraint_empty_tests' ) || {};
+        var op    = String( part.operator || '==' );
+
+        if ( tests.hasOwnProperty( op ) ) {
+            return { name: String( part[ kind ] || '' ), operator: tests[ op ], value: '' };
+        }
+
+        return { name: String( part[ kind ] || '' ), operator: op, value: String( part.value === undefined ? '' : part.value ) };
+    },
+
+    /** A constraint {name, operator, value} as a part of its kind: `==` left out, an empty test by its name. */
+    part : function ( c, kind ) {
+
+        var tests = OWA.getSetting( 'constraint_empty_tests' ) || {};
+        var part  = {};
+
+        part[ kind ] = c.name;
+
+        for ( var name in tests ) {
+
+            if ( tests.hasOwnProperty( name ) && tests[ name ] === c.operator ) {
+                part.operator = name;
+                return part;
+            }
+        }
+
+        if ( c.operator !== '==' ) {
+            part.operator = c.operator;
+        }
+
+        part.value = c.value;
+
+        return part;
+    },
+
+    /** The action's URL (report_query_url). */
+    action : function () {
+
+        return new URL( OWA.getSetting( 'report_query_url' ) || '', window.location.href );
+    },
+
+    /**
+     * The JSON body of a query's URL: every parameter but the action's own
+     * and a nonce; the constraints string split into dimensionFilters and
+     * metricFilters, by whether the name is a metric's (metric_names);
+     * rowValues parsed.
+     */
+    body : function ( href ) {
+
+        var params  = new URL( href, window.location.href ).searchParams;
+        var own     = OWA.reportQuery.action().searchParams;
+        var metrics = OWA.getSetting( 'metric_names' ) || [];
+        var body    = {};
+
+        params.forEach( function ( value, key ) {
+
+            if ( own.has( key ) || key === 'nonce' || value === '' ) {
+                return;
+            }
+
+            if ( key === 'constraints' ) {
+
+                OWA.dataGrid.parseConstraints( value ).forEach( function ( c ) {
+
+                    var kind  = metrics.indexOf( c.name ) !== -1 ? 'metric' : 'dimension';
+                    var field = kind + 'Filters';
+
+                    ( body[ field ] = body[ field ] || [] ).push( OWA.reportQuery.part( c, kind ) );
+                } );
+
+                return;
+            }
+
+            if ( key === 'rowValues' ) {
+
+                try {
+                    body[ key ] = JSON.parse( value );
+                } catch ( e ) {
+                    body[ key ] = value;
+                }
+
+                return;
+            }
+
+            body[ key ] = value;
+        } );
+
+        body.nonce = OWA.getSetting( 'report_query_nonce' ) || '';
+
+        return body;
+    },
+
+    /**
+     * POSTs a query's URL to its action as JSON (body()). As jQuery.getJSON():
+     * done gets the answer, and the request's .fail() runs on any other status.
+     */
+    getJSON : function ( href, data, done ) {
+
+        return jQuery.ajax( {
+            url:         OWA.reportQuery.action().href,
+            method:      'POST',
+            contentType: 'application/json',
+            dataType:    'json',
+            data:        JSON.stringify( OWA.reportQuery.body( href ) ),
+            success:     done
+        } );
+    }
 };
 
 OWA.resultSet.prototype = {
@@ -459,7 +628,7 @@ OWA.resultSetExplorer.prototype = {
     getResultSet : function(url) {
 
         var that = this;
-        jQuery.getJSON(url, '', function (data) {that.hideLoader(); that.loader(data); })
+        OWA.reportQuery.getJSON(url, '', function (data) {that.hideLoader(); that.loader(data); })
             .fail( function () { that.hideLoader(); that.showLoadError(); } );
     },
 
@@ -468,7 +637,7 @@ OWA.resultSetExplorer.prototype = {
         url = url || this.resultSet.self;
 
         var that = this;
-        jQuery.getJSON(url, '', function (data) {that.clearLoadError(); that.setResultSet(data);})
+        OWA.reportQuery.getJSON(url, '', function (data) {that.clearLoadError(); that.setResultSet(data);})
             .fail( function () {
 
                 that.showLoadError();
@@ -947,7 +1116,7 @@ OWA.dataGrid = function(target_dom_id, options) {
 OWA.dataGrid.PAGE_SIZES = [ 10, 25, 50, 100 ];
 
 /**
- * The most rows one request returns: ReportsRest::MAX_RESULTS_PER_PAGE, which
+ * The most rows one request returns: ReportQueryRunner::MAX_RESULTS_PER_PAGE, which
  * config_dom.php puts in OWA.config. A card's Show more stops there.
  */
 OWA.dataGrid.maxRows = function () {

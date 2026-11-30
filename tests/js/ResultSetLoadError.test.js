@@ -24,7 +24,7 @@ describe('a result set request that fails', () => {
     beforeEach(() => {
         document.body.innerHTML = '<div id="grid"></div>';
         OWA.setSetting('baseUrl', 'https://owa.test/');
-        jest.spyOn($, 'getJSON').mockImplementation(() => {
+        jest.spyOn(OWA.reportQuery, 'getJSON').mockImplementation(() => {
             const d = $.Deferred();
             fail = () => d.reject({ status: 500 }, 'error');
             return d.promise();
@@ -71,7 +71,7 @@ describe('a result set request that fails', () => {
 
         expect($('#grid .owa_loadError').length).toBe(1);
 
-        $.getJSON.mockImplementation((u, d, done) => {
+        OWA.reportQuery.getJSON.mockImplementation((u, d, done) => {
             done({ guid: 'x' });
             return $.Deferred().resolve().promise();
         });

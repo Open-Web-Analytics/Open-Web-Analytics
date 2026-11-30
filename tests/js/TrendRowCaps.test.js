@@ -72,7 +72,7 @@ describe( 'the grid\'s rows, more than a page of them', () => {
         };
         const asked = [];
 
-        jest.spyOn( $, 'getJSON' ).mockImplementation( ( u, d, done ) => {
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( u, d, done ) => {
             asked.push( u );
             done( { data: pages[ new URL( u ).searchParams.get( 'page' ) || 1 ] } );
 

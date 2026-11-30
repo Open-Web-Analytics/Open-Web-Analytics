@@ -171,20 +171,22 @@ final class TemplateScriptDataTest extends TestCase
         $this->assertIsArray( $config['dimensions'] );
     }
 
-    /** Each URL carries the nonce for the method its call uses: a nonce is minted for one method (RestNonceMethodTest). */
-    public function testTheBellIsHandedAUrlPerMethod(): void
+    /** The bell is handed each Ajax action and its nonce. */
+    public function testTheBellIsHandedItsAjaxActions(): void
     {
         $this->requireDb();
 
         $html = $this->screen( '\\OWA\\Module\\Base\\Controller\\CustomReports', [ 'siteId' => self::$siteId ] );
 
-        foreach ( [ 'read' => 'GET', 'mark-read' => 'POST', 'dismiss' => 'DELETE' ] as $which => $method ) {
+        foreach ( [ 'read' => 'base.notificationsAjax', 'mark-read' => 'base.notificationMarkReadAjax',
+                    'dismiss' => 'base.notificationDismissAjax' ] as $which => $action ) {
 
             $this->assertSame( 1, preg_match( '~data-owa-notifications-' . $which . '="([^"]+)"~', $html, $m ), "no $which URL" );
             parse_str( (string) parse_url( html_entity_decode( $m[1] ), PHP_URL_QUERY ), $query );
-            $this->assertSame( 'notifications', $query['do'] ?? null, "$which URL names another route" );
-            $this->assertSame( \OWA\Core\CoreAPI::createRestApiNonce( 'v1', 'base', 'notifications', $method ), $query['nonce'] ?? null,
-                "the $which URL does not carry the nonce minted for $method" );
+            $this->assertSame( [ 'do' => $action ], $query, "$which URL" );
+
+            $this->assertSame( 1, preg_match( '~data-owa-notifications-' . $which . '-nonce="([^"]+)"~', $html, $m ), "no $which nonce" );
+            $this->assertSame( \OWA\Core\CoreAPI::createNonce( $action ), $m[1] );
         }
     }
 
@@ -240,7 +242,7 @@ final class TemplateScriptDataTest extends TestCase
 
     /**
      * Each widget is handed over as the global its explorer is published as,
-     * the element it draws into, its API link and what it is told to draw;
+     * the element it draws into, its query and what it is told to draw;
      * the set names the trend and grid that are linked.
      */
     public function testAReportHandsOverEachWidget(): void
@@ -257,9 +259,10 @@ final class TemplateScriptDataTest extends TestCase
             $this->assertStringContainsString( 'id="' . $widget['container'] . '"', $html, "$name draws into an element the page does not have" );
             $this->assertTrue( $widget['load'], "$name is not loaded" );
 
-            parse_str( (string) parse_url( $widget['url'], PHP_URL_QUERY ), $query );
-            $this->assertSame( 'reports', $query['do'] ?? null, "$name queries another route" );
-            $this->assertNotEmpty( $query['nonce'] ?? '', "$name's API link carries no nonce" );
+            $this->assertArrayNotHasKey( 'url', $widget, "$name is handed a link, not its query" );
+            $this->assertNotEmpty( $widget['query']['metrics'] ?? '', "$name's query names no metrics" );
+            $this->assertSame( [], array_intersect( [ 'do', 'module', 'version', 'format', 'nonce' ], array_keys( $widget['query'] ) ),
+                "$name's query names a route" );
         }
 
         $this->assertSame( 'trend-chart', $widgets['trend']['container'] );
@@ -418,9 +421,9 @@ final class TemplateScriptDataTest extends TestCase
         $config = $this->config( $html, 'realtime:config' );
 
         parse_str( (string) parse_url( $config['apiUrl'], PHP_URL_QUERY ), $query );
-        $this->assertSame( 'realtime', $query['do'] ?? null );
-        $this->assertSame( self::$propertyId, $query['propertyId'] ?? null );
-        $this->assertSame( \OWA\Core\CoreAPI::createRestApiNonce( 'v1', 'base', 'realtime', 'GET' ), $query['nonce'] ?? null );
+        $this->assertSame( [ 'do' => 'base.realtimeAjax' ], $query );
+        $this->assertSame( (string) self::$propertyId, $config['propertyId'] );
+        $this->assertSame( \OWA\Core\CoreAPI::createNonce( 'base.realtimeAjax' ), $config['nonce'] );
         $this->assertStringEndsWith( 'base/i/world-110m.svg', $config['mapUrl'] );
         $this->assertIsString( $config['timezone'] );
     }

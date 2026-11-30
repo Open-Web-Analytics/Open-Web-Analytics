@@ -183,10 +183,6 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
 
     $owa_query     = (array) ( $owa_w['query'] ?? [] ) + [
         'metrics'     => $owa_ownMetrics ? '' : ( $owa_set['metrics'] ?? $view->metrics ),
-        'do'          => 'reports',
-        'module'      => 'base',
-        'version'     => 'v1',
-        'format'      => 'json',
         'constraints' => $view->constraints,
     ];
 
@@ -259,7 +255,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
          * A broken-out trend is one row per (date, value) pair, and the chart
          * sums those rows to draw its total and ranks them to pick its six
          * lines. Both are wrong if the result set was paginated -- and
-         * makeApiLink carries the report's state, so this query would otherwise
+         * reportQuery() carries the report's state, so this query would otherwise
          * inherit whatever page size the reader last used on a grid.
          *
          * A date-only trend never noticed: one row per day is inside any page
@@ -460,13 +456,13 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
 <?php
     /*
      * The widget, as owa.reportWidgets.js builds it: an explorer published as
-     * `$owa_id` with its URL as `$owa_id`url, the options it is given and the
-     * commands it runs on its rows. In a multi-set report the tab loads it.
+     * `$owa_id` with its query's URL as `$owa_id`url, the options it is given
+     * and the commands it runs on its rows. In a multi-set report the tab loads it.
      */
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, true ),
+        'query'     => $view->reportQuery( $owa_query, true ),
         'options'   => [ 'sparkline' => [ 'metric' => 'sessions' ] ],
         'queue'     => [],
         'load'      => ! $owa_multiSet,
@@ -528,7 +524,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
         $owa_desc['breakdown'] = [
             'name'      => $owa_id . 'Breakdown',
             'container' => $owa_id . '-breakdown',
-            'url'       => $view->makeApiLink( $owa_breakdownQuery, true ),
+            'query'     => $view->reportQuery( $owa_breakdownQuery, true ),
             'queue'     => [ [ 'refreshGrid' ] ],
         ];
     }
@@ -571,7 +567,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, true ),
+        'query'     => $view->reportQuery( $owa_query, true ),
         'options'   => [],
         /*
          * The label sits inside the box; see $owa_ownsTitle above. Only a
@@ -614,7 +610,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, $owa_shareState ),
+        'query'     => $view->reportQuery( $owa_query, $owa_shareState ),
         'options'   => [ 'shareChart' => [
             'metric'    => (string) $owa_chartMetric,
             'dimension' => (string) ( $owa_query['dimensions'] ?? '' ),
@@ -741,7 +737,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, $owa_gridState ),
+        'query'     => $view->reportQuery( $owa_query, $owa_gridState ),
         'options'   => [],
         'queue'     => [ [ 'refreshGrid' ] ],
         'load'      => ! $owa_multiSet,

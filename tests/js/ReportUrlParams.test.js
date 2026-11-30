@@ -224,7 +224,7 @@ describe( 'the URL a trend asks for next', () => {
     function capture() {
         const asked = [];
         const answers = [];
-        jest.spyOn( $, 'getJSON' ).mockImplementation( ( u, d, done ) => {
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( u, d, done ) => {
             asked.push( u );
             answers.push( done );
             return $.Deferred().promise();

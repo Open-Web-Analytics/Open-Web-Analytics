@@ -2,6 +2,19 @@ const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openDashboard, openReport } = require('./fixtures');
 const { fieldChooser, pickField } = require('./field-chooser.js');
 
+/** Whether a request is a report widget's query: a POST to base.reportQueryAjax. */
+const isReportQuery = (r) => /[?&](owa_)?do=base\.reportQueryAjax(&|$)/.test(r.url());
+
+/** A report query's JSON body. */
+const queryOf = (r) => JSON.parse(r.postData() || '{}');
+
+/** A report query's filters as a link writes them: `name<op>value`, comma separated. */
+const filtersOf = (body) => [
+    ...(body.dimensionFilters || []).map((p) => [p.dimension, p]),
+    ...(body.metricFilters || []).map((p) => [p.metric, p]),
+].map(([name, p]) => name + ({ empty: '==(not set)', notEmpty: '!=(not set)' }[p.operator]
+    || (p.operator || '==') + (p.value === undefined ? '' : p.value))).join(',');
+
 /**
  * A visits table's Visit Start cells, asserting it is the first column after
  * the row number.
@@ -447,9 +460,8 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
          * Reversing the aggregates on the way in puts the reordering under
          * test.
          */
-        await page.route('**/api/index.php?*', async (route) => {
-            const url = route.request().url();
-            if (!/[?&]do=reports/.test(url) || !/[?&]metrics=/.test(url)) {
+        await page.route(/reportQueryAjax/, async (route) => {
+            if (!isReportQuery(route.request()) || !queryOf(route.request()).metrics) {
                 return route.continue();
             }
             const response = await route.fetch();
@@ -1152,7 +1164,7 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
     /*
      * The Filter button, its dialog and its chips, end to end: a filter is
      * added, the grid requeries with it (constraint_change ->
-     * changeConstraints -> getNewResultSet with constraints=...), and its chip
+     * changeConstraints -> getNewResultSet, posting it as dimensionFilters), and its chip
      * takes it off again.
      *
      * Deterministic against the fixture: the Browser Types grid is a single
@@ -1176,11 +1188,11 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
             await pop.getByLabel('Value', { exact: true }).fill(value);
         }
 
-        const request = page.waitForRequest((r) => r.url().includes('constraints='));
+        const request = page.waitForRequest((r) => isReportQuery(r) && filtersOf(queryOf(r)) !== '');
 
         await pop.locator('.owa_gridPrimary').click();
 
-        return decodeURIComponent((await request).url().replace(/\+/g, ' '));
+        return filtersOf(queryOf(await request));
     };
 
     test('a filter requeries the grid, and its chip takes it off', async ({ page }) => {
@@ -1237,7 +1249,7 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
         await pickField(page, page.locator('.owa_gridDimAdd').first(), 'date');
         await expect(page.locator('tr.owa_gridRow')).toHaveCount(7, { timeout: 15_000 });
 
-        let request = page.waitForRequest((r) => r.url().includes('resultsPerPage=10'));
+        let request = page.waitForRequest((r) => isReportQuery(r) && queryOf(r).resultsPerPage === '10');
         await page.locator('.owa_gridPageSize').selectOption('10');
         await request;
 
@@ -1292,8 +1304,8 @@ test.describe('report freshness', () => {
     test('nothing polls: a loaded report makes no further data requests', async ({ page }) => {
         const requests = [];
         page.on('request', (r) => {
-            if (/[?&]do=reports(&|$)/.test(r.url())) {
-                requests.push(r.url());
+            if (isReportQuery(r)) {
+                requests.push(r.postData());
             }
         });
 
@@ -1319,11 +1331,11 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
     test('each press adds a step; the last one leaves a line saying so', async ({ page }) => {
         await login(page);
 
-        await page.route(/[?&]do=reports(&|$)/, (route) => {
-            const url = route.request().url();
+        await page.route(/reportQueryAjax/, (route) => {
+            const body = isReportQuery(route.request()) ? queryOf(route.request()) : {};
 
-            if (/[?&]dimensions=pagePath(&|$)/.test(url) && /[?&]resultsPerPage=10(&|$)/.test(url)) {
-                return route.continue({ url: url.replace(/([?&]resultsPerPage=)10(?=&|$)/, (m, name) => name + '1') });
+            if (body.dimensions === 'pagePath' && body.resultsPerPage === '10') {
+                return route.continue({ postData: JSON.stringify(Object.assign(body, { resultsPerPage: '1' })) });
             }
 
             return route.continue();
@@ -1347,8 +1359,8 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
         expect((await link.boundingBox()).y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
 
         // The same query from the first row, one more row, the sort kept.
-        const asked = page.waitForRequest((r) => /[?&]resultsPerPage=2(&|$)/.test(r.url())
-            && /[?&]page=1(&|$)/.test(r.url()) && /[?&]sort=pageViews-/.test(r.url()));
+        const asked = page.waitForRequest((r) => isReportQuery(r) && queryOf(r).resultsPerPage === '2'
+            && queryOf(r).page === '1' && /^pageViews-/.test(queryOf(r).sort || ''));
         await more.focus();
         await page.keyboard.press('Enter');
         await asked;
@@ -1375,7 +1387,7 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
 });
 
 /*
- * A compared card lists the rows of both periods (ReportsRest): a period with
+ * A compared card lists the rows of both periods (ReportQueryRunner): a period with
  * nothing in it shows the comparison's rows, each a count of 0 down 100%.
  */
 test.describe('a compared dashboard card', () => {

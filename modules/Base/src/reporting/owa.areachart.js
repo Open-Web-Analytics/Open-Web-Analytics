@@ -1221,7 +1221,7 @@ OWA.areaChart.prototype = {
                 at.searchParams.set( 'page', page );
             }
 
-            jQuery.getJSON( at.href, '', function ( data ) {
+            OWA.reportQuery.getJSON( at.href, '', function ( data ) {
 
                 if ( that.rowsUrl !== source ) {
 
@@ -1341,7 +1341,7 @@ OWA.areaChart.prototype = {
 
         var that = this;
 
-        jQuery.getJSON( source, '', function ( data ) {
+        OWA.reportQuery.getJSON( source, '', function ( data ) {
 
             if ( that.totalsUrl !== source ) {
 
