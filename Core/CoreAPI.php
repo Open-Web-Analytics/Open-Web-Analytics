@@ -2418,9 +2418,17 @@ class CoreAPI {
      *
      * take an owa_event object as a message.
      *
+     * The answer does not say whether a row was stored. Written directly, the
+     * event is dropped without a false when its id is already stored (the id
+     * is a hash of site, visitor, session, ts, name and event_seq, so the same
+     * event logged twice in one second with no event_seq is one row), when its
+     * visitor or session id is missing or not a positive integer, or when its
+     * spam score reaches the threshold. A queued event is written later, by
+     * the drain job.
+     *
      * @param string $event_type
      * @param \OWA\Module\Base\Classes\Event|array<string, mixed>|string $message an event, or the properties to build one from
-     * @return mixed false when the event is not logged; TrackerIngest's answer when it is queued; performAction()'s otherwise
+     * @return mixed false when it is not a tracking event, is marked do_not_log, comes from an excluded IP address or names an unregistered site; TrackerIngest's answer when it is queued; performAction()'s otherwise
      */
     public static function logEvent( $event_type, $message = '') {
 
