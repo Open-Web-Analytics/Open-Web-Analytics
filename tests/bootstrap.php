@@ -38,6 +38,7 @@ require_once __DIR__ . '/../vendor/autoload.php';
 
 // The extension phpunit.xml registers: a run may not leave a cube without its Property.
 require_once __DIR__ . '/OrphanCubeCheck.php';
+require_once __DIR__ . '/EarlyExitCheck.php';
 
 if (!defined('OWA_DB_TYPE') && !file_exists(__DIR__ . '/../owa-config.php')) {
     // No install config in this environment; give entityFactory() a storage

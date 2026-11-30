@@ -159,7 +159,7 @@ final class PropertyScopedAccessContractTest extends TestCase
 
     private static function allows( string $class, \OWA\Module\Base\Classes\ServiceUser $user ): bool
     {
-        $controller = new $class( [ 'propertyId' => self::PROPERTY ] );
+        $controller = owa_test_controller( $class, [ 'propertyId' => self::PROPERTY ] );
 
         return (bool) ( new ReflectionMethod( $controller, 'isCurrentUserCapable' ) )->invoke( $controller, $user );
     }
