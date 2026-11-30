@@ -188,10 +188,10 @@ class Controller extends \OWA\Core\Base {
     /**
      * The parameters every REST request carries, accepted on every route not
      * yet on Controller\Rest: the route (module, version, do, or rest_params,
-     * which CoreAPI resolves to rest_route) and the nonce of a session-cookie
-     * request. Controller\Rest takes Rest::ROUTE_PARAMS: no nonce.
+     * which CoreAPI resolves to rest_route). Controller\Rest takes
+     * Rest::ROUTE_PARAMS.
      */
-    const REST_REQUEST_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route', 'nonce' ];
+    const REST_REQUEST_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route' ];
 
     /**
      * Parameters a REST route accepts and does not read: name => what sends
@@ -286,8 +286,8 @@ class Controller extends \OWA\Core\Base {
      * controller code runs in process during a REST request, such as an
      * event handler's, is not, and is not held to REST's parameter rules.
      *
-     * Read for the routes not yet on Controller\Rest, which take the session
-     * cookies and a nonce as well as an application password.
+     * Read for the routes not yet on Controller\Rest, which are held to
+     * restParamProblems().
      *
      * @return bool
      */
@@ -449,27 +449,6 @@ class Controller extends \OWA\Core\Base {
             }
         }
         
-        // if the rest api is originating within the web app then we always need to check for a nonce
-        // The only way to tell if that's the case is to check if the request was auth'd using "cookies"
-        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
-            
-            $auth = \OWA\Core\Auth::get_instance();
-            
-            if ( $auth->getAuthMethod() === 'cookies' ) {
-                
-                $nonce = $this->getParam('nonce');
-                \OWA\Core\CoreAPI::debug( "REST API Nonce: $nonce");
-                $action = \OWA\Core\CoreAPI::restApiNonceAction( $this->get('version'), $this->get('module'), $this->get('do'),
-                    \OWA\Core\CoreAPI::serviceSingleton()->request->getRequestType() );
-                \OWA\Core\CoreAPI::debug( $action );
-                if ( ! $nonce || ! $this->verifyNonce( $nonce, $action ) ) {
-                
-                    \OWA\Core\CoreAPI::debug('Nonce is missing or invalid.');
-                    return $this->refused($this->notAuthenticatedAction());
-                }
-            }
-        }
-
         // What the transport refuses: the method, the body (Controller\Rest, Controller\Ajax).
         $refusal = $this->transportRefusal();
 
@@ -667,7 +646,8 @@ class Controller extends \OWA\Core\Base {
      * view_reports only to require sign-in; the report it draws checks
      * view_reports on its Property.
      *
-     * The u and p params are present only once the user has signed in.
+     * The u and p params are present only once the user has signed in. A
+     * REST request's are not read (Auth::requestTakes()).
      *
      * @param  string|null $capability
      * @return bool
@@ -675,7 +655,10 @@ class Controller extends \OWA\Core\Base {
     protected function checkCapabilityAndAuthenticateUser($capability) {
         $needs_user = ! empty( $capability ) && ! \OWA\Core\CoreAPI::isEveryoneCapable( $capability );
 
-        if ( $needs_user || ( \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p') ) ) {
+        $carries_session = \OWA\Core\Auth::requestTakes( 'cookies' )
+            && \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p');
+
+        if ( $needs_user || $carries_session ) {
             /* PERFORM AUTHENTICATION */
             $auth = \OWA\Core\Auth::get_instance();
             if (!\OWA\Core\CoreAPI::isCurrentUserAuthenticated()) {
@@ -690,7 +673,7 @@ class Controller extends \OWA\Core\Base {
                      * out.
                      */
                     if ( ! $needs_user ) {
-                        if ( ! $auth->refusedLegacyApiKey() && ! $auth->refusedCrossOriginCookies() ) {
+                        if ( ! $auth->refusedLegacyApiKey() ) {
                             $auth->deleteCredentials();
                         }
                         return true;
@@ -699,15 +682,17 @@ class Controller extends \OWA\Core\Base {
                     $this->notAuthenticatedAction();
                     return false;
                 }
-            } elseif ( $this->acceptedAuthMethods() !== null
-                       && $auth->getAuthMethod()
-                       && ! in_array( $auth->getAuthMethod(), $this->acceptedAuthMethods(), true ) ) {
+            } elseif ( $auth->getAuthMethod()
+                       && ( ! \OWA\Core\Auth::requestTakes( $auth->getAuthMethod() )
+                            || ( $this->acceptedAuthMethods() !== null
+                                 && ! in_array( $auth->getAuthMethod(), $this->acceptedAuthMethods(), true ) ) ) ) {
                 /*
                  * Signed in earlier in this request by a credential this
-                 * controller does not accept. A user signed in with no method
-                 * was put there by code in this process -- the CLI, a module's
-                 * auth_status filter, a host embedding OWA -- not by anything
-                 * the request carried, which is what the list governs.
+                 * request or this controller does not accept. A user signed
+                 * in with no method was put there by code in this process --
+                 * the CLI, a module's auth_status filter, a host embedding
+                 * OWA -- not by anything the request carried, which is what
+                 * the list governs.
                  */
                 $this->notAuthenticatedAction();
                 return false;

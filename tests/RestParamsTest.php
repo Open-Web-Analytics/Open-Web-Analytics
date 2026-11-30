@@ -150,14 +150,23 @@ final class RestParamsTest extends TestCase
         $this->assertSame(['count' => 'count=<n> is required.'], self::problems($json));
     }
 
-    /** The route, its nonce and what the route passes through are taken on every request. */
+    /** The route and what the route passes through are taken on every request. */
     public function testWhatEveryRequestCarriesIsAccepted(): void
     {
         [$c] = $this->ask(['count' => '1', 'do' => 'probe', 'module' => 'base', 'version' => 'v1',
             'rest_params' => 'base/v1/probe', 'rest_route' => ['class_name' => RestParamsProbe::class],
-            'nonce' => 'x', 'format' => 'json']);
+            'format' => 'json']);
 
         $this->assertTrue($c->ran);
+    }
+
+    /** A REST request has no nonce: one is refused like any parameter the route does not take. */
+    public function testANonceIsNotAParameter(): void
+    {
+        [$c, $json] = $this->ask(['count' => '1', 'nonce' => 'x']);
+
+        $this->assertFalse($c->ran);
+        $this->assertSame(['nonce'], array_keys(self::problems($json)));
     }
 
     /** ReportController sets siteId to false when the request has none. */

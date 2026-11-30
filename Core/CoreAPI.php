@@ -3583,35 +3583,6 @@ class CoreAPI {
     }
     
     /**
-     * A nonce for one REST route and one HTTP method: one minted for a GET of
-     * a route is not accepted on a POST or DELETE of it.
-     *
-     * @param string $version
-     * @param string $module
-     * @param string $do
-     * @param string $method GET, POST, DELETE, ...
-     * @return string
-     */
-    public static function createRestApiNonce( $version, $module, $do, $method = 'GET' ) {
-
-        return self::createNonce( self::restApiNonceAction( $version, $module, $do, $method ) );
-    }
-
-    /**
-     * What a REST nonce is minted for and checked against (Controller::doAction()).
-     *
-     * @param  string $version
-     * @param  string $module
-     * @param  string $do
-     * @param  string $method
-     * @return string
-     */
-    public static function restApiNonceAction( $version, $module, $do, $method ) {
-
-        return strtoupper( (string) $method ) . ' ' . $version . $module . $do;
-    }
-
-    /**
      * @param  string $data
      * @param  string $scheme    NONCE or AUTH, any case
      * @param  string $hash_type

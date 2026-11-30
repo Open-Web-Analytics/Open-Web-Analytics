@@ -449,7 +449,6 @@ class PaginatedResultSet {
         }
 
         $urls = [];
-        $auth = \OWA\Core\Auth::get_instance();
         $api_url = \OWA\Core\CoreAPI::getSetting('base', 'rest_api_url');
         
         $this->base_url = $api_url;
@@ -458,12 +457,6 @@ class PaginatedResultSet {
         $query_params['do']         = 'reports';
         $query_params['module']     = 'base';
         $query_params['version']    = 'v1';
-        
-        // if the REST API request was authorized using cookies then
-        // we need to add a nonce to the urls
-        if ( $auth->getAuthMethod() === 'cookies' ) {
-            $query_params['nonce'] = \OWA\Core\CoreAPI::createRestApiNonce( $query_params['version'], $query_params['module'], $query_params['do'], 'GET' );
-        }
         
         // add current page if any
         if ( $this->page ) {

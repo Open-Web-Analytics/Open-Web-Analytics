@@ -141,15 +141,16 @@ final class ValidateAfterAuthorisationTest extends TestCase
         $this->assertFalse( $c->acted );
     }
 
-    public function testARestRequestRefusedForItsSessionNonceIsNeverValidated(): void
+    /** A REST request is not signed in by the session, even by a sign-in earlier in the request. */
+    public function testARestRequestSignedInByTheSessionIsNeverValidated(): void
     {
         $this->mode( \OWA\Core\RequestType::REST );
         $this->signedIn( 'cookies' );
 
-        $c = $this->controller( [ 'do' => 'base.testValidateAfterAuth', 'nonce' => 'not-a-nonce' ], 'edit_settings', false );
+        $c = $this->controller( [ 'do' => 'base.testValidateAfterAuth' ], 'edit_settings', false );
         $data = (array) $c->doAction();
 
-        $this->assertSame( 'base.restApi', $data['view'] ?? null, 'the REST nonce check did not refuse' );
+        $this->assertSame( 'base.restApi', $data['view'] ?? null, 'the session signed in a REST request' );
         $this->assertSame( 0, $c->validated );
         $this->assertNull( $c->v );
         $this->assertFalse( $c->acted );
