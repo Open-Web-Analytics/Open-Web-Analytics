@@ -37,7 +37,7 @@ class Users extends \OWA\Core\AdminController {
          * install settings nav beside it would offer a way out that has nothing
          * to do with where you are.
          */
-        $owa_site_id = $this->resolveCurrentSiteId();
+        $owa_site_id = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
         $this->settingsChrome( [ 'siteId' => $owa_site_id ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $owa_site_id ) );
         $this->setSubview( 'base.users', [
             'template' => 'users.php',

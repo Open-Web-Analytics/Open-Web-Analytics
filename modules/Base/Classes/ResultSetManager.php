@@ -2460,6 +2460,43 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
+     * Orders the rows by every dimension of the query, after the sorts it
+     * names, so each group has one place in the order. A page is then the
+     * same rows on every request: without it, a query with no sort, or one
+     * whose sort ties, comes back in whatever order the server groups it, and
+     * the next page can repeat rows of the last and skip others.
+     *
+     * @return void
+     */
+    public function applyTieBreak() {
+
+        $sorted = [];
+
+        foreach ( (array) ( $this->params['orderby'] ?? [] ) as $sort ) {
+
+            if ( isset( $sort[0] ) ) {
+
+                $sorted[ $sort[0] ] = true;
+            }
+        }
+
+        foreach ( $this->dimensions as $dimension_name ) {
+
+            if ( isset( $sorted[ $dimension_name ] ) ) {
+
+                continue;
+            }
+
+            $dim = $this->lookupDimension( $dimension_name, $this->baseEntity );
+
+            if ( ! empty( $dim['column'] ) ) {
+
+                $this->db->orderBy( $dim['column'], 'ASC' );
+            }
+        }
+    }
+
+    /**
      * @param  \OWA\Core\Metric $calc_metric_obj
      * @return void
      */
@@ -3040,6 +3077,8 @@ class ResultSetManager extends \OWA\Core\Base {
 
         // apply dimensional SQL
         $this->applyDimensions();
+
+        $this->applyTieBreak();
 
         $this->applyMetrics();
         

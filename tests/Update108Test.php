@@ -51,7 +51,7 @@ final class Update108Test extends TestCase
         $db->query('DROP TABLE IF EXISTS ' . self::TABLE);
 
         if ($this->createdCube) {
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s',
                     \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::FIXTURE_PROPERTY), $suffix));
             }

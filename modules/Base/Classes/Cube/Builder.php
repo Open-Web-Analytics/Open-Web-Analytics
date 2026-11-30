@@ -110,6 +110,12 @@ class Builder {
     /** Suffix of the side table the compute steps write. */
     const COMPUTED_SUFFIX = '_computed';
 
+    /** Suffix of the table of values on a site list (writeLists()). */
+    const LISTS_SUFFIX = '_lists';
+
+    /** Distinct values read into PHP at a time, to classify against the site lists. */
+    const LIST_PAGE = 10000;
+
     /**
      * Candidate rows read into PHP at a time.
      *
@@ -136,10 +142,13 @@ class Builder {
     /** @var int rows per candidate page; a test sets it small to cross pages */
     public $candidate_page = self::CANDIDATE_PAGE;
 
+    /** @var int distinct values per page of writeLists(); a test sets it small to cross pages */
+    public $list_page = self::LIST_PAGE;
+
     /** @var \OWA\Core\Db */
     protected $db;
 
-    /** @var array<string, string> table name by role: target, raw, visitors, staging, computed */
+    /** @var array<string, string> table name by role: target, raw, visitors, staging, computed, lists */
     protected $tables = [];
 
     /** @var Step[] keyed by column */
@@ -179,6 +188,7 @@ class Builder {
 
         $this->tables['staging']  = $this->tables['target'] . self::STAGING_SUFFIX;
         $this->tables['computed'] = $this->tables['target'] . self::COMPUTED_SUFFIX;
+        $this->tables['lists']    = $this->tables['target'] . self::LISTS_SUFFIX;
 
         $this->columns = new Columns();
         $this->steps   = $this->columns->steps( $this->derivedColumns() );
@@ -849,6 +859,8 @@ class Builder {
         $context = new Context( $span, $built_at, $this->closedBefore( $built_at ),
             self::lookbackDays( $this->property_id ) );
 
+        $context->lists = $this->tables['lists'];
+
         try {
 
             /*
@@ -885,6 +897,17 @@ class Builder {
 
             $expressions = $this->runSteps( $context );
 
+            /*
+             * The values the site lists classify: before the build statement,
+             * what its steps look up; after it, what the statements over the
+             * staging table do (Step::after()).
+             */
+            $listed_before   = $this->sourceSelects( $span, $this->collectedLists( $context->listed ) );
+            $context->listed = [];
+
+            $after        = $this->afterStatements( $context );
+            $listed_after = array_keys( $context->listed );
+
         } catch ( \RuntimeException $e ) {
 
             $result['failed'] = $this->countFailed();
@@ -900,7 +923,7 @@ class Builder {
         $result['sql']      = $this->statement( $span, $expressions );
 
         // What runs after the build statement, so a dry run shows it too.
-        $result['after'] = $this->afterStatements( $context );
+        $result['after'] = $after;
 
         if ( $dry_run ) {
 
@@ -925,6 +948,16 @@ class Builder {
             return $result;
         }
 
+        if ( ( $listed_before || $listed_after )
+             && ! ( $this->makeLists() && $this->writeLists( $listed_before ) ) ) {
+
+            $result['error'] = 'classifying the site list values failed';
+
+            $this->dropWorkingTables();
+
+            return $result;
+        }
+
         if ( $this->db->query( $result['sql'] ) === false ) {
 
             \OWA\Core\CoreAPI::error( sprintf(
@@ -938,12 +971,21 @@ class Builder {
             return $result;
         }
 
+        if ( ! $this->writeLists( $this->stagingSelects( $listed_after ) ) ) {
+
+            $result['error'] = 'classifying the site list values failed';
+
+            $this->dropWorkingTables();
+
+            return $result;
+        }
+
         /*
          * The columns computed from other columns of the same row (Step::
          * after()), now that the row holds them. Before the count and the
          * swap, so a refused one publishes nothing.
          */
-        foreach ( $this->afterStatements( $context ) as $column => $sql ) {
+        foreach ( $after as $column => $sql ) {
 
             if ( $this->db->query( $sql ) === false ) {
 
@@ -1366,6 +1408,200 @@ class Builder {
     }
 
     /**
+     * The sources whose values the build statement's site list lookups read,
+     * from what the steps looked up.
+     *
+     * A lookup finds only the values collected into the lists table. One of
+     * an expression whose values are not collected would read every row as
+     * on no list, so the build refuses it.
+     *
+     * @param  array<string, true> $listed  Context::$listed after the steps ran
+     * @return array<string, string> logical source => its SQL (Columns::listedSources())
+     * @throws \RuntimeException
+     */
+    protected function collectedLists( array $listed ) {
+
+        $sources = $this->columns->listedSources();
+        $known   = [];
+
+        foreach ( $sources as $sql ) {
+
+            $known[ sprintf( 'LOWER(%s)', $sql ) ] = true;
+        }
+
+        foreach ( array_keys( $listed ) as $expression ) {
+
+            if ( ! isset( $known[ $expression ] ) ) {
+
+                throw new \RuntimeException( sprintf(
+                    'the build statement looks up %s in the site lists, and the build collects no values for it',
+                    $expression ) );
+            }
+        }
+
+        return $listed ? $sources : [];
+    }
+
+    /**
+     * The lists table, empty: a value on a site list => that list.
+     *
+     * @return bool
+     */
+    protected function makeLists() {
+
+        $this->db->query( sprintf( OWA_SQL_DROP_TABLE, $this->tables['lists'] ) );
+
+        if ( ! $this->db->query( sprintf( 'CREATE TABLE %s (%s VARCHAR(255) NOT NULL, %s VARCHAR(16) NOT NULL, PRIMARY KEY (%s)) %s',
+                $this->tables['lists'], SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN,
+                SiteLists::VALUE_COLUMN, $this->db->tableOptions() ) ) ) {
+
+            \OWA\Core\CoreAPI::error( sprintf( 'Cube build: could not create %s.', $this->tables['lists'] ) );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Queries for the values of each listed source, a superset of what the
+     * build statement reads: a session value from every raw row the session
+     * window reads, a visitor value from the visitors with a row in the span.
+     *
+     * @param  Span $span
+     * @param  array<string, string> $sources  logical source => its SQL, from collectedLists()
+     * @return list<string> SQL, each selecting one column, list_value
+     * @throws \RuntimeException
+     */
+    protected function sourceSelects( array $span, array $sources ) {
+
+        $out = [];
+
+        foreach ( array_keys( $sources ) as $source ) {
+
+            list( $scope, $name ) = array_pad( explode( '.', (string) $source, 2 ), 2, '' );
+
+            if ( $scope === 'session' && in_array( $name, $this->rawColumns(), true ) ) {
+
+                $out[] = sprintf( 'SELECT LOWER(w.%1$s) AS list_value FROM %2$s w'
+                  . ' WHERE w.yyyymmdd >= %3$d AND w.yyyymmdd < %4$d%5$s AND w.%1$s IS NOT NULL',
+                    $name, $this->tables['raw'],
+                    $this->lookbehind( (int) $span['start'] ), $this->lookahead( (int) $span['less_than'] ),
+                    $this->siteFilter( 'w' ) );
+
+                continue;
+            }
+
+            if ( $scope === 'visitor' ) {
+
+                $out[] = sprintf( 'SELECT LOWER(va.%1$s) AS list_value FROM %2$s va WHERE va.%1$s IS NOT NULL'
+                  . ' AND va.visitor_id IN (SELECT r.visitor_id FROM %3$s r'
+                  . ' WHERE r.yyyymmdd >= %4$d AND r.yyyymmdd < %5$d%6$s)',
+                    $name, $this->tables['visitors'], $this->tables['raw'],
+                    (int) $span['start'], (int) $span['less_than'], $this->siteFilter( 'r' ) );
+
+                continue;
+            }
+
+            throw new \RuntimeException( sprintf(
+                'a medium is read from %s, and the site lists can classify only a session or visitor value',
+                $source ) );
+        }
+
+        return $out;
+    }
+
+    /**
+     * Queries for the values the statements over the staging table look up.
+     *
+     * @param  list<string> $expressions  over the staging table's columns
+     * @return list<string> SQL, each selecting one column, list_value
+     */
+    protected function stagingSelects( array $expressions ) {
+
+        $out = [];
+
+        foreach ( $expressions as $expression ) {
+
+            $out[] = sprintf( 'SELECT %1$s AS list_value FROM %2$s WHERE %1$s IS NOT NULL',
+                $expression, $this->tables['staging'] );
+        }
+
+        return $out;
+    }
+
+    /**
+     * Classify the distinct values the queries return, and write the ones on
+     * a site list to the lists table.
+     *
+     * A page of values at a time, in the database's order, so a partition
+     * with an unbounded number of distinct hosts is never held in PHP at
+     * once. A value already in the table is not read again.
+     *
+     * @param  list<string> $selects  each selecting one column, list_value
+     * @return bool
+     */
+    protected function writeLists( array $selects ) {
+
+        if ( ! $selects ) {
+
+            return true;
+        }
+
+        $ranked = SiteLists::ranked();
+        $last   = null;
+
+        do {
+
+            $refused = $this->db->queryErrorCount();
+
+            $rows = (array) $this->db->get_results( sprintf(
+                "SELECT DISTINCT u.list_value FROM (%s) u WHERE u.list_value <> ''%s"
+              . ' AND NOT EXISTS (SELECT 1 FROM %s sl WHERE sl.%s = u.list_value)'
+              . ' ORDER BY u.list_value LIMIT %d',
+                implode( ' UNION ', $selects ),
+                $last === null ? '' : sprintf( " AND u.list_value > '%s'", $this->db->prepare( $last ) ),
+                $this->tables['lists'], SiteLists::VALUE_COLUMN, max( 1, (int) $this->list_page ) ) );
+
+            if ( $this->db->queryErrorCount() !== $refused ) {
+
+                \OWA\Core\CoreAPI::error( 'Cube build: reading the values to classify failed.' );
+
+                return false;
+            }
+
+            $values = array_map( 'strval', array_column( $rows, 'list_value' ) );
+            $found  = SiteLists::listsOf( $values, $ranked );
+
+            // Chunked so one oversized statement cannot exceed max_allowed_packet.
+            foreach ( array_chunk( $found, 500, true ) as $chunk ) {
+
+                $params = [];
+
+                foreach ( $chunk as $value => $list ) {
+
+                    $params[] = (string) $value;
+                    $params[] = $list;
+                }
+
+                if ( ! $this->db->query( sprintf( 'INSERT INTO %s (%s, %s) VALUES %s',
+                        $this->tables['lists'], SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN,
+                        implode( ', ', array_fill( 0, count( $chunk ), '(?, ?)' ) ) ), $params ) ) {
+
+                    \OWA\Core\CoreAPI::error( 'Cube build: writing the site list values failed.' );
+
+                    return false;
+                }
+            }
+
+            $last = $values ? end( $values ) : null;
+
+        } while ( count( $values ) === max( 1, (int) $this->list_page ) );
+
+        return true;
+    }
+
+    /**
      * Which joins some registered step asked for.
      *
      * @return array<string, true> alias => true
@@ -1783,7 +2019,7 @@ class Builder {
     /** @return void */
     protected function dropWorkingTables() {
 
-        foreach ( [ 'staging', 'computed' ] as $role ) {
+        foreach ( [ 'staging', 'computed', 'lists' ] as $role ) {
 
             $this->db->query( sprintf( OWA_SQL_DROP_TABLE, $this->tables[ $role ] ) );
         }

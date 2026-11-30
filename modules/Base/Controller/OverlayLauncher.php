@@ -96,6 +96,9 @@ class OverlayLauncher extends \OWA\Core\Controller {
             'constraints'    => ( $byPath ? 'pagePath==' : 'pagePathPlusQuery==' )
                 . \OWA\Module\Base\Classes\ResultSetManager::constraintValue( $value )
                 . ',eventName==click',
+            // By the click's position alone: a group's count can change
+            // between pages when the cube is rebuilt, its position cannot.
+            'sort'           => self::HEATMAP_DIMENSIONS,
             'resultsPerPage' => 1000,
             'format'         => 'json',
         ] + $period, 'constraints' );
@@ -111,18 +114,31 @@ class OverlayLauncher extends \OWA\Core\Controller {
     }
 
     /**
-     * The report's period as the request carries it: a named period or a range.
+     * The report's period as the days it covers now: a named period, such as
+     * last_thirty_days, is resolved here, at the click. The overlay reads its
+     * clicks a page at a time, and every page then reads the same days, even
+     * when the overlay is still loading after midnight.
      *
-     * @return array<string, string> period, or startDate and endDate
+     * period is date_range: the link also carries the report's own period as
+     * state, and a named period there would win over the dates.
+     *
+     * @return array{period: string, startDate: string, endDate: string} the dates yyyymmdd
      */
     private function periodParams() {
 
+        $tp = new \OWA\Module\Base\Classes\TimePeriod();
+
         if ( $this->get('startDate') && $this->get('endDate') ) {
 
-            return [ 'startDate' => (string) $this->get('startDate'), 'endDate' => (string) $this->get('endDate') ];
+            $tp->set( 'date_range', [ 'startDate' => (string) $this->get('startDate'), 'endDate' => (string) $this->get('endDate') ] );
+
+        } else {
+
+            $tp->set( (string) ( $this->get('period') ?: 'last_thirty_days' ) );
         }
 
-        return [ 'period' => (string) ( $this->get('period') ?: 'last_thirty_days' ) ];
+        return [ 'period' => 'date_range', 'startDate' => (string) $tp->startDate->get( 'yyyymmdd' ),
+            'endDate' => (string) $tp->endDate->get( 'yyyymmdd' ) ];
     }
 
     /**
@@ -149,8 +165,7 @@ class OverlayLauncher extends \OWA\Core\Controller {
         $site_ids = \OWA\Module\Base\Classes\Cube\Cubes::siteIds( $propertyId );
 
         $tp = new \OWA\Module\Base\Classes\TimePeriod();
-        $tp->set( isset( $period['period'] ) ? $period['period'] : 'date_range',
-            isset( $period['period'] ) ? [] : $period );
+        $tp->set( 'date_range', $period );
 
         $db    = \OWA\Core\CoreAPI::dbSingleton();
         $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $propertyId );

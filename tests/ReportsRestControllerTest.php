@@ -73,7 +73,7 @@ final class ReportsRestControllerTest extends RestControllerTestCase
     protected function tearDown(): void
     {
         foreach ($this->cubes as $property) {
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s%s',
                     \OWA\Module\Base\Classes\Cube\Cubes::tableFor($property), $suffix));
             }

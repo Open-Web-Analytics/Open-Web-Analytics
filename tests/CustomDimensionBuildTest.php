@@ -136,7 +136,7 @@ final class CustomDimensionBuildTest extends TestCase
         $db->query(sprintf('DELETE FROM %s WHERE property_id = %d',
             \OWA\Core\CoreAPI::entityFactory('base.custom_dimension')->getTableName(), self::PROPERTY));
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }

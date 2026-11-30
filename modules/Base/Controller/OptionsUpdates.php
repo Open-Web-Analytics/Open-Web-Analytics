@@ -16,7 +16,7 @@ class OptionsUpdates extends \OWA\Core\AdminController {
 
     public function action() {
 
-        $owa_site_id = $this->resolveCurrentSiteId();
+        $owa_site_id = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
         $this->settingsChrome( [ 'siteId' => $owa_site_id ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $owa_site_id ) );
         $this->setSubview( 'base.optionsUpdates', [
             'template' => 'options_updates.php',

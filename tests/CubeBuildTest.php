@@ -178,7 +178,7 @@ final class CubeBuildTest extends TestCase
             // leaves seventy partitions on the developer's installation.
             $cube = \OWA\Module\Base\Classes\Cube\Cubes::tableFor($property_id);
 
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $cube, $suffix));
             }
         }
@@ -1760,6 +1760,126 @@ final class CubeBuildTest extends TestCase
             $row = $this->built('page_view', $visitor, $session, $this->t0);
             $this->assertSame($term, $row['search_terms'], "the candidate searching for $term");
         }
+    }
+
+    /**
+     * The site lists classify each distinct value once, in PHP, a page of
+     * values at a time. A page of one value puts each host on its own page,
+     * and every page's values must still reach the medium and the channel:
+     * a session host (medium, in the build statement), a visitor's
+     * acquisition host (acq_medium), and the sources the channel rules read
+     * after it.
+     */
+    public function testSiteListValuesArePagedRatherThanCapped(): void
+    {
+        $hosts = [
+            'chatgpt.com'       => ['ai-agent', 'AI Agent'],
+            'gemini.google.com' => ['ai-agent', 'AI Agent'],
+            'mail.google.com'   => ['referral', 'Referral'],
+            'm.facebook.com'    => ['referral', 'Organic Social'],
+            'www.bing.com'      => ['organic', 'Organic Search'],
+            'blog.example'      => ['referral', 'Referral'],
+        ];
+
+        $i = 0;
+        foreach (array_keys($hosts) as $host) {
+            $visitor = 7771000000000101 + $i;
+            $entity  = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
+            $entity->setProperties([
+                'visitor_id'       => $visitor,
+                'site_id'          => self::SITE,
+                'acq_source'       => null,
+                'acq_medium'       => null,
+                'acq_campaign'     => null,
+                'acq_ad'           => null,
+                'acq_referer_host' => $host,
+                'acq_ts'           => $this->t0,
+                'last_seen'        => (int) substr((string) $this->yyyymmdd, 0, 6),
+            ]);
+            $this->assertTrue($entity->create(), "seeding visitor $visitor");
+
+            $this->seed('page_view', $visitor, 8881000000000101 + $i, $this->t0, [
+                'page_location' => 'https://example.test/listed',
+                'page_path'     => '/listed',
+                'referer_url'   => 'https://' . $host . '/',
+                'referer_host'  => $host,
+            ]);
+            $i++;
+        }
+
+        $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
+        $builder->list_page = 1;
+
+        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+            $this->assertTrue($builder->rebuild($span)['ok'], 'rebuild of ' . $span['name'] . ' failed');
+        }
+
+        $i = 0;
+        foreach ($hosts as $host => [$medium, $channel]) {
+            $row = $this->built('page_view', 7771000000000101 + $i, 8881000000000101 + $i, $this->t0);
+            $this->assertSame($medium, $row['medium'], "medium from $host");
+            $this->assertSame($channel, $row['channel'], "channel from $host");
+            $this->assertSame($medium, $row['acq_medium'], "acq_medium from $host");
+            $this->assertSame($channel, $row['acq_channel'], "acq_channel from $host");
+            $i++;
+        }
+    }
+
+    /** The lists table is a working table: dropped after a build, as staging is. */
+    public function testTheListsTableIsDroppedAfterABuild(): void
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        $this->assertSame([], (array) $db->get_results(sprintf("SHOW TABLES LIKE '%s'",
+            $db->prepare($this->cube() . \OWA\Module\Base\Classes\Cube\Builder::LISTS_SUFFIX))));
+    }
+
+    /** A values query the database refuses fails the build, and the cube is unchanged. */
+    public function testARefusedSiteListQueryFailsTheBuild(): void
+    {
+        $before = $this->built('page_view', self::VISITOR_REFERRED, 8881000000000002, $this->t0)['built_at'];
+
+        $builder = new class(self::PROPERTY) extends \OWA\Module\Base\Classes\Cube\Builder {
+
+            protected function sourceSelects(array $span, array $sources)
+            {
+                return ['SELECT no_such_column_phpunit AS list_value FROM ' . $this->tables['raw']];
+            }
+        };
+
+        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+            $result = $builder->rebuild($span);
+            $this->assertFalse($result['ok']);
+            $this->assertSame('classifying the site list values failed', $result['error']);
+        }
+
+        $this->assertSame($before,
+            $this->built('page_view', self::VISITOR_REFERRED, 8881000000000002, $this->t0)['built_at'],
+            'the cube is unchanged');
+    }
+
+    /**
+     * A lookup of a value the build does not collect would read every row as
+     * on no list. The build refuses it.
+     */
+    public function testALookupTheBuildDoesNotCollectIsRefused(): void
+    {
+        $builder = new class(self::PROPERTY) extends \OWA\Module\Base\Classes\Cube\Builder {
+
+            public function collected(array $listed)
+            {
+                return $this->collectedLists($listed);
+            }
+        };
+
+        $this->assertArrayHasKey('session.referer_host',
+            $builder->collected(['LOWER(s.s_referer_host)' => true]));
+        $this->assertSame([], $builder->collected([]), 'nothing looked up, nothing to collect');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('LOWER(r.page_path)');
+
+        $builder->collected(['LOWER(r.page_path)' => true]);
     }
 
     /** A candidate page the database refuses fails the build, and the cube is unchanged; it read as the last page. */
