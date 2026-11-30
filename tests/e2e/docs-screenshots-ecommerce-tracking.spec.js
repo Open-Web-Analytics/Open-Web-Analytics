@@ -37,9 +37,8 @@ test.describe('docs screenshots: ecommerce tracking @docs-screenshots', () => {
         test.setTimeout(300_000);
         fs.mkdirSync(SHOTS, { recursive: true });
         fx = helper('seed');
-        const run = require('child_process').spawnSync('php',
-            [require('path').join(__dirname, 'docs_screenshots_helper.php'), 'seed-ecommerce'], { encoding: 'utf8' });
-        console.log('seed-ecommerce', run.status, run.signal, JSON.stringify(run.stdout), run.stderr);
+        const shop = helper('seed-ecommerce');
+        expect(shop.orders, 'a purchase for each seeded checkout').toBeGreaterThan(0);
     });
 
     test.afterAll(() => {

@@ -581,18 +581,6 @@ function dateReport(string $id, int $days): void
  * v2-Campaign-Tracking, v2-Ecommerce-Tracking).
  */
 
-/** The order ids seedEcommerce() writes start with this. */
-const DOCS_ORDER_PREFIX = 'EOS-';
-
-/** What a seeded order can hold: id, name, category, price. */
-const DOCS_PRODUCTS = [
-    ['TENT-A2', 'Alpine 2 Backpacking Tent', 'Tents', 249.00],
-    ['TENT-B4', 'Basecamp 4 Family Tent', 'Tents', 399.00],
-    ['PACK-T40', 'Trail 40 Backpack', 'Backpacks', 129.00],
-    ['BAG-S20', 'Summit 20 Sleeping Bag', 'Sleeping Bags', 159.00],
-    ['STAKES-8', 'Aluminium Tent Stakes (8)', 'Accessories', 19.00],
-];
-
 /**
  * Turn on e-commerce reporting for the docs Property, record a purchase a
  * minute after each seeded visit to /checkout, and rebuild the cube.
@@ -603,13 +591,6 @@ const DOCS_PRODUCTS = [
  */
 function seedEcommerce(): array
 {
-    ini_set('display_errors', 'stderr');
-    error_reporting(E_ALL);
-    register_shutdown_function(static function () {
-        fwrite(STDERR, '[docs_screenshots_helper] shutdown: ' . json_encode(error_get_last()) . "\n");
-    });
-    fwrite(STDERR, "[docs_screenshots_helper] seed-ecommerce start\n");
-
     $property_id = propertyOfSite();
 
     if ($property_id === '') {
@@ -618,7 +599,16 @@ function seedEcommerce(): array
     }
 
     \OWA\Core\CoreAPI::setScopedSetting('property', $property_id, 'base', 'enableEcommerceReporting', true);
-    fwrite(STDERR, "[docs_screenshots_helper] setting stored\n");
+
+    // What an order can hold: id, name, category, price. Not constants: the
+    // switch above runs before a const statement down here would.
+    $products = [
+        ['TENT-A2', 'Alpine 2 Backpacking Tent', 'Tents', 249.00],
+        ['TENT-B4', 'Basecamp 4 Family Tent', 'Tents', 399.00],
+        ['PACK-T40', 'Trail 40 Backpack', 'Backpacks', 129.00],
+        ['BAG-S20', 'Summit 20 Sleeping Bag', 'Sleeping Bags', 159.00],
+        ['STAKES-8', 'Aluminium Tent Stakes (8)', 'Accessories', 19.00],
+    ];
 
     $raw    = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
     $orders = 0;
@@ -628,14 +618,12 @@ function seedEcommerce(): array
         $raw, db()->prepare(DOCS_SITE_ID)));
 
     if ((int) ($have['c'] ?? 0) === 0) {
-    fwrite(STDERR, "[docs_screenshots_helper] have: " . json_encode($have) . "\n");
 
         $checkouts = db()->get_results(sprintf(
             "SELECT session_id, visitor_id, ts FROM %s WHERE site_id = '%s' AND event_type = 'page_view'"
             . " AND page_path = '/checkout' ORDER BY ts",
             $raw, db()->prepare(DOCS_SITE_ID)));
 
-        fwrite(STDERR, "[docs_screenshots_helper] checkouts: " . count((array) $checkouts) . "\n");
         mt_srand(20261129);
 
         $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
@@ -646,9 +634,9 @@ function seedEcommerce(): array
             $items = [];
             $value = 0.0;
 
-            foreach ((array) array_rand(DOCS_PRODUCTS, mt_rand(1, 3)) as $i) {
+            foreach ((array) array_rand($products, mt_rand(1, 3)) as $i) {
 
-                [$sku, $name, $category, $price] = DOCS_PRODUCTS[$i];
+                [$sku, $name, $category, $price] = $products[$i];
                 $qty     = $sku === 'STAKES-8' ? mt_rand(1, 3) : 1;
                 $value  += $price * $qty;
                 $items[] = ['item_id' => $sku, 'item_name' => $name, 'item_category' => $category,
@@ -669,7 +657,7 @@ function seedEcommerce(): array
                 'page_title'      => DOCS_PAGES['/checkout'],
                 'HTTP_USER_AGENT' => $_SERVER['HTTP_USER_AGENT'],
                 'ip_address'      => $_SERVER['REMOTE_ADDR'],
-                'ct_order_id'     => DOCS_ORDER_PREFIX . (1001 + $n),
+                'ct_order_id'     => 'EOS-' . (1001 + $n),
                 'ct_order_source' => 'Web store',
                 'ct_value'        => round($value, 2),
                 'ct_tax'          => round($value * 0.08, 2),
@@ -678,7 +666,6 @@ function seedEcommerce(): array
                 'ct_line_items'   => json_encode($items),
             ]);
 
-            fwrite(STDERR, "[docs_screenshots_helper] logging order $n\n");
             if (\OWA\Core\CoreAPI::logEvent('ecommerce.transaction', $purchase) !== false) {
                 $orders++;
             }
@@ -686,8 +673,6 @@ function seedEcommerce(): array
 
         $rc->setTimestamp(time());
     }
-
-    fwrite(STDERR, "[docs_screenshots_helper] orders logged: $orders\n");
 
     $cube = buildCube($property_id);
 
@@ -698,7 +683,6 @@ function seedEcommerce(): array
 
     markCubeBuildRan();
 
-    fwrite(STDERR, "[docs_screenshots_helper] cube rebuilt\n");
 
     return ['property_id' => $property_id, 'orders' => $orders, 'cube' => $cube];
 }
