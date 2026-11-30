@@ -153,7 +153,7 @@ final class RestOverlayTest extends RestControllerTestCase
         unset($query['overlayToken']);
 
         $this->users[] = $user['user_id'];
-        $made = AppPasswords::create($user['user_id'], 'Overlay test', AppPasswords::SCOPE_FULL);
+        $made = AppPasswords::create($user['user_id'], 'Overlay test');
         $this->assertIsArray($made);
 
         $r = $this->http('GET', $query, self::from($site) + ['HTTP_AUTHORIZATION' => 'Bearer ' . $made['token']]);
