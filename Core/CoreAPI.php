@@ -3223,7 +3223,8 @@ class CoreAPI {
             
             if ( \OWA\Core\Lib::keyExistsNotEmpty( 'module', $params ) && \OWA\Core\Lib::keyExistsNotEmpty( 'version', $params ) ) {
             
-                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action );
+                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action )
+                    ?: self::restRouteOfAnotherMethod( $params['module'], $params['version'], $action );
 
                 // The path after module/version/route, named by the route's params_order.
                 $path_params = $route && $rest_params
@@ -3245,7 +3246,7 @@ class CoreAPI {
                     // enumerate the API by watching which names answer differently.
                     // A path with more segments than the route names is no route either.
                     \OWA\Core\CoreAPI::debug('No REST API route found');
-                    return self::restError( 401 );
+                    return self::restError( 401, (string) $params['version'] );
                 }
 
             } else {
@@ -3270,10 +3271,15 @@ class CoreAPI {
      * of a genuine auth failure for the same credentials, so the two cannot be
      * told apart.
      *
-     * @param  int    $code  400 for a malformed request, 401 otherwise.
-     * @return string        The rendered response body.
+     * A v2 request is answered in v2's envelope (Controller\Rest\V2), so an
+     * unknown v2 route answers as a v2 route does a request without
+     * credentials.
+     *
+     * @param  int    $code     400 for a malformed request, 401 otherwise.
+     * @param  string $version  the version the request names
+     * @return string           The rendered response body.
      */
-    private static function restError( $code ) {
+    private static function restError( $code, $version = '' ) {
 
         $messages = [
             400 => [
@@ -3292,6 +3298,11 @@ class CoreAPI {
         $error_msg = isset( $messages[ $code ] ) ? $messages[ $code ] : $messages[ 400 ];
 
         http_response_code( $code );
+
+        if ( $version === 'v2' ) {
+
+            return self::displayView( [ 'ajax_error' => $error_msg['msg'], 'ajax_data' => null ], 'base.ajax' );
+        }
 
         return self::displayView( [ 'error_msg' => $error_msg ], 'base.restApi' );
     }
@@ -3358,6 +3369,33 @@ class CoreAPI {
             \OWA\Core\CoreAPI::debug($route);
             return $route;
         }
+    }
+
+    /**
+     * For a method a route does not register: the route's first registration
+     * whose controller is a Controller\Rest. That controller signs the caller
+     * in and then answers with a 405 (Rest::allowedMethods()), so an anonymous
+     * caller cannot tell which methods a route has. A route not yet on
+     * Controller\Rest gives none, and the request is answered as no route is.
+     *
+     * @param  string $module
+     * @param  string $version
+     * @param  string $do
+     * @return RestRoute|null
+     */
+    public static function restRouteOfAnotherMethod( $module, $version, $do ) {
+
+        $routes = \OWA\Core\CoreAPI::serviceSingleton()->getAllRestApiRoutes();
+
+        foreach ( (array) ( $routes[ $module ][ $version ][ $do ] ?? [] ) as $route ) {
+
+            if ( is_subclass_of( (string) ( $route['class_name'] ?? '' ), \OWA\Core\Controller\Rest::class ) ) {
+
+                return $route;
+            }
+        }
+
+        return null;
     }
 
     /**

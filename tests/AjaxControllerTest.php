@@ -7,9 +7,9 @@ require_once __DIR__ . '/AjaxRequestTrait.php';
 /**
  * Core\Controller\Ajax: an internal JSON endpoint for a signed-in browser.
  *
- * Every rule is the controller pipeline's own rather than written per
- * endpoint: POST only, cookies the only accepted credential (inherited from
- * AdminController), a nonce, and a JSON answer for every refusal.
+ * Every rule is the base class's rather than written per endpoint: POST only,
+ * a JSON body, cookies the only accepted credential, a nonce, only the
+ * declared parameters, and a JSON answer for every refusal.
  */
 final class AjaxControllerTest extends RestControllerTestCase
 {
@@ -40,9 +40,14 @@ final class AjaxControllerTest extends RestControllerTestCase
                 parent::__construct($params);
             }
 
+            static function params()
+            {
+                return ['name' => ['type' => 'string', 'blank' => true, 'description' => 'A name.']];
+            }
+
             function validate()
             {
-                $this->addValidation('name', $this->getParam('name'), 'required',
+                $this->addValidation('name', $this->param('name'), 'required',
                     ['errorMsg' => 'Give it a name.']);
             }
 
@@ -50,7 +55,7 @@ final class AjaxControllerTest extends RestControllerTestCase
             {
                 $this->ran = true;
 
-                return $this->answer(201, null, ['name' => $this->getParam('name')]);
+                return $this->answer(201, null, ['name' => $this->param('name')]);
             }
         };
     }
@@ -86,6 +91,91 @@ final class AjaxControllerTest extends RestControllerTestCase
         $this->assertSame(405, $r['status']);
         $this->assertNull($r['json']['data']);
         $this->assertNotEmpty($r['json']['error']);
+    }
+
+    /** @dataProvider notJson */
+    public function testABodyThatIsNotJsonIs415(string $type): void
+    {
+        $this->signedInSession();
+        $c = $this->endpoint(['nonce' => self::nonceFor(self::ACTION)]);
+
+        $r = $this->ajax($c, 'POST', $type);
+
+        $this->assertFalse($c->ran);
+        $this->assertSame(415, $r['status']);
+        $this->assertNull($r['json']['data']);
+        $this->assertNotEmpty($r['json']['error']);
+    }
+
+    public static function notJson(): array
+    {
+        return [
+            'form-encoded' => ['application/x-www-form-urlencoded'],
+            'multipart'    => ['multipart/form-data; boundary=x'],
+            'none'         => [''],
+        ];
+    }
+
+    public function testABodyThatWasNotReadIs400(): void
+    {
+        $this->signedInSession();
+        $request = \OWA\Core\CoreAPI::serviceSingleton()->request;
+        $problem = new \ReflectionProperty(\OWA\Core\RequestContainer::class, 'json_body_problem');
+
+        try {
+            $problem->setValue($request, \OWA\Core\RequestContainer::BODY_NOT_OBJECT);
+            $c = $this->endpoint(['nonce' => self::nonceFor(self::ACTION)]);
+
+            $r = $this->ajax($c);
+
+            $this->assertFalse($c->ran);
+            $this->assertSame(400, $r['status']);
+            $this->assertSame('The request body is not a JSON object.', $r['json']['error']);
+        } finally {
+            $problem->setValue($request, null);
+        }
+    }
+
+    /** @dataProvider undeclared */
+    public function testAnUndeclaredParameterIs400(array $params, string $named): void
+    {
+        $this->signedInSession();
+        $c = $this->endpoint($params + ['nonce' => self::nonceFor(self::ACTION)]);
+
+        $r = $this->ajax($c);
+
+        $this->assertFalse($c->ran);
+        $this->assertSame(400, $r['status']);
+        $this->assertStringContainsString($named, $r['json']['error']);
+    }
+
+    public static function undeclared(): array
+    {
+        return [
+            'any other'    => [['colour' => 'blue'], 'colour'],
+            'a REST route' => [['rest_route' => 'x'], 'rest_route'],
+            'a siteId'     => [['siteId' => 'x'], 'siteId'],
+        ];
+    }
+
+    public function testDoAndTheNonceAreTaken(): void
+    {
+        $this->signedInSession();
+        $c = $this->endpoint(['nonce' => self::nonceFor(self::ACTION)]);
+
+        $this->assertSame(201, $this->ajax($c)['status']);
+        $this->assertSame(['do', 'nonce'], \OWA\Core\Controller\Ajax::REQUEST_PARAMS);
+    }
+
+    public function testAMissingNonceIs403(): void
+    {
+        $this->signedInSession();
+        $c = $this->endpoint();
+
+        $r = $this->ajax($c);
+
+        $this->assertFalse($c->ran);
+        $this->assertSame(403, $r['status']);
     }
 
     public function testSignedOutIs401NotARedirect(): void
@@ -225,18 +315,20 @@ final class AjaxControllerTest extends RestControllerTestCase
         $this->assertNotSame('redirect', $data['view_method'] ?? null);
     }
 
-    /** The rule is AdminController's, inherited rather than written here. */
-    public function testTheRuleIsInherited(): void
+    /** The rules are the base class's, in every request mode. */
+    public function testTheRulesAreTheBaseClasss(): void
     {
         $c    = $this->endpoint();
         $mode = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
 
-        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'ui');
-
         try {
-            $this->assertInstanceOf(\OWA\Core\AdminController::class, $c);
-            $this->assertSame(['cookies'], $c->acceptedAuthMethods());
-            $this->assertTrue((bool) $c->is_nonce_required);
+            foreach (['ui', 'rest'] as $type) {
+                \OWA\Core\CoreAPI::setSetting('base', 'request_type', $type);
+
+                $this->assertInstanceOf(\OWA\Core\AdminController::class, $c);
+                $this->assertSame(['cookies'], $c->acceptedAuthMethods(), $type);
+                $this->assertTrue((bool) $c->is_nonce_required);
+            }
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', 'request_type', $mode);
         }

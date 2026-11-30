@@ -64,10 +64,21 @@ function owa_wiki_cli_capability( $class ) {
             break;
         }
 
-        $src = (string) file_get_contents( $r->getFileName() );
+        // The class's file, then its traits' (a REST route's trait declares the route's).
+        $files = [ $r->getFileName() ];
+        $todo  = $r->getTraits();
 
-        if ( preg_match( '/->setRequiredCapability\(\s*[\'"]([^\'"]+)[\'"]\s*\)/', $src, $m ) ) {
-            return $m[1];
+        while ( $todo ) {
+            $trait   = array_shift( $todo );
+            $files[] = $trait->getFileName();
+            $todo    = array_merge( $todo, $trait->getTraits() );
+        }
+
+        foreach ( $files as $file ) {
+
+            if ( preg_match( '/->setRequiredCapability\(\s*[\'"]([^\'"]+)[\'"]\s*\)/', (string) file_get_contents( $file ), $m ) ) {
+                return $m[1];
+            }
         }
     }
 

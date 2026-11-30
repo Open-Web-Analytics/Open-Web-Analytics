@@ -90,7 +90,7 @@ final class RestPropertyResolutionTest extends TestCase
     }
 
     /** A report controller whose reader may see these Properties' Profiles. */
-    private function controller(array $propertyIds, array $params = [], string $class = \OWA\Core\ReportController::class): \OWA\Core\ReportController
+    private function controller(array $propertyIds, array $params = []): \OWA\Core\ReportController
     {
         $sites = [];
 
@@ -98,13 +98,9 @@ final class RestPropertyResolutionTest extends TestCase
             $sites['owatest-' . $i] = self::site($propertyId);
         }
 
-        $c = $class === \OWA\Module\Base\Controller\SitesRest::class
-            ? new class($params) extends \OWA\Module\Base\Controller\SitesRest {
-                use RestPropertyResolutionProbe;
-            }
-            : new class($params) extends \OWA\Core\ReportController {
-                use RestPropertyResolutionProbe;
-            };
+        $c = new class($params) extends \OWA\Core\ReportController {
+            use RestPropertyResolutionProbe;
+        };
 
         $c->sites = $sites;
 
@@ -185,15 +181,21 @@ final class RestPropertyResolutionTest extends TestCase
             ->capable(self::reader()));
     }
 
-    /** v1/sites is not of a Property, so it is not refused for naming none. */
+    /** v1/sites is not of a Property: not a report's controller, so it is not refused for naming none. */
     public function testTheSitesRouteNeedsNoProperty(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
 
-        $c = $this->controller(['92000001', '92000002'], [], \OWA\Module\Base\Controller\SitesRest::class);
+        $c = new class([]) extends \OWA\Module\Base\Controller\SitesRest {
+            public function capable($user): bool
+            {
+                return (bool) $this->isCurrentUserCapable($user);
+            }
+        };
 
+        $this->assertNotInstanceOf(\OWA\Core\ReportController::class, $c);
+        $this->assertNotContains(\OWA\Core\PropertyScopedAccess::class, class_uses($c));
         $this->assertTrue($c->capable(self::reader()));
-        $this->assertSame('', $c->resolve());
     }
 
     public function testTheRestApiNeitherReadsNorWritesTheCookie(): void

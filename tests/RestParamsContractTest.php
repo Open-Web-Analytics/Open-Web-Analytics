@@ -101,9 +101,30 @@ final class RestParamsContractTest extends TestCase
 
             $accepted = array_keys(Params::declarations($class::params()));
 
-            preg_match_all('/->(?:param|input|profileInput)\(\s*[\'"]([^\'"]+)[\'"]/', $this->sourceOf($class), $m);
+            // A v1 route's trait reads a parameter by its 2.0 name (Rest\V1::param()).
+            if (is_subclass_of($class, \OWA\Core\Controller\Rest\V1::class)) {
+                $names    = (new ReflectionMethod($class, 'v1Names'))->invoke(null);
+                $accepted = array_merge($accepted, array_values(array_intersect_key($names, array_flip($accepted))));
+            }
+
+            preg_match_all('/->(?:param|input)\(\s*[\'"]([^\'"]+)[\'"]/', $this->sourceOf($class), $m);
 
             $this->assertSame([], array_values(array_diff(array_unique($m[1]), $accepted)),
+                "$route reads parameters its params() does not declare");
+
+            // AddsProfile's inputs, by the route's names for them (ProfilesCreate::profileParamName()).
+            // ProfilesCreate::profileInput() reads only one the route declares: v2 takes no site_family.
+            preg_match_all('/->profileInput\(\s*[\'"]([^\'"]+)[\'"]/', $this->sourceOf($class), $m);
+
+            if (!$m[1]) {
+                continue;
+            }
+
+            $this->assertTrue(method_exists($class, 'profileParamName'), "$route reads AddsProfile's inputs without naming its own");
+
+            $read = array_map([$class, 'profileParamName'], array_unique($m[1]));
+
+            $this->assertSame([], array_values(array_diff(array_diff($read, ['site_family']), $accepted)),
                 "$route reads parameters its params() does not declare");
         }
     }

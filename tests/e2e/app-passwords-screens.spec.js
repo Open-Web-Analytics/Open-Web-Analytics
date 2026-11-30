@@ -78,6 +78,8 @@ test.describe('application password screens @selfhost-only', () => {
         // An internal endpoint: JSON, not sniffable, not cacheable, same origin only.
         expect(response.status()).toBe(201);
         expect(response.request().method()).toBe('POST');
+        expect(response.request().headers()['content-type']).toBe('application/json');
+        expect(response.request().postDataJSON()).toMatchObject({ name: 'e2e screen', scope: 'full' });
         const headers = response.headers();
         expect(headers['content-type']).toContain('application/json');
         expect(headers['x-content-type-options']).toBe('nosniff');

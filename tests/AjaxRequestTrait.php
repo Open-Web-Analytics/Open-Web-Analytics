@@ -2,24 +2,27 @@
 
 /**
  * Drives a Core\Controller\Ajax endpoint as index.php would: web_app mode, a
- * request method, the controller's doAction(), and the rendered body.
+ * request method and Content-Type, the controller's doAction(), and the
+ * rendered body.
  *
- * Restores the request mode and method afterwards; RestControllerTestCase runs
- * everything else in rest_api mode.
+ * Restores the request mode, method and server variables afterwards;
+ * RestControllerTestCase runs everything else in rest_api mode.
  */
 trait AjaxRequestTrait
 {
     /**
      * @return array status, json (decoded body), ran (the controller's data)
      */
-    protected function ajax($controller, string $method = 'POST'): array
+    protected function ajax($controller, string $method = 'POST', string $contentType = 'application/json'): array
     {
         $request = \OWA\Core\CoreAPI::serviceSingleton()->request;
         $mode    = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
         $type    = $request->request_type;
+        $server  = $request->server;
 
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'ui');
         $request->request_type = $method;
+        $request->server = array_merge((array) $server, ['CONTENT_TYPE' => $contentType]);
         http_response_code(200);
 
         try {
@@ -37,6 +40,7 @@ trait AjaxRequestTrait
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', 'request_type', $mode);
             $request->request_type = $type;
+            $request->server = $server;
         }
     }
 

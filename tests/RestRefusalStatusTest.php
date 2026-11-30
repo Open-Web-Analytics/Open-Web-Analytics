@@ -125,23 +125,26 @@ final class RestRefusalStatusTest extends TestCase
     public function testASiteThatWasNotCreatedAnswers422(): void
     {
         $c = new class([]) extends \OWA\Module\Base\Controller\AddSiteRest {
-            public function answer(array $site): array
-            {
-                $this->set('site', $site);
-                $this->success();
+            public $made = null;
 
-                return $this->data;
+            protected function addProfile()
+            {
+                return $this->made;
             }
         };
 
-        $data = $c->answer([]);
+        $data = $c->action();
 
         $this->assertSame(422, http_response_code());
         $this->assertNotEmpty($this->rendered($data)['error']);
+        $this->assertSame([], $this->rendered($data)['data']);
 
-        $c->answer(['site_id' => 'owatest-site']);
+        $c->made = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $c->made->set('site_id', 'owatest-site');
+        $data = $c->action();
 
         $this->assertSame(201, http_response_code());
+        $this->assertSame('owatest-site', $this->rendered($data)['data']['site_id']);
     }
 
     public function testAReportReadAnswers200(): void

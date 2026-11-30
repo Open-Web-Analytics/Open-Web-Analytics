@@ -21,7 +21,7 @@ require_once __DIR__ . '/PropertyFixtures.php';
  *
  *   - domain and name must keep appearing on each entry, even though both
  *     conceptually belong to the Property. If the profile stops carrying them
- *     the view has to enrich from the parent -- the fields cannot simply move.
+ *     SitesRest has to enrich from the parent -- the fields cannot simply move.
  *
  *     The plugin builds its picker label from site_id and domain and never
  *     reads name:
@@ -29,8 +29,8 @@ require_once __DIR__ . '/PropertyFixtures.php';
  *         sprintf('%s (%s)', $site['properties']['site_id']['value'],
  *                            $site['properties']['domain']['value'])
  *
- * The endpoint returns entities directly (SitesRest sets tracked_sites as the
- * response data), so the emitted field names ARE the entity's columns. That
+ * Each entry is the entity's public columns (SitesRest::profileRows()), so
+ * the emitted field names ARE the entity's columns. That
  * makes this contract unusually easy to change by accident: adding a column to
  * base.site adds a field to a public API, and removing one removes it.
  */
@@ -214,10 +214,10 @@ final class SiteListContractTest extends TestCase
             . 'nothing".' );
     }
     /**
-     * What the VIEW emits, which is the actual API surface.
+     * What SitesRest emits, which is the actual API surface.
      *
      * The test above asserts the entity's columns as a proxy for the payload,
-     * and that proxy has a blind spot: the view may add fields the entity does
+     * and that proxy has a blind spot: the route may add fields the entity does
      * not carry. property_name is exactly that -- it comes from the parent
      * Property, so it is not a column on base.site and the entity assertion
      * cannot see it.
@@ -227,16 +227,16 @@ final class SiteListContractTest extends TestCase
      * published field CONTAINS -- which is why 'name' is asserted to still be
      * the Profile's own stored name rather than a composed label.
      */
-    public function testTheViewEmitsThePublishedFieldsPlusThePropertyName(): void
+    public function testTheRouteEmitsThePublishedFieldsPlusThePropertyName(): void
     {
         $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
         $site->set( 'site_id', 'contract-probe' );
         $site->set( 'name', 'Observation Profile 1' );
 
-        $view   = new \OWA\Module\Base\View\SitesRest();
-        $method = new \ReflectionMethod( $view, 'addPropertyNames' );
+        $controller = new \OWA\Module\Base\Controller\SitesRest( [] );
+        $method     = new \ReflectionMethod( $controller, 'profileRows' );
 
-        $emitted = $method->invoke( $view, [ 'contract-probe' => $site ] );
+        $emitted = $method->invoke( $controller, [ 'contract-probe' => $site ], [] );
 
         $this->assertArrayHasKey( 'contract-probe', $emitted );
 
@@ -260,20 +260,20 @@ final class SiteListContractTest extends TestCase
     }
 
     /**
-     * The view emits the published fields and property_name, and no column the
-     * entity declares private. It built each row from _getProperties(), every
-     * column, so archived_date, stream_type and app_id reached the payload.
+     * The route emits the published fields and property_name, and no column the
+     * entity declares private. Its view built each row from _getProperties(),
+     * every column, so archived_date, stream_type and app_id reached the payload.
      */
-    public function testTheViewEmitsNoPrivateColumn(): void
+    public function testTheRouteEmitsNoPrivateColumn(): void
     {
         $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
         $site->set( 'site_id', 'contract-probe' );
         $site->set( 'stream_type', 'app' );
         $site->set( 'app_id', 'com.example.app' );
 
-        $view = new \OWA\Module\Base\View\SitesRest();
-        $row  = ( new \ReflectionMethod( $view, 'addPropertyNames' ) )
-            ->invoke( $view, [ 'contract-probe' => $site ] )['contract-probe'];
+        $controller = new \OWA\Module\Base\Controller\SitesRest( [] );
+        $row        = ( new \ReflectionMethod( $controller, 'profileRows' ) )
+            ->invoke( $controller, [ 'contract-probe' => $site ], [] )['contract-probe'];
 
         $fields   = array_keys( $row );
         $expected = array_merge( self::PAYLOAD_FIELDS, [ 'property_name' ] );

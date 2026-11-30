@@ -245,7 +245,7 @@ final class RestParamsTest extends TestCase
         $this->assertSame(['period'], array_keys(\OWA\Module\Base\Controller\SitesRest::restParamProblems(['period' => 'x'])));
 
         $c = new class([]) extends \OWA\Module\Base\Controller\SitesRest {
-            public function answer(): array
+            public function refuse(): array
             {
                 $this->validate();
                 $this->errorAction();
@@ -254,7 +254,7 @@ final class RestParamsTest extends TestCase
             }
         };
 
-        $data = $c->answer();
+        $data = $c->refuse();
 
         $this->assertNull($c->v, 'no period or date validation');
         $this->assertSame('base.restApi', $data['view']);
