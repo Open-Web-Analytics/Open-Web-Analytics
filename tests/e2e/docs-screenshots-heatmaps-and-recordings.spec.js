@@ -54,7 +54,7 @@ aside .group { margin-bottom: 22px; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; flex: 1; }
 .card { background: #fff; border: 1px solid #e3e1da; border-radius: 10px; overflow: hidden; }
 .card .img, .gallery .main, .thumbs span { background: linear-gradient(160deg, #cfe0d6, #9fbfae); position: relative; }
-.card .img { height: 180px; }
+.card .img { display: block; height: 180px; }
 .tent { position: absolute; left: 50%; bottom: 18%; width: 46%; height: 52%; transform: translateX(-50%); background: #e0793b; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .tent.blue { background: #3b6fa8; }
 .tent.sand { background: #c9a66b; }

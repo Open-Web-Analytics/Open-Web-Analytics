@@ -745,8 +745,9 @@ function seedClicks(array $points): array
                 $p = weighted($weighted)[1];
 
                 $logged += logInSession($s, 'dom.click', '/tents', DOCS_PAGES['/tents'], 5 + $k * 7, [
-                    'click_x'         => (int) round($p['x'] + $p['w'] * mt_rand(25, 75) / 100),
-                    'click_y'         => (int) round($p['y'] + $p['h'] * mt_rand(25, 75) / 100),
+                    // Near the middle of the element, on a few points, so the busiest elements are the hottest.
+                    'click_x'         => (int) round($p['x'] + $p['w'] / 2) + mt_rand(-2, 2) * 4,
+                    'click_y'         => (int) round($p['y'] + $p['h'] / 2) + mt_rand(-1, 1) * 3,
                     'page_width'      => 1280,
                     'page_height'     => 800,
                     'dom_element_id'  => (string) ($p['id'] ?? ''),
