@@ -3228,12 +3228,22 @@ class CoreAPI {
             
             if ( \OWA\Core\Lib::keyExistsNotEmpty( 'module', $params ) && \OWA\Core\Lib::keyExistsNotEmpty( 'version', $params ) ) {
             
+                // The path after module/version/route; <route>/<id>/<child> is the route <route>/<child>.
+                $segments = $rest_params ? array_slice( $rest_params, 3 ) : [];
+                $child    = self::restChildRoute( $request_method, $params['module'], $params['version'], $action, $segments );
+
+                if ( $child !== null ) {
+
+                    $action = $params['do'] = $child;
+                    array_splice( $segments, 1, 1 );
+                }
+
                 $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action )
                     ?: self::restRouteOfAnotherMethod( $params['module'], $params['version'], $action );
 
-                // The path after module/version/route, named by the route's params_order.
+                // Named by the route's params_order.
                 $path_params = $route && $rest_params
-                    ? self::restPathParams( array_slice( $rest_params, 3 ), $route['conf']['params_order'] ?? [] )
+                    ? self::restPathParams( $segments, $route['conf']['params_order'] ?? [] )
                     : [];
 
                 if ( $route && $path_params !== null ) {
@@ -3310,6 +3320,30 @@ class CoreAPI {
         }
 
         return self::displayView( [ 'error_msg' => $error_msg ], 'base.restApi' );
+    }
+
+    /**
+     * The route <route>/<child> when the path after the route is <id>/<child>
+     * and that route is registered, for any method; null otherwise.
+     *
+     * @param  string       $request_method
+     * @param  string       $module
+     * @param  string       $version
+     * @param  string       $route
+     * @param  list<string> $segments the path after module/version/route
+     * @return string|null
+     */
+    public static function restChildRoute( $request_method, $module, $version, $route, array $segments ) {
+
+        if ( count( $segments ) < 2 || $segments[0] === '' || $segments[1] === '' ) {
+
+            return null;
+        }
+
+        $child = $route . '/' . $segments[1];
+
+        return self::lookupRestRoute( $request_method, $module, $version, $child )
+            || self::restRouteOfAnotherMethod( $module, $version, $child ) ? $child : null;
     }
 
     /**

@@ -6,7 +6,7 @@
  *   rest                          every route: its heading, then its parameters
  *   rest-<method>-<module>-<version>-<route>
  *                                 one route's parameters, in lower case, e.g.
- *                                 rest-post-base-v1-siteusers
+ *                                 rest-post-base-v2-profiles-users
  */
 
 require_once __DIR__ . '/../lib/rest.php';

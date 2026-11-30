@@ -56,8 +56,8 @@ class UserDeleteRuleDelete extends \OWA\Module\Base\Controller\UsersDelete
     }
 }
 
-/** DELETE base/v1/users on a UserDeleteRuleManager. */
-class UserDeleteRuleRest extends \OWA\Module\Base\Controller\DeleteUserRest
+/** DELETE base/v2/users on a UserDeleteRuleManager. */
+class UserDeleteRuleRest extends \OWA\Module\Base\Controller\DeleteUserRestV2
 {
     protected function userManager()
     {
@@ -66,7 +66,7 @@ class UserDeleteRuleRest extends \OWA\Module\Base\Controller\DeleteUserRest
 }
 
 /**
- * One rule, on the Users screen's Delete, REST DELETE base/v1/users and the
+ * One rule, on the Users screen's Delete, REST DELETE base/v2/users and the
  * Edit screen's role: nobody deletes their own account, and the last account
  * with the admin role is neither deleted nor given another role.
  *
@@ -99,7 +99,8 @@ final class UserDeleteRuleTest extends TestCase
     {
         UserDeleteRuleDelete::$manager = new UserDeleteRuleManager( $roles );
 
-        $c = new $class( [ 'user_id' => $user_id ] );
+        // The screen's name for the user, and v2's.
+        $c = new $class( [ 'user_id' => $user_id, 'userId' => $user_id ] );
 
         return (array) ( $c->action() ?? $c->data );
     }
@@ -153,7 +154,7 @@ final class UserDeleteRuleTest extends TestCase
 
         $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
         $this->assertSame( 422, \OWA\Core\Response::current()->status() );
-        $this->assertSame( ( new \OWA\Core\Base() )->getMsg( $code )['message'], $data['validation_errors']['user_id'] ?? null );
+        $this->assertSame( ( new \OWA\Core\Base() )->getMsg( $code )['message'], $data['ajax_error'] ?? null );
     }
 
     /** A user name no account has deletes nothing: the screen says so, the REST route answers 404. */
@@ -168,7 +169,7 @@ final class UserDeleteRuleTest extends TestCase
         $data = $this->delete( UserDeleteRuleRest::class, 'nobody', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
 
         $this->assertSame( 404, \OWA\Core\Response::current()->status() );
-        $this->assertSame( 'There is no user with that user name.', $data['validation_errors']['user_id'] ?? null );
+        $this->assertSame( 'There is no user with that user name.', $data['ajax_error'] ?? null );
     }
 
     /** A delete the database refused is not reported as done: the REST route answers 500. */
@@ -182,11 +183,11 @@ final class UserDeleteRuleTest extends TestCase
 
         $this->assertSame( 3019, $data['error_code'] ?? null );
 
-        $c    = new UserDeleteRuleRest( [ 'user_id' => 'colleague' ] );
+        $c    = new UserDeleteRuleRest( [ 'userId' => 'colleague' ] );
         $data = (array) ( $c->action() ?? $c->data );
 
         $this->assertSame( 500, \OWA\Core\Response::current()->status() );
-        $this->assertSame( 'The user was not deleted. The error log says why.', $data['validation_errors']['user_id'] ?? null );
+        $this->assertSame( 'The user was not deleted. The error log says why.', $data['ajax_error'] ?? null );
     }
 
     public function testTheMessages(): void

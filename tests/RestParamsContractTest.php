@@ -25,7 +25,7 @@ final class RestParamsContractTest extends TestCase
         $routes = array_map(static fn ($r) => $r['class'], owa_wiki_rest_routes());
 
         $this->assertArrayHasKey('GET domstream/v1/domstreams', $routes);
-        $this->assertArrayHasKey('DELETE base/v1/notifications', $routes);
+        $this->assertArrayHasKey('DELETE base/v2/users', $routes);
 
         return $routes;
     }
@@ -178,9 +178,10 @@ final class RestParamsContractTest extends TestCase
     {
         $section = require __DIR__ . '/tools/wiki/sections/rest.php';
 
-        $this->assertStringContainsString("Takes no parameters.\n", $section('get-base-v1-users'));
+        $this->assertStringContainsString("Takes no parameters.\n", $section('get-base-v2-users'));
         $this->assertStringContainsString('| `streamType` | One of `web`, `app`. | `web` |', $section('post-base-v1-sites'));
-        $this->assertStringContainsString('Also the path segment: `base/v1/users/<user_id>`.', $section('delete-base-v1-users'));
+        $this->assertStringContainsString('Also the path segment: `base/v2/users/<userId>`.', $section('delete-base-v2-users'));
+        $this->assertStringContainsString('Also the path segment: `base/v2/profiles/<profileId>/users`.', $section('post-base-v2-profiles-users'));
         $this->assertStringContainsString('Also accepted and not read: `format`.', $section('get-base-v1-reports'));
         $this->assertStringContainsString('#### `GET domstream/v1/domstreams`', $section());
 

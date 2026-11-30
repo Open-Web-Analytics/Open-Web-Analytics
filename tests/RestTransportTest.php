@@ -240,7 +240,7 @@ final class RestTransportTest extends RestControllerTestCase
         $route = \OWA\Core\CoreAPI::restRouteOfAnotherMethod('base', 'v2', 'profiles');
 
         $this->assertTrue(is_subclass_of($route['class_name'], \OWA\Core\Controller\Rest::class));
-        $this->assertNull(\OWA\Core\CoreAPI::restRouteOfAnotherMethod('base', 'v1', 'users'), 'not yet on Controller\Rest');
+        $this->assertNull(\OWA\Core\CoreAPI::restRouteOfAnotherMethod('base', 'v1', 'reports'), 'the heatmap\'s, not on Controller\Rest');
         $this->assertNull(\OWA\Core\CoreAPI::restRouteOfAnotherMethod('base', 'v2', 'nosuchroute'));
 
         $this->signedInBy('');

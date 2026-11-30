@@ -11,7 +11,8 @@
  *   - anonymous -> 401. Proves the request reached OWA's auth layer rather than
  *                  dying earlier (a 404 or 500 here means the route did not
  *                  resolve at all, which is the failure mode being guarded).
- *   - authenticated (an application password) -> not 401, and not a 500. The status varies by route (a GET
+ *   - authenticated (an application password) -> not 401, and not a 500, but
+ *                  401 on an overlay's route, which takes its token alone. The status varies by route (a GET
  *                  lists, a POST without a body fails validation), so the
  *                  assertion is deliberately about the route RESOLVING and the
  *                  controller RUNNING, not about its business logic -- that is
@@ -85,13 +86,17 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
      * parameters answers 400, which still shows that it resolved and ran.
      */
     const QUERIES = {
-        'POST base/v1/notifications':    'owa_notificationId=1',
-        'DELETE base/v1/notifications':  'owa_notificationId=1',
-        'GET base/v1/realtime':          'owa_siteId={site}',
         'GET base/v1/reports':           'owa_metrics=pageViews&owa_siteId={site}',
-        'GET base/v1/retentionPreview':  'owa_raw=12',
         'GET domstream/v1/domstreams':   'owa_siteId={site}&owa_recording_id=1',
     };
+
+    /** A route reached at a path of its own: <route>/<child> is at <route>/<id>/<child>. */
+    const PATHS = {
+        'POST base/v2/profiles/users':   'base/v2/profiles/{site}/users',
+    };
+
+    /** The overlays' routes, which take the overlay's token alone, not an application password. */
+    const OVERLAY = ['GET base/v1/reports', 'GET domstream/v1/domstreams'];
 
     /**
      * Every route the install registers, read from its registry when the test
@@ -104,15 +109,17 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
         return helper('routes').routes.map((label) => {
             const [method, route] = label.split(' ');
             const query = (QUERIES[label] || '').replace('{site}', encodeURIComponent(creds.site_id));
+            const path  = (PATHS[label] || route).replace('{site}', encodeURIComponent(creds.site_id));
 
-            return { label, method, route, query };
+            return { label, method, route: path, query };
         });
     }
 
     test('the base routes are registered', () => {
         const labels = registered().map((r) => r.label);
 
-        for (const label of ['GET base/v1/sites', 'POST base/v1/users', 'DELETE base/v1/notifications', 'GET base/v1/reports']) {
+        for (const label of ['GET base/v1/sites', 'POST base/v1/sites', 'GET base/v1/reports', 'GET base/v2/profiles',
+            'POST base/v2/profiles/users', 'GET base/v2/users', 'POST base/v2/users', 'DELETE base/v2/users', 'POST base/v2/reports']) {
             expect(labels).toContain(label);
         }
     });
@@ -134,6 +141,11 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
 
         for (const r of registered()) {
             const res = await request.fetch(routeUrl(root, r.route, r.query), { method: r.method, headers: authed(creds) });
+
+            if (OVERLAY.includes(r.label)) {
+                expect(res.status(), `${r.label} took an application password`).toBe(401);
+                continue;
+            }
 
             expect(res.status(), `${r.label} rejected an authenticated request`).not.toBe(401);
 

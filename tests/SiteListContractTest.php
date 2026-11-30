@@ -286,7 +286,7 @@ final class SiteListContractTest extends TestCase
     /**
      * Adding a site answers with the site, over REST and on the command line;
      * granting a user a site answers with both. Each is built from the
-     * entity's public properties.
+     * entity's public properties; a grant names the user by its 2.0 fields.
      */
     public function testTheAddAndGrantRoutesEmitPublicPropertiesOnly(): void
     {
@@ -319,18 +319,13 @@ final class SiteListContractTest extends TestCase
             $user->createNewUser( $user_id, 'viewer', 'x' . $user_id, $user_id, 'OWA Test viewer' );
             $user->load( $user_id, 'user_id' );
 
-            $grant = new \OWA\Module\Base\Controller\SiteAddAllowedUserRest(
-                [ 'siteId' => $site['site_id'], 'user_id' => $user_id ] );
-            $grant->action();
+            $grant = new \OWA\Module\Base\Controller\ProfileUserAddRestV2(
+                [ 'profileId' => $site['site_id'], 'userId' => $user_id ] );
+            $response = (array) ( $grant->action()['ajax_data'] ?? [] );
 
-            $response = (array) ( $grant->data['response'] ?? [] );
-
-            $this->assertSame( $entity->getPublicProperties(), $response['site'] ?? null );
-            $this->assertSame( $user->getPublicProperties(), $response['allowed_user'] ?? null );
-
-            foreach ( [ 'password', 'temp_passkey', 'session_epoch' ] as $private ) {
-                $this->assertArrayNotHasKey( $private, $response['allowed_user'] );
-            }
+            $this->assertSame( [ $site['site_id'], true ], [ $response['profileId'] ?? null, $response['granted'] ?? null ] );
+            $this->assertSame( [ 'userId', 'realName', 'emailAddress', 'role', 'created' ], array_keys( $response['user'] ?? [] ) );
+            $this->assertSame( $user_id, $response['user']['userId'] );
         } finally {
             if ( ! empty( $user ) && $user->get( 'id' ) ) {
                 \OWA\Core\CoreAPI::entityFactory( 'base.site_user' )->delete( $user->get( 'id' ), 'user_id' );

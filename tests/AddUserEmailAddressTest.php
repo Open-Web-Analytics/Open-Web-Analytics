@@ -6,7 +6,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
  * Every way of making an account refuses an email address that is not one:
- * the Add user screen and POST base/v1/users (base.usersAdd), and the web
+ * the Add user screen (base.usersAdd), POST base/v2/users, and the web
  * installer (base.installBase). cmd=core-install is covered by CoreInstallCliTest.
  *
  * No database: the address check stops validation before anything is looked
@@ -44,12 +44,12 @@ final class AddUserEmailAddressTest extends TestCase
     }
 
     /** @dataProvider notAddresses */
-    public function testTheRestRouteRefusesIt( string $address ): void
+    public function testTheV2RouteRefusesIt( string $address ): void
     {
-        $errors = $this->validationErrors( new \OWA\Module\Base\Controller\AddUserRest(
-            [ 'user_id' => 'owatest-email', 'email_address' => $address, 'role' => 'viewer' ] ) );
+        $problems = \OWA\Module\Base\Controller\AddUserRestV2::strictParamProblems(
+            [ 'userId' => 'owatest-email', 'emailAddress' => $address, 'role' => 'viewer' ], \OWA\Core\Controller\Rest::ROUTE_PARAMS );
 
-        $this->assertSame( 'Enter a valid email address.', $errors['email_address'] ?? null );
+        $this->assertSame( [ 'emailAddress' ], array_keys( $problems ) );
     }
 
     /** @dataProvider notAddresses */

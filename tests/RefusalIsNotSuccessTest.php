@@ -112,18 +112,19 @@ final class RefusalIsNotSuccessTest extends RestControllerTestCase
         $this->assertNotEmpty($u->get('id'));
     }
 
-    /** A cookie-signed REST create with no nonce is a 401, not a 201. */
-    public function testACookieRestCreateWithoutANonceIsUnauthorised(): void
+    /** A REST create signed in by the session cookies is a 401, not a 201: v2 takes an application password alone. */
+    public function testACookieRestCreateIsUnauthorised(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'rest');
         $this->authenticateAs('admin');
         \OWA\Core\Auth::get_instance()->auth_method = 'cookies';
 
         $params = $this->newUserParams();
-        $data = (new \OWA\Module\Base\Controller\AddUserRest($params))->doAction();
+        $data = (new \OWA\Module\Base\Controller\AddUserRestV2(['userId' => $params['user_id'],
+            'emailAddress' => $params['email_address'], 'role' => $params['role']]))->doAction();
 
         $this->assertSame(401, \OWA\Core\Response::current()->status());
-        $this->assertSame('base.restApi', $data['view'] ?? null);
+        $this->assertSame('base.ajax', $data['view'] ?? null);
         $this->assertFalse($this->userExists($params['user_id']));
     }
 }
