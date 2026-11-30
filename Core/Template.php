@@ -1084,6 +1084,7 @@ class Template extends TemplateEngine {
             'Instance'       => \OWA\Core\CoreAPI::t( 'Server configuration' ),
             'Organization'   => \OWA\Core\CoreAPI::t( 'Organization' ),
             'Property'       => \OWA\Core\CoreAPI::t( 'Property' ),
+            'Profiles'       => \OWA\Core\CoreAPI::t( 'Profiles' ),
         ];
 
         $user    = $this->getCurrentUser();
