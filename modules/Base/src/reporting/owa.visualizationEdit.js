@@ -136,12 +136,30 @@ export function previewSteps( steps ) {
     return bad ? null : kept;
 }
 
-/** The preview's URL: the page's preview link with the steps and the filter. */
+/** The preview's URL: the page's preview link with the steps and the filter's parts. */
 export function previewUrl( base, steps, filter ) {
 
     return base
         + '&' + 'steps' + '=' + encodeURIComponent( JSON.stringify( steps ) )
-        + '&' + 'funnelFilter' + '=' + encodeURIComponent( filter );
+        + '&' + 'funnelFilter' + '=' + encodeURIComponent( JSON.stringify( filter || [] ) );
+}
+
+/**
+ * The funnel's filter as the form holds it -- the JSON of its parts -- read
+ * back; [] when there is none or it does not read. A string, from a funnel
+ * the update could not convert, is returned as it is (OWA.filterPills.fromParts()).
+ *
+ * @param  {string} value  the hidden field's value
+ * @return {Array|string}
+ */
+export function storedFilter( value ) {
+
+    try {
+        var parsed = JSON.parse( String( value || '[]' ) );
+        return Array.isArray( parsed ) || typeof parsed === 'string' ? parsed : [];
+    } catch ( e ) {
+        return [];
+    }
 }
 
 /** part of whole as a percentage in the install's locale, to a tenth. */
@@ -184,11 +202,11 @@ export function start( config ) {
         dimension: 'owa_funnelFilterDimension', operator: 'owa_funnelFilterOperator',
         value: 'owa_funnelFilterValue', addFilter: 'owa_funnelFilterAdd', cancel: 'owa_funnelFilterCancel'
     }, DIMENSIONS, function () {
-        jQuery( '#owa_funnelConstraints' ).val( filters.get() );
+        jQuery( '#owa_funnelConstraints' ).val( JSON.stringify( filters.getParts() ) );
         refresh();
     } );
 
-    filters.set( jQuery( '#owa_funnelConstraints' ).val() );
+    filters.setParts( storedFilter( jQuery( '#owa_funnelConstraints' ).val() ) );
 
     function rows() {
         return $list.children( '.owa_funnelStep' );
@@ -265,7 +283,7 @@ export function start( config ) {
             return;
         }
 
-        var url = previewUrl( PREVIEW_URL, steps, filters.get() );
+        var url = previewUrl( PREVIEW_URL, steps, filters.getParts() );
 
         // Nothing it counts has changed.
         if ( url === previewAsked ) {
@@ -499,7 +517,7 @@ export function start( config ) {
 
     jQuery( '#owa_funnelForm' ).on( 'submit', function ( e ) {
 
-        jQuery( '#owa_funnelConstraints' ).val( filters.get() );
+        jQuery( '#owa_funnelConstraints' ).val( JSON.stringify( filters.getParts() ) );
 
         if ( blocker() ) {
             e.preventDefault();

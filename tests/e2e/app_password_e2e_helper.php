@@ -4,7 +4,7 @@
  * user, a site, and application passwords for the user. Runs only against the
  * self-host runner's scratch database, as rest_e2e_helper.php does.
  *
- *   php app_password_e2e_helper.php provision   user, site, a full and a read-only password
+ *   php app_password_e2e_helper.php provision   user, site, and two passwords for the user
  *   php app_password_e2e_helper.php revoke <lookup_id>
  *   php app_password_e2e_helper.php list        the user's passwords, without hashes
  *   php app_password_e2e_helper.php cleanup
@@ -74,8 +74,8 @@ function provision(): array
         'user_id' => FIXTURE_USER,
         'password' => FIXTURE_PASSWORD,
         'site_id' => $s->get('site_id'),
-        'full'    => AppPasswords::create(FIXTURE_USER, 'e2e full', AppPasswords::SCOPE_FULL),
-        'read'    => AppPasswords::create(FIXTURE_USER, 'e2e read', AppPasswords::SCOPE_READ),
+        'full'    => AppPasswords::create(FIXTURE_USER, 'e2e full'),
+        'second'  => AppPasswords::create(FIXTURE_USER, 'e2e second'),
     ];
 }
 

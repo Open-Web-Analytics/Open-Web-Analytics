@@ -313,7 +313,7 @@ class SettingsForm {
             'problems' => $by_field,
         ] );
 
-        return $c->doAction();
+        return \OWA\Core\Controller::forwardTo( $c );
     }
 
     /**

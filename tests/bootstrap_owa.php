@@ -195,7 +195,65 @@ function owa_test_db_available(): bool
         throw new \RuntimeException('OWA_E2E_DB_HOST is set, but the database does not answer; the database tests would be skipped, not run.');
     }
 
-    return $ok;
+    if (!$ok) {
+        return false;
+    }
+
+    /*
+     * A database behind the code is not one to test against: a test that runs
+     * Module::update() or cmd=core-update-schema applies the code's pending
+     * updates to it, or records their version without them -- a development
+     * install's database left at a schema its tables do not have. Its tests
+     * are skipped instead; a CI database is always current, so there it fails.
+     */
+    $behind = owa_test_schema_behind();
+
+    if ($behind !== '') {
+
+        if ((string) getenv('OWA_E2E_DB_HOST') !== '') {
+            throw new \RuntimeException($behind);
+        }
+
+        static $told = false;
+
+        if (!$told) {
+            fwrite(STDERR, "\n[owa tests] {$behind} Database tests are skipped.\n");
+            $told = true;
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * Why the test database is behind the code: its stored Base schema version
+ * is lower than the code requires. '' when it is not.
+ *
+ * Asked once per process, before any test has changed the stored version
+ * (UpgradeGateTest and others set it lower and put it back), and read from
+ * the table, not the settings in memory.
+ */
+function owa_test_schema_behind(): string
+{
+    static $answer = null;
+
+    if ($answer === null) {
+
+        $answer   = '';
+        $required = (int) \OWA\Core\CoreAPI::serviceSingleton()->getModule('base')->required_schema_version;
+        $row      = \OWA\Core\CoreAPI::dbSingleton()->get_row(sprintf(
+            "SELECT value FROM %s WHERE module = 'base' AND name = 'schema_version' AND scope_type = 'install'",
+            \OWA\Core\CoreAPI::entityFactory('base.setting')->getTableName()));
+        $stored   = is_array($row) ? (int) @unserialize((string) $row['value']) : 0;
+
+        if ($stored > 0 && $stored < $required) {
+            $answer = sprintf('The test database is at Base schema %d and the code requires %d.', $stored, $required);
+        }
+    }
+
+    return $answer;
 }
 
 /**
@@ -269,4 +327,29 @@ function owa_test_page_fieldsets( string $do, string $class ): array
 
     return \OWA\Module\Base\Classes\SettingsForm::pageFieldSets(
         $do, [ $module->getAdminPanels() ] );
+}
+
+/**
+ * A controller built as its request would build it. A CLI command's
+ * constructor exits outside a CLI request, so one is built with the request
+ * type set to cli, and the type is put back after.
+ *
+ * @param class-string $class
+ * @param array<string, mixed> $params
+ * @return object
+ */
+function owa_test_controller( string $class, array $params ): object {
+
+    if ( ! is_subclass_of( $class, \OWA\Core\Controller\Cli::class ) ) {
+        return new $class( $params );
+    }
+
+    $was = \OWA\Core\CoreAPI::getSetting( 'base', 'request_type' );
+    \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', \OWA\Core\RequestType::CLI );
+
+    try {
+        return new $class( $params );
+    } finally {
+        \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', $was );
+    }
 }

@@ -4,6 +4,16 @@ namespace OWA\Core\View;
 class Cli extends \OWA\Core\View {
 
     /**
+     * Renders no HTTP response.
+     *
+     * @return null
+     */
+    public function responseKind() {
+
+        return null;
+    }
+
+    /**
      * @return void
      */
     public function pre() {

@@ -5,8 +5,9 @@ import { dialog } from './owa.dialog.js';
 /**
  * The Add dialog on the Application Passwords screen (my_app_passwords.php).
  *
- * Add opens it; Create sends its form, nonce included, with fetch() to
- * base.myAppPasswordCreateAjax (Core\Controller\Ajax). The answer carries
+ * Add opens it; Create sends its form's fields, nonce included, as a JSON
+ * object with fetch() to base.myAppPasswordCreateAjax (Core\Controller\Ajax),
+ * which reads a JSON body only. The answer carries
  * the token, which the dialog shows once, and the new password's row
  * is added to the roster behind it.
  *
@@ -27,7 +28,6 @@ function addRow( made ) {
 
     $row.attr( 'data-lookup-id', made.lookup_id );
     $row.find( '[data-field="name"]' ).text( made.name );
-    $row.find( '[data-field="scope"]' ).text( made.scope_label );
     $row.find( '[data-field="created"]' ).text( made.created_display );
     $row.find( '[data-field="lookup_id"]' ).val( made.lookup_id );
     $row.find( '.owa_appPasswordRevoke' ).attr( 'data-owa-confirm-body',
@@ -89,7 +89,8 @@ function openAddDialog( opener ) {
         fetch( form.action, {
             method: 'POST',
             credentials: 'same-origin',
-            body: new URLSearchParams( new FormData( form ) )
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify( Object.fromEntries( new FormData( form ) ) )
         } )
             .then( function ( r ) {
 

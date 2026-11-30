@@ -23,17 +23,16 @@ async function gotoAction(page, doName, extra = '') {
 }
 
 /**
- * Every widget data request the page makes. Widgets fetch through the API
- * front controller -- api/index.php?...&do=reports&module=base -- so that is
- * what is matched; a pattern that never matches would make "no data was
- * requested" pass on any page, which is why the ready report below is the
- * control that proves this sees them.
+ * Every widget data request the page makes. Widgets post to the
+ * base.reportQueryAjax action, so that is what is matched; a pattern that
+ * never matches would make "no data was requested" pass on any page, which
+ * is why the ready report below is the control that proves this sees them.
  */
 function watchReportData(page) {
     const seen = [];
 
     page.on('request', (request) => {
-        if (/[?&]do=reports(&|$)/.test(request.url())) {
+        if (/[?&](owa_)?do=base\.reportQueryAjax(&|$)/.test(request.url())) {
             seen.push(request.url());
         }
     });

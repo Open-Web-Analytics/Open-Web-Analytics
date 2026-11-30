@@ -31,8 +31,12 @@ require('../../modules/Base/src/reporting/owa.filterpills.js');
  */
 const SERVER_OPERATORS = ['==', '!=', '>=', '<=', '>', '<', '=~', '!~', '=@', '!@'];
 
+/* What config_dom.php sets from ConstraintParts::EMPTY_TESTS. */
+const SERVER_EMPTY_TESTS = { empty: '==(not set)', notEmpty: '!=(not set)' };
+
 beforeEach(() => {
     OWA.setSetting('constraint_operators', SERVER_OPERATORS);
+    OWA.setSetting('constraint_empty_tests', SERVER_EMPTY_TESTS);
 });
 
 /** What the grid reads from one clause, in the pills' shape. */
@@ -393,6 +397,52 @@ describe('a pill', () => {
         $('#p .owa_filterPill').eq(1).find('.owa_filterPillRemove').trigger('click');
 
         expect(p.get()).toBe('medium==organic,medium!=(not set)');
+    });
+});
+
+describe('stored parts', () => {
+
+    const parts = [
+        { dimension: 'medium', value: 'organic' },
+        { dimension: 'source', operator: '=@', value: 'a,b' },
+        { dimension: 'medium', operator: 'notEmpty' },
+        { dimension: 'source', operator: 'empty' },
+    ];
+
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test('read as pills and written back the same, == left out and an empty test with no value', () => {
+        const pills = OWA.filterPills.fromParts(parts);
+
+        expect(pills).toEqual([
+            { name: 'medium', op: '==', value: 'organic' },
+            { name: 'source', op: '=@', value: 'a,b' },
+            { name: 'medium', op: '!=(not set)', value: '' },
+            { name: 'source', op: '==(not set)', value: '' },
+        ]);
+        expect(OWA.filterPills.toParts(pills)).toEqual(parts);
+        expect(OWA.filterPills.stringify(pills)).toBe('medium==organic,source=@a%2Cb,medium!=(not set),source==(not set)');
+    });
+
+    test('none is no pills, and a string is read as the constraints string', () => {
+        expect(OWA.filterPills.fromParts(undefined)).toEqual([]);
+        expect(OWA.filterPills.fromParts([])).toEqual([]);
+        expect(OWA.filterPills.fromParts('medium==organic')).toEqual([{ name: 'medium', op: '==', value: 'organic' }]);
+    });
+
+    test('a pill changed in the form comes back as parts, the others as they were', () => {
+        const p = page();
+
+        p.setParts(parts);
+        expect($('#p .owa_filterPill')).toHaveLength(4);
+
+        $('#p .owa_filterPill').eq(0).find('.owa_filterPillEdit').trigger('click');
+        $('#o').val('!=').trigger('change');
+        $('#af').trigger('click');
+
+        expect(p.getParts()).toEqual([{ dimension: 'medium', operator: '!=', value: 'organic' }].concat(parts.slice(1)));
     });
 });
 

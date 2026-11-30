@@ -22,17 +22,20 @@ const { render, publish } = require('../../modules/Base/src/reporting/owa.report
  * is given, and the order sets and tabs are wired in.
  */
 
+/** base.reportQueryAjax's URL, as the page's config gives it. */
+const ACTION = 'https://owa.test/index.php?owa_do=base.reportQueryAjax';
+
 const json = (hook, data) => `<script type="application/json" data-ui="${hook}">${JSON.stringify(data)}</script>`;
 
 const trend = {
-    name: 'trend', container: 'trend', url: 'https://owa.test/api/index.php?do=reports&dimensions=date&nonce=n',
+    name: 'trend', container: 'trend', query: { metrics: 'visits', dimensions: 'date', period: 'last_seven_days', constraints: 'pagePath==/a' },
     options: { sparkline: { metric: 'sessions' }, areaChart: { showTitle: false }, metricBoxes: { width: '150px' } },
     queue: [['makeAreaChart', [{ x: 'date', y: 'visits' }], 'trend'], ['makeMetricBoxes', 'trend-metrics']],
     load: true,
 };
 
 const grid = {
-    name: 'dim', container: 'dim', url: 'https://owa.test/api/index.php?do=reports&dimensions=pagePath&nonce=n',
+    name: 'dim', container: 'dim', query: { metrics: 'visits', dimensions: 'pagePath' },
     options: { grid: { excludeColumns: ['pageUrl'] } },
     queue: [['refreshGrid']],
     load: true,
@@ -45,6 +48,7 @@ function page(html) {
 }
 
 beforeEach(() => {
+    OWA.setSetting('report_query_url', ACTION);
     loads = [];
     jest.spyOn(OWA.resultSetExplorer.prototype, 'load').mockImplementation(function () { loads.push(this.dom_id); });
     OWA.items.report = new OWA.report();
@@ -65,7 +69,7 @@ afterEach(() => {
 
 describe('a widget', () => {
 
-    test('is an explorer published under its name, with its URL beside it', () => {
+    test('is an explorer published under its name, with its query\'s URL beside it', () => {
         page(`<div id="trend"></div>${json('report-widget:config', trend)}`);
 
         const made = render(document);
@@ -73,8 +77,10 @@ describe('a widget', () => {
         expect(window.trend).toBeInstanceOf(OWA.resultSetExplorer);
         expect(window.trend).toBe(made.trend);
         expect(window.trend.dom_id).toBe('trend');
-        expect(window.trendurl).toBe(trend.url);
-        expect(window.trend.loadUrl).toBe(trend.url);
+        const url = ACTION + '&metrics=visits&dimensions=date&period=last_seven_days&constraints=pagePath%3D%3D%2Fa';
+
+        expect(window.trendurl).toBe(url);
+        expect(window.trend.loadUrl).toBe(url);
     });
 
     test('is given each option and queues each command, in order, without replacing the rest of its options', () => {
@@ -101,14 +107,14 @@ describe('a widget', () => {
         jest.spyOn(OWA, 'linkTrendToBreakdownGrid').mockImplementation(() => {});
         page(json('report-widget:config', {
             ...trend,
-            breakdown: { name: 'trendBreakdown', container: 'trend-breakdown', url: 'https://owa.test/b', queue: [['refreshGrid']] },
+            breakdown: { name: 'trendBreakdown', container: 'trend-breakdown', query: { metrics: 'visits', dimensions: 'browserType' }, queue: [['refreshGrid']] },
         }));
 
         render(document);
 
         expect(window.trendBreakdown).toBeInstanceOf(OWA.resultSetExplorer);
         expect(window.trendBreakdown.dom_id).toBe('trend-breakdown');
-        expect(window.trendBreakdownurl).toBe('https://owa.test/b');
+        expect(window.trendBreakdownurl).toBe(ACTION + '&metrics=visits&dimensions=browserType');
         expect(window.trendBreakdown.asyncQueue).toEqual([['refreshGrid']]);
         expect(OWA.linkTrendToBreakdownGrid).toHaveBeenCalledWith(window.trend, window.trendBreakdown);
         expect(loads).toEqual(['trend', 'trend-breakdown']);

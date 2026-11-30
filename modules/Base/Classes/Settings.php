@@ -3219,11 +3219,12 @@ namespace OWA\Module\Base\Classes;
     /**
      * Put a module's stored settings back to their defaults.
      *
-     * The module's own stored values are replaced. Its mechanical settings
-     * (Module::mechanicalSettings()) are kept: they are database state, not
-     * configuration -- dropping is_active would deactivate the module, and
-     * dropping schema_version would re-run its updates. Base also keeps its
-     * install flag.
+     * Every install-scope row the module holds is deleted, autoloaded or
+     * not, but for its database state: the mechanical settings
+     * (Module::mechanicalSettings()) -- dropping is_active would deactivate
+     * the module, and dropping schema_version would re-run its updates --
+     * Base's install flag, and every setting the module declares `internal`,
+     * such as base.tracker_build. Property and Profile rows are not touched.
      *
      * A module with no stored schema version is not installed, and is refused
      * rather than given a settings row of its own.
@@ -3261,9 +3262,85 @@ namespace OWA\Module\Base\Classes;
             }
         }
 
+        $fields = \OWA\Core\Module::settingsRegistry()['fields'];
+
+        $current = isset( $this->db_settings[ $module ] ) && is_array( $this->db_settings[ $module ] )
+            ? $this->db_settings[ $module ] : [];
+
+        $keep = $defaults;
+
+        foreach ( $fields as $id => $args ) {
+
+            list( $field_module, $key ) = explode( '|', $id, 2 );
+
+            if ( $field_module !== $module || empty( $args['internal'] ) ) {
+
+                continue;
+            }
+
+            $keep[ $key ] = true;
+
+            if ( array_key_exists( $key, $current ) ) {
+
+                $defaults[ $key ] = $current[ $key ];
+            }
+        }
+
         $this->replace( $module, $defaults, true );
 
+        if ( ! $this->legacyBlobIsAuthoritative() && ! $this->deleteInstallSettingsExcept( $module, array_keys( $keep ) ) ) {
+
+            return false;
+        }
+
         return $this->save();
+    }
+
+    /**
+     * Delete a module's install-scope rows, but for the named keys.
+     *
+     * save() prunes only the rows boot reads, so a setting fetched on demand
+     * would otherwise outlive a reset.
+     *
+     * @param  string        $module
+     * @param  array<string> $keep
+     * @return bool
+     */
+    protected function deleteInstallSettingsExcept( $module, array $keep ) {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        $entity = \OWA\Core\CoreAPI::entityFactory( 'base.setting' );
+
+        $errors = $db->queryErrorCount();
+
+        $rows = (array) $db->get_results(
+            sprintf( "SELECT name FROM %s WHERE scope_type = 'install' AND module = ?", $entity->getTableName() ),
+            [ (string) $module ] );
+
+        if ( $db->queryErrorCount() !== $errors ) {
+
+            return false;
+        }
+
+        $status = true;
+
+        foreach ( $rows as $row ) {
+
+            $key = (string) ( $row['name'] ?? '' );
+
+            if ( $key === '' || in_array( $key, $keep, true ) ) {
+
+                continue;
+            }
+
+            if ( ! $this->deleteInstallSetting( $module, $key ) ) {
+
+                $status = false;
+            }
+        }
+
+        return $status;
     }
 
     /**

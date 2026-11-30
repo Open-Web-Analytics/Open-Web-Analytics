@@ -325,8 +325,8 @@ export function panelProblem( rules, type, metrics, dimensions, reportMetrics ) 
  * @param {Object} config  the template's data (linkTargets, moreLabel)
  * @param {Object} widget  changed in place
  * @param {Object} panel   { index, title, colspan, rowspan, metrics, dimensions
- *                         (as picked), sort, sortDesc, constraints, linkTo,
- *                         moreTo, moreLabel }
+ *                         (as picked), sort, sortDesc, constraints (parts),
+ *                         linkTo, moreTo, moreLabel }
  * @return {Object} the widget
  */
 export function applyPanel( rules, config, widget, panel ) {
@@ -381,7 +381,7 @@ export function applyPanel( rules, config, widget, panel ) {
 
     widget.query = query;
 
-    if ( panel.constraints ) {
+    if ( panel.constraints && panel.constraints.length ) {
         widget.constraints = panel.constraints;
     } else {
         delete widget.constraints;
@@ -942,7 +942,7 @@ export function start( config ) {
 
         var parts = [ dims.length ? say( OWA.l( '%1$s by %2$s' ), metrics.join( ', ' ), dims.join( ', ' ) ) : metrics.join( ', ' ) ];
 
-        var filters = OWA.filterPills.parse( widget.constraints || '' ).map( filterWords );
+        var filters = OWA.filterPills.fromParts( widget.constraints || [] ).map( filterWords );
 
         if ( filters.length ) {
             parts.push( say( OWA.l( 'filtered: %s' ), filters.join( ', ' ) ) );
@@ -1050,7 +1050,7 @@ export function start( config ) {
         dialogSort     = sort.replace( /-$/, '' );
         sortTouched    = false;
 
-        filters.set( widget.constraints || '' );
+        filters.setParts( widget.constraints || [] );
 
         fillChoices( jQuery( '#dlgMetrics' ), METRICS, names( query.metrics ) );
         /*
@@ -1437,7 +1437,7 @@ export function start( config ) {
 
     /*
      * Filters, as pills: OWA.filterPills, over the markup in filter_pills.php.
-     * The stored format is the constraints string; see owa.filterpills.js.
+     * A widget stores them as parts; see owa.filterpills.js.
      */
     var filters = null;   // made once the script below has the dimensions
 
@@ -1541,7 +1541,7 @@ export function start( config ) {
             dimensions:  jQuery( '#dlgDimensions' ).val() || [],
             sort:        dialogSort,
             sortDesc:    dialogSortDesc,
-            constraints: filters.get(),
+            constraints: filters.getParts(),
             linkTo:      jQuery( '#dlgLinkReport' ).val() || '',
             moreTo:      jQuery( '#dlgMoreReport' ).val() || '',
             moreLabel:   jQuery.trim( jQuery( '#dlgMoreLabel' ).val() || '' )

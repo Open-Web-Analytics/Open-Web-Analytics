@@ -393,6 +393,58 @@ class Template extends TemplateEngine {
     }
 
     /**
+     * The URL an Ajax action (Core\Controller\Ajax) is posted to: the action
+     * alone. Not a link: the screen's kept state (keepStateInLinks()) is not
+     * added, since an Ajax action refuses a parameter it does not declare and
+     * takes its input from the JSON body.
+     *
+     * @param  string $action e.g. base.myAppPasswordCreateAjax
+     * @return string
+     */
+    public function makeAjaxLink( $action ) {
+
+        return $this->makeLink( [ 'do' => (string) $action ], [] );
+    }
+
+    /**
+     * A report widget's query, as OWA.reportQuery holds it: the widget's
+     * parameters over the link state $add_state asks for, as makeLink()
+     * merges them, without the route (do, module, version, format). The
+     * filters stay the constraints string, as on a link.
+     *
+     * @param  array<string, mixed> $params
+     * @param  bool|list<string>    $add_state true for all of the link state, or its keys to add
+     * @return array<string, mixed>
+     */
+    public function reportQuery( $params, $add_state = false ) {
+
+        $state = $add_state ? $this->getAllStateParams() : [];
+
+        if ( is_array( $add_state ) ) {
+
+            $state = array_intersect_key( $state, array_flip( $add_state ) );
+        }
+
+        $query = array_merge( $state, array_filter( (array) $params ) );
+
+        unset( $query['do'], $query['module'], $query['version'], $query['format'], $query['nonce'] );
+
+        return array_filter( $query, static fn ( $v ) => $v !== null && $v !== '' && $v !== false );
+    }
+
+    /**
+     * The nonce an Ajax action (Controller\Ajax) takes from the signed-in
+     * user: the request's `nonce`.
+     *
+     * @param  string $action <module>.<name>Ajax
+     * @return string
+     */
+    public function ajaxNonce( $action ) {
+
+        return \OWA\Core\CoreAPI::createNonce( (string) $action );
+    }
+
+    /**
      * Makes Links, adds state to links optionaly.
      *
      * @param array $params
@@ -577,28 +629,6 @@ class Template extends TemplateEngine {
         // so it would return 200 for a query with no site filter and a defaulted
         // period -- the wrong clicks, reported as success.
         return $this->makeLink( $params, true, $this->config['rest_api_url'] );
-    }
-
-    /**
-     * A REST link with a nonce for the HTTP method the page sends it with.
-     *
-     * It carries the link state only when $add_state asks for it, not the
-     * state a screen keeps in its own links (View::keepStateInLinks()): a
-     * route refuses a parameter it does not declare.
-     *
-     * @param LinkParams        $params    version, module and do, and the request's own
-     * @param bool|list<string> $add_state
-     * @param string            $method    GET, POST, DELETE, ...
-     * @return string
-     */
-    public function makeApiLink($params = [], $add_state = false, $method = 'GET') {
-
-        $url = $this->config['rest_api_url'];
-
-        $params['nonce'] = \OWA\Core\CoreAPI::createRestApiNonce( $params['version'], $params['module'], $params['do'], $method );
-
-        // [] adds no state, where false would add the kept state.
-        return $this->makeLink($params, $add_state ?: [], $url);
     }
 
     /**
@@ -1084,6 +1114,7 @@ class Template extends TemplateEngine {
             'Instance'       => \OWA\Core\CoreAPI::t( 'Server configuration' ),
             'Organization'   => \OWA\Core\CoreAPI::t( 'Organization' ),
             'Property'       => \OWA\Core\CoreAPI::t( 'Property' ),
+            'Profiles'       => \OWA\Core\CoreAPI::t( 'Profiles' ),
         ];
 
         $user    = $this->getCurrentUser();

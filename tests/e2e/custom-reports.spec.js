@@ -18,6 +18,7 @@
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, loginAs, ui } = require('./fixtures');
 const { fieldChooser, pickField, selectCondition } = require('./field-chooser.js');
+const { isReportQuery, queryOf, filtersOf } = require('./report-query.js');
 
 /** A name unique to this run, so reruns do not collide on the roster. */
 const reportName = (label) => `E2E ${label} ${Date.now()}`;
@@ -582,14 +583,14 @@ test.describe('custom reports', () => {
             });
 
             expect(JSON.parse(definition).widgets[0].constraints)
-                .toBe('sessionMedium==organic');
+                .toEqual([{ dimension: 'sessionMedium', value: 'organic' }]);
         });
 
         /**
-         * "has a value" takes no value and stores the `(not set)` form.
+         * "has a value" takes no value and stores the empty test.
          *
          * The value field hides, the filter is complete without one, and the
-         * clause written is `!=(not set)` -- which the server reads as "has a
+         * part written is `notEmpty` -- which the server reads as "has a
          * value", not as a comparison with the label.
          */
         test('a "has a value" filter needs no value and stores the empty test', async ({ page }) => {
@@ -616,7 +617,7 @@ test.describe('custom reports', () => {
             });
 
             expect(JSON.parse(definition).widgets[0].constraints)
-                .toBe('sessionCampaign!=(not set)');
+                .toEqual([{ dimension: 'sessionCampaign', operator: 'notEmpty' }]);
         });
 
         /** A widget with no filters stores none. */
@@ -967,6 +968,8 @@ test.describe('custom reports', () => {
             // here as no page at all.
             await expect(page.locator('.notice')).toContainText('needs a name');
             await expect(page.locator('.notice')).not.toHaveText('');
+            // Says the save did not happen, not only why.
+            await expect(page.locator('.notice')).toContainText('Not saved.');
 
             // ...and the builder is back, so the author can fix it here.
             await expect(page.locator('#customReportForm')).toBeVisible();
@@ -1111,8 +1114,7 @@ test.describe('custom reports', () => {
             const asked = [];
 
             page.on('request', (r) => {
-                const u = decodeURIComponent(r.url().replace(/\+/g, ' '));
-                if (u.includes('constraints=')) { asked.push(u); }
+                if (isReportQuery(r)) { asked.push(filtersOf(queryOf(r))); }
             });
 
             const askedFor = (...clauses) => expect.poll(
@@ -1141,7 +1143,10 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints).toBe('pagePath=@/,browserType==Chrome');
+            expect(JSON.parse(definition).widgets[0].constraints).toEqual([
+                { dimension: 'pagePath', operator: '=@', value: '/' },
+                { dimension: 'browserType', value: 'Chrome' },
+            ]);
 
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');

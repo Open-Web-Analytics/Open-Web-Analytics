@@ -29,6 +29,29 @@ final class ConstraintOperatorsJsTest extends TestCase
             owa_test_page_config()['config']['constraint_operators'] ?? null );
     }
 
+    /** The pills read a stored part's empty tests from the page too. */
+    public function testEveryPageGivesThePillsTheServersEmptyTests(): void
+    {
+        require_once __DIR__ . '/PageConfig.php';
+
+        $this->assertSame( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS,
+            owa_test_page_config()['config']['constraint_empty_tests'] ?? null );
+
+        $src = (string) file_get_contents( \OWA\Core\Env::root() . '/' . self::PILLS );
+
+        $this->assertStringContainsString( "OWA.getSetting( 'constraint_empty_tests' )", $src );
+    }
+
+    /** The Jest file stands in for config_dom.php, so its empty tests are the server's. */
+    public function testThePillsTestUsesTheServersEmptyTests(): void
+    {
+        $src = (string) file_get_contents( \OWA\Core\Env::root() . '/tests/js/FilterPills.test.js' );
+
+        $this->assertSame( 1, preg_match( '/const SERVER_EMPTY_TESTS = (\{.*?\});/', $src, $m ) );
+        $this->assertSame( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS,
+            json_decode( (string) preg_replace( '/(\w+):/', '"$1":', str_replace( "'", '"', $m[1] ) ), true ) );
+    }
+
     public function testTheGridReadsTheOperatorsFromThePage(): void
     {
         $src = (string) file_get_contents( \OWA\Core\Env::root() . '/' . self::EXPLORER );

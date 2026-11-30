@@ -26,10 +26,9 @@ class AdminController extends \OWA\Core\Controller {
      * parameters rather than a sign-in that writes the session cookies ahead
      * of the nonce check.
      *
-     * Only in the web app. REST controllers extend screens to reuse them --
-     * AddUserRest is a UsersAdd, ReportsRest a ReportController -- and there the
-     * API's own credentials apply; a CLI command (Controller\Cli) runs as the
-     * user the CLI signs in.
+     * Only in the web app. A REST controller that extends a screen -- ReportsRest
+     * is a ReportController -- takes the API's own credentials; a CLI command
+     * (Controller\Cli) runs as the user the CLI signs in.
      *
      * @return string[]|null
      */

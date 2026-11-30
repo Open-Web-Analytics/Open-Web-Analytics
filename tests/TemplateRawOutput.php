@@ -21,7 +21,7 @@ final class TemplateRawOutput
 {
     /** Calls whose result is escaped for where a template puts it. */
     const SAFE_CALLS = [
-        'escape', 'scriptJson', 'makeJson', 'makeLink', 'makeAbsoluteLink', 'createNonceFormField',
+        'escape', 'scriptJson', 'makeJson', 'makeLink', 'makeAjaxLink', 'makeAbsoluteLink', 'createNonceFormField',
         'codeBlock', 'safeHref', 'makePaginationFromResultSet', 'number_format', 'intval', 'count',
         'htmlspecialchars',
     ];

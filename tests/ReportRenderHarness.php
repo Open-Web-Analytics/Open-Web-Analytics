@@ -18,20 +18,9 @@ namespace OWA\Tests;
 final class ReportRenderHarness
 {
     /**
-     * Query parameters whose value depends on who is asking rather than on the
-     * report.
-     *
-     * The nonce is derived from the current user_id, so it differs between
-     * machines and between users. Its PRESENCE is part of the contract -- an
-     * API link without one is refused -- so it is normalised rather than
-     * dropped, and asserted separately.
-     */
-    private const VOLATILE = [ 'nonce' ];
-
-    /**
      * The widget descriptions the report hands owa.reportWidgets.js, in
      * document order: one per widget, each naming the global its explorer is
-     * published as, the element it renders into, its URL, options and queued
+     * published as, the element it renders into, its query, options and queued
      * commands, and a broken-out trend's grid as `breakdown`.
      *
      * @return list<array<string, mixed>>
@@ -74,8 +63,8 @@ final class ReportRenderHarness
     }
 
     /**
-     * Every API query the rendered report will issue, in document order, by
-     * the global its URL is published as (`<name>url`).
+     * Every query the rendered report will issue (a widget's `query`), in
+     * document order, by the global its URL is published as (`<name>url`).
      *
      * A LIST, not a map keyed by name. A tabbed report has a set of widgets per
      * tab, and keying by name once silently kept only the last of a repeated
@@ -89,14 +78,7 @@ final class ReportRenderHarness
 
         foreach ( self::explorerDescriptions( $html ) as $explorer ) {
 
-            parse_str( (string) parse_url( (string) $explorer['url'], PHP_URL_QUERY ), $query );
-
-            foreach ( self::VOLATILE as $key ) {
-
-                if ( isset( $query[ $key ] ) ) {
-                    $query[ $key ] = '<' . $key . '>';
-                }
-            }
+            $query = (array) ( $explorer['query'] ?? [] );
 
             ksort( $query );
 

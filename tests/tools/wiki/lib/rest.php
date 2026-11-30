@@ -78,6 +78,8 @@ function owa_wiki_rest_param( array $d, array $path, $route ) {
         $value = (string) $d['pattern_problem'];
     } elseif ( $d['type'] === 'string' && isset( $d['value'] ) && $d['value'] !== '<text>' ) {
         $value = '`' . $d['value'] . '`';
+    } elseif ( in_array( $d['type'], [ 'object', 'objects' ], true ) && isset( $d['value'] ) ) {
+        $value = ( $d['type'] === 'objects' ? 'A JSON list: ' : 'A JSON object: ' ) . '`' . $d['value'] . '`';
     }
 
     if ( ! empty( $d['blank'] ) ) {
@@ -87,8 +89,14 @@ function owa_wiki_rest_param( array $d, array $path, $route ) {
     $at = array_search( $name, $path, true );
 
     if ( $at !== false ) {
-        $description .= sprintf( ' Also the path segment: `%s/%s`.', $route,
-            implode( '/', array_map( static fn ( $p ) => "<$p>", array_slice( $path, 0, $at + 1 ) ) ) );
+
+        // A route <route>/<child> is reached at <route>/<its first path segment>/<child>.
+        $segments = explode( '/', (string) $route );
+        $child    = count( $segments ) === 4;
+        $shown    = $child ? implode( '/', array_slice( $segments, 0, 3 ) ) . '/<' . $path[0] . '>/' . $segments[3] : (string) $route;
+        $more     = $child ? array_slice( $path, 1, $at ) : array_slice( $path, 0, $at + 1 );
+
+        $description .= sprintf( ' Also the path segment: `%s`.', $shown . implode( '', array_map( static fn ( $p ) => "/<$p>", $more ) ) );
     }
 
     return [ $name, $value, $default, trim( $description ) ];

@@ -1,4 +1,4 @@
-import { readValues, previewParams, previewUrl, decide, unknownPreview } from '../../modules/Base/src/reporting/owa.retention.js';
+import { readValues, previewParams, decide, unknownPreview } from '../../modules/Base/src/reporting/owa.retention.js';
 import { OWA } from '../../modules/Base/src/reporting/owa.format.js';
 
 /**
@@ -50,11 +50,6 @@ test('a save that changes no window is not interrupted', () => {
 test('a changed window asks, naming the Property on its screen', () => {
     expect(previewParams({ raw: '24' }, { raw: '12' }, '')).toEqual({ raw: '12' });
     expect(previewParams({ cube_inherit: '1' }, { cube: '6' }, '42')).toEqual({ cube: '6', property_id: '42' });
-});
-
-test('the preview URL keeps what makeApiLink built', () => {
-    expect(previewUrl('/api/index.php?do=x&nonce=n', { raw: '12' })).toBe('/api/index.php?do=x&nonce=n&raw=12');
-    expect(previewUrl('/api/x', { raw: '12' })).toBe('/api/x?raw=12');
 });
 
 test('nothing to ask about submits at once', () => {

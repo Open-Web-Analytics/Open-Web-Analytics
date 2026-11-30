@@ -113,8 +113,8 @@ class Property extends \OWA\Core\Entity {
     public static function types() {
 
         return [
-            self::TYPE_WEB => 'A website',
-            self::TYPE_APP => 'An app',
+            self::TYPE_WEB => \OWA\Core\CoreAPI::t( 'A website' ),
+            self::TYPE_APP => \OWA\Core\CoreAPI::t( 'An app' ),
         ];
     }
 

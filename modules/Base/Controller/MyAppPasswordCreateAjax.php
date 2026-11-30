@@ -23,9 +23,33 @@ class MyAppPasswordCreateAjax extends \OWA\Core\Controller\Ajax {
         parent::__construct( $params );
     }
 
+    /**
+     * Blank values are taken here and refused by validate() and action(),
+     * with the dialog's messages.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
+
+        return [
+            'name' => [
+                'type'        => 'string',
+                'value'       => '<text>',
+                'blank'       => true,
+                'description' => 'What the password is for.',
+            ],
+            'password' => [
+                'type'        => 'string',
+                'value'       => '<password>',
+                'blank'       => true,
+                'description' => 'The password the user signs in with.',
+            ],
+        ];
+    }
+
     public function validate() {
 
-        $this->addValidation( 'name', trim( (string) $this->getParam( 'name' ) ), 'required',
+        $this->addValidation( 'name', trim( (string) $this->param( 'name' ) ), 'required',
             [ 'stopOnError' => true, 'errorMsg' => $this->getMsg( 3215 )['message'] ] );
     }
 
@@ -33,13 +57,12 @@ class MyAppPasswordCreateAjax extends \OWA\Core\Controller\Ajax {
 
         $user_id = (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' );
 
-        if ( ! \OWA\Core\Auth::get_instance()->isAccountPassword( $user_id, $this->getParam( 'password' ) ) ) {
+        if ( ! \OWA\Core\Auth::get_instance()->isAccountPassword( $user_id, (string) $this->param( 'password' ) ) ) {
 
             return $this->answer( 403, \OWA\Core\CoreAPI::t( 'That is not your password.' ) );
         }
 
-        $made = \OWA\Module\Base\Classes\AppPasswords::create(
-            $user_id, trim( (string) $this->getParam( 'name' ) ), (string) $this->getParam( 'scope' ) );
+        $made = \OWA\Module\Base\Classes\AppPasswords::create( $user_id, trim( (string) $this->param( 'name' ) ) );
 
         if ( ! $made ) {
 
@@ -48,7 +71,6 @@ class MyAppPasswordCreateAjax extends \OWA\Core\Controller\Ajax {
 
         \OWA\Module\Base\Classes\AppPasswords::announce( $made, $user_id, \OWA\Core\ClientAddress::fromRequest() );
 
-        $made['scope_label']     = \OWA\Module\Base\Classes\AppPasswords::scopes()[ $made['scope'] ];
         $made['created_display'] = date( 'Y-m-d H:i', (int) $made['created_at'] );
 
         return $this->answer( 201, null, $made );

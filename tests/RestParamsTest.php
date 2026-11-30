@@ -65,19 +65,17 @@ final class RestParamsTest extends TestCase
 {
     private $priorType;
 
-    private int $status;
-
     protected function setUp(): void
     {
+        \OWA\Core\Response::begin();
         $this->priorType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
-        $this->status    = http_response_code() ?: 200;
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
     }
 
     protected function tearDown(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', $this->priorType);
-        http_response_code($this->status);
+        \OWA\Core\Response::begin();
     }
 
     /** @return array{0: RestParamsProbe, 1: array<string, mixed>} the probe, and its answer rendered */
@@ -126,7 +124,7 @@ final class RestParamsTest extends TestCase
 
         $this->assertFalse($c->ran, 'the action ran');
         $this->assertSame(400, $json['httpResponse']['status_code']);
-        $this->assertSame(400, http_response_code());
+        $this->assertSame(400, \OWA\Core\Response::current()->status());
         $this->assertNull($json['data']);
         $this->assertSame('Bad request.', $json['error'][0]['headline']);
         $this->assertSame(['colour' => 'colour is not a parameter of this route. It takes: count, kind.'], self::problems($json));
@@ -152,14 +150,23 @@ final class RestParamsTest extends TestCase
         $this->assertSame(['count' => 'count=<n> is required.'], self::problems($json));
     }
 
-    /** The route, its nonce and what the route passes through are taken on every request. */
+    /** The route and what the route passes through are taken on every request. */
     public function testWhatEveryRequestCarriesIsAccepted(): void
     {
         [$c] = $this->ask(['count' => '1', 'do' => 'probe', 'module' => 'base', 'version' => 'v1',
             'rest_params' => 'base/v1/probe', 'rest_route' => ['class_name' => RestParamsProbe::class],
-            'nonce' => 'x', 'format' => 'json']);
+            'format' => 'json']);
 
         $this->assertTrue($c->ran);
+    }
+
+    /** A REST request has no nonce: one is refused like any parameter the route does not take. */
+    public function testANonceIsNotAParameter(): void
+    {
+        [$c, $json] = $this->ask(['count' => '1', 'nonce' => 'x']);
+
+        $this->assertFalse($c->ran);
+        $this->assertSame(['nonce'], array_keys(self::problems($json)));
     }
 
     /** ReportController sets siteId to false when the request has none. */
@@ -208,7 +215,7 @@ final class RestParamsTest extends TestCase
     /** A registered route's controller is the route without rest_route, as tests build it. */
     public function testARegisteredRoutesControllerIsTheRoute(): void
     {
-        $c = new \OWA\Module\Base\Controller\NotificationMarkReadRest(['notificationId' => 'abc']);
+        $c = new \OWA\Module\Base\Controller\ReportsRest(['metrics' => 'pageViews']);
 
         $this->assertTrue((new ReflectionMethod($c, 'servesRestRoute'))->invoke($c));
         $probe = new RestParamsProbe([]);
@@ -216,23 +223,24 @@ final class RestParamsTest extends TestCase
     }
 
     /**
-     * A REST link carries the link state only when asked: a settings screen
-     * keeps the Property and the period in its own links, and the retention
-     * preview declares neither.
+     * A report widget's query carries the link state only when asked: a
+     * screen keeps the Property and the period in its own links, and the
+     * query is sent as a JSON body, without the route.
      */
-    public function testARestLinkCarriesNoKeptState(): void
+    public function testAReportQueryCarriesNoKeptStateUnlessAsked(): void
     {
         $t = new \OWA\Core\Template();
-        $t->caller_params['link_state'] = ['propertyId' => '42', 'period' => 'last_month'];
+        $t->caller_params['link_state'] = ['propertyId' => '42', 'period' => 'last_month', 'siteId' => ''];
         $t->caller_params['keep_state'] = Controller::reportState();
 
-        $route = ['do' => 'retentionPreview', 'module' => 'base', 'version' => 'v1'];
+        $query = ['do' => 'reports', 'module' => 'base', 'version' => 'v1', 'format' => 'json', 'metrics' => 'visits', 'constraints' => ''];
 
         $this->assertStringContainsString('propertyId=42', $t->makeLink(['do' => 'base.optionsRetention']), 'a screen link keeps it');
-        $this->assertStringNotContainsString('propertyId', $t->makeApiLink($route));
-        $this->assertStringNotContainsString('period', $t->makeApiLink($route));
-        $this->assertStringContainsString('propertyId=42', $t->makeApiLink($route, true));
-        $this->assertStringContainsString('period=last_month', $t->makeApiLink($route, ['period']));
+        $this->assertSame(['metrics' => 'visits'], $t->reportQuery($query));
+        $this->assertSame(['propertyId' => '42', 'period' => 'last_month', 'metrics' => 'visits'], $t->reportQuery($query, true));
+        $this->assertSame(['period' => 'last_month', 'metrics' => 'visits'], $t->reportQuery($query, ['period']));
+        $this->assertSame(['period' => 'last_week', 'metrics' => 'visits'], $t->reportQuery($query + ['period' => 'last_week'], ['period']),
+            'the widget\'s own value wins');
     }
 
     // ------------------------------------------------------------------
@@ -245,7 +253,7 @@ final class RestParamsTest extends TestCase
         $this->assertSame(['period'], array_keys(\OWA\Module\Base\Controller\SitesRest::restParamProblems(['period' => 'x'])));
 
         $c = new class([]) extends \OWA\Module\Base\Controller\SitesRest {
-            public function answer(): array
+            public function refuse(): array
             {
                 $this->validate();
                 $this->errorAction();
@@ -254,7 +262,7 @@ final class RestParamsTest extends TestCase
             }
         };
 
-        $data = $c->answer();
+        $data = $c->refuse();
 
         $this->assertNull($c->v, 'no period or date validation');
         $this->assertSame('base.restApi', $data['view']);
@@ -272,53 +280,76 @@ final class RestParamsTest extends TestCase
 
     public function testTheUserRoutesTakeTheirParameters(): void
     {
-        $this->assertSame(['email_address', 'role'], array_keys(\OWA\Module\Base\Controller\AddUserRest::restParamProblems(
-            ['user_id' => 'owatest-new', 'email_address' => 'not an address', 'role' => 'everyone'])));
-        $this->assertSame(['user_id'], array_keys(\OWA\Module\Base\Controller\DeleteUserRest::restParamProblems([])));
-        $this->assertSame(['protocol'], array_keys(\OWA\Module\Base\Controller\UsersRest::restParamProblems(['protocol' => ''])));
+        $route = static fn (string $class, array $params) => $class::strictParamProblems($params, \OWA\Core\Controller\Rest::ROUTE_PARAMS);
+
+        $this->assertSame(['emailAddress', 'role'], array_keys($route(\OWA\Module\Base\Controller\AddUserRestV2::class,
+            ['userId' => 'owatest-new', 'emailAddress' => 'not an address', 'role' => 'everyone'])));
+        $this->assertSame(['user_id', 'userId'], array_keys($route(\OWA\Module\Base\Controller\DeleteUserRestV2::class, ['user_id' => 'x'])));
+        $this->assertSame(['protocol'], array_keys($route(\OWA\Module\Base\Controller\UsersRestV2::class, ['protocol' => ''])));
+        $this->assertSame(['profileId', 'userId'], array_keys($route(\OWA\Module\Base\Controller\ProfileUserAddRestV2::class, [])));
     }
 
     public function testANotificationIdIsAWholeNumber(): void
     {
-        foreach ([\OWA\Module\Base\Controller\NotificationMarkReadRest::class, \OWA\Module\Base\Controller\NotificationDismissRest::class] as $class) {
+        foreach ([\OWA\Module\Base\Controller\NotificationMarkReadAjax::class, \OWA\Module\Base\Controller\NotificationDismissAjax::class] as $class) {
             $this->assertSame(['notificationId' => 'notificationId=abc: A notification id is a whole number.'],
-                $class::restParamProblems(['notificationId' => 'abc']), $class);
-            $this->assertSame([], $class::restParamProblems(['notificationId' => '-4611686018427387904']), $class);
+                self::ajaxProblems($class, ['notificationId' => 'abc']), $class);
+            $this->assertSame([], self::ajaxProblems($class, ['notificationId' => '-4611686018427387904']), $class);
         }
 
-        $this->assertSame(['notificationId'], array_keys(\OWA\Module\Base\Controller\NotificationsRest::restParamProblems(['notificationId' => '1'])));
+        $this->assertSame(['notificationId'], array_keys(self::ajaxProblems(\OWA\Module\Base\Controller\NotificationsAjax::class, ['notificationId' => '1'])));
+    }
+
+    /** What an Ajax action refuses of these parameters. */
+    private static function ajaxProblems(string $class, array $params): array
+    {
+        return $class::strictParamProblems($params, \OWA\Core\Controller\Ajax::REQUEST_PARAMS);
     }
 
     public function testTheRealtimeVisitorIsAnId(): void
     {
-        $this->assertSame(['visitorId'], array_keys(\OWA\Module\Base\Controller\RealtimeRest::restParamProblems(['visitorId' => '1 OR 1=1'])));
+        $this->assertSame(['visitorId'], array_keys(self::ajaxProblems(\OWA\Module\Base\Controller\RealtimeAjax::class, ['visitorId' => '1 OR 1=1'])));
     }
 
     /** An empty window is a value of its own: keep everything, or the install's. */
     public function testARetentionWindowIsMonthsOrEmpty(): void
     {
-        $class = \OWA\Module\Base\Controller\RetentionPreviewRest::class;
+        $class = \OWA\Module\Base\Controller\RetentionPreviewAjax::class;
 
-        $this->assertSame([], $class::restParamProblems(['raw' => '', 'cube_default' => '24']));
-        $this->assertSame([], $class::restParamProblems(['cube_inherit' => '1']));
-        $this->assertSame(['raw', 'cube_default'], array_keys($class::restParamProblems(['raw' => 'abc', 'cube_default' => '0'])));
-        $this->assertSame(['cube_inherit'], array_keys($class::restParamProblems(['cube_inherit' => 'maybe'])));
+        $this->assertSame([], self::ajaxProblems($class, ['raw' => '', 'cube_default' => '24']));
+        $this->assertSame([], self::ajaxProblems($class, ['cube_inherit' => '1']));
+        $this->assertSame(['raw', 'cube_default'], array_keys(self::ajaxProblems($class, ['raw' => 'abc', 'cube_default' => '0'])));
+        $this->assertSame(['cube_inherit'], array_keys(self::ajaxProblems($class, ['cube_inherit' => 'maybe'])));
     }
 
-    public function testAReportTakesItsParametersAndFormat(): void
+    public function testAReportQueryTakesItsParameters(): void
+    {
+        $class = \OWA\Module\Base\Controller\ReportQueryAjax::class;
+
+        $this->assertSame([], self::ajaxProblems($class, ['metrics' => 'pageViews', 'period' => 'last_seven_days',
+            'resultsPerPage' => '1000', 'page' => '2', 'sort' => 'pageViews-', 'rowValues' => ['pagePath' => ['/a']],
+            'dimensionFilters' => [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/a']],
+            'metricFilters' => [['metric' => 'pageViews', 'operator' => '>', 'value' => '2']]]));
+
+        $this->assertSame(['page', 'resultsPerPage'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'resultsPerPage' => '5000', 'page' => '0'])));
+        $this->assertSame(['format', 'constraints'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'format' => 'json', 'constraints' => 'pagePath==/a'])));
+        $this->assertSame(['period'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'period' => 'all_time'])));
+        $this->assertSame(['rowValues'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'rowValues' => '{"pagePath":["/a"]}'])));
+        $this->assertSame(['dimensionFilters', 'metricFilters'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews',
+            'dimensionFilters' => [['dimension' => 'pagePath', 'value' => '/a', 'fromParam' => 'p']],
+            'metricFilters' => ['metric' => 'pageViews', 'value' => '2']])));
+        $this->assertSame(['metrics'], array_keys(self::ajaxProblems($class, [])));
+    }
+
+    public function testTheHeatmapsReportTakesItsParametersAndFormat(): void
     {
         $class = \OWA\Module\Base\Controller\ReportsRest::class;
 
         $this->assertSame([], $class::restParamProblems(['metrics' => 'pageViews', 'format' => 'json', 'period' => 'last_seven_days',
-            'resultsPerPage' => '1000', 'page' => '2', 'sort' => 'pageViews-']));
+            'resultsPerPage' => '1000', 'page' => '2', 'sort' => 'pageViews-', 'constraints' => 'pagePath==/a']));
 
         $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'resultsPerPage' => '5000', 'page' => '0'])));
-        $this->assertSame(['sessionId'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'sessionId' => '1'])));
-        $this->assertSame(['offset', 'limit'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'offset' => '10', 'limit' => '5'])),
-            '1.x paging: page and resultsPerPage choose the rows');
-        $this->assertSame(['period'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'period' => 'all_time'])));
-        $this->assertSame(['compare'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'compare' => 'same_month_last_year'])));
-        $this->assertSame(['endDate'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'startDate' => '20260810', 'endDate' => '20260801'])));
+        $this->assertSame(['segment', 'rowValues'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'segment' => 'pagePath==/a', 'rowValues' => '{}'])));
         $this->assertSame(['metrics'], array_keys($class::restParamProblems([])));
     }
 

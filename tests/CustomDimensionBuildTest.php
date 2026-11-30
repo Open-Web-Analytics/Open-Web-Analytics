@@ -866,15 +866,14 @@ final class CustomDimensionBuildTest extends TestCase
 
         $day = (string) $this->yyyymmdd;
 
-        $rs = (new \OWA\Module\Base\Controller\ReportsRest([
+        $rs = (new \OWA\Module\Base\Classes\ReportQueryRunner([
             'metrics'     => 'pageViews',
             'dimensions'  => 'cd_tier',
-            'constraints' => 'cd_tier==gold',
             'siteId'      => self::SITE,
             'period'      => 'date_range',
             'startDate'   => $day,
             'endDate'     => $day,
-        ]))->getResultSet();
+        ], 'cd_tier==gold'))->getResultSet();
 
         $this->assertSame([], (array) $rs->request_errors);
         $this->assertSame('gold', (string) $rs->getResultsRows()[0]['cd_tier']['value']);

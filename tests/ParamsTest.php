@@ -193,6 +193,40 @@ final class ParamsTest extends TestCase
         $this->assertSame([], $this->problems(['cmd' => 'x', 'other' => 'anything']));
     }
 
+    /** A JSON body's object, and its list of objects with the keys an item may have, each one value. */
+    public function testAnObjectAndAListOfObjects(): void
+    {
+        $declared = [
+            'rows'    => ['type' => 'object'],
+            'filters' => ['type' => 'objects', 'keys' => ['dimension', 'value']],
+        ];
+
+        $taken = ['rows' => ['pagePath' => ['/a']], 'filters' => [['dimension' => 'pagePath', 'value' => '/a'], [], ['dimension' => 'pageTitle', 'value' => null]]];
+
+        $this->assertSame([], Params::problems($declared, $taken));
+        $this->assertSame($taken, Params::values($declared, $taken));
+        $this->assertSame([], Params::problems($declared, ['rows' => [], 'filters' => []]), 'empty is a value');
+
+        foreach ([
+            ['rows' => 'pagePath'],
+            ['rows' => ['/a', '/b']],
+            ['filters' => 'pagePath==/a'],
+            ['filters' => ['dimension' => 'pagePath']],
+            ['filters' => [['dimension' => 'pagePath', 'operator' => '==']]],
+            ['filters' => [['dimension' => ['pagePath']]]],
+            ['filters' => [['pagePath', '/a']]],
+        ] as $given) {
+            $name = (string) array_key_first($given);
+
+            $this->assertSame([$name], array_keys(Params::problems($declared, $given)), json_encode($given));
+            $this->assertNull(Params::values($declared, $given)[$name], json_encode($given));
+        }
+
+        $this->assertSame([ 'filters' => 'filters: Each item takes dimension, value, each a single value.' ],
+            Params::problems($declared, ['filters' => [['dimension' => 'pagePath', 'operator' => '==']]]));
+        $this->assertSame([ 'rows' => 'rows=x: Not a JSON object.' ], Params::problems($declared, ['rows' => 'x']));
+    }
+
     public function testHowEachIsWritten(): void
     {
         $d = Params::declarations(self::DECLARED);

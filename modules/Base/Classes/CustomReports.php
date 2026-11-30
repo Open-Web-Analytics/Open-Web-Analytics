@@ -488,6 +488,15 @@ class CustomReports {
      */
     public static function validate( $definition, $property_id = null ) {
 
+        // The filters first: getDefinitionError() refuses a malformed one too,
+        // in a definition author's words rather than the builder's.
+        $error = is_array( $definition ) ? self::validateFilters( $definition, $property_id ) : '';
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
+
         // Everything the renderer already refuses: a missing title, an unknown
         // top-level key, a malformed widget list, an unknown formatter.
         $error = \OWA\Core\ConfiguredReport::getDefinitionError( $definition );
@@ -501,13 +510,6 @@ class CustomReports {
         if ( isset( $definition['capability'] ) ) {
 
             return \OWA\Core\CoreAPI::t( 'A saved report cannot declare a capability.' );
-        }
-
-        $error = self::validateSettings( $definition, $property_id );
-
-        if ( $error !== '' ) {
-
-            return $error;
         }
 
         $widgets = isset( $definition['widgets'] ) ? (array) $definition['widgets'] : [];
@@ -694,7 +696,8 @@ class CustomReports {
      * else -- its title actions, its header -- would be theirs to set, on a
      * report others open.
      *
-     * A constraint reads no parameter: a saved report declares none.
+     * A constraint reads no parameter: a saved report declares none. It
+     * names a dimension, not a metric.
      *
      * @param Definition  $definition
      * @param string|null $property_id whose dimensions; see validate()
@@ -715,26 +718,21 @@ class CustomReports {
                 implode( ', ', self::SETTINGS_KEYS ), implode( ', ', $unknown ) );
         }
 
-        $constraints = $definition['settings']['constraints'] ?? '';
+        $constraints = $definition['settings']['constraints'] ?? null;
         $where       = \OWA\Core\CoreAPI::t( 'The report filter' );
+        $error       = self::constraintsProblem( $constraints, $where, $property_id );
 
-        if ( is_string( $constraints ) ) {
+        if ( $error !== '' ) {
 
-            return self::constraintsProblem( $constraints, $where, $property_id );
+            return $error;
         }
 
+        // Dimensions only: the report's filter applies to every widget.
         foreach ( (array) $constraints as $part ) {
 
-            $name = is_array( $part ) ? (string) ( $part['dimension'] ?? '' ) : '';
+            if ( ! self::isDimension( (string) $part['dimension'], $property_id ) ) {
 
-            if ( $name === '' || ! self::isDimension( $name, $property_id ) ) {
-
-                return sprintf( \OWA\Core\CoreAPI::t( '%s names "%s", which is not a dimension.' ), $where, $name );
-            }
-
-            if ( array_key_exists( 'fromParam', $part ) ) {
-
-                return sprintf( \OWA\Core\CoreAPI::t( '%s reads a parameter, which a saved report does not take.' ), $where );
+                return sprintf( \OWA\Core\CoreAPI::t( '%s names "%s", which is not a dimension.' ), $where, $part['dimension'] );
             }
         }
 
@@ -912,14 +910,6 @@ class CustomReports {
 
                 return $error;
             }
-        }
-
-        // Each constraint, clause by clause.
-        $error = self::validateConstraints( $widget, $where, $property_id );
-
-        if ( $error !== '' ) {
-
-            return $error;
         }
 
         $error = self::validateChartMetrics( $widget, $where );
@@ -1589,61 +1579,60 @@ class CustomReports {
     }
 
     /**
-     * The operators a constraint may use.
-     *
-     * Read from ResultSetManager, which parses these strings. A copy here
-     * would drift and start accepting clauses the engine drops.
+     * The operators a filter part may name: ResultSetManager's, which runs
+     * them, and the empty tests (ConstraintParts::EMPTY_TESTS).
      *
      * The full set, not the five the builder's picker offers: a definition
      * written by hand or carried over from an older report may use any operator
      * the engine can run.
      *
-     * @return list<string> longest first
+     * @return list<string>
      */
     private static function constraintOperators() {
 
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        $operators = (array) $rsm->constraint_operators;
-
-        /*
-         * LONGEST FIRST. '>=' contains '>' and '=@' contains '=', so testing in
-         * any other order splits `medium=@news` at the wrong character and
-         * reports a name of `medium=`. ResultSetManager::CONSTRAINT_OPERATORS is
-         * ordered for the same reason.
-         */
-        usort( $operators, static function ( $a, $b ) {
-
-            return strlen( $b ) - strlen( $a );
-        } );
-
-        return $operators;
+        return array_merge( array_keys( ResultSetManager::CONSTRAINT_OPERATORS ),
+            array_keys( ConstraintParts::EMPTY_TESTS ) );
     }
 
     /**
-     * Every clause of a widget's constraints, checked the way every other name
-     * in a definition is checked.
+     * The report's filter and every widget's, checked the way every other name
+     * in a definition is checked (constraintsProblem()).
      *
-     * Constraints were not checked at save time, unlike metrics, dimensions,
-     * sorts, chart metrics and link targets. Two different failures followed.
+     * A filter that does not resolve -- `notADimension==direct`, `medium==`
+     * -- is refused by ResultSetManager at query time, so the report would
+     * fail for every reader every time it is opened, rather than for the
+     * author once.
      *
-     * `notADimension==direct` and `medium==` parse, but do not resolve.
-     * ResultSetManager refuses them at query time, so the report fails for
-     * every reader every time it is opened, rather than for the author once.
-     *
-     * `medium`, `==direct` and `medium~~x` do not parse at all.
-     * parseConstraintsString() finds no operator and contributes no constraint,
-     * so the query runs unfiltered and raises nothing.
-     *
-     * @param Definition $widget
-     * @param string $where human-readable position, for the message
+     * @param Definition  $definition
      * @param string|null $property_id whose dimensions; see validate()
      * @return string
      */
-    private static function validateConstraints( array $widget, $where, $property_id ) {
+    private static function validateFilters( array $definition, $property_id ) {
 
-        return self::constraintsProblem(
-            isset( $widget['constraints'] ) ? $widget['constraints'] : '', $where, $property_id );
+        $error = self::validateSettings( $definition, $property_id );
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
+
+        foreach ( (array) ( $definition['widgets'] ?? [] ) as $i => $widget ) {
+
+            if ( ! is_array( $widget ) ) {
+
+                continue;
+            }
+
+            $error = self::constraintsProblem( $widget['constraints'] ?? null,
+                sprintf( \OWA\Core\CoreAPI::t( 'Widget %d' ), (int) $i + 1 ), $property_id );
+
+            if ( $error !== '' ) {
+
+                return $error;
+            }
+        }
+
+        return '';
     }
 
     /**
@@ -1668,57 +1657,64 @@ class CustomReports {
     ];
 
     /**
-     * A constraints string in words, a clause each: "Page Path contains /blog/".
-     * A clause that does not parse is given as written.
+     * Filter parts in words, a part each: "Page Path contains /blog/".
      *
-     * @param  string      $constraints
+     * @param  mixed       $constraints filter parts (ConstraintParts); anything else has none
      * @param  string|null $property_id whose dimensions' labels, a custom one's among them
      * @return list<string>
      */
     public static function constraintsInWords( $constraints, $property_id = null ) {
+
+        if ( ! is_array( $constraints ) ) {
+
+            return [];
+        }
 
         $labels = array_column(
             \OWA\Module\Base\Controller\CustomReportEdit::dimensionChoices( $property_id ), 'label', 'name' );
 
         $out = [];
 
-        foreach ( self::asNames( $constraints ) as $clause ) {
+        foreach ( $constraints as $part ) {
 
-            $words = $clause;
+            if ( ! is_array( $part ) ) {
 
-            foreach ( self::constraintOperators() as $operator ) {
-
-                $at = strpos( $clause, $operator );
-
-                if ( $at > 0 ) {
-
-                    $name  = trim( substr( $clause, 0, $at ) );
-                    // As the parser reads it: a comma in a value travels as %2C.
-                    $value = ResultSetManager::readConstraintValue( trim( substr( $clause, $at + strlen( $operator ) ) ) );
-                    $label = $labels[ $name ] ?? $name;
-
-                    if ( isset( self::CONSTRAINT_WORDS[ $operator . $value ] ) ) {
-
-                        $words = $label . ' ' . \OWA\Core\Strings::translate( self::CONSTRAINT_WORDS[ $operator . $value ] );
-
-                    } else {
-
-                        $words = $label . ' ' . \OWA\Core\Strings::translate( self::CONSTRAINT_WORDS[ $operator ] ?? $operator ) . ' ' . $value;
-                    }
-
-                    break;
-                }
+                continue;
             }
 
-            $out[] = $words;
+            $name     = (string) ( $part['dimension'] ?? '' );
+            $label    = $labels[ $name ] ?? $name;
+            $operator = (string) ( $part['operator'] ?? '==' );
+
+            if ( isset( ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
+
+                $out[] = $label . ' ' . \OWA\Core\Strings::translate(
+                    self::CONSTRAINT_WORDS[ ConstraintParts::EMPTY_TESTS[ $operator ] ] );
+
+                continue;
+            }
+
+            $out[] = $label . ' ' . \OWA\Core\Strings::translate( self::CONSTRAINT_WORDS[ $operator ] ?? $operator )
+                . ' ' . (string) ( $part['value'] ?? '' );
         }
 
         return $out;
     }
 
+    /** The keys a saved filter part may have. */
+    const CONSTRAINT_KEYS = [ 'dimension', 'operator', 'value' ];
+
     /**
-     * What is wrong with a constraints string, or ''. The check a widget's
-     * constraints get, for anything else that stores them -- a funnel's filter.
+     * What is wrong with a saved definition's filter, or ''.
+     *
+     * A filter is stored as parts (ConstraintParts): a list of objects, each
+     * a dimension or metric this Property has, a known operator (`==` when
+     * left out), and a value unless the operator is an empty test. A filter
+     * given as text is refused, as is a part reading a request parameter: a
+     * saved definition declares none. No filter at all is fine.
+     *
+     * The check a widget's filter gets, for anything else that stores one --
+     * a report's settings, a funnel.
      *
      * @param mixed  $constraints
      * @param string $where human-readable position, for the message
@@ -1727,67 +1723,37 @@ class CustomReports {
      */
     public static function constraintsProblem( $constraints, $where, $property_id = null ) {
 
-        if ( ! is_string( $constraints ) || trim( $constraints ) === '' ) {
+        if ( $constraints === null || $constraints === [] ) {
 
             return '';
         }
 
-        $operators = self::constraintOperators();
+        if ( ! is_array( $constraints ) || ! array_is_list( $constraints ) ) {
 
-        foreach ( explode( ',', $constraints ) as $clause ) {
+            return sprintf( \OWA\Core\CoreAPI::t( '%s does not give its filters as a list.' ), $where );
+        }
 
-            $clause = trim( $clause );
+        foreach ( $constraints as $i => $part ) {
 
-            if ( $clause === '' ) {
+            if ( ! is_array( $part ) ) {
 
-                continue;
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s has filter %2$d, which is not an object.' ), $where, $i + 1 );
             }
 
-            $name     = '';
-            $value    = '';
-            $operator = '';
+            if ( array_key_exists( 'fromParam', $part ) ) {
 
-            foreach ( $operators as $candidate ) {
-
-                $at = strpos( $clause, $candidate );
-
-                /*
-                 * `> 0`, not `!== false`: an operator at position 0 leaves no
-                 * name in front of it. parseConstraintsString() uses a truthy
-                 * strpos and skips such a clause, so it is caught below as
-                 * naming nothing rather than accepted here.
-                 */
-                if ( $at > 0 ) {
-
-                    $name     = trim( substr( $clause, 0, $at ) );
-                    $operator = $candidate;
-                    $value    = trim( substr( $clause, $at + strlen( $candidate ) ) );
-                    break;
-                }
+                return sprintf( \OWA\Core\CoreAPI::t( '%s reads a parameter, which a saved report does not take.' ), $where );
             }
 
-            if ( $operator === '' ) {
+            $unknown = array_diff( array_map( 'strval', array_keys( $part ) ), self::CONSTRAINT_KEYS );
 
-                /*
-                 * "==direct" has an operator and no name; "medium" has
-                 * neither. The engine drops both, but they need different
-                 * messages: telling someone to add an operator to a clause
-                 * that has one points at the wrong half.
-                 */
-                foreach ( $operators as $candidate ) {
+            if ( $unknown ) {
 
-                    if ( strpos( $clause, $candidate ) === 0 ) {
-
-                        return sprintf(
-                            \OWA\Core\CoreAPI::t( '%s has the constraint "%s", which names nothing to constrain on.' ),
-                            $where, $clause );
-                    }
-                }
-
-                return sprintf(
-                    \OWA\Core\CoreAPI::t( '%s has the constraint "%s", which names no operator. Operators: %s.' ),
-                    $where, $clause, implode( ' ', $operators ) );
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s has filter %2$d with unknown keys: %3$s.' ),
+                    $where, $i + 1, implode( ', ', $unknown ) );
             }
+
+            $name = is_string( $part['dimension'] ?? null ) ? $part['dimension'] : '';
 
             if ( ! self::isKnownName( $name, $property_id ) ) {
 
@@ -1796,7 +1762,29 @@ class CustomReports {
                     $where, $name );
             }
 
-            if ( $value === '' ) {
+            $operator = $part['operator'] ?? '==';
+
+            if ( ! is_string( $operator ) || ! in_array( $operator, self::constraintOperators(), true ) ) {
+
+                return sprintf(
+                    \OWA\Core\CoreAPI::t( '%1$s constrains on "%2$s" with an unknown operator. Operators: %3$s.' ),
+                    $where, $name, implode( ' ', self::constraintOperators() ) );
+            }
+
+            if ( isset( ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
+
+                if ( array_key_exists( 'value', $part ) ) {
+
+                    return sprintf( \OWA\Core\CoreAPI::t( '%1$s constrains on "%2$s" with %3$s, which takes no value.' ),
+                        $where, $name, $operator );
+                }
+
+                continue;
+            }
+
+            $value = $part['value'] ?? null;
+
+            if ( ! ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) || trim( (string) $value ) === '' ) {
 
                 // ResultSetManager refuses this at query time; checked here so
                 // a half-filled row is caught before it is stored.

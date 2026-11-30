@@ -12,9 +12,12 @@ const NOW = Date.UTC(2026, 10, 17, 12, 0, 0);
 function bellMarkup() {
     document.body.innerHTML = `
         <span class="owa_notificationBell" data-ui="header:notifications"
-              data-owa-notifications-read="/api/index.php?do=notifications&amp;nonce=r"
-              data-owa-notifications-mark-read="/api/index.php?do=notifications&amp;nonce=p"
-              data-owa-notifications-dismiss="/api/index.php?do=notifications&amp;nonce=d">
+              data-owa-notifications-read="/index.php?owa_do=base.notificationsAjax"
+              data-owa-notifications-read-nonce="r"
+              data-owa-notifications-mark-read="/index.php?owa_do=base.notificationMarkReadAjax"
+              data-owa-notifications-mark-read-nonce="p"
+              data-owa-notifications-dismiss="/index.php?owa_do=base.notificationDismissAjax"
+              data-owa-notifications-dismiss-nonce="d">
             <button type="button" id="owa_notificationToggle" aria-expanded="false"></button>
             <span id="owa_notificationBadge">0</span>
             <div id="owa_notificationPanel" hidden>
@@ -26,7 +29,17 @@ function bellMarkup() {
 }
 
 function answer(body, ok = true) {
-    return Promise.resolve({ ok, json: () => Promise.resolve(body) });
+    return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
+}
+
+/** A POST to an Ajax action, as postAjax() sends it: the body as JSON, with the nonce. */
+function ajaxPost(body) {
+    return {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(body),
+    };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -66,7 +79,7 @@ describe('the bell', () => {
         startNotifications(bellMarkup());
         await flush();
 
-        expect(global.fetch.mock.calls[0][0]).toBe('/api/index.php?do=notifications&nonce=r');
+        expect(global.fetch.mock.calls[0]).toEqual(['/index.php?owa_do=base.notificationsAjax', ajaxPost({ nonce: 'r' })]);
 
         const rows = document.querySelectorAll('.owa_notification');
         expect(rows).toHaveLength(2);
@@ -107,8 +120,8 @@ describe('the bell', () => {
 
         document.querySelector('.owa_notification').click();
 
-        expect(global.fetch).toHaveBeenLastCalledWith('/api/index.php?do=notifications&nonce=p&notificationId=7',
-            { method: 'POST', credentials: 'same-origin' });
+        expect(global.fetch).toHaveBeenLastCalledWith('/index.php?owa_do=base.notificationMarkReadAjax',
+            ajaxPost({ notificationId: '7', nonce: 'p' }));
         expect(document.querySelector('.owa_notification').classList.contains('is-unread')).toBe(false);
         expect(document.getElementById('owa_notificationBadge').hidden).toBe(true);
     });
@@ -123,8 +136,8 @@ describe('the bell', () => {
         document.querySelector('.owa_notificationDismiss').click();
         await flush();
 
-        expect(global.fetch).toHaveBeenLastCalledWith('/api/index.php?do=notifications&nonce=d&notificationId=7',
-            { method: 'DELETE', credentials: 'same-origin' });
+        expect(global.fetch).toHaveBeenLastCalledWith('/index.php?owa_do=base.notificationDismissAjax',
+            ajaxPost({ notificationId: '7', nonce: 'd' }));
         expect(document.querySelector('.owa_notification')).toBeNull();
         expect(document.getElementById('owa_notificationItems').textContent).toBe('Nothing new.');
     });

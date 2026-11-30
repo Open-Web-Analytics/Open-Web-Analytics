@@ -4,8 +4,8 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 
-/** AddUserRest whose account creation fails, recording what it was asked to create. */
-class UserRoleAndCreateFailingAdd extends \OWA\Module\Base\Controller\AddUserRest
+/** POST v2/users whose account creation fails, recording what it was asked to create. */
+class UserRoleAndCreateFailingAdd extends \OWA\Module\Base\Controller\AddUserRestV2
 {
     /** @var array<string, mixed>|null */
     public $asked = null;
@@ -138,13 +138,13 @@ final class UserRoleAndCreateTest extends TestCase
     /** No real_name posted is no real name, and a user not created is an error, not an invitation. */
     public function testAUserNotCreatedIsAnError(): void
     {
-        $controller = new UserRoleAndCreateFailingAdd( $this->addParams( 'viewer' ) );
+        $controller = new UserRoleAndCreateFailingAdd( [ 'userId' => 'owatest-role', 'emailAddress' => 'owatest-role@example.com', 'role' => 'viewer' ] );
 
         $data = $controller->action();
 
         $this->assertSame( '', $controller->asked['real_name'] ?? null );
-        $this->assertSame( 422, http_response_code() );
-        $this->assertArrayHasKey( 'user_id', (array) ( $data['validation_errors'] ?? [] ) );
-        $this->assertArrayNotHasKey( 'invitation_sent', (array) $data );
+        $this->assertSame( 422, \OWA\Core\Response::current()->status() );
+        $this->assertSame( 'The user was not added. The error log says why.', $data['ajax_error'] ?? null );
+        $this->assertNull( $data['ajax_data'] ?? null );
     }
 }

@@ -6,7 +6,7 @@ namespace OWA\Module\Base\Controller;
  *
  * Nobody deletes their own account, and the last account with the admin role
  * is not deleted (UserManager::deleteRefusal()). A user name no account has
- * deletes nothing. DeleteUserRest, the REST route, extends this.
+ * deletes nothing.
  */
 
 class UsersDelete extends \OWA\Core\AdminController {

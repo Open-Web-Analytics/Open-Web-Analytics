@@ -23,6 +23,11 @@
         }
     ],
     "settings": {
-        "constraints": "attributedAd!=(not set)"
+        "constraints": [
+            {
+                "dimension": "attributedAd",
+                "operator": "notEmpty"
+            }
+        ]
     }
 }

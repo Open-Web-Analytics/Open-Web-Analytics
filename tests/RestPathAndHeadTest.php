@@ -9,7 +9,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  *
  * A segment past the route's params_order indexed a name that is not there
  * (api/base/v1/sites/x on a route with none). HEAD read no parameters and had
- * no route, though a read-only application password allows it.
+ * no route, though an application password is accepted on it.
  */
 final class RestPathAndHeadTest extends TestCase
 {
@@ -81,7 +81,20 @@ final class RestPathAndHeadTest extends TestCase
 
     public function testAHeadRequestTakesNoOtherMethodsRoute(): void
     {
-        $this->assertEmpty(\OWA\Core\CoreAPI::lookupRestRoute('HEAD', 'base', 'v1', 'siteUsers'),
-            'siteUsers is POST only');
+        $this->assertEmpty(\OWA\Core\CoreAPI::lookupRestRoute('HEAD', 'base', 'v2', 'reports'),
+            'v2/reports is POST only');
+    }
+
+    /** <route>/<id>/<child> is the route <route>/<child>, when one is registered: its id is the first path segment. */
+    public function testAChildRouteIsReachedUnderItsParentsId(): void
+    {
+        $this->assertSame('profiles/users', \OWA\Core\CoreAPI::restChildRoute('POST', 'base', 'v2', 'profiles', ['5', 'users']));
+        $this->assertSame('profiles/users', \OWA\Core\CoreAPI::restChildRoute('GET', 'base', 'v2', 'profiles', ['5', 'users', 'x']),
+            'any method: the route answers one it does not take');
+        $this->assertNull(\OWA\Core\CoreAPI::restChildRoute('POST', 'base', 'v2', 'profiles', ['5']));
+        $this->assertNull(\OWA\Core\CoreAPI::restChildRoute('POST', 'base', 'v2', 'profiles', ['5', 'nothing']));
+        $this->assertNull(\OWA\Core\CoreAPI::restChildRoute('POST', 'base', 'v2', 'profiles', ['', 'users']));
+        $this->assertSame(['profileId' => '5'], \OWA\Core\CoreAPI::restPathParams(['5'],
+            \OWA\Core\CoreAPI::lookupRestRoute('POST', 'base', 'v2', 'profiles/users')['conf']['params_order']));
     }
 }

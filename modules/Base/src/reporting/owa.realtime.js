@@ -5,12 +5,16 @@
 // Page titles, paths and campaign names are what visitors' browsers sent, so
 // none of it may reach innerHTML.
 import { OWA } from './owa.format.js';
+import { postAjax } from './owa.ajax.js';
 import './owa.worldmap.js';
 
 OWA.realtime = function ( root, options ) {
 
     this.root     = root;
+    // base.realtimeAjax, its nonce, and the Property it reports on.
     this.apiUrl   = options.apiUrl;
+    this.nonce    = options.nonce || '';
+    this.propertyId = String( options.propertyId || '' );
     this.timezone = options.timezone || undefined;
     this.interval = options.interval || 15000;
     // The window's length, for the words; Classes\Realtime::WINDOW_MINUTES.
@@ -80,11 +84,17 @@ OWA.realtime.prototype = {
         this.status( message, true );
     },
 
+    /** What every request names: the Property. */
+    query: function () {
+
+        return this.propertyId ? { propertyId: this.propertyId } : {};
+    },
+
     load: function () {
 
         var self = this;
 
-        return fetch( this.apiUrl, { credentials: 'same-origin' } )
+        return postAjax( this.apiUrl, this.nonce, this.query() )
             .then( function ( r ) {
 
                 // The page's nonce is good for two to four hours. Past that
@@ -102,7 +112,7 @@ OWA.realtime.prototype = {
                     throw new Error( 'HTTP ' + r.status );
                 }
 
-                return r.json();
+                return r.json;
             } )
             .then( function ( json ) {
 
@@ -327,8 +337,8 @@ OWA.realtime.prototype = {
 
         this.visitor = id;
 
-        return fetch( this.apiUrl + '&visitorId=' + encodeURIComponent( id ), { credentials: 'same-origin' } )
-            .then( function ( r ) { return r.ok ? r.json() : null; } )
+        return postAjax( this.apiUrl, this.nonce, Object.assign( this.query(), { visitorId: String( id ) } ) )
+            .then( function ( r ) { return r.ok ? r.json : null; } )
             .then( function ( json ) {
 
                 if ( ! json || self.visitor !== id ) {
@@ -393,7 +403,7 @@ OWA.realtime.prototype = {
 /**
  * The realtime report starts from the data report_realtime.php hands over:
  *
- *   <script type="application/json" data-ui="realtime:config">{ "apiUrl", "mapUrl", "timezone", "minutes", "interval" }</script>
+ *   <script type="application/json" data-ui="realtime:config">{ "apiUrl", "nonce", "propertyId", "mapUrl", "timezone", "minutes", "interval" }</script>
  */
 export const REALTIME_SELECTOR = '[data-ui="realtime:config"]';
 

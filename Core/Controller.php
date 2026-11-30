@@ -161,6 +161,17 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * Whether params() declares the name.
+     *
+     * @param  string $name
+     * @return bool
+     */
+    protected function declaresParam( $name ) {
+
+        return array_key_exists( (string) $name, \OWA\Core\Params::declarations( static::params() ) );
+    }
+
+    /**
      * A request parameter as code shared by a screen and its REST route reads
      * it: param()'s typed value when this controller declares params(), else
      * getParam()'s. A screen declares none; its REST route declares every
@@ -175,11 +186,12 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
-     * The parameters every REST request carries, accepted on every route:
-     * the route (module, version, do, or rest_params, which CoreAPI resolves
-     * to rest_route) and the nonce of a session-cookie request.
+     * The parameters every REST request carries, accepted on every route not
+     * yet on Controller\Rest: the route (module, version, do, or rest_params,
+     * which CoreAPI resolves to rest_route). Controller\Rest takes
+     * Rest::ROUTE_PARAMS.
      */
-    const REST_REQUEST_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route', 'nonce' ];
+    const REST_REQUEST_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route' ];
 
     /**
      * Parameters a REST route accepts and does not read: name => what sends
@@ -193,21 +205,36 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
-     * Why a REST request's parameters are refused: name => message. A
-     * parameter that is neither declared (params()), carried by every request
-     * (REST_REQUEST_PARAMS) nor passed through (passThroughParams()) is
-     * refused, naming those the route takes. Then each declared one is
-     * checked (Core\Params::problems()). A null or false value is one a
-     * controller set itself, not one the request carried.
+     * Why a REST request's parameters are refused (strictParamProblems()): a
+     * route that is not yet on Controller\Rest also takes the
+     * REST_REQUEST_PARAMS and what it passes through (passThroughParams()).
      *
      * @param  array<mixed> $params
      * @return array<string, string>
      */
     public static function restParamProblems( array $params ) {
 
+        return static::strictParamProblems( $params,
+            array_merge( self::REST_REQUEST_PARAMS, array_keys( static::passThroughParams() ) ) );
+    }
+
+    /**
+     * Why a request's parameters are refused: name => message. A parameter
+     * that is neither declared (params()) nor one of $transport, the names
+     * every request to this kind of controller carries, is refused, naming
+     * those it takes. Then each declared one is checked
+     * (Core\Params::problems()). A null or false value is one a controller
+     * set itself, not one the request carried.
+     *
+     * @param  array<mixed> $params
+     * @param  list<string> $transport
+     * @return array<string, string>
+     */
+    public static function strictParamProblems( array $params, array $transport ) {
+
         $given    = array_filter( $params, static fn ( $v ) => $v !== null && $v !== false );
         $declared = array_keys( \OWA\Core\Params::declarations( static::params() ) );
-        $accepted = array_merge( $declared, self::REST_REQUEST_PARAMS, array_keys( static::passThroughParams() ) );
+        $accepted = array_merge( $declared, $transport );
         $problems = [];
 
         foreach ( array_keys( $given ) as $name ) {
@@ -226,10 +253,41 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * Why this request's parameters are refused (doAction()): name => message.
+     * A route not yet on Controller\Rest is held to restParamProblems(); any
+     * other controller checks only the parameters it declares. Controller\Rest
+     * and Controller\Ajax refuse every parameter they do not declare.
+     *
+     * @return array<string, string>
+     */
+    protected function paramProblems() {
+
+        return $this->servesRestRoute()
+            ? static::restParamProblems( (array) $this->params )
+            : \OWA\Core\Params::problems( static::params(), (array) $this->params );
+    }
+
+    /**
+     * The answer refusing the request for its transport -- its method, its
+     * Content-Type, its body -- or null to go on. doAction() asks once the
+     * user is signed in and before the parameters are checked. None here;
+     * Controller\Rest and Controller\Ajax refuse.
+     *
+     * @return mixed
+     */
+    protected function transportRefusal() {
+
+        return null;
+    }
+
+    /**
      * Whether this controller answers the REST request: the route's (CoreAPI
      * passes it rest_route), or one of a registered route's class. A
      * controller code runs in process during a REST request, such as an
      * event handler's, is not, and is not held to REST's parameter rules.
+     *
+     * Read for the routes not yet on Controller\Rest, which are held to
+     * restParamProblems().
      *
      * @return bool
      */
@@ -391,32 +449,16 @@ class Controller extends \OWA\Core\Base {
             }
         }
         
-        // if the rest api is originating within the web app then we always need to check for a nonce
-        // The only way to tell if that's the case is to check if the request was auth'd using "cookies"
-        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
-            
-            $auth = \OWA\Core\Auth::get_instance();
-            
-            if ( $auth->getAuthMethod() === 'cookies' ) {
-                
-                $nonce = $this->getParam('nonce');
-                \OWA\Core\CoreAPI::debug( "REST API Nonce: $nonce");
-                $action = \OWA\Core\CoreAPI::restApiNonceAction( $this->get('version'), $this->get('module'), $this->get('do'),
-                    \OWA\Core\CoreAPI::serviceSingleton()->request->getRequestType() );
-                \OWA\Core\CoreAPI::debug( $action );
-                if ( ! $nonce || ! $this->verifyNonce( $nonce, $action ) ) {
-                
-                    \OWA\Core\CoreAPI::debug('Nonce is missing or invalid.');
-                    return $this->refused($this->notAuthenticatedAction());
-                }
-            }
+        // What the transport refuses: the method, the body (Controller\Rest, Controller\Ajax).
+        $refusal = $this->transportRefusal();
+
+        if ( $refusal !== null ) {
+
+            return $this->refused( $refusal );
         }
 
-        // The declared parameters (params()), each refused here when its value is not one it takes;
-        // on a REST route, any other parameter too.
-        $problems = $this->servesRestRoute()
-            ? static::restParamProblems( (array) $this->params )
-            : \OWA\Core\Params::problems( static::params(), (array) $this->params );
+        // The declared parameters (params()), each refused here when its value is not one it takes.
+        $problems = $this->paramProblems();
 
         if ( $problems ) {
 
@@ -498,6 +540,23 @@ class Controller extends \OWA\Core\Base {
         $this->pre();
         /* PERFORM MAIN ACTION */
            return $this->finishActionCall($this->action());
+    }
+
+    /**
+     * Hands this request to another controller and answers with its answer.
+     * The status and the headers set so far are dropped first, so the other
+     * controller's response carries none of this one's; the cookies stay.
+     * An action run in process (CoreAPI::performAction() from a handler, a
+     * mail) does not answer the request and drops nothing.
+     *
+     * @param  Controller $target
+     * @return mixed the target's doAction() answer
+     */
+    public static function forwardTo( Controller $target ) {
+
+        \OWA\Core\Response::current()->resetToBaseline();
+
+        return $target->doAction();
     }
 
     /**
@@ -587,7 +646,8 @@ class Controller extends \OWA\Core\Base {
      * view_reports only to require sign-in; the report it draws checks
      * view_reports on its Property.
      *
-     * The u and p params are present only once the user has signed in.
+     * The u and p params are present only once the user has signed in. A
+     * REST request's are not read (Auth::requestTakes()).
      *
      * @param  string|null $capability
      * @return bool
@@ -595,7 +655,10 @@ class Controller extends \OWA\Core\Base {
     protected function checkCapabilityAndAuthenticateUser($capability) {
         $needs_user = ! empty( $capability ) && ! \OWA\Core\CoreAPI::isEveryoneCapable( $capability );
 
-        if ( $needs_user || ( \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p') ) ) {
+        $carries_session = \OWA\Core\Auth::requestTakes( 'cookies' )
+            && \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p');
+
+        if ( $needs_user || $carries_session ) {
             /* PERFORM AUTHENTICATION */
             $auth = \OWA\Core\Auth::get_instance();
             if (!\OWA\Core\CoreAPI::isCurrentUserAuthenticated()) {
@@ -610,7 +673,7 @@ class Controller extends \OWA\Core\Base {
                      * out.
                      */
                     if ( ! $needs_user ) {
-                        if ( ! $auth->refusedLegacyApiKey() && ! $auth->refusedCrossOriginCookies() ) {
+                        if ( ! $auth->refusedLegacyApiKey() ) {
                             $auth->deleteCredentials();
                         }
                         return true;
@@ -619,15 +682,17 @@ class Controller extends \OWA\Core\Base {
                     $this->notAuthenticatedAction();
                     return false;
                 }
-            } elseif ( $this->acceptedAuthMethods() !== null
-                       && $auth->getAuthMethod()
-                       && ! in_array( $auth->getAuthMethod(), $this->acceptedAuthMethods(), true ) ) {
+            } elseif ( $auth->getAuthMethod()
+                       && ( ! \OWA\Core\Auth::requestTakes( $auth->getAuthMethod() )
+                            || ( $this->acceptedAuthMethods() !== null
+                                 && ! in_array( $auth->getAuthMethod(), $this->acceptedAuthMethods(), true ) ) ) ) {
                 /*
                  * Signed in earlier in this request by a credential this
-                 * controller does not accept. A user signed in with no method
-                 * was put there by code in this process -- the CLI, a module's
-                 * auth_status filter, a host embedding OWA -- not by anything
-                 * the request carried, which is what the list governs.
+                 * request or this controller does not accept. A user signed
+                 * in with no method was put there by code in this process --
+                 * the CLI, a module's auth_status filter, a host embedding
+                 * OWA -- not by anything the request carried, which is what
+                 * the list governs.
                  */
                 $this->notAuthenticatedAction();
                 return false;
@@ -914,7 +979,7 @@ class Controller extends \OWA\Core\Base {
      */
     protected function restResponse( $status, $key = '' ) {
 
-        http_response_code( $status );
+        \OWA\Core\Response::current()->setStatus( $status );
         $this->setView( 'base.restApi' );
 
         if ( $key !== '' ) {
@@ -1188,7 +1253,7 @@ class Controller extends \OWA\Core\Base {
 
             $this->setView('base.restApi');
             $this->set('error_msg', $this->getMsg(2005));
-            http_response_code(403);
+            \OWA\Core\Response::current()->setStatus(403);
 
         } else {
 
@@ -1252,7 +1317,7 @@ class Controller extends \OWA\Core\Base {
             $this->set('error_msg', ['headline' => \OWA\Core\CoreAPI::t( 'Not authenticated.' ), 'msg' => $auth->refusedLegacyApiKey()
                 ? self::legacyApiKeyMessage()
                 : ( $auth->carriesAppPassword() ? self::refusedAppPasswordMessage() : self::notAuthenticatedMessage() )] );
-            http_response_code(401);
+            \OWA\Core\Response::current()->setStatus(401);
         } else {
             $this->setRedirectAction('base.loginForm');
 

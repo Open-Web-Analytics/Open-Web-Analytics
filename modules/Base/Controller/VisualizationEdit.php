@@ -162,12 +162,13 @@ class VisualizationEdit extends \OWA\Core\ReportController {
         $this->set( 'maxSteps', \OWA\Module\Base\Controller\VisualizationSave::MAX_STEPS );
 
         /*
-         * The funnel's filter: as posted when a save was refused, else as
-         * stored. What it may filter on is what a widget's filter may.
+         * The funnel's filter, as the JSON of its parts: as posted when a save
+         * was refused, else as stored. What it may filter on is what a
+         * widget's filter may.
          */
         $this->set( 'constraints', $this->getParam( 'name' ) !== null
             ? (string) $this->getParam( 'constraints' )
-            : (string) ( $definition['constraints'] ?? '' ) );
+            : (string) json_encode( $definition['constraints'] ?? [] ) );
         $this->set( 'dimensionChoices', CustomReportEdit::dimensionChoices( $propertyId ) );
     }
 

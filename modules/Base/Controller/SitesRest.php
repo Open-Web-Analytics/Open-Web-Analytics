@@ -2,65 +2,39 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Tracked Sites REST Controller
- * 
- * A GET REST method for obtaiing the list of tracked web sites
- *
+ * GET base/v1/sites: the Profiles the user may see (Traits\ProfilesList), as
+ * v1 answers with them.
  */
-class SitesRest extends \OWA\Core\ReportController {
+class SitesRest extends \OWA\Core\Controller\Rest\V1 {
 
-    /** The roster is of every Profile the caller may see, not of one Property. */
-    protected $rest_needs_property = false;
-
-    public function __construct( $params ) {
-
-        parent::__construct( $params );
-
-        /*
-         * view_site_list is the capability meaning "any signed-in user" -- the
-         * endpoint answers with only the Profiles the caller may see, so the
-         * gate is on being someone rather than on a particular site.
-         */
-        $this->setRequiredCapability( 'view_site_list' );
-    }
+    use \OWA\Module\Base\Controller\Traits\ProfilesList;
 
     /**
-     * The roster reads no parameter, and no period: ReportController's
-     * period and date checks are not made.
+     * v1's rows: an object keyed by site_id, each entry the Profile's public
+     * columns (Entity\Site::getPublicProperties()) and property_name, its
+     * Property's name. property_name is always present, '' for a Profile
+     * with no Property.
      *
-     * @return void
-     */
-    public function validate() {
-
-    }
-
-    /*
-     * Its own action rather than one inherited from a screen controller, so
-     * the endpoint does not depend on a screen.
-     */
-    public function action() {
-
-        $this->set( 'tracked_sites', $this->getSitesAllowedForCurrentUser() );
-    }
-
-    
-
-    public function success() {
-        
-        http_response_code(200);
-        
-        $this->setView( 'base.sitesRest' );
-    }
-
-    /**
-     * The REST envelope, not ReportController's error page.
+     * The plugin and PHP SDK 1.2.0 read site_id, domain and property_name;
+     * SiteListContractTest pins the columns.
      *
-     * @return mixed this controller's data
+     * @param  array<\OWA\Module\Base\Entity\Site> $sites         site_id => the Profile
+     * @param  array<string, string>               $propertyNames Property id => name
+     * @return array<array<string, mixed>> site_id => the row
      */
-    public function errorAction() {
+    protected function profileRows( array $sites, array $propertyNames ) {
 
-        $this->restResponse( 422 );
+        $out = [];
 
-        return $this->data;
+        foreach ( $sites as $key => $site ) {
+
+            $row = (array) $site->getPublicProperties();
+
+            $row['property_name'] = $propertyNames[ (string) $site->get( 'property_id' ) ] ?? '';
+
+            $out[ $key ] = $row;
+        }
+
+        return $out;
     }
 }

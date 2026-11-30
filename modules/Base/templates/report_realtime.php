@@ -2,14 +2,8 @@
 <?php
 /*
  * The realtime screen's frame. OWA.realtime (owa.realtime.js) fills every
- * card from v1/realtime; nothing here reads data itself.
+ * card from base.realtimeAjax; nothing here reads data itself.
  */
-$owa_realtimeApi = $view->makeApiLink( [
-    'do'         => 'realtime',
-    'module'     => 'base',
-    'version'    => 'v1',
-    'propertyId' => $view->get( 'realtime_property_id' ),
-] );
 ?>
 <div id="owa_realtime" class="owa_realtime">
 
@@ -112,7 +106,9 @@ $owa_realtimeApi = $view->makeApiLink( [
 
 <?php // For owa.realtime.js, which starts the report from it. ?>
 <script type="application/json" data-ui="realtime:config"><?php echo $view->scriptJson( [
-    'apiUrl'   => $owa_realtimeApi,
+    'apiUrl'     => $view->makeAjaxLink( 'base.realtimeAjax' ),
+    'nonce'      => $view->ajaxNonce( 'base.realtimeAjax' ),
+    'propertyId' => (string) $view->get( 'realtime_property_id' ),
     'mapUrl'   => $view->makeImageLink( 'base/i/world-110m.svg' ),
     'timezone' => (string) $view->get( 'realtime_timezone' ),
     'minutes'  => \OWA\Module\Base\Classes\Realtime::WINDOW_MINUTES,

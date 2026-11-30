@@ -51,11 +51,14 @@ class MetricSets {
         ],
     ];
 
-    /** When a Property has each set: the conditions forProperty() tests. */
+    /**
+     * When a Property has each set: the conditions forProperty() tests, in
+     * the words of the screens. A setting is named by its label.
+     */
     const SHOWN_WHEN = [
         self::DEFAULT_KEY => 'Always',
         'goals'           => 'The Property has an active goal event definition',
-        'ecommerce'       => '`enableEcommerceReporting` is on for the Property',
+        'ecommerce'       => '**e-commerce Reporting** is on for the Property',
     ];
 
     /**

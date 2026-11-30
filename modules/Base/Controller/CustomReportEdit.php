@@ -186,7 +186,8 @@ class CustomReportEdit extends \OWA\Core\ReportController {
          */
         if ( $this->refusal !== '' ) {
 
-            $this->set( 'custom_report_error', $this->refusal );
+            $this->set( 'custom_report_error', sprintf(
+                \OWA\Core\CoreAPI::t( 'Not saved. %s Your changes are still in the form.' ), $this->refusal ) );
 
             $submitted = json_decode( (string) $this->getParam( 'customReportDefinition' ), true );
 

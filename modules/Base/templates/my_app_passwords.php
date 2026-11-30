@@ -9,8 +9,7 @@
  * repeats nothing. Only the token's hash is stored, so it is never drawn again.
  */
 $owa_passwords = (array) $view->app_passwords;
-$owa_scopes    = (array) $view->scopes;
-$owa_empty_row = [ 'lookup_id' => '', 'name' => '', 'scope' => '', 'created_at' => 0,
+$owa_empty_row = [ 'lookup_id' => '', 'name' => '', 'created_at' => 0,
                         'last_used_at' => 0, 'last_used_ip' => '' ];
 
 /*
@@ -18,11 +17,10 @@ $owa_empty_row = [ 'lookup_id' => '', 'name' => '', 'scope' => '', 'created_at' 
  * <template> that the Add dialog fills for a password it has just made; the
  * data-field cells are the ones it sets.
  */
-$owa_password_row = function ( array $owa_row ) use ( $view, $owa_scopes ) {
+$owa_password_row = function ( array $owa_row ) use ( $view ) {
 ?>
     <tr data-lookup-id="<?php $view->out( $owa_row['lookup_id'] ); ?>">
         <td data-field="name"><?php $view->out( $owa_row['name'] ); ?></td>
-        <td data-field="scope"><?php $view->out( $owa_scopes[ $owa_row['scope'] ] ?? $owa_row['scope'] ); ?></td>
         <td data-field="created"><?php $view->out( $owa_row['created_at'] ? date( 'Y-m-d H:i', (int) $owa_row['created_at'] ) : '' ); ?></td>
         <td><?php $view->out( $owa_row['last_used_at'] ? date( 'Y-m-d H:i', (int) $owa_row['last_used_at'] ) : \OWA\Core\CoreAPI::t( 'Never' ) ); ?></td>
         <td><?php $view->out( (string) $owa_row['last_used_ip'] ); ?></td>
@@ -50,10 +48,10 @@ $owa_password_row = function ( array $owa_row ) use ( $view, $owa_scopes ) {
 <?php endif; ?>
 
 <div class="owa_panelIntro">
-    <p><?php $view->out( \OWA\Core\CoreAPI::t( 'An application password lets a script or another application use the REST API as you, without your login password. It has your role\'s access, or less if it is read only. Revoke one and anything using it stops working immediately.' ) ); ?><?php if ( $view->require_https ): ?> <?php $view->out( \OWA\Core\CoreAPI::t( 'Requests must use HTTPS.' ) ); ?><?php endif; ?></p>
+    <p><?php $view->out( \OWA\Core\CoreAPI::t( 'An application password lets a script or another application use the REST API as you, without your login password. It has your role\'s access. Revoke one and anything using it stops working immediately.' ) ); ?><?php if ( $view->require_https ): ?> <?php $view->out( \OWA\Core\CoreAPI::t( 'Requests must use HTTPS.' ) ); ?><?php endif; ?></p>
     <p><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'Send it in the %s header:' ), '<code>Authorization</code>' ); ?></p>
     <pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>curl -H "Authorization: Bearer &lt;password&gt;" "<?php
-        $view->out( $view->api_url ); ?>?owa_rest_params=base/v1/sites"</code></pre>
+        $view->out( $view->api_url ); ?>?rest_params=base/v2/profiles"</code></pre>
 </div>
 
 <p><button type="button" class="owa-button owa_appPasswordAdd"><?php $view->out( \OWA\Core\CoreAPI::t( 'Add Application Password' ) ); ?></button></p>
@@ -64,7 +62,6 @@ $owa_password_row = function ( array $owa_row ) use ( $view, $owa_scopes ) {
         <thead>
             <tr>
                 <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Name' ) ); ?></th>
-                <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Access' ) ); ?></th>
                 <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Created' ) ); ?></th>
                 <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Last used' ) ); ?></th>
                 <th><?php $view->out( \OWA\Core\CoreAPI::t( 'From' ) ); ?></th>
@@ -85,25 +82,13 @@ $owa_password_row = function ( array $owa_row ) use ( $view, $owa_scopes ) {
 <div id="owa_appPasswordDialog" class="owa_appPasswordDialog" data-ui="dialog:app-password" title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Add an application password' ) ); ?>" hidden>
 
     <form method="post" class="owa_appPasswordForm" novalidate
-          action="<?php echo $view->makeLink( [ 'do' => 'base.myAppPasswordCreateAjax' ] ); ?>">
+          action="<?php echo $view->makeAjaxLink( 'base.myAppPasswordCreateAjax' ); ?>">
         <?php echo $view->createNonceFormField( 'base.myAppPasswordCreateAjax' ); ?>
         <div class="setting">
             <div class="title"><label for="owa_appPasswordName"><?php $view->out( \OWA\Core\CoreAPI::t( 'Name' ) ); ?></label></div>
             <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'What will use it, so you know which one to revoke later.' ) ); ?></div>
             <div class="field">
                 <input type="text" id="owa_appPasswordName" size="30" maxlength="255" name="name" required>
-            </div>
-        </div>
-
-        <div class="setting">
-            <div class="title"><label for="owa_appPasswordScope"><?php $view->out( \OWA\Core\CoreAPI::t( 'Access' ) ); ?></label></div>
-            <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Read only allows GET and HEAD requests and nothing else.' ) ); ?></div>
-            <div class="field">
-                <select id="owa_appPasswordScope" name="scope">
-                    <?php foreach ( $owa_scopes as $owa_scope => $owa_label ): ?>
-                    <option value="<?php $view->out( $owa_scope ); ?>"><?php $view->out( $owa_label ); ?></option>
-                    <?php endforeach; ?>
-                </select>
             </div>
         </div>
 

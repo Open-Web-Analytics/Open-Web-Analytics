@@ -71,7 +71,6 @@
         <thead>
             <TR>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Name' ) );?></TH>
-                <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Access' ) );?></TH>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Created' ) );?></TH>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Last used' ) );?></TH>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'From' ) );?></TH>
@@ -82,7 +81,6 @@
             <?php foreach ( $view->app_passwords as $owa_row ):?>
             <TR data-lookup-id="<?php $view->out( $owa_row['lookup_id'] );?>">
                 <TD><?php $view->out( $owa_row['name'] );?></TD>
-                <TD><?php $view->out( $view->app_password_scopes[ $owa_row['scope'] ] ?? $owa_row['scope'] );?></TD>
                 <TD><?php $view->out( date( 'Y-m-d H:i', (int) $owa_row['created_at'] ) );?></TD>
                 <TD><?php $view->out( $owa_row['last_used_at'] ? date( 'Y-m-d H:i', (int) $owa_row['last_used_at'] ) : \OWA\Core\CoreAPI::t( 'Never' ) );?></TD>
                 <TD><?php $view->out( (string) $owa_row['last_used_ip'] );?></TD>

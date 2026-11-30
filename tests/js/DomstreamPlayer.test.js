@@ -245,3 +245,55 @@ test('focus follows the fold: to the tab on Hide, back to the panel on the tab',
     button('Show the player').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(document.activeElement).toBe(button('Play'));
 });
+
+describe('the player\'s text', () => {
+    afterEach(() => {
+        OWA.overlayParams = null;
+    });
+
+    test('is English when the launcher sends none', () => {
+        const p = playerWith([[0, 'm', 3, 4], [0, 'k', '', '', '']]);
+
+        expect(document.getElementById('owa-overlay-status').textContent).toBe('Ready.');
+        p.playSample(p.samples[0]);
+        expect(document.getElementById('owa-overlay-status').textContent).toBe('Pointer at 3, 4');
+        p.playSample(p.samples[1]);
+        expect(document.getElementById('owa-overlay-status').textContent).toBe('Key pressed in the page');
+        expect(button('Play')).toBeDefined();
+        expect(button('Show the player')).toBeDefined();
+    });
+
+    test('is the launcher\'s translation where it sends one', () => {
+        OWA.overlayParams = { action: 'loadPlayer', strings: {
+            ready: 'Bereit.', pointerAt: 'Zeiger bei %2$s / %1$s', clickAt: 'Klick bei %1$s, %2$s',
+            clicked: 'Geklickt:', play: 'Abspielen', pause: 'Anhalten', hide: 'Ausblenden',
+            showPlayer: 'Player zeigen', keyPressedIn: 'Taste in %s',
+        } };
+        const p = playerWith([[0, 'm', 3, 4], [0, 'c', 5, 6, 'a', 'buy', ''], [0, 'k', 'input', 'email', '']]);
+        const status = () => document.getElementById('owa-overlay-status').textContent;
+
+        expect(status()).toBe('Bereit.');
+        p.playSample(p.samples[0]);
+        expect(status()).toBe('Zeiger bei 4 / 3');
+        p.playSample(p.samples[1]);
+        expect(status()).toBe('Klick bei 5, 6');
+        expect(document.querySelector('[data-ui="overlay:notice"]').textContent).toContain('Geklickt:');
+        p.playSample(p.samples[2]);
+        expect(status()).toBe('Taste in #email');
+
+        expect(button('Abspielen')).toBeDefined();
+        expect(button('Anhalten')).toBeDefined();
+        expect(button('Ausblenden')).toBeDefined();
+        expect(button('Player zeigen')).toBeDefined();
+        expect(button('Play')).toBeUndefined();
+    });
+
+    test('is English for a key the launcher does not send', () => {
+        OWA.overlayParams = { action: 'loadPlayer', strings: { ready: 'Bereit.' } };
+        const p = playerWith([[0, 's', 10]]);
+
+        p.playSample(p.samples[0]);
+
+        expect(document.getElementById('owa-overlay-status').textContent).toBe('Scrolled to 10');
+    });
+});

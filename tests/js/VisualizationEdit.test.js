@@ -7,7 +7,7 @@ jest.mock('jquery', () => {
     return jq;
 });
 
-import { stepsProblem, previewSteps, previewUrl, percent, sayEach, isFullUrl, pathProblem }
+import { stepsProblem, previewSteps, previewUrl, storedFilter, percent, sayEach, isFullUrl, pathProblem }
     from '../../modules/Base/src/reporting/owa.visualizationEdit.js';
 import PATH_CASES from '../fixtures/funnel_path_cases.json';
 import { OWA } from '../../modules/Base/src/reporting/owa.format.js';
@@ -75,11 +75,22 @@ describe('the preview', () => {
         expect(previewSteps([blank()])).toEqual([]);
     });
 
-    test('asks with the steps and the filter added to the page\'s preview link', () => {
-        expect(previewUrl('/index.php?owa_do=base.visualizationPreview', [page('/a')], 'browserType==Chrome'))
+    test('asks with the steps and the filter\'s parts added to the page\'s preview link', () => {
+        const filter = [{ dimension: 'browserType', value: 'Chrome' }];
+
+        expect(previewUrl('/index.php?owa_do=base.visualizationPreview', [page('/a')], filter))
             .toBe('/index.php?owa_do=base.visualizationPreview&steps='
                 + encodeURIComponent(JSON.stringify([page('/a')]))
-                + '&funnelFilter=browserType%3D%3DChrome');
+                + '&funnelFilter=' + encodeURIComponent(JSON.stringify(filter)));
+        expect(previewUrl('/x?a=1', [], undefined)).toBe('/x?a=1&steps=%5B%5D&funnelFilter=%5B%5D');
+    });
+
+    test('the form holds the filter as the JSON of its parts; none, or JSON it cannot read, is none', () => {
+        expect(storedFilter('[{"dimension":"browserType","value":"Chrome"}]')).toEqual([{ dimension: 'browserType', value: 'Chrome' }]);
+        expect(storedFilter('')).toEqual([]);
+        expect(storedFilter('browserType==Chrome')).toEqual([]);
+        expect(storedFilter('{"dimension":"x"}')).toEqual([]);
+        expect(storedFilter('"browserType==Chrome"')).toBe('browserType==Chrome');
     });
 
     test('a share is a percentage to a tenth, and nothing of nothing is 0%', () => {

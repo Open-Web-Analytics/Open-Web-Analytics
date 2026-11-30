@@ -18,15 +18,13 @@ final class RestPropertyResolutionTest extends TestCase
 {
     private $priorType;
 
-    private int $status;
-
     /** @var array{0: array<mixed>, 1: array<mixed>} the state's stores and initial state */
     private array $state;
 
     protected function setUp(): void
     {
+        \OWA\Core\Response::begin();
         $this->priorType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
-        $this->status    = http_response_code() ?: 200;
 
         $state = \OWA\Core\CoreAPI::serviceSingleton()->request->state;
         $this->state = [$state->stores, $state->initial_state];
@@ -35,7 +33,7 @@ final class RestPropertyResolutionTest extends TestCase
     protected function tearDown(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', $this->priorType);
-        http_response_code($this->status);
+        \OWA\Core\Response::begin();
 
         $state = \OWA\Core\CoreAPI::serviceSingleton()->request->state;
         [$state->stores, $state->initial_state] = $this->state;
@@ -90,7 +88,7 @@ final class RestPropertyResolutionTest extends TestCase
     }
 
     /** A report controller whose reader may see these Properties' Profiles. */
-    private function controller(array $propertyIds, array $params = [], string $class = \OWA\Core\ReportController::class): \OWA\Core\ReportController
+    private function controller(array $propertyIds, array $params = []): \OWA\Core\ReportController
     {
         $sites = [];
 
@@ -98,13 +96,9 @@ final class RestPropertyResolutionTest extends TestCase
             $sites['owatest-' . $i] = self::site($propertyId);
         }
 
-        $c = $class === \OWA\Module\Base\Controller\SitesRest::class
-            ? new class($params) extends \OWA\Module\Base\Controller\SitesRest {
-                use RestPropertyResolutionProbe;
-            }
-            : new class($params) extends \OWA\Core\ReportController {
-                use RestPropertyResolutionProbe;
-            };
+        $c = new class($params) extends \OWA\Core\ReportController {
+            use RestPropertyResolutionProbe;
+        };
 
         $c->sites = $sites;
 
@@ -124,7 +118,7 @@ final class RestPropertyResolutionTest extends TestCase
         $data = $c->data();
 
         $this->assertSame('base.restApi', $data['view']);
-        $this->assertSame(422, http_response_code());
+        $this->assertSame(422, \OWA\Core\Response::current()->status());
         $this->assertSame('Name the Property with propertyId, or a Profile with siteId.', $data['error_msg']);
     }
 
@@ -140,7 +134,7 @@ final class RestPropertyResolutionTest extends TestCase
 
         $c->authenticatedButNotCapableAction();
 
-        $this->assertSame(422, http_response_code());
+        $this->assertSame(422, \OWA\Core\Response::current()->status());
     }
 
     public function testARestRequestNamingAPropertyIsNotRefused(): void
@@ -170,7 +164,7 @@ final class RestPropertyResolutionTest extends TestCase
         $this->assertFalse($c->capable(self::reader()), 'a propertyId beside a Profile of another Property');
 
         $c->authenticatedButNotCapableAction();
-        $this->assertSame(403, http_response_code());
+        $this->assertSame(403, \OWA\Core\Response::current()->status());
 
         $c = $this->controller(['92000001', '92000002'], ['propertyId' => '92000002', 'siteId' => 'owatest-1']);
         $this->assertTrue($c->capable(self::reader()), 'a propertyId beside a Profile of that Property');
@@ -185,15 +179,21 @@ final class RestPropertyResolutionTest extends TestCase
             ->capable(self::reader()));
     }
 
-    /** v1/sites is not of a Property, so it is not refused for naming none. */
+    /** v1/sites is not of a Property: not a report's controller, so it is not refused for naming none. */
     public function testTheSitesRouteNeedsNoProperty(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
 
-        $c = $this->controller(['92000001', '92000002'], [], \OWA\Module\Base\Controller\SitesRest::class);
+        $c = new class([]) extends \OWA\Module\Base\Controller\SitesRest {
+            public function capable($user): bool
+            {
+                return (bool) $this->isCurrentUserCapable($user);
+            }
+        };
 
+        $this->assertNotInstanceOf(\OWA\Core\ReportController::class, $c);
+        $this->assertNotContains(\OWA\Core\PropertyScopedAccess::class, class_uses($c));
         $this->assertTrue($c->capable(self::reader()));
-        $this->assertSame('', $c->resolve());
     }
 
     public function testTheRestApiNeitherReadsNorWritesTheCookie(): void

@@ -1,4 +1,5 @@
 import { OWA } from './owa.format.js';
+import { postAjax } from './owa.ajax.js';
 
 /**
  * The header's controls (header.php): the notification bell, and the account
@@ -7,11 +8,14 @@ import { OWA } from './owa.format.js';
  * THE BELL. One fetch returns the notifications, and the badge is the number
  * of unread rows drawn from what came back -- so the number and the list
  * cannot disagree, which is the failure mode of a separately-computed count.
- * Its element names its three API URLs, one per HTTP method (a nonce is
- * minted for one method), as built by makeApiLink():
+ * Its element names its three Ajax actions and their nonces (postAjax()):
+ * base.notificationsAjax, base.notificationMarkReadAjax and
+ * base.notificationDismissAjax.
  *
- *   <span data-ui="header:notifications" data-owa-notifications-read="..."
- *         data-owa-notifications-mark-read="..." data-owa-notifications-dismiss="...">
+ *   <span data-ui="header:notifications"
+ *         data-owa-notifications-read="..." data-owa-notifications-read-nonce="..."
+ *         data-owa-notifications-mark-read="..." data-owa-notifications-mark-read-nonce="..."
+ *         data-owa-notifications-dismiss="..." data-owa-notifications-dismiss-nonce="...">
  *
  * THE MENUS behave identically -- open on the control, close on a click
  * outside, close on Escape, report state through aria-expanded -- and are
@@ -85,9 +89,12 @@ export function startNotifications( bell ) {
         return;
     }
 
-    var apiUrl      = bell.getAttribute( 'data-owa-notifications-read' );
-    var markReadUrl = bell.getAttribute( 'data-owa-notifications-mark-read' );
-    var dismissUrl  = bell.getAttribute( 'data-owa-notifications-dismiss' );
+    // An action's URL and nonce, by the attribute naming it: read, mark-read or dismiss.
+    function post( name, body ) {
+
+        return postAjax( bell.getAttribute( 'data-owa-notifications-' + name ),
+            bell.getAttribute( 'data-owa-notifications-' + name + '-nonce' ), body );
+    }
 
     // The badge counts the UNREAD rows held -- a read notification stays on
     // screen without counting. Nothing unread, no badge; it overhangs the
@@ -110,15 +117,13 @@ export function startNotifications( bell ) {
         el.classList.remove( 'is-unread' );
         paintBadge();
 
-        fetch( markReadUrl + '&notificationId=' + encodeURIComponent( id ),
-            { method: 'POST', credentials: 'same-origin' } )
+        post( 'mark-read', { notificationId: String( id ) } )
             .catch( function () { /* the next load re-reads the truth */ } );
     }
 
     function dismiss( id, el ) {
 
-        fetch( dismissUrl + '&notificationId=' + encodeURIComponent( id ),
-            { method: 'DELETE', credentials: 'same-origin' } )
+        post( 'dismiss', { notificationId: String( id ) } )
             .then( function ( r ) {
 
                 if ( ! r.ok ) {
@@ -242,13 +247,10 @@ export function startNotifications( bell ) {
         } );
     }
 
-    fetch( apiUrl, { credentials: 'same-origin' } )
-        .then( function ( r ) { return r.ok ? r.json() : null; } )
-        .then( function ( data ) {
+    post( 'read' )
+        .then( function ( r ) {
 
-            // The REST view's envelope -- {requestId, httpResponse, error, data} --
-            // holds the payload one level down.
-            render( ( data && data.data && data.data.notifications ) || [] );
+            render( ( r.ok && r.json.data && r.json.data.notifications ) || [] );
             paintBadge();
         } )
         .catch( function () { renderEmpty(); } );

@@ -2194,10 +2194,7 @@ class CoreAPI {
             return null;
         }
 
-        if ( ! headers_sent() ) {
-
-            http_response_code( $code );
-        }
+        \OWA\Core\Response::current()->setStatus( $code );
 
         return self::displayView(
             [ 'error_msg' => \OWA\Core\CoreAPI::t( 'The page could not be found.' ) ],
@@ -2418,9 +2415,17 @@ class CoreAPI {
      *
      * take an owa_event object as a message.
      *
+     * The answer does not say whether a row was stored. Written directly, the
+     * event is dropped without a false when its id is already stored (the id
+     * is a hash of site, visitor, session, ts, name and event_seq, so the same
+     * event logged twice in one second with no event_seq is one row), when its
+     * visitor or session id is missing or not a positive integer, or when its
+     * spam score reaches the threshold. A queued event is written later, by
+     * the drain job.
+     *
      * @param string $event_type
      * @param \OWA\Module\Base\Classes\Event|array<string, mixed>|string $message an event, or the properties to build one from
-     * @return mixed false when the event is not logged; TrackerIngest's answer when it is queued; performAction()'s otherwise
+     * @return mixed false when it is not a tracking event, is marked do_not_log, comes from an excluded IP address or names an unregistered site; TrackerIngest's answer when it is queued; performAction()'s otherwise
      */
     public static function logEvent( $event_type, $message = '') {
 
@@ -2822,7 +2827,7 @@ class CoreAPI {
             $expires = 0;
         }
         
-        setcookie($cookie_name, $cookie_value,
+        \OWA\Core\Response::current()->setCookie($cookie_name, $cookie_value,
             self::cookieOptions($expires, $path, $domain, self::cookieIsSecure($secure), $httponly));
     }
 
@@ -3223,11 +3228,22 @@ class CoreAPI {
             
             if ( \OWA\Core\Lib::keyExistsNotEmpty( 'module', $params ) && \OWA\Core\Lib::keyExistsNotEmpty( 'version', $params ) ) {
             
-                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action );
+                // The path after module/version/route; <route>/<id>/<child> is the route <route>/<child>.
+                $segments = $rest_params ? array_slice( $rest_params, 3 ) : [];
+                $child    = self::restChildRoute( $request_method, $params['module'], $params['version'], $action, $segments );
 
-                // The path after module/version/route, named by the route's params_order.
+                if ( $child !== null ) {
+
+                    $action = $params['do'] = $child;
+                    array_splice( $segments, 1, 1 );
+                }
+
+                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action )
+                    ?: self::restRouteOfAnotherMethod( $params['module'], $params['version'], $action );
+
+                // Named by the route's params_order.
                 $path_params = $route && $rest_params
-                    ? self::restPathParams( array_slice( $rest_params, 3 ), $route['conf']['params_order'] ?? [] )
+                    ? self::restPathParams( $segments, $route['conf']['params_order'] ?? [] )
                     : [];
 
                 if ( $route && $path_params !== null ) {
@@ -3245,7 +3261,7 @@ class CoreAPI {
                     // enumerate the API by watching which names answer differently.
                     // A path with more segments than the route names is no route either.
                     \OWA\Core\CoreAPI::debug('No REST API route found');
-                    return self::restError( 401 );
+                    return self::restError( 401, (string) $params['version'] );
                 }
 
             } else {
@@ -3270,10 +3286,15 @@ class CoreAPI {
      * of a genuine auth failure for the same credentials, so the two cannot be
      * told apart.
      *
-     * @param  int    $code  400 for a malformed request, 401 otherwise.
-     * @return string        The rendered response body.
+     * A v2 request is answered in v2's envelope (Controller\Rest\V2), so an
+     * unknown v2 route answers as a v2 route does a request without
+     * credentials.
+     *
+     * @param  int    $code     400 for a malformed request, 401 otherwise.
+     * @param  string $version  the version the request names
+     * @return string           The rendered response body.
      */
-    private static function restError( $code ) {
+    private static function restError( $code, $version = '' ) {
 
         $messages = [
             400 => [
@@ -3291,9 +3312,38 @@ class CoreAPI {
 
         $error_msg = isset( $messages[ $code ] ) ? $messages[ $code ] : $messages[ 400 ];
 
-        http_response_code( $code );
+        \OWA\Core\Response::current()->setStatus( $code );
+
+        if ( $version === 'v2' ) {
+
+            return self::displayView( [ 'ajax_error' => $error_msg['msg'], 'ajax_data' => null ], 'base.ajax' );
+        }
 
         return self::displayView( [ 'error_msg' => $error_msg ], 'base.restApi' );
+    }
+
+    /**
+     * The route <route>/<child> when the path after the route is <id>/<child>
+     * and that route is registered, for any method; null otherwise.
+     *
+     * @param  string       $request_method
+     * @param  string       $module
+     * @param  string       $version
+     * @param  string       $route
+     * @param  list<string> $segments the path after module/version/route
+     * @return string|null
+     */
+    public static function restChildRoute( $request_method, $module, $version, $route, array $segments ) {
+
+        if ( count( $segments ) < 2 || $segments[0] === '' || $segments[1] === '' ) {
+
+            return null;
+        }
+
+        $child = $route . '/' . $segments[1];
+
+        return self::lookupRestRoute( $request_method, $module, $version, $child )
+            || self::restRouteOfAnotherMethod( $module, $version, $child ) ? $child : null;
     }
 
     /**
@@ -3358,6 +3408,33 @@ class CoreAPI {
             \OWA\Core\CoreAPI::debug($route);
             return $route;
         }
+    }
+
+    /**
+     * For a method a route does not register: the route's first registration
+     * whose controller is a Controller\Rest. That controller signs the caller
+     * in and then answers with a 405 (Rest::allowedMethods()), so an anonymous
+     * caller cannot tell which methods a route has. A route not yet on
+     * Controller\Rest gives none, and the request is answered as no route is.
+     *
+     * @param  string $module
+     * @param  string $version
+     * @param  string $do
+     * @return RestRoute|null
+     */
+    public static function restRouteOfAnotherMethod( $module, $version, $do ) {
+
+        $routes = \OWA\Core\CoreAPI::serviceSingleton()->getAllRestApiRoutes();
+
+        foreach ( (array) ( $routes[ $module ][ $version ][ $do ] ?? [] ) as $route ) {
+
+            if ( is_subclass_of( (string) ( $route['class_name'] ?? '' ), \OWA\Core\Controller\Rest::class ) ) {
+
+                return $route;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -3505,35 +3582,6 @@ class CoreAPI {
         return $nonce;
     }
     
-    /**
-     * A nonce for one REST route and one HTTP method: one minted for a GET of
-     * a route is not accepted on a POST or DELETE of it.
-     *
-     * @param string $version
-     * @param string $module
-     * @param string $do
-     * @param string $method GET, POST, DELETE, ...
-     * @return string
-     */
-    public static function createRestApiNonce( $version, $module, $do, $method = 'GET' ) {
-
-        return self::createNonce( self::restApiNonceAction( $version, $module, $do, $method ) );
-    }
-
-    /**
-     * What a REST nonce is minted for and checked against (Controller::doAction()).
-     *
-     * @param  string $version
-     * @param  string $module
-     * @param  string $do
-     * @param  string $method
-     * @return string
-     */
-    public static function restApiNonceAction( $version, $module, $do, $method ) {
-
-        return strtoupper( (string) $method ) . ' ' . $version . $module . $do;
-    }
-
     /**
      * @param  string $data
      * @param  string $scheme    NONCE or AUTH, any case

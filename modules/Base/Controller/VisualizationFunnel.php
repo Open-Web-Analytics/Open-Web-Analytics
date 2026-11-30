@@ -51,8 +51,8 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
     const ALIAS = 'e';
 
     /**
-     * The funnel's own filter, from its definition. It applies to every step,
-     * under whatever filter the reader adds on the URL.
+     * The funnel's own filter, from its definition, as text. It applies to
+     * every step, under whatever filter the reader adds on the URL.
      *
      * @var string
      */
@@ -126,8 +126,12 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
         $funnel     = isset( $definition['steps'] ) ? (array) $definition['steps'] : [];
 
         // Before anything builds the segment, which reads it.
-        $this->savedConstraints = trim( (string) ( $definition['constraints'] ?? '' ) );
-        $this->set( 'funnel_saved_constraints', $this->savedConstraints );
+        $saved = $definition['constraints'] ?? [];
+
+        $this->savedConstraints = is_array( $saved )
+            ? \OWA\Module\Base\Classes\ConstraintParts::toText( $saved )
+            : trim( (string) $saved );
+        $this->set( 'funnel_saved_constraints', $saved );
 
         $scope = $this->scope();
 

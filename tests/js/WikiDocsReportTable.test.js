@@ -58,4 +58,18 @@ describe('wiki report table reference', () => {
 
         expect(md).toContain('up to ' + OWA.dataGrid.MAX_DIMENSIONS + ' dimensions');
     });
+
+    test('a shipped table\'s own page size, added to Rows per page, is listed', () => {
+
+        const own = table.openingSizes();
+        const row = table.renderLimits().split('\n').find((line) => line.startsWith('| **Rows per page** |'));
+
+        // pages.json and most detail reports open at 30 rows.
+        expect(own[0]).toBe(30);
+
+        for (const size of own) {
+            expect(OWA.dataGrid.PAGE_SIZES).not.toContain(size);
+            expect(row).toMatch(new RegExp('such as [^|]*\\b' + size + '\\b'));
+        }
+    });
 });

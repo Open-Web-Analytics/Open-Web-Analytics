@@ -363,6 +363,24 @@
         "base.myAppPasswordCreateAjax": {
             "class_name": "OWA\\Module\\Base\\Controller\\MyAppPasswordCreateAjax"
         },
+        "base.reportQueryAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\ReportQueryAjax"
+        },
+        "base.notificationsAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\NotificationsAjax"
+        },
+        "base.notificationMarkReadAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\NotificationMarkReadAjax"
+        },
+        "base.notificationDismissAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\NotificationDismissAjax"
+        },
+        "base.realtimeAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\RealtimeAjax"
+        },
+        "base.retentionPreviewAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\RetentionPreviewAjax"
+        },
         "base.myAppPasswordRevoke": {
             "class_name": "OWA\\Module\\Base\\Controller\\MyAppPasswordRevoke"
         },
@@ -440,58 +458,6 @@
                         "conf": []
                     }
                 },
-                "users": {
-                    "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\UsersRest",
-                        "conf": []
-                    },
-                    "POST": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\AddUserRest",
-                        "conf": []
-                    },
-                    "DELETE": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\DeleteUserRest",
-                        "conf": {
-                            "params_order": [
-                                "user_id"
-                            ]
-                        }
-                    }
-                },
-                "siteUsers": {
-                    "POST": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\SiteAddAllowedUserRest",
-                        "conf": []
-                    }
-                },
-                "notifications": {
-                    "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\NotificationsRest",
-                        "conf": []
-                    },
-                    "POST": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\NotificationMarkReadRest",
-                        "conf": {
-                            "params_order": [
-                                "notificationId"
-                            ]
-                        }
-                    },
-                    "DELETE": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\NotificationDismissRest",
-                        "conf": {
-                            "params_order": [
-                                "notificationId"
-                            ]
-                        }
-                    }
-                },
-                "realtime": {
-                    "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\RealtimeRest",
-                        "conf": []
-                    }
-                },
                 "reports": {
                     "GET": {
                         "class_name": "OWA\\Module\\Base\\Controller\\ReportsRest",
@@ -501,10 +467,50 @@
                             ]
                         }
                     }
-                },
-                "retentionPreview": {
+                }
+            },
+            "v2": {
+                "profiles": {
                     "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\RetentionPreviewRest",
+                        "class_name": "OWA\\Module\\Base\\Controller\\ProfilesRestV2",
+                        "conf": []
+                    },
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\AddProfileRestV2",
+                        "conf": []
+                    }
+                },
+                "profiles\/users": {
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\ProfileUserAddRestV2",
+                        "conf": {
+                            "params_order": [
+                                "profileId"
+                            ]
+                        }
+                    }
+                },
+                "users": {
+                    "GET": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\UsersRestV2",
+                        "conf": []
+                    },
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\AddUserRestV2",
+                        "conf": []
+                    },
+                    "DELETE": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\DeleteUserRestV2",
+                        "conf": {
+                            "params_order": [
+                                "userId"
+                            ]
+                        }
+                    }
+                },
+                "reports": {
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\ReportQueryRestV2",
                         "conf": []
                     }
                 }
@@ -794,7 +800,7 @@
             "group": "tracking_tag",
             "order": 4,
             "legend": "Site search",
-            "description": "Searches made with your site’s own search box, read from the results page’s URL.",
+            "description": "Searches made with your site\u2019s own search box, read from the results page\u2019s URL.",
             "settings": [
                 "tracker_site_search",
                 "tracker_site_search_params"
@@ -806,7 +812,7 @@
             "group": "tracking_tag",
             "order": 5,
             "legend": "JavaScript errors",
-            "description": "Uncaught errors in your pages’ scripts.",
+            "description": "Uncaught errors in your pages\u2019 scripts.",
             "settings": [
                 "tracker_exceptions"
             ],
@@ -817,7 +823,7 @@
             "group": "tracking_tag",
             "order": 6,
             "legend": "Visits and cookies",
-            "description": "How long the tracker’s cookies hold a visit and a visitor together, and the domain they are set on.",
+            "description": "How long the tracker\u2019s cookies hold a visit and a visitor together, and the domain they are set on.",
             "settings": [
                 "tracker_session_cookie_days",
                 "tracker_visitor_cookie_days",

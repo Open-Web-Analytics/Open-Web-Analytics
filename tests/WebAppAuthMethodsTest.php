@@ -271,9 +271,8 @@ final class WebAppAuthMethodsTest extends RestControllerTestCase
 
         $this->assertNull($this->screen()->acceptedAuthMethods());
 
-        // The reports route names its credentials: the API's, and the overlay
-        // token an overlay reads it with (no other route takes one).
-        $this->assertSame(['overlay_token', 'app_password', 'cookies'],
+        // The heatmap's reports route names its one credential: the overlay's token.
+        $this->assertSame(['overlay_token'],
             (new \OWA\Module\Base\Controller\ReportsRest([]))->acceptedAuthMethods());
     }
 

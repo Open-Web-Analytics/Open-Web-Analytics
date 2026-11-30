@@ -79,20 +79,15 @@
         </TR>
         <?php
         /*
-         * What this Profile observes, and therefore which identifier it needs.
-         *
-         * On the Profile rather than the Property because the answer differs
-         * per Profile: one Property can hold a website and its app, and there
-         * is no single identifier that describes both.
+         * What this Profile observes: a website only, as for a new Property
+         * (property_profile.php), until app streams are supported.
          */
-        $owa_stream = \OWA\Module\Base\Entity\Site::streamTypeOf( $view->site );
         ?>
         <TR>
             <TH><label for="owa_streamType"><?php $view->out( \OWA\Core\CoreAPI::t( 'This Profile observes:' ) ); ?></label></TH>
             <TD>
                 <select name="streamType" id="owa_streamType" class="owa_largeFormField">
-                    <option value="web" <?php echo $owa_stream === 'app' ? '' : 'selected';?>><?php $view->out( \OWA\Core\CoreAPI::t( 'A website' ) ); ?></option>
-                    <option value="app" <?php echo $owa_stream === 'app' ? 'selected' : '';?>><?php $view->out( \OWA\Core\CoreAPI::t( 'An app' ) ); ?></option>
+                    <option value="web" selected><?php $view->out( \OWA\Core\CoreAPI::t( 'A website' ) ); ?></option>
                 </select>
             </TD>
         </TR>
@@ -102,14 +97,6 @@
                 <input type="text" id="owa_profileDomain" name="domain" size="52" maxlength="70" value="<?php $view->out( $view->site['domain'] ?? '' );?>">
                 <span class="form-instructions"><?php $view->out( \OWA\Core\CoreAPI::t( 'The domain of the website being observed.' ) ); ?></span>
                 <span class="validation_error"><?php $view->out( $view->validation_errors['domain'] ?? '' );?></span>
-            </TD>
-        </TR>
-        <TR id="owa_streamAppFields">
-            <TH><label for="owa_profileAppId"><?php $view->out( \OWA\Core\CoreAPI::t( 'App ID:' ) ); ?></label></TH>
-            <TD>
-                <input type="text" id="owa_profileAppId" name="appId" size="52" maxlength="70" value="<?php $view->out( $view->site['app_id'] ?? '' );?>">
-                <span class="form-instructions"><?php $view->out( \OWA\Core\CoreAPI::t( 'The bundle id or package name, for example com.example.myapp.' ) ); ?></span>
-                <span class="validation_error"><?php $view->out( $view->validation_errors['appId'] ?? '' );?></span>
             </TD>
         </TR>
         <?php endif;?>

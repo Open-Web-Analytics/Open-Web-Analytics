@@ -23,6 +23,11 @@
         }
     ],
     "settings": {
-        "constraints": "sessionChannel==Organic Search"
+        "constraints": [
+            {
+                "dimension": "sessionChannel",
+                "value": "Organic Search"
+            }
+        ]
     }
 }

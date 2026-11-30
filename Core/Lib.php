@@ -344,7 +344,9 @@ class Lib {
     }
 
     /**
-     * 302 HTTP redirect the user to a new url
+     * A 302 to $url, resolved (resolveRedirectUrl()), on the response. The
+     * request goes on; the redirect is sent when the response is
+     * (Response::emit()).
      *
      * @param string $url
      * @param list<string> $also_hosts see resolveRedirectUrl()
@@ -352,9 +354,7 @@ class Lib {
      */
     public static function redirectBrowser($url, array $also_hosts = []) {
 
-        // 302 redirect to URL
-        header ('Location: '.\OWA\Core\Lib::resolveRedirectUrl( $url, $also_hosts ));
-        header ('HTTP/1.0 302 Found');
+        \OWA\Core\Response::current()->redirect( \OWA\Core\Lib::resolveRedirectUrl( $url, $also_hosts ) );
 
         return null;
     }
@@ -963,8 +963,7 @@ class Lib {
                                'csv' => 'text/csv'];
 
         if (array_key_exists($type, $content_types)) {
-            $mime = $content_types[$type];
-            header('Content-type: '.$mime);
+            \OWA\Core\Response::current()->setHeader('Content-Type', $content_types[$type]);
         }
     }
 

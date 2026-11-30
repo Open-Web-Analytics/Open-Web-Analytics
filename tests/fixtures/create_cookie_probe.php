@@ -14,3 +14,6 @@ if ( getenv( 'PROBE_PERSISTENCE' ) !== false ) {
 }
 
 \OWA\Core\CoreAPI::createCookie( 'probe', 'v', (int) getenv( 'PROBE_EXPIRES' ), '/', '', getenv( 'PROBE_SECURE' ) === '1', false );
+
+// The response is sent where an entry point sends it, at the end.
+\OWA\Core\Response::current()->emit();

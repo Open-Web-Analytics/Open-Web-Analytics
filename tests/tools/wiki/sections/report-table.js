@@ -1,7 +1,8 @@
 /**
  * Sections `report-table-conditions` and `report-table-limits`: the report
  * table's filter conditions, and its rows-per-page and dimension-picker
- * limits, read from the grid's constants. See ../lib/report_table.js.
+ * limits, read from the grid's constants and the shipped reports' page sizes.
+ * See ../lib/report_table.js.
  *
  *   node tests/tools/wiki/sections/report-table.js conditions
  *   node tests/tools/wiki/sections/report-table.js limits

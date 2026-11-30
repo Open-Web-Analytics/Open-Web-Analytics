@@ -774,26 +774,19 @@ class ResultSetManager extends \OWA\Core\Base {
                 continue;
             }
 
-            $parsed = false;
+            // At the first operator: the value may hold one too. As written,
+            // less the escapes constraintValue() adds: stored values are the
+            // text that was sent, so a filter on "Tom &amp; Jerry" means those
+            // characters.
+            $clause = ConstraintParts::clause( $constraint );
 
-            foreach ($this->constraint_operators as $operator) {
+            if ( $clause !== null ) {
 
-                if (strpos($constraint, $operator)) {
+                $constraint_array[] = [ 'name' => $clause['name'], 'value' => $clause['value'], 'operator' => $clause['operator'] ];
 
-                    // At the first operator: the value may hold one too.
-                    list ($name, $value) = explode($operator, $constraint, 2);
-                    // As written, less the escapes constraintValue() adds: stored
-                    // values are the text that was sent, so a filter on
-                    // "Tom &amp; Jerry" means those characters.
-                    $constraint_array[] = ['name' => $name, 'value' => self::readConstraintValue( $value ), 'operator' => $operator];
-                    $parsed = true;
-                    break;
-                }
-            }
+            } else {
 
-            // Refused, not dropped: dropped, the query ran without it.
-            if ( ! $parsed ) {
-
+                // Refused, not dropped: dropped, the query ran without it.
                 $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
                     '"%s" is not a constraint: it needs a name, an operator and a value.' ), $constraint ) );
             }

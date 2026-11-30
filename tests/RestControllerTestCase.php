@@ -239,8 +239,43 @@ abstract class RestControllerTestCase extends TestCase
             require_once($path);
         }
         $ctrl = new $class($params);
-        $data = $ctrl->doAction();
+
+        // A Controller\Rest takes the method its route registers it under, and a
+        // v2 write a JSON body: the request is given them, as the router's would be.
+        $request = \OWA\Core\CoreAPI::serviceSingleton()->request;
+        $was     = [$request->request_type, $request->server];
+
+        if ($ctrl instanceof \OWA\Core\Controller\Rest) {
+            $request->request_type = self::registeredMethod($class);
+            $request->server       = array_merge((array) $request->server, ['CONTENT_TYPE' => $ctrl instanceof \OWA\Core\Controller\Rest\V2
+                ? 'application/json' : 'application/x-www-form-urlencoded']);
+        }
+
+        try {
+            $data = $ctrl->doAction();
+        } finally {
+            [$request->request_type, $request->server] = $was;
+        }
+
         return is_array($data) ? $data : [];
+    }
+
+    /** The method a REST route registers the class under. */
+    protected static function registeredMethod(string $class): string
+    {
+        foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->getAllRestApiRoutes() as $versions) {
+            foreach ((array) $versions as $routes) {
+                foreach ((array) $routes as $methods) {
+                    foreach ((array) $methods as $method => $route) {
+                        if (is_a($class, (string) ($route['class_name'] ?? ''), true)) {
+                            return (string) $method;
+                        }
+                    }
+                }
+            }
+        }
+
+        return 'GET';
     }
 
     /**

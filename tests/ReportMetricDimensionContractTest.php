@@ -45,7 +45,7 @@ final class ReportMetricDimensionContractTest extends TestCase
     }
 
     /**
-     * A report definition: one controller, or one makeApiLink(array(...)) block
+     * A report definition: one controller, or one reportQuery(array(...)) block
      * in a template. Returns [label, metrics|null, dimensions|null, sort|null,
      * trendChartMetric|null] with null meaning "not a literal here".
      *
@@ -72,7 +72,7 @@ final class ReportMetricDimensionContractTest extends TestCase
 
             $blocks = [$src];
             if (strpos($label, '/templates/') !== false) {
-                $blocks = preg_match_all('/makeApiLink\(\s*\[(.*?)\]\s*,/s', $src, $m)
+                $blocks = preg_match_all('/reportQuery\(\s*\[(.*?)\]\s*,/s', $src, $m)
                     ? $m[1]
                     : [];
             }

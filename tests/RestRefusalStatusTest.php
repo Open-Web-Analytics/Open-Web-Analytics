@@ -15,19 +15,17 @@ final class RestRefusalStatusTest extends TestCase
 {
     private $priorType;
 
-    private int $status;
-
     protected function setUp(): void
     {
+        \OWA\Core\Response::begin();
         $this->priorType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
-        $this->status    = http_response_code() ?: 200;
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
     }
 
     protected function tearDown(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', $this->priorType);
-        http_response_code($this->status);
+        \OWA\Core\Response::begin();
     }
 
     private function controller(): \OWA\Core\Controller
@@ -60,7 +58,7 @@ final class RestRefusalStatusTest extends TestCase
         $data = $c->data();
 
         $this->assertSame('base.restApi', $data['view']);
-        $this->assertSame(403, http_response_code());
+        $this->assertSame(403, \OWA\Core\Response::current()->status());
 
         $json = $this->rendered($data);
 
@@ -118,30 +116,33 @@ final class RestRefusalStatusTest extends TestCase
         $data = $c->updateAction();
 
         $this->assertSame('base.restApi', $data['view']);
-        $this->assertSame(503, http_response_code());
+        $this->assertSame(503, \OWA\Core\Response::current()->status());
         $this->assertSame(503, $this->rendered($data)['httpResponse']['status_code']);
     }
 
     public function testASiteThatWasNotCreatedAnswers422(): void
     {
         $c = new class([]) extends \OWA\Module\Base\Controller\AddSiteRest {
-            public function answer(array $site): array
-            {
-                $this->set('site', $site);
-                $this->success();
+            public $made = null;
 
-                return $this->data;
+            protected function addProfile()
+            {
+                return $this->made;
             }
         };
 
-        $data = $c->answer([]);
+        $data = $c->action();
 
-        $this->assertSame(422, http_response_code());
+        $this->assertSame(422, \OWA\Core\Response::current()->status());
         $this->assertNotEmpty($this->rendered($data)['error']);
+        $this->assertSame([], $this->rendered($data)['data']);
 
-        $c->answer(['site_id' => 'owatest-site']);
+        $c->made = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $c->made->set('site_id', 'owatest-site');
+        $data = $c->action();
 
-        $this->assertSame(201, http_response_code());
+        $this->assertSame(201, \OWA\Core\Response::current()->status());
+        $this->assertSame('owatest-site', $this->rendered($data)['data']['site_id']);
     }
 
     public function testAReportReadAnswers200(): void
@@ -156,7 +157,7 @@ final class RestRefusalStatusTest extends TestCase
 
         $c->answer(new \OWA\Module\Base\Classes\PaginatedResultSet());
 
-        $this->assertSame(200, http_response_code());
+        $this->assertSame(200, \OWA\Core\Response::current()->status());
     }
 
     public function testARecordingReadAnswers200(): void
@@ -164,7 +165,7 @@ final class RestRefusalStatusTest extends TestCase
         $c = new \OWA\Module\Domstream\Controller\DomstreamsRestController([]);
         $c->success();
 
-        $this->assertSame(200, http_response_code());
+        $this->assertSame(200, \OWA\Core\Response::current()->status());
     }
 
     public function testAReportNameIsRefusedInPlainWords(): void
@@ -177,38 +178,52 @@ final class RestRefusalStatusTest extends TestCase
     /** A parameter a route does not take answers 400 with the envelope, naming it. */
     public function testARefusedParameterAnswers400(): void
     {
-        $c = new class(['notificationId' => 'abc']) extends \OWA\Module\Base\Controller\NotificationMarkReadRest {
-            public function answer(): array
+        $c = new class(['metrics' => 'pageViews', 'page' => '0']) extends \OWA\Module\Base\Controller\ReportsRest {
+            public function refuse(): array
             {
                 return $this->paramsRefused(static::restParamProblems($this->params));
             }
         };
 
-        $json = $this->rendered($c->answer());
+        $json = $this->rendered($c->refuse());
 
-        $this->assertSame(400, http_response_code());
+        $this->assertSame(400, \OWA\Core\Response::current()->status());
         $this->assertSame(400, $json['httpResponse']['status_code']);
-        $this->assertSame(['notificationId' => 'notificationId=abc: A notification id is a whole number.'], $json['error'][1]);
+        $this->assertSame(['page'], array_keys($json['error'][1]));
     }
 
     /** F54: no such user is a 404, a delete that failed a 500, a refused one a 422. */
     public function testAUserDeleteAnswersWhyItDidNot(): void
     {
-        $c = new class([]) extends \OWA\Module\Base\Controller\DeleteUserRest {
-            public function answer(int $refusal): void
-            {
-                $this->refusal = $refusal;
-                $this->errorAction();
-            }
-        };
-
         foreach ([
             \OWA\Module\Base\Classes\UserManager::NO_SUCH_USER        => 404,
             \OWA\Module\Base\Classes\UserManager::DELETE_FAILED       => 500,
             \OWA\Module\Base\Classes\UserManager::REFUSED_OWN_ACCOUNT => 422,
+            0                                                           => 200,
         ] as $refusal => $status) {
-            $c->answer($refusal);
-            $this->assertSame($status, http_response_code(), (string) $refusal);
+
+            $c = new class(['userId' => 'owatest-gone']) extends \OWA\Module\Base\Controller\DeleteUserRestV2 {
+                public $refusal = 0;
+
+                protected function userManager()
+                {
+                    $refusal = $this->refusal;
+
+                    return new class($refusal) extends \OWA\Module\Base\Classes\UserManager {
+                        private $refusal;
+                        public function __construct($refusal) { parent::__construct(); $this->refusal = $refusal; }
+                        public function userExists($user_id) { return $this->refusal !== self::NO_SUCH_USER; }
+                        public function deleteRefusal($user_id, $acting) { return $this->refusal === self::DELETE_FAILED ? 0 : $this->refusal; }
+                        public function deleteUser($user_id, $new_owner = '') { return $this->refusal !== self::DELETE_FAILED; }
+                    };
+                }
+            };
+
+            $c->refusal = $refusal;
+            $data = $c->action();
+
+            $this->assertSame($status, \OWA\Core\Response::current()->status(), (string) $refusal);
+            $this->assertSame('base.ajax', $data['view'] ?? null);
         }
     }
 

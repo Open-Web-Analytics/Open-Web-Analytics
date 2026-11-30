@@ -27,6 +27,8 @@ final class PropertyScopedAccessContractTest extends TestCase
     /** Controllers that act on a Property, or on an object of one. */
     const PROPERTY_SCOPED = [
         \OWA\Core\ReportController::class,
+        \OWA\Module\Base\Controller\AddProfileRestV2::class,
+        \OWA\Module\Base\Controller\AddSiteRest::class,
         \OWA\Module\Base\Controller\CubeStatusDetail::class,
         \OWA\Module\Base\Controller\CustomDimensionDelete::class,
         \OWA\Module\Base\Controller\CustomDimensionEdit::class,
@@ -50,10 +52,12 @@ final class PropertyScopedAccessContractTest extends TestCase
         \OWA\Module\Base\Controller\PropertyProfiles::class,
         \OWA\Module\Base\Controller\PropertyRetention::class,
         \OWA\Module\Base\Controller\PropertyRetentionUpdate::class,
-        \OWA\Module\Base\Controller\RealtimeRest::class,
+        \OWA\Module\Base\Controller\ProfileUserAddRestV2::class,
+        \OWA\Module\Base\Controller\RealtimeAjax::class,
+        \OWA\Module\Base\Controller\ReportQueryAjax::class,
+        \OWA\Module\Base\Controller\ReportQueryRestV2::class,
         \OWA\Module\Base\Controller\ReportsRest::class,
-        \OWA\Module\Base\Controller\RetentionPreviewRest::class,
-        \OWA\Module\Base\Controller\SiteAddAllowedUserRest::class,
+        \OWA\Module\Base\Controller\RetentionPreviewAjax::class,
         \OWA\Module\Base\Controller\SitesAdd::class,
         \OWA\Module\Base\Controller\SitesDelete::class,
         \OWA\Module\Base\Controller\SitesEdit::class,
@@ -122,7 +126,7 @@ final class PropertyScopedAccessContractTest extends TestCase
 
             for ( $c = $name; $c; $c = get_parent_class( $c ) ) {
 
-                if ( in_array( \OWA\Core\PropertyScopedAccess::class, class_uses( $c ), true ) ) {
+                if ( in_array( \OWA\Core\PropertyScopedAccess::class, self::traitsOf( $c ), true ) ) {
                     $found[] = $name;
                     break;
                 }
@@ -132,6 +136,26 @@ final class PropertyScopedAccessContractTest extends TestCase
         sort( $found );
 
         return $found;
+    }
+
+    /**
+     * The traits a class uses, and the traits they use: a REST route takes
+     * PropertyScopedAccess through its route's trait.
+     *
+     * @return list<string>
+     */
+    private static function traitsOf( string $class ): array
+    {
+        $out  = [];
+        $todo = array_values( class_uses( $class ) );
+
+        while ( $todo ) {
+            $trait = array_shift( $todo );
+            $out[] = $trait;
+            $todo  = array_merge( $todo, array_values( class_uses( $trait ) ) );
+        }
+
+        return $out;
     }
 
     /** A signed-in user of a role holding every capability, granted these Profiles. */
@@ -159,7 +183,7 @@ final class PropertyScopedAccessContractTest extends TestCase
 
     private static function allows( string $class, \OWA\Module\Base\Classes\ServiceUser $user ): bool
     {
-        $controller = new $class( [ 'propertyId' => self::PROPERTY ] );
+        $controller = owa_test_controller( $class, [ 'propertyId' => self::PROPERTY ] );
 
         return (bool) ( new ReflectionMethod( $controller, 'isCurrentUserCapable' ) )->invoke( $controller, $user );
     }

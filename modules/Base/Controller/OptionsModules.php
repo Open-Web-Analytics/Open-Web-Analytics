@@ -87,7 +87,7 @@ class OptionsModules extends \OWA\Core\AdminController {
         $screen = new self( $params );
         $screen->set( 'error_msg', $screen->getMsg( $code, [ 'message' => $values ] ) );
 
-        return $screen->doAction();
+        return self::forwardTo( $screen );
     }
 
 }

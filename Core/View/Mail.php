@@ -4,6 +4,16 @@ namespace OWA\Core\View;
 class Mail extends \OWA\Core\View {
 
     /**
+     * Renders no HTTP response.
+     *
+     * @return null
+     */
+    public function responseKind() {
+
+        return null;
+    }
+
+    /**
      * The post office.
      *
      * @var \OWA\Module\Base\Classes\Mailer

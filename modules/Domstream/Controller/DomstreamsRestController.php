@@ -2,7 +2,8 @@
 namespace OWA\Module\Domstream\Controller;
 
 /**
- * GET domstreams: one recording, for the player.
+ * GET domstream/v1/domstreams: one recording, for the player, signed in by
+ * the player's overlay token alone (PlayerLauncher).
  *
  * Its chunks' samples in seq order, as one list, with the viewport of the
  * first chunk. The report builds the list of recordings itself; this serves
@@ -18,9 +19,8 @@ class DomstreamsRestController extends \OWA\Core\AdminController {
         parent::__construct( $params );
         $this->setRequiredCapability( 'view_reports' );
 
-        // An overlay (heatmap, recording player) reads this route with its
-        // scoped token; no other route accepts one.
-        $this->setAuthMethods( [ 'overlay_token', 'app_password', 'cookies' ] );
+        // The player runs on the recorded page, which holds no OWA session.
+        $this->setAuthMethods( [ 'overlay_token' ] );
     }
 
     /**

@@ -37,7 +37,8 @@ namespace OWA\Core;
  * @method mixed getValue($key, $var)
  * @method mixed headerActions()
  * @method mixed makeAbsoluteLink($params = [], $add_state = false, $url = '', $xml = false)
- * @method mixed makeApiLink($params = [], $add_state = false, $method = 'GET')
+ * @method string ajaxNonce($action)
+ * @method string makeAjaxLink($action)
  * @method mixed makeImageLink($path, $absolute = false)
  * @method string|false makeImageLinkIfPresent($path, $absolute = false)
  * @method mixed makeJson($array)
@@ -48,6 +49,7 @@ namespace OWA\Core;
  * @method mixed makeParamString($params = [], $add_state = false, $format = 'query', $namespace = true)
  * @method string makeWikiLink($page)
  * @method mixed out($output, $sanitize = true, $decode_special_entities = false)
+ * @method array<string, mixed> reportQuery($params, $add_state = false)
  * @method void outMarkup($text, ...$markup)
  * @method list<SettingsItem> profileTabs($hierarchyNav, $params = [])
  * @method mixed safeHref($url, $echo = true)
@@ -118,7 +120,7 @@ class ViewScope {
     }
 
     /**
-     * Template helpers -- out(), makeLink(), makeApiLink(), getValue()
+     * Template helpers -- out(), makeLink(), reportQuery(), getValue()
      * and friends -- forwarded to the template. `$this` inside those methods is
      * still the Template, so behavior is unchanged.
      *
