@@ -127,10 +127,13 @@ switch ($cmd) {
     case 'goals':      out(seedGoals());                           break;
     case 'clicks':     out(seedClicks(argJson($argv[2] ?? '')));     break;
     case 'recordings': out(seedRecordings(argJson($argv[2] ?? ''))); break;
+    // The Realtime page: visits in the last thirty minutes, and removing them.
+    case 'realtime':         out(seedRealtime());    break;
+    case 'cleanup-realtime': out(cleanupRealtime()); break;
     // Once, from the self-host global setup, in place of the e2e fixtures.
     case 'prepare':    out(prepare());                             break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: prepare | seed | cleanup | seed-account | cleanup-account | admin | seed-ecommerce | publish-tracker | goals | clicks <json> | recordings <json>\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: prepare | seed | cleanup | seed-account | cleanup-account | admin | seed-ecommerce | publish-tracker | goals | clicks <json> | recordings <json> | realtime | cleanup-realtime\n");
         exit(2);
 }
 
@@ -1588,6 +1591,128 @@ function logInSession(array $s, string $type, string $path, string $title, int $
     $rc->setTimestamp(time());
 
     return $ok ? 1 : 0;
+}
+
+/** The addresses of the Realtime page's visitors (seedRealtime()), which nothing else uses. */
+const DOCS_REALTIME_IP = '192.0.2.';
+
+/**
+ * Sixteen new visitors in the last thirty minutes, for the Realtime page: one
+ * to four pages each, a minute or so apart, from the store's usual sources.
+ * Some open a size guide; most checkouts reach the order confirmation page.
+ * Run after seed and goals, so goal completions are marked.
+ */
+function seedRealtime(): array
+{
+    if (propertyOfSite() === '') {
+        fwrite(STDERR, "[docs_screenshots_helper] run seed first.\n");
+        exit(1);
+    }
+
+    cleanupRealtime();
+    \OWA\Module\Base\Classes\GoalMarking::forget();
+
+    mt_srand(20261130);
+
+    $rc     = \OWA\Core\CoreAPI::requestContainerSingleton();
+    $ns     = \OWA\Core\CoreAPI::NS;
+    $now    = time();
+    $logged = 0;
+
+    for ($n = 0; $n < 16; $n++) {
+
+        $source  = weighted(DOCS_SOURCES);
+        $pages   = array_values(weighted(DOCS_PATHS)[1]);
+        $visitor = guid();
+        $session = guid();
+        $ua      = DOCS_USER_AGENTS[mt_rand(0, count(DOCS_USER_AGENTS) - 1)];
+        $ip      = DOCS_REALTIME_IP . (1 + $n);
+        $start   = $now - mt_rand(60, 28 * 60);
+        $at      = $start;
+
+        if (in_array('/checkout', $pages, true) && mt_rand(1, 10) <= 7) {
+            $pages[] = docsThanksPath();
+        }
+
+        foreach ($pages as $i => $path) {
+
+            if ($at > $now - 5) {
+                break;
+            }
+
+            $url = DOCS_SITE_DOMAIN . $path;
+
+            if ($i === 0 && $source[2] !== '') {
+                $url .= '?' . implode('&', array_map(static fn($pair) => $ns . $pair, explode('&', $source[2])));
+            }
+
+            $referer = $i === 0 ? $source[1] : DOCS_SITE_DOMAIN . $pages[$i - 1];
+
+            $base = [
+                'site_id'            => DOCS_SITE_ID,
+                'session_id'         => $session,
+                'visitor_id'         => $visitor,
+                'num_prior_sessions' => 0,
+                'sts'                => $start,
+                'fsts'               => $start,
+                'page_url'           => $url,
+                'page_location'      => $url,
+                'page_title'         => DOCS_PAGES[$path] ?? 'Thank you for your order',
+                'HTTP_USER_AGENT'    => $ua,
+                'ip_address'         => $ip,
+            ];
+
+            $props = $base + [
+                'is_new_session_start'   => $i === 0,
+                'is_new_visitor_created' => $i === 0,
+                'guid'                   => guid(),
+            ];
+
+            if ($referer !== '') {
+                $props['HTTP_REFERER'] = $referer;
+            }
+
+            $rc->setTimestamp($at);
+            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $event->setEventType('base.page_request');
+            $event->setProperties($props);
+            $logged += \OWA\Core\CoreAPI::logEvent('base.page_request', $event) !== false ? 1 : 0;
+
+            foreach (docsCustomEvents() as [$name, $on, , $extra]) {
+
+                if ($on === $path && mt_rand(1, 2) === 1 && $at + 20 < $now) {
+                    $rc->setTimestamp($at + 20);
+                    $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+                    $event->setEventType($name);
+                    $event->setProperties(array_merge($base, ['guid' => guid()], $extra));
+                    $logged += \OWA\Core\CoreAPI::logEvent($name, $event) !== false ? 1 : 0;
+                }
+            }
+
+            $at += mt_rand(40, 110);
+        }
+    }
+
+    $rc->setTimestamp(time());
+
+    return ['events' => $logged];
+}
+
+/** Remove seedRealtime()'s events and its visitors' first-visit rows. */
+function cleanupRealtime(): array
+{
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $acq = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition')->getTableName();
+    $where = sprintf("site_id = '%s' AND ip_address LIKE '%s%%'", db()->prepare(DOCS_SITE_ID), DOCS_REALTIME_IP);
+
+    $ids = array_column((array) db()->get_results("SELECT DISTINCT visitor_id FROM $raw WHERE $where"), 'visitor_id');
+
+    if ($ids) {
+        db()->query(sprintf('DELETE FROM %s WHERE visitor_id IN (%s)', $acq, implode(',', array_map('intval', $ids))));
+        db()->query("DELETE FROM $raw WHERE $where");
+    }
+
+    return ['visitors' => count($ids)];
 }
 
 /** Remove the goal event definitions and the recordings; the events stay, as seedTraffic()'s do. */
