@@ -463,19 +463,19 @@ function seedReports(string $property_id): array
             'name' => 'Blog performance', 'author' => 'content@example.com', 'shared' => 1, 'favorite' => false, 'days' => 6,
             'widgets' => [
                 ['type' => 'trend-card', 'title' => 'Blog page views', 'colspan' => 6, 'chartMetric' => 'pageViews',
-                 'constraints' => 'pagePath=@/blog/',
+                 'constraints' => [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/']],
                  'query' => ['metrics' => 'pageViews', 'dimensions' => 'date', 'sort' => 'date']],
                 ['type' => 'grid-card', 'title' => 'Posts', 'colspan' => 6,
-                 'constraints' => 'pagePath=@/blog/',
+                 'constraints' => [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/']],
                  'query' => ['metrics' => 'pageViews', 'dimensions' => 'pageTitle', 'sort' => 'pageViews-']],
             ],
         ],
         'campaign' => [
             'name' => 'Spring sale newsletter', 'author' => DOCS_ADMIN_ID, 'shared' => 0, 'favorite' => false, 'days' => 1,
             'widgets' => [
-                ['type' => 'metric-boxes', 'title' => 'Newsletter visits', 'constraints' => 'sessionMedium==email',
+                ['type' => 'metric-boxes', 'title' => 'Newsletter visits', 'constraints' => [['dimension' => 'sessionMedium', 'value' => 'email']],
                  'query' => ['metrics' => 'sessions,pageViews,pageViewsPerSession']],
-                ['type' => 'grid', 'title' => 'Where newsletter readers landed', 'constraints' => 'sessionMedium==email',
+                ['type' => 'grid', 'title' => 'Where newsletter readers landed', 'constraints' => [['dimension' => 'sessionMedium', 'value' => 'email']],
                  'query' => ['metrics' => 'sessions,pageViews', 'dimensions' => 'landingPage', 'sort' => 'sessions-']],
             ],
         ],
