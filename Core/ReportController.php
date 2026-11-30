@@ -253,9 +253,7 @@ class ReportController extends \OWA\Core\AdminController {
      */
     public function errorAction() {
 
-        if ( ! headers_sent() ) {
-            http_response_code( 400 );
-        }
+        \OWA\Core\Response::current()->setStatus( 400 );
 
         $this->set( 'error_msg', sprintf( \OWA\Core\CoreAPI::t( 'The report could not be shown: %s' ),
             implode( ' ', (array) $this->getValidationErrorMsgs() ) ) );

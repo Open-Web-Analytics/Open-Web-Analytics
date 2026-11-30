@@ -553,11 +553,8 @@ final class ServerRole {
             exit( 1 );
         }
 
-        if ( $request_type !== RequestType::TRACKING && ! headers_sent() ) {
-
-            http_response_code( (int) $problem['status'] );
-            header( 'Content-Type: text/plain; charset=utf-8' );
-            header( 'Cache-Control: no-store' );
+        if ( $request_type !== RequestType::TRACKING
+             && Response::current()->setKind( Response::PLAIN )->setStatus( (int) $problem['status'] )->emit() ) {
 
             echo (int) $problem['status'] === 404
                 ? CoreAPI::t( 'This server does not serve this page.' )

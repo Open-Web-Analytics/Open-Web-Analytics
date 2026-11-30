@@ -30,9 +30,10 @@ class CorsPreflight extends \OWA\Core\View\RestApi {
          * credentials (RestApi::corsHeaders()): a cross-origin caller sends
          * an application password in Authorization.
          */
-        header( 'Access-Control-Allow-Headers: ' . self::ALLOWED_HEADERS );
-        header( 'Access-Control-Allow-Methods: ' . self::ALLOWED_METHODS );
-        header( 'Access-Control-Max-Age: 600' );
+        \OWA\Core\Response::current()
+            ->setHeader( 'Access-Control-Allow-Headers', self::ALLOWED_HEADERS )
+            ->setHeader( 'Access-Control-Allow-Methods', self::ALLOWED_METHODS )
+            ->setHeader( 'Access-Control-Max-Age', '600' );
 
         $this->setResponseData( '' );
     }

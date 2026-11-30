@@ -95,7 +95,7 @@ class NotificationsRest extends \OWA\Core\AdminController {
 
     public function success() {
 
-        http_response_code(200);
+        \OWA\Core\Response::current()->setStatus(200);
         $this->setView( 'base.notificationsRest' );
     }
 }

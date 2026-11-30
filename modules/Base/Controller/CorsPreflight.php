@@ -16,7 +16,7 @@ class CorsPreflight extends \OWA\Core\Controller {
 
     public function success() {
         
-        http_response_code(200);
+        \OWA\Core\Response::current()->setStatus(200);
 
         $this->setView( 'base.corsPreflight' );
     }

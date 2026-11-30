@@ -38,9 +38,8 @@ $config = [
 $owa = new owa( $config );
 if ( $owa->isEndpointEnabled( basename( __FILE__ ) ) ) {
 
-    // Framed by OWA's own pages only, as index.php's are.
-    header( "Content-Security-Policy: frame-ancestors 'self'" );
-    header( 'X-Frame-Options: SAMEORIGIN' );
+    // The headers of a response no view renders: a redirect.
+    \OWA\Core\Response::current()->setKind( \OWA\Core\Response::PAGE );
 
     // need third param here so that seting is not persisted.
     $owa->setSetting('base','main_url', 'install.php');
@@ -53,6 +52,11 @@ if ( $owa->isEndpointEnabled( basename( __FILE__ ) ) ) {
     }
 
     // run controller or view and echo page content
-    echo $owa->handleRequest($params);
+    $page = $owa->handleRequest($params);
+
+    \OWA\Core\Response::current()->emit();
+    echo $page;
 
 }
+
+\OWA\Core\Response::current()->emit();

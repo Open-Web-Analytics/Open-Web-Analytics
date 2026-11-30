@@ -28,5 +28,10 @@ if ( $owa->isEndpointEnabled( 'api/index.php' ) ) {
 
     
     // run api command and echo page content
-    echo $owa->handleRestRequest();
+    $body = $owa->handleRestRequest();
+
+    \OWA\Core\Response::current()->emit();
+    echo $body;
 }
+
+\OWA\Core\Response::current()->emit();

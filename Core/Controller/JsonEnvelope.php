@@ -46,7 +46,7 @@ trait JsonEnvelope {
             $error = (string) ( $error['message'] ?? '' );
         }
 
-        http_response_code( (int) $status );
+        \OWA\Core\Response::current()->setStatus( (int) $status );
 
         $this->set( 'ajax_error', $error );
         $this->set( 'ajax_data', $data );
@@ -70,10 +70,7 @@ trait JsonEnvelope {
 
         if ( ! in_array( $method === 'HEAD' ? 'GET' : $method, $allowed, true ) ) {
 
-            if ( ! headers_sent() ) {
-
-                header( 'Allow: ' . implode( ', ', $allow ?: $allowed ) );
-            }
+            \OWA\Core\Response::current()->allow( $allow ?: $allowed );
 
             return $this->answer( 405, sprintf( \OWA\Core\CoreAPI::t( 'This request must be a %s.' ), implode( ', ', $allowed ) ) );
         }

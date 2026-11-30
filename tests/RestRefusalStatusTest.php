@@ -15,19 +15,17 @@ final class RestRefusalStatusTest extends TestCase
 {
     private $priorType;
 
-    private int $status;
-
     protected function setUp(): void
     {
+        \OWA\Core\Response::begin();
         $this->priorType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
-        $this->status    = http_response_code() ?: 200;
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
     }
 
     protected function tearDown(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', $this->priorType);
-        http_response_code($this->status);
+        \OWA\Core\Response::begin();
     }
 
     private function controller(): \OWA\Core\Controller
@@ -60,7 +58,7 @@ final class RestRefusalStatusTest extends TestCase
         $data = $c->data();
 
         $this->assertSame('base.restApi', $data['view']);
-        $this->assertSame(403, http_response_code());
+        $this->assertSame(403, \OWA\Core\Response::current()->status());
 
         $json = $this->rendered($data);
 
@@ -118,7 +116,7 @@ final class RestRefusalStatusTest extends TestCase
         $data = $c->updateAction();
 
         $this->assertSame('base.restApi', $data['view']);
-        $this->assertSame(503, http_response_code());
+        $this->assertSame(503, \OWA\Core\Response::current()->status());
         $this->assertSame(503, $this->rendered($data)['httpResponse']['status_code']);
     }
 
@@ -135,7 +133,7 @@ final class RestRefusalStatusTest extends TestCase
 
         $data = $c->action();
 
-        $this->assertSame(422, http_response_code());
+        $this->assertSame(422, \OWA\Core\Response::current()->status());
         $this->assertNotEmpty($this->rendered($data)['error']);
         $this->assertSame([], $this->rendered($data)['data']);
 
@@ -143,7 +141,7 @@ final class RestRefusalStatusTest extends TestCase
         $c->made->set('site_id', 'owatest-site');
         $data = $c->action();
 
-        $this->assertSame(201, http_response_code());
+        $this->assertSame(201, \OWA\Core\Response::current()->status());
         $this->assertSame('owatest-site', $this->rendered($data)['data']['site_id']);
     }
 
@@ -159,7 +157,7 @@ final class RestRefusalStatusTest extends TestCase
 
         $c->answer(new \OWA\Module\Base\Classes\PaginatedResultSet());
 
-        $this->assertSame(200, http_response_code());
+        $this->assertSame(200, \OWA\Core\Response::current()->status());
     }
 
     public function testARecordingReadAnswers200(): void
@@ -167,7 +165,7 @@ final class RestRefusalStatusTest extends TestCase
         $c = new \OWA\Module\Domstream\Controller\DomstreamsRestController([]);
         $c->success();
 
-        $this->assertSame(200, http_response_code());
+        $this->assertSame(200, \OWA\Core\Response::current()->status());
     }
 
     public function testAReportNameIsRefusedInPlainWords(): void
@@ -189,7 +187,7 @@ final class RestRefusalStatusTest extends TestCase
 
         $json = $this->rendered($c->answer());
 
-        $this->assertSame(400, http_response_code());
+        $this->assertSame(400, \OWA\Core\Response::current()->status());
         $this->assertSame(400, $json['httpResponse']['status_code']);
         $this->assertSame(['notificationId' => 'notificationId=abc: A notification id is a whole number.'], $json['error'][1]);
     }
@@ -211,7 +209,7 @@ final class RestRefusalStatusTest extends TestCase
             \OWA\Module\Base\Classes\UserManager::REFUSED_OWN_ACCOUNT => 422,
         ] as $refusal => $status) {
             $c->answer($refusal);
-            $this->assertSame($status, http_response_code(), (string) $refusal);
+            $this->assertSame($status, \OWA\Core\Response::current()->status(), (string) $refusal);
         }
     }
 

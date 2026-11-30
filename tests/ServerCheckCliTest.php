@@ -114,18 +114,17 @@ final class ServerCheckCliTest extends TestCase
     private static function restRefusal(string $msg): string
     {
         $type = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
-        $code = http_response_code() ?: 200;
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
 
         try {
-            http_response_code(401);
+            \OWA\Core\Response::begin()->setStatus(401);
             ob_start();
             $returned = \OWA\Core\CoreAPI::displayView(['view' => 'base.restApi',
                 'error_msg' => ['headline' => 'Not authenticated.', 'msg' => $msg]]);
             $captured = ob_get_clean();
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', 'request_type', $type);
-            http_response_code($code);
+            \OWA\Core\Response::begin();
         }
 
         return ($returned !== null && $returned !== '') ? (string) $returned : (string) $captured;

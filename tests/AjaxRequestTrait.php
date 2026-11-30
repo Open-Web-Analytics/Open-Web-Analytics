@@ -23,7 +23,7 @@ trait AjaxRequestTrait
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'ui');
         $request->request_type = $method;
         $request->server = array_merge((array) $server, ['CONTENT_TYPE' => $contentType]);
-        http_response_code(200);
+        \OWA\Core\Response::begin();
 
         try {
             $data = (array) $controller->doAction();
@@ -33,7 +33,7 @@ trait AjaxRequestTrait
             $printed  = ob_get_clean();
 
             return [
-                'status' => http_response_code(),
+                'status' => \OWA\Core\Response::current()->status(),
                 'json'   => json_decode((string) ($returned ?: $printed), true),
                 'data'   => $data,
             ];

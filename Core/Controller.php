@@ -564,6 +564,23 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * Hands this request to another controller and answers with its answer.
+     * The status and the headers set so far are dropped first, so the other
+     * controller's response carries none of this one's; the cookies stay.
+     * An action run in process (CoreAPI::performAction() from a handler, a
+     * mail) does not answer the request and drops nothing.
+     *
+     * @param  Controller $target
+     * @return mixed the target's doAction() answer
+     */
+    public static function forwardTo( Controller $target ) {
+
+        \OWA\Core\Response::current()->resetToBaseline();
+
+        return $target->doAction();
+    }
+
+    /**
      * Answers a request the controller declined to act on.
      *
      * success() is NOT called. Controllers override it to describe the outcome
@@ -977,7 +994,7 @@ class Controller extends \OWA\Core\Base {
      */
     protected function restResponse( $status, $key = '' ) {
 
-        http_response_code( $status );
+        \OWA\Core\Response::current()->setStatus( $status );
         $this->setView( 'base.restApi' );
 
         if ( $key !== '' ) {
@@ -1251,7 +1268,7 @@ class Controller extends \OWA\Core\Base {
 
             $this->setView('base.restApi');
             $this->set('error_msg', $this->getMsg(2005));
-            http_response_code(403);
+            \OWA\Core\Response::current()->setStatus(403);
 
         } else {
 
@@ -1315,7 +1332,7 @@ class Controller extends \OWA\Core\Base {
             $this->set('error_msg', ['headline' => \OWA\Core\CoreAPI::t( 'Not authenticated.' ), 'msg' => $auth->refusedLegacyApiKey()
                 ? self::legacyApiKeyMessage()
                 : ( $auth->carriesAppPassword() ? self::refusedAppPasswordMessage() : self::notAuthenticatedMessage() )] );
-            http_response_code(401);
+            \OWA\Core\Response::current()->setStatus(401);
         } else {
             $this->setRedirectAction('base.loginForm');
 

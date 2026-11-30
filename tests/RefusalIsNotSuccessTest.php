@@ -30,7 +30,7 @@ final class RefusalIsNotSuccessTest extends RestControllerTestCase
     {
         \OWA\Core\Auth::get_instance()->auth_method = $this->authMethod;
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'rest');
-        http_response_code(200);
+        \OWA\Core\Response::begin();
 
         parent::tearDown();
     }
@@ -122,7 +122,7 @@ final class RefusalIsNotSuccessTest extends RestControllerTestCase
         $params = $this->newUserParams();
         $data = (new \OWA\Module\Base\Controller\AddUserRest($params))->doAction();
 
-        $this->assertSame(401, http_response_code());
+        $this->assertSame(401, \OWA\Core\Response::current()->status());
         $this->assertSame('base.restApi', $data['view'] ?? null);
         $this->assertFalse($this->userExists($params['user_id']));
     }

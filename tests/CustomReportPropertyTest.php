@@ -480,7 +480,7 @@ final class CustomReportPropertyTest extends TestCase
         $viewer = $this->viewer();
 
         $page = function (string $property) use ($id): array {
-            http_response_code(200);
+            \OWA\Core\Response::begin();
             ob_start();
             $out = CoreAPI::runController(new \OWA\Module\Base\Controller\Report([
                 'reportId'   => 'custom-' . $id,
@@ -489,7 +489,7 @@ final class CustomReportPropertyTest extends TestCase
             ]));
             $html = ob_get_clean() . (string) $out;
 
-            return [$html, http_response_code()];
+            return [$html, \OWA\Core\Response::current()->status()];
         };
 
         foreach ([
@@ -503,7 +503,7 @@ final class CustomReportPropertyTest extends TestCase
             $this->assertStringNotContainsString('Refused fixture', $html, $case);
         }
 
-        http_response_code(200);
+        \OWA\Core\Response::begin();
     }
 
     /** A report's name is its page title, printed escaped. */
@@ -563,7 +563,7 @@ final class CustomReportPropertyTest extends TestCase
 
         CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET definition = ? WHERE id = ?', [json_encode($definition), $id]);
 
-        http_response_code(200);
+        \OWA\Core\Response::begin();
         ob_start();
         $out = CoreAPI::runController(new \OWA\Module\Base\Controller\Report([
             'reportId'   => 'custom-' . $id,
@@ -572,7 +572,7 @@ final class CustomReportPropertyTest extends TestCase
         ]));
         $html = ob_get_clean() . (string) $out;
 
-        $this->assertSame(200, http_response_code());
+        $this->assertSame(200, \OWA\Core\Response::current()->status());
         $this->assertStringContainsString('Stored before the check', $html);
 
         // The widgets it is drawn with.
@@ -966,7 +966,7 @@ final class CustomReportPropertyTest extends TestCase
     /** The report page for a reportId: [data or [], what it printed, HTTP status]. */
     private function reportPage(string $reportId): array
     {
-        http_response_code(200);
+        \OWA\Core\Response::begin();
         ob_start();
         $out  = (new \OWA\Module\Base\Controller\Report([
             'reportId'   => $reportId,
@@ -974,8 +974,8 @@ final class CustomReportPropertyTest extends TestCase
             'period'     => 'last_thirty_days',
         ]))->doAction();
         $html = ob_get_clean() . (is_string($out) ? $out : '');
-        $code = http_response_code();
-        http_response_code(200);
+        $code = \OWA\Core\Response::current()->status();
+        \OWA\Core\Response::begin();
 
         return [is_array($out) ? $out : [], $html, $code];
     }

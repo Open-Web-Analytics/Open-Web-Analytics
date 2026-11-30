@@ -17,12 +17,13 @@ final class ActionResolutionTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         require_once __DIR__ . '/bootstrap_owa.php';
+        require_once __DIR__ . '/RecordingResponseSender.php';
     }
 
     protected function setUp(): void
     {
         // Each case asserts the status it produced, so start from a known one.
-        http_response_code(200);
+        \OWA\Core\Response::begin();
     }
 
     /**
@@ -99,7 +100,7 @@ final class ActionResolutionTest extends TestCase
 
             \OWA\Core\CoreAPI::actionNotResolved('base.whatever', $code, new \Exception('x'));
 
-            $this->assertSame($code, http_response_code(), "should have set $code");
+            $this->assertSame($code, \OWA\Core\Response::current()->status(), "should have set $code");
         }
     }
 
@@ -172,17 +173,23 @@ final class ActionResolutionTest extends TestCase
      */
     public function testTheUncaughtHandlerLogsAndSetsAServerError()
     {
-        $e = \OWA\Core\CoreAPI::supportClassFactory('base', 'error');
+        $e    = \OWA\Core\CoreAPI::supportClassFactory('base', 'error');
+        $sent = new RecordingResponseSender();
+        \OWA\Core\Response::begin($sent)->setCookie('owa_x', 'v');
 
         ob_start();
         $e->handleUncaughtException(new \Exception('a marker for the log, not the page'));
         $body = ob_get_clean();
 
-        // Under the CLI the status is left alone; the assertion that matters
-        // everywhere is that nothing about the exception reaches the output.
+        // The request ends there: the response is sent, with a 500 and what it already held.
+        $this->assertSame(500, $sent->status);
+        $this->assertSame(['owa_x'], array_column($sent->cookies, 'name'));
+
         $this->assertStringNotContainsString('marker for the log', $body,
             'an exception message must never be written to the response');
         $this->assertStringNotContainsString('Stack trace', $body);
+
+        \OWA\Core\Response::begin();
     }
 
     /**
@@ -203,14 +210,14 @@ final class ActionResolutionTest extends TestCase
 
         $script = "define('OWA_CLI', true);"
                 . "require $bootstrap;"
-                . "http_response_code(200);"
+                . "\\OWA\\Core\\Response::begin();"
                 . "\$page = \\OWA\\Core\\CoreAPI::actionNotResolved('base.whatever', 404, new \\Exception('x'));"
                 . "\$e = \\OWA\\Core\\CoreAPI::supportClassFactory('base', 'error');"
                 . "ob_start();"
                 . "\$e->handleUncaughtException(new \\Exception('cli side'));"
                 . "\$body = ob_get_clean();"
                 . "fwrite(STDOUT, '<<' . base64_encode(json_encode(["
-                . "'page' => \$page, 'body' => \$body, 'status' => http_response_code()"
+                . "'page' => \$page, 'body' => \$body, 'status' => \\OWA\\Core\\Response::current()->status(), 'emitted' => \\OWA\\Core\\Response::current()->emitted()"
                 . "])) . '>>');";
 
         // The child runs the full bootstrap, which needs the database. Where
@@ -236,6 +243,7 @@ final class ActionResolutionTest extends TestCase
         $this->assertSame('', $result['body'], 'the CLI gets no output from the exception handler');
         $this->assertSame(200, $result['status'],
             'neither path may change the status under the CLI');
+        $this->assertFalse($result['emitted'], 'nor send a response');
     }
 
     /**
@@ -257,7 +265,7 @@ final class ActionResolutionTest extends TestCase
 
         foreach ($cases as $action => $expected) {
 
-            http_response_code(200);
+            \OWA\Core\Response::begin();
 
             try {
                 $page = (string) \OWA\Core\CoreAPI::performAction($action, []);
@@ -269,7 +277,7 @@ final class ActionResolutionTest extends TestCase
                 ));
             }
 
-            $this->assertSame($expected, http_response_code(), "$action should answer $expected");
+            $this->assertSame($expected, \OWA\Core\Response::current()->status(), "$action should answer $expected");
             $this->assertStringContainsString('could not be found', $page,
                 "$action should render the error page");
         }
@@ -292,7 +300,7 @@ final class ActionResolutionTest extends TestCase
             $this->assertEmpty(\OWA\Core\CoreAPI::serviceSingleton()->getMapValue('actions', $action),
                 "precondition: $action is not registered");
 
-            http_response_code(200);
+            \OWA\Core\Response::begin();
 
             try {
                 $page = (string) \OWA\Core\CoreAPI::performAction($action, []);
@@ -300,7 +308,7 @@ final class ActionResolutionTest extends TestCase
                 $this->fail(sprintf('performAction("%s") raised %s: %s', $action, get_class($t), $t->getMessage()));
             }
 
-            $this->assertSame(404, http_response_code(), "$action is a missing page");
+            $this->assertSame(404, \OWA\Core\Response::current()->status(), "$action is a missing page");
             $this->assertStringContainsString('could not be found', $page);
         }
     }
@@ -310,9 +318,9 @@ final class ActionResolutionTest extends TestCase
     {
         foreach ([['base.loginForm'], null, 42] as $action) {
 
-            http_response_code(200);
+            \OWA\Core\Response::begin();
             \OWA\Core\CoreAPI::performAction($action, []);
-            $this->assertSame(400, http_response_code(), var_export($action, true));
+            $this->assertSame(400, \OWA\Core\Response::current()->status(), var_export($action, true));
         }
     }
 
@@ -347,11 +355,11 @@ final class ActionResolutionTest extends TestCase
      */
     public function testARegisteredActionStillResolves()
     {
-        http_response_code(200);
+        \OWA\Core\Response::begin();
 
         $page = (string) \OWA\Core\CoreAPI::performAction('base.loginForm', []);
 
-        $this->assertSame(200, http_response_code(), 'a real action must not be reported missing');
+        $this->assertSame(200, \OWA\Core\Response::current()->status(), 'a real action must not be reported missing');
         $this->assertStringNotContainsString('could not be found', $page);
     }
 }

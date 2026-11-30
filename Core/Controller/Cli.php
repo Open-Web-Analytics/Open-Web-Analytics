@@ -29,6 +29,7 @@ class Cli extends \OWA\Core\AdminController {
         } else {
 
             \OWA\Core\CoreAPI::notice("Controller not called from CLI");
+            \OWA\Core\Response::current()->emit();
             exit;
         }
     }

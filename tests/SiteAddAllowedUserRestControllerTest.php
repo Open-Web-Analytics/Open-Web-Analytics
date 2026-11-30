@@ -190,8 +190,6 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
         $this->createTargetUserFixture(); // real user
         $this->authenticateAsAdmin();
 
-        $status = http_response_code() ?: 200;
-
         $ctrl = $this->makeController([
             'siteId'  => 'this-site-id-does-not-exist-' . $this->tok,
             'user_id' => $this->targetUser['user_id'],
@@ -199,9 +197,9 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
 
         try {
             $data = $ctrl->doAction();
-            $code = http_response_code();
+            $code = \OWA\Core\Response::current()->status();
         } finally {
-            http_response_code($status);
+            \OWA\Core\Response::begin();
         }
 
         $this->assertSame(403, $code, 'A siteId that names no Profile is refused access.');
@@ -230,13 +228,12 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
             'siteId'  => $this->site['site_id'],
             'user_id' => 'no-such-user-' . $this->tok,
         ]);
-        $status = http_response_code() ?: 200;
 
         try {
             $data = $ctrl->doAction();
-            $code = http_response_code();
+            $code = \OWA\Core\Response::current()->status();
         } finally {
-            http_response_code($status);
+            \OWA\Core\Response::begin();
         }
 
         $this->assertSame(400, $code, 'user_id is declared as an existing user.');
@@ -253,8 +250,6 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
         $this->createSiteFixture();
         $this->createTargetUserFixture();
         $this->authenticateAsAdmin();
-
-        $status = http_response_code() ?: 200;
         $codes  = [];
 
         try {
@@ -263,12 +258,12 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
                     'siteId'  => $this->site['site_id'],
                     'user_id' => $this->targetUser['user_id'],
                 ])->doAction();
-                $codes[] = http_response_code();
+                $codes[] = \OWA\Core\Response::current()->status();
 
                 $this->assertArrayHasKey('response', $data, "attempt $attempt");
             }
         } finally {
-            http_response_code($status);
+            \OWA\Core\Response::begin();
         }
 
         $this->assertSame([201, 200], $codes);
@@ -286,16 +281,14 @@ final class SiteAddAllowedUserRestControllerTest extends TestCase
             \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName()), [time(), $this->site['id']]);
         \OWA\Core\CoreAPI::cacheSingleton()->flush();
 
-        $status = http_response_code() ?: 200;
-
         try {
             $data = $this->makeController([
                 'siteId'  => $this->site['site_id'],
                 'user_id' => $this->targetUser['user_id'],
             ])->doAction();
-            $code = http_response_code();
+            $code = \OWA\Core\Response::current()->status();
         } finally {
-            http_response_code($status);
+            \OWA\Core\Response::begin();
         }
 
         $this->assertSame(422, $code);

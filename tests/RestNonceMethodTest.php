@@ -30,7 +30,7 @@ final class RestNonceMethodTest extends RestControllerTestCase
     {
         \OWA\Core\Auth::get_instance()->auth_method = $this->authMethod;
         \OWA\Core\CoreAPI::serviceSingleton()->request->request_type = $this->requestType;
-        http_response_code(200);
+        \OWA\Core\Response::begin();
 
         parent::tearDown();
     }
@@ -45,7 +45,7 @@ final class RestNonceMethodTest extends RestControllerTestCase
     private function refused(string $method, string $mintedFor): bool
     {
         \OWA\Core\CoreAPI::serviceSingleton()->request->request_type = $method;
-        http_response_code(200);
+        \OWA\Core\Response::begin();
 
         // The GET takes no notificationId; the POST and DELETE answer 404 for one addressed to nobody.
         $resp = $this->callEndpoint(self::CONTROLLERS[$method], 'notificationsRestController.php', [

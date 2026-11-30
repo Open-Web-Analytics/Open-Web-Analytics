@@ -143,7 +143,7 @@ final class UserRoleAndCreateTest extends TestCase
         $data = $controller->action();
 
         $this->assertSame( '', $controller->asked['real_name'] ?? null );
-        $this->assertSame( 422, http_response_code() );
+        $this->assertSame( 422, \OWA\Core\Response::current()->status() );
         $this->assertArrayHasKey( 'user_id', (array) ( $data['validation_errors'] ?? [] ) );
         $this->assertArrayNotHasKey( 'invitation_sent', (array) $data );
     }

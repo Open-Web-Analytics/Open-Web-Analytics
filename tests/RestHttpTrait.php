@@ -49,7 +49,7 @@ trait RestHttpTrait
             (new \ReflectionProperty($auth, $name))->setValue($auth, $value);
         }
 
-        http_response_code(200);
+        \OWA\Core\Response::begin();
 
         // api/index.php boots out of tracking mode, so the params are cleaned
         // (Sanitize::cleanInput(): an empty value is not given).
@@ -65,7 +65,7 @@ trait RestHttpTrait
             $printed  = ob_get_clean();
             $raw      = (string) ($returned ?: $printed);
 
-            return ['status' => http_response_code(), 'json' => json_decode($raw, true), 'raw' => $raw];
+            return ['status' => \OWA\Core\Response::current()->status(), 'json' => json_decode($raw, true), 'raw' => $raw];
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', 'tracking_mode', $tracking);
             [$_SERVER, $_GET, $_POST, $service->request] = $saved;
