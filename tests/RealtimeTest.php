@@ -179,18 +179,50 @@ final class RealtimeTest extends TestCase
         $this->assertStringContainsString('1 = 0', $realtime->statements[0]);
     }
 
+    /** Forty seconds into a clock minute, at least a minute ago. */
+    private function fortySecondsIn(): int
+    {
+        return (intdiv($this->end, 60000000) - 1) * 60000000 + 40000000;
+    }
+
     public function testUsersPerMinuteAreOldestFirstEndingThisMinute(): void
     {
-        $this->event(1, 0.5);
+        $this->end = $this->fortySecondsIn();
+
+        $this->event(1, 0.5);    // ten seconds into this minute
         $this->event(2, 0.2);
-        $this->event(3, 29.5);
+        $this->event(3, 29.5);   // ten seconds into the first bar's minute
+        $this->event(4, 29.8);   // in the window, before the first bar's minute
 
         $per = $this->realtime()->summary()['perMinute'];
 
         $this->assertCount(30, $per);
         $this->assertSame(2, $per[29], 'this minute');
-        $this->assertSame(1, $per[0], 'thirty minutes ago');
+        $this->assertSame(1, $per[0], 'twenty-nine minutes ago');
         $this->assertSame(3, array_sum($per));
+    }
+
+    /**
+     * A bar is a clock minute: polled again fifteen seconds later, with no new
+     * events, every bar has the same count. A visitor seen either side of a
+     * minute's end is in both bars, whenever the screen asks.
+     */
+    public function testABarsCountDoesNotMoveWithThePoll(): void
+    {
+        $this->end = $this->fortySecondsIn();
+
+        $this->event(1, 170 / 60);   // :50 in the minute three before this one
+        $this->event(1, 150 / 60);   // :10 in the next
+        $this->event(2, 10);         // :40 and :28 in the same minute
+        $this->event(3, 10.2);
+
+        $first = $this->realtime()->summary()['perMinute'];
+        $later = (new Realtime((string) self::PROPERTY, $this->end + 15000000))->summary()['perMinute'];
+
+        $this->assertSame($first, $later);
+        $this->assertSame(1, $first[26]);
+        $this->assertSame(1, $first[27]);
+        $this->assertSame(2, $first[19], 'two visitors in the same clock minute');
     }
 
     /**
