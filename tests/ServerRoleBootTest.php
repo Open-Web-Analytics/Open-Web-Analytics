@@ -51,7 +51,7 @@ final class ServerRoleBootTest extends TestCase
         return ['code' => proc_close($proc), 'stdout' => (string) $stdout, 'stderr' => (string) $stderr];
     }
 
-    /** @return array{status:int|false, body:string} */
+    /** @return array{status:int|false, body:string, headers:list<string>} */
     private function web(array $constants, string $entry): array
     {
         $out = $this->exec($constants, [self::WEB, $entry])['stdout'];
@@ -93,6 +93,7 @@ final class ServerRoleBootTest extends TestCase
 
         $this->assertSame(404, $r['status']);
         $this->assertSame('This server does not serve this page.', $r['body']);
+        $this->assertSame(['Content-Type: text/plain; charset=utf-8', 'Cache-Control: no-store'], $r['headers']);
     }
 
     public function testARefusalWritesOneLogLine(): void

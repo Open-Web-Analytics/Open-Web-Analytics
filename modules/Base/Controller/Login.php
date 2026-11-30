@@ -186,10 +186,7 @@ class Login extends \OWA\Core\Controller {
 
         $value = bin2hex( random_bytes( 16 ) );
 
-        if ( ! headers_sent() ) {
-
-            \OWA\Core\CoreAPI::createSignInCookie( self::FORM_COOKIE, $value, 0 );
-        }
+        \OWA\Core\CoreAPI::createSignInCookie( self::FORM_COOKIE, $value, 0 );
 
         $_COOKIE[ $name ] = $value;
 

@@ -119,4 +119,13 @@ final class RedirectTargetTest extends TestCase
                 ['PROBE_URL' => 'https://owa.example.test/owa/index.php?owa_do=base.reportDashboard']),
             'a target within the installation is kept');
     }
+
+    /** A 302, sent once: no second status line. */
+    public function testRedirectBrowserAnswers302()
+    {
+        $headers = $this->cgiHeaders('tests/fixtures/redirect_browser_probe.php', ['PROBE_URL' => 'https://owa.example.test/owa/']);
+
+        $this->assertSame(1, preg_match_all('#^Status: #m', $headers), $headers);
+        $this->assertMatchesRegularExpression('#^Status: 302 Found\r?$#m', $headers);
+    }
 }

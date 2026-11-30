@@ -17,7 +17,8 @@ if (!OWA_CLI)
     // Fail with 404 if called over HTTP so it looks like the script
     // just doesn't exist.
     if (isset($_SERVER['SERVER_PROTOCOL'])) {
-        header("$_SERVER[SERVER_PROTOCOL] 404 Not Found");
+        require_once(__DIR__ . '/Core/Response.php');
+        \OWA\Core\Response::current()->setStatus(404)->emit();
     }
     exit();
 }

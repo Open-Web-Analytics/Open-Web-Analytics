@@ -37,7 +37,7 @@ final class RestTransportTest extends RestControllerTestCase
         $this->method     = $request->request_type;
         $this->authMethod = \OWA\Core\Auth::get_instance()->getAuthMethod();
         $_SERVER['HTTPS'] = 'on';
-        http_response_code(200);
+        \OWA\Core\Response::begin();
     }
 
     protected function tearDown(): void
@@ -99,7 +99,7 @@ final class RestTransportTest extends RestControllerTestCase
         $printed  = ob_get_clean();
 
         return [
-            'status' => http_response_code(),
+            'status' => \OWA\Core\Response::current()->status(),
             'json'   => json_decode((string) ($returned ?: $printed), true),
             'data'   => $data,
         ];
@@ -348,7 +348,7 @@ final class RestTransportTest extends RestControllerTestCase
         foreach ($refusals as $status => $refuse) {
             $data = $refuse();
 
-            $this->assertSame($status, http_response_code(), (string) $status);
+            $this->assertSame($status, \OWA\Core\Response::current()->status(), (string) $status);
             $this->assertSame('base.ajax', $data['view'], (string) $status);
 
             ob_start();

@@ -268,7 +268,7 @@ final class AuthAppPasswordTest extends RestControllerTestCase
 
             $msg = self::refusal()['msg'] ?? null;
 
-            $this->assertSame(401, http_response_code());
+            $this->assertSame(401, \OWA\Core\Response::current()->status());
             $this->assertSame(\OWA\Core\Controller::legacyApiKeyMessage(), $msg);
             $this->assertStringContainsString('application password', $msg);
             $this->assertStringContainsString('Authorization header', $msg);

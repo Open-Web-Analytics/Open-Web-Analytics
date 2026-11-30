@@ -19,8 +19,13 @@ if (ob_get_level() == 0) {
        ob_start();
 }
 
+// Loads no other OWA file: nothing else is loaded before the response has ended.
+require_once __DIR__ . '/Core/Response.php';
+
+$response = \OWA\Core\Response::current();
+
 // removing any content encoding like gzip etc.
-header('Content-encoding: none', true);
+$response->setHeader( 'Content-Encoding', 'none' );
 
 /*
  * A POST is a beacon sent by sendBeacon() or a keepalive fetch, or a 1.x
@@ -30,7 +35,7 @@ header('Content-encoding: none', true);
  */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    http_response_code( 204 );
+    $response->setStatus( 204 );
 
 } else {
     // return 1x1 pixel gif: 43 bytes
@@ -39,20 +44,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         71,73,70,56,57,97,1,0,1,0,128,255,0,192,192,192,0,0,0,33,249,4,1,0,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,59
     );
 
-    header("Content-type: image/gif");
+    $response->setKind( \OWA\Core\Response::PIXEL );
     /*
      * The real length, so the header survives and the response is not sent
      * chunked -- which a client can only see the end of when the script ends,
      * ingest and all.
      */
-    header("Content-Length: " . strlen( $pixel ));
-    header("Cache-Control: private, no-cache, no-cache=Set-Cookie, proxy-revalidate");
-    header("Expires: Wed, 11 Jan 2000 12:59:00 GMT");
-    header("Last-Modified: Wed, 11 Jan 2006 12:59:00 GMT");
-    header("Pragma: no-cache");
+    $response->setHeader( 'Content-Length', (string) strlen( $pixel ) );
+}
+
+$response->emit();
+
+if ( isset( $pixel ) ) {
 
     echo $pixel;
 }
+
+unset( $response, $pixel );
 
 /*
  * End the response here, before anything is loaded: the visitor's browser

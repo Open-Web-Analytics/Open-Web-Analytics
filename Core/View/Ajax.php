@@ -19,12 +19,13 @@ class Ajax extends \OWA\Core\View {
             'data'  => $this->data['ajax_data'] ?? null,
             'error' => $this->get( 'ajax_error' ) ?: null,
         ] ) );
+    }
 
-        if ( ! headers_sent() ) {
+    /**
+     * @return string
+     */
+    public function responseKind() {
 
-            header( 'Content-Type: application/json; charset=utf-8' );
-            header( 'X-Content-Type-Options: nosniff' );
-            header( 'Cache-Control: private, no-store' );
-        }
+        return \OWA\Core\Response::JSON;
     }
 }

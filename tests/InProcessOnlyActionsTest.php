@@ -64,15 +64,15 @@ final class InProcessOnlyActionsTest extends TestCase
      */
     public function testARequestForOneIsNotRun(string $action, string $class): void
     {
-        $code = http_response_code();
+        \OWA\Core\Response::begin();
         ob_start();
 
         try {
             $out = \OWA\Core\CoreAPI::handleRequest(['do' => $action], $action);
         } finally {
             $echoed = ob_get_clean();
-            $status = http_response_code();
-            http_response_code($code ?: 200);
+            $status = \OWA\Core\Response::current()->status();
+            \OWA\Core\Response::begin();
         }
 
         if (defined('OWA_CLI')) {

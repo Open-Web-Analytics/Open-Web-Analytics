@@ -197,7 +197,7 @@ class CustomReportSave extends \OWA\Core\AdminController {
         $target = new CustomReportEdit( $params );
         $target->refusedWith( $message );
 
-        return $target->doAction();
+        return self::forwardTo( $target );
     }
 
     public function errorAction() {

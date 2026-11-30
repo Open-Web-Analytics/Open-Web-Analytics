@@ -175,7 +175,7 @@ class Report extends \OWA\Core\AdminController {
         // The reader's own version of it, if they made one (ReportOverrides).
         $target->setShippedReport( $id );
 
-        return $this->withOverrideActions( (array) $target->doAction(), $id );
+        return $this->withOverrideActions( (array) self::forwardTo( $target ), $id );
     }
 
     /**
@@ -409,7 +409,7 @@ class Report extends \OWA\Core\AdminController {
          */
         $target->set( 'custom_report_id', $report['id'] );
 
-        $data = (array) $target->doAction();
+        $data = (array) self::forwardTo( $target );
 
         if ( $refused = $this->notViewable( $id, $data, $report ) ) {
 
@@ -617,13 +617,13 @@ class Report extends \OWA\Core\AdminController {
         $target = \OWA\Core\Lib::simpleFactory(
             $action_map['class_name'], '', $this->params );
 
-        if ( ! $target || ! method_exists( $target, 'doAction' ) ) {
+        if ( ! $target instanceof \OWA\Core\Controller ) {
 
             return $this->reportNotResolved(
                 $action, 'did not produce a controller', 500 );
         }
 
-        return $target->doAction();
+        return self::forwardTo( $target );
     }
 
     /**
@@ -635,10 +635,7 @@ class Report extends \OWA\Core\AdminController {
 
         \OWA\Core\CoreAPI::notice( sprintf( 'Custom report %s cannot be drawn: %s', $id, $error ) );
 
-        if ( ! headers_sent() ) {
-
-            http_response_code( 500 );
-        }
+        \OWA\Core\Response::current()->setStatus( 500 );
 
         return \OWA\Core\CoreAPI::displayView( [ 'error_msg' => sprintf(
             \OWA\Core\CoreAPI::t( 'This saved report cannot be drawn: %s Edit the report to fix it.' ),

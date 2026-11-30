@@ -2194,10 +2194,7 @@ class CoreAPI {
             return null;
         }
 
-        if ( ! headers_sent() ) {
-
-            http_response_code( $code );
-        }
+        \OWA\Core\Response::current()->setStatus( $code );
 
         return self::displayView(
             [ 'error_msg' => \OWA\Core\CoreAPI::t( 'The page could not be found.' ) ],
@@ -2830,7 +2827,7 @@ class CoreAPI {
             $expires = 0;
         }
         
-        setcookie($cookie_name, $cookie_value,
+        \OWA\Core\Response::current()->setCookie($cookie_name, $cookie_value,
             self::cookieOptions($expires, $path, $domain, self::cookieIsSecure($secure), $httponly));
     }
 
@@ -3305,7 +3302,7 @@ class CoreAPI {
 
         $error_msg = isset( $messages[ $code ] ) ? $messages[ $code ] : $messages[ 400 ];
 
-        http_response_code( $code );
+        \OWA\Core\Response::current()->setStatus( $code );
 
         if ( $version === 'v2' ) {
 

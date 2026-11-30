@@ -10,16 +10,14 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class RestResponseTest extends TestCase
 {
-    private int $status;
-
     protected function setUp(): void
     {
-        $this->status = http_response_code() ?: 200;
+        \OWA\Core\Response::begin();
     }
 
     protected function tearDown(): void
     {
-        http_response_code($this->status);
+        \OWA\Core\Response::begin();
     }
 
     private function controller(): \OWA\Core\Controller
@@ -52,7 +50,7 @@ final class RestResponseTest extends TestCase
 
         $this->assertSame('base.restApi', $data['view']);
         $this->assertSame('site', $data['response_key']);
-        $this->assertSame(201, http_response_code());
+        $this->assertSame(201, \OWA\Core\Response::current()->status());
     }
 
     public function testTheDataIsTheNamedKeysValue(): void

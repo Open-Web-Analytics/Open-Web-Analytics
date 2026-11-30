@@ -133,12 +133,15 @@ PHP;
         return $split === false ? [$out, ''] : [substr($out, 0, $split), substr($out, $split + 4)];
     }
 
-    /** Nothing ahead of the finish call loads an OWA class, so nothing there reads a setting. */
+    /**
+     * Nothing ahead of the finish call loads an OWA class but the response,
+     * which reads no setting, so nothing there reads a setting.
+     */
     public function testNothingBeforeTheFinishReadsASetting(): void
     {
         $at = $this->runLogPhp('fastcgi_finish_request');
 
-        $this->assertSame([], $at['finish']['classes']);
+        $this->assertSame([\OWA\Core\Response::class], $at['finish']['classes']);
         $this->assertNotSame([], $at['shutdown']['classes'], 'the run reached the boot');
         $this->assertNotContains(realpath(dirname(__DIR__) . '/blank.php'), $at['shutdown']['files']);
     }
@@ -156,6 +159,36 @@ PHP;
         $this->assertSame(43, strlen($body));
         $this->assertSame('GIF89a', substr($body, 0, 6));
         $this->assertSame(strlen($body), (int) $m[1]);
+    }
+
+    /** The pixel's headers are the response's pixel set, its length and no content encoding. */
+    public function testThePixelsHeaders(): void
+    {
+        list($headers) = $this->cgi('GET');
+
+        $sent = [];
+        foreach (array_slice(preg_split('/\r?\n/', $headers), 0) as $line) {
+            if (preg_match('/^([A-Za-z-]+):\s*(.*)$/', $line, $m) && strcasecmp($m[1], 'X-Powered-By') !== 0) {
+                $sent[strtolower($m[1])] = $m[2];
+            }
+        }
+        ksort($sent);
+
+        $this->assertSame([
+            'cache-control'    => 'private, no-store',
+            'content-encoding' => 'none',
+            'content-length'   => '43',
+            'content-type'     => 'image/gif',
+        ], $sent, $headers);
+    }
+
+    /** A POST beacon's 204 carries no pixel headers. */
+    public function testAPostCarriesNoPixelHeaders(): void
+    {
+        list($headers) = $this->cgi('POST');
+
+        $this->assertDoesNotMatchRegularExpression('/^(Content-Length|Cache-Control|Content-Type: image)/mi', $headers);
+        $this->assertMatchesRegularExpression('/^Content-Encoding: none\r?$/mi', $headers);
     }
 
     /**

@@ -65,19 +65,17 @@ final class RestParamsTest extends TestCase
 {
     private $priorType;
 
-    private int $status;
-
     protected function setUp(): void
     {
+        \OWA\Core\Response::begin();
         $this->priorType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
-        $this->status    = http_response_code() ?: 200;
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
     }
 
     protected function tearDown(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', $this->priorType);
-        http_response_code($this->status);
+        \OWA\Core\Response::begin();
     }
 
     /** @return array{0: RestParamsProbe, 1: array<string, mixed>} the probe, and its answer rendered */
@@ -126,7 +124,7 @@ final class RestParamsTest extends TestCase
 
         $this->assertFalse($c->ran, 'the action ran');
         $this->assertSame(400, $json['httpResponse']['status_code']);
-        $this->assertSame(400, http_response_code());
+        $this->assertSame(400, \OWA\Core\Response::current()->status());
         $this->assertNull($json['data']);
         $this->assertSame('Bad request.', $json['error'][0]['headline']);
         $this->assertSame(['colour' => 'colour is not a parameter of this route. It takes: count, kind.'], self::problems($json));

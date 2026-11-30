@@ -310,7 +310,7 @@ final class AjaxControllerTest extends RestControllerTestCase
 
         $data = (array) $c->updateAction();
 
-        $this->assertSame(503, http_response_code());
+        $this->assertSame(503, \OWA\Core\Response::current()->status());
         $this->assertSame('base.ajax', $data['view']);
         $this->assertNotSame('redirect', $data['view_method'] ?? null);
     }

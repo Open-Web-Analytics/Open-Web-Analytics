@@ -114,10 +114,7 @@ abstract class V1 extends \OWA\Core\Controller\Rest {
 
         if ( ! in_array( $method === 'HEAD' ? 'GET' : $method, $allowed, true ) ) {
 
-            if ( ! headers_sent() ) {
-
-                header( 'Allow: ' . implode( ', ', $allow ) );
-            }
+            \OWA\Core\Response::current()->allow( $allow );
 
             return $this->answer( 405, [
                 'headline' => \OWA\Core\CoreAPI::t( 'Method not allowed.' ),

@@ -82,7 +82,7 @@ final class UserDeleteRuleTest extends TestCase
     protected function tearDown(): void
     {
         $this->signInAs( '' );
-        http_response_code( 200 );
+        \OWA\Core\Response::begin();
     }
 
     private function signInAs( string $user_id ): void
@@ -152,7 +152,7 @@ final class UserDeleteRuleTest extends TestCase
         $data = $this->delete( UserDeleteRuleRest::class, $user_id, $roles );
 
         $this->assertSame( [], UserDeleteRuleDelete::$manager->deleted );
-        $this->assertSame( 422, http_response_code() );
+        $this->assertSame( 422, \OWA\Core\Response::current()->status() );
         $this->assertSame( ( new \OWA\Core\Base() )->getMsg( $code )['message'], $data['validation_errors']['user_id'] ?? null );
     }
 
@@ -167,7 +167,7 @@ final class UserDeleteRuleTest extends TestCase
 
         $data = $this->delete( UserDeleteRuleRest::class, 'nobody', [ 'owner' => 'admin', 'colleague' => 'admin' ] );
 
-        $this->assertSame( 404, http_response_code() );
+        $this->assertSame( 404, \OWA\Core\Response::current()->status() );
         $this->assertSame( 'There is no user with that user name.', $data['validation_errors']['user_id'] ?? null );
     }
 
@@ -185,7 +185,7 @@ final class UserDeleteRuleTest extends TestCase
         $c    = new UserDeleteRuleRest( [ 'user_id' => 'colleague' ] );
         $data = (array) ( $c->action() ?? $c->data );
 
-        $this->assertSame( 500, http_response_code() );
+        $this->assertSame( 500, \OWA\Core\Response::current()->status() );
         $this->assertSame( 'The user was not deleted. The error log says why.', $data['validation_errors']['user_id'] ?? null );
     }
 

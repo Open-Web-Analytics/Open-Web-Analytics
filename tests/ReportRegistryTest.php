@@ -268,26 +268,26 @@ final class ReportRegistryTest extends TestCase
 
     public function testAnUnknownIdIsRefusedRatherThanDispatched(): void
     {
-        $before = http_response_code();
+        \OWA\Core\Response::begin();
 
         ( new \OWA\Module\Base\Controller\Report( [ 'reportId' => 'no-such-report' ] ) )
             ->doAction();
 
-        $this->assertSame( 404, http_response_code(),
+        $this->assertSame( 404, \OWA\Core\Response::current()->status(),
             'an unknown report id must 404 rather than fall through to something' );
 
-        http_response_code( $before ?: 200 );
+        \OWA\Core\Response::begin();
     }
 
     public function testAMissingIdIsRefused(): void
     {
-        $before = http_response_code();
+        \OWA\Core\Response::begin();
 
         ( new \OWA\Module\Base\Controller\Report( [] ) )->doAction();
 
-        $this->assertSame( 400, http_response_code() );
+        $this->assertSame( 400, \OWA\Core\Response::current()->status() );
 
-        http_response_code( $before ?: 200 );
+        \OWA\Core\Response::begin();
     }
 
     /**

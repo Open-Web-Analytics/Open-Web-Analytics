@@ -206,16 +206,14 @@ final class RestSessionCookieOriginTest extends RestControllerTestCase
         $this->resetAuth('');
         $this->resetCurrentUser();
 
-        $status = http_response_code() ?: 200;
-
         try {
             $controller->doAction();
 
             $this->assertSame('base.restApi', $controller->data()['view'] ?? null);
-            $this->assertSame(401, http_response_code());
+            $this->assertSame(401, \OWA\Core\Response::current()->status());
             $this->assertSame($credential, \OWA\Core\CoreAPI::serviceSingleton()->request->state->stores['p'] ?? null);
         } finally {
-            http_response_code($status);
+            \OWA\Core\Response::begin();
         }
     }
 }
