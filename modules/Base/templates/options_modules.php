@@ -24,7 +24,7 @@
         </TD>
         <TD><?php $view->out( $v['current_schema_version'] );?></TD>
         <TD><?php $view->out( $v['required_schema_version'] );?></TD>
-        <TD><?php $view->out( $v['schema_uptodate'] );?></TD>
+        <TD><?php $view->out( $v['schema_uptodate'] ? \OWA\Core\CoreAPI::t( 'Yes' ) : \OWA\Core\CoreAPI::t( 'No' ) );?></TD>
         <TD class="">
         <?php if ($v['name'] != 'base'): ?>
         <?php if (! empty($v['activated_by'])): ?>
