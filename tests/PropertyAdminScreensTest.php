@@ -953,6 +953,76 @@ final class PropertyAdminScreensTest extends TestCase
             $profiles, 'The propertyId on the request was ignored.' );
     }
 
+    /**
+     * A screen opened with a Profile's siteId is of that Profile's Property.
+     * Users, the install-wide settings screens and System health ignored it
+     * and showed the first Property the user may see.
+     */
+    public function testASettingsScreenKeepsTheProfileOnTheRequest(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable.' );
+        }
+
+        // Two Properties of one Profile each, so one is not the fallback.
+        $properties = [ '7789000000000201', '7789000000000202' ];
+
+        foreach ( $properties as $i => $id ) {
+
+            owa_test_remove_property( $id );
+
+            $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+            $property->setProperties( [ 'id' => $id, 'name' => 'Keeps the Profile ' . $i,
+                'domain' => owa_test_property_domain( $id ),
+                'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB, 'creation_date' => time() ] );
+            $this->assertTrue( $property->create(), 'seeding owa_property' );
+
+            $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+            $site->setProperties( [ 'id' => (int) $id * 10, 'site_id' => 'keeps-profile-' . $i,
+                'property_id' => $id, 'name' => 'Keeps the Profile ' . $i, 'domain' => 'example.test' ] );
+            $this->assertTrue( $site->create(), 'seeding owa_site' );
+        }
+
+        \OWA\Core\CoreAPI::forgetRegisteredSites();
+
+        try {
+            $this->assertEachScreenKeeps( 'keeps-profile-0', 'keeps-profile-1' );
+        } finally {
+            foreach ( $properties as $id ) {
+                owa_test_remove_property( $id );
+            }
+        }
+    }
+
+    private function assertEachScreenKeeps( string $a, string $b ): void
+    {
+        $resolve  = new \ReflectionMethod( \OWA\Core\Controller::class, 'resolveCurrentSiteId' );
+        $fallback = (string) self::asAdministrator( fn () => $resolve->invoke( new \OWA\Module\Base\Controller\Users( [] ), '' ) );
+
+        // Not the fallback, which a screen that ignores the siteId shows.
+        $siteId = $fallback === $a ? $b : $a;
+
+        $screens = [
+            'Users'            => fn ( $c ) => $c->success(),
+            'OptionsGeneral'   => fn ( $c ) => $c->action(),
+            'OptionsModules'   => fn ( $c ) => $c->action(),
+            'OptionsRetention' => fn ( $c ) => $c->action(),
+            'OptionsUpdates'   => fn ( $c ) => $c->action(),
+            'CubeStatusDetail' => fn ( $c ) => \OWA\Module\Base\Controller\CubeStatus::hierarchy( $c ),
+        ];
+
+        foreach ( $screens as $class => $run ) {
+
+            $fqcn       = '\\OWA\\Module\\Base\\Controller\\' . $class;
+            $controller = new $fqcn( [ 'siteId' => $siteId ] );
+
+            self::asAdministrator( fn () => $run( $controller ) );
+
+            $this->assertSame( $siteId, (string) ( $this->data( $controller )['params']['siteId'] ?? '' ),
+                "$class ignored the siteId on the request." );
+        }
+    }
+
     /** Each screen says what it is for, in the hierarchy's words. */
     public function testEveryHierarchyScreenExplainsItself(): void
     {

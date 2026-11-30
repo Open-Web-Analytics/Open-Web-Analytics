@@ -39,7 +39,7 @@ class CubeStatus extends \OWA\Core\AdminController {
      */
     public static function hierarchy( $controller ) {
 
-        $site_id = $controller->resolveCurrentSiteId();
+        $site_id = $controller->resolveCurrentSiteId( $controller->getParam( 'siteId' ) );
 
         $controller->settingsChrome( [ 'siteId' => $site_id ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $site_id ) );
     }
