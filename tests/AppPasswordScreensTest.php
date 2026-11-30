@@ -95,8 +95,8 @@ final class AppPasswordScreensTest extends RestControllerTestCase
         $me    = $this->signIn();
         $other = $this->other();
 
-        AppPasswords::create($me['user_id'], 'Mine', AppPasswords::SCOPE_READ);
-        AppPasswords::create($other['user_id'], 'Theirs', AppPasswords::SCOPE_FULL);
+        AppPasswords::create($me['user_id'], 'Mine');
+        AppPasswords::create($other['user_id'], 'Theirs');
 
         $data = $this->run_(\OWA\Module\Base\Controller\MyAppPasswords::class);
 
@@ -125,21 +125,20 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     {
         $me = $this->signIn();
 
-        $r = $this->create(['name' => 'Export script', 'scope' => 'read']);
+        $r = $this->create(['name' => 'Export script']);
         $made = $r['json']['data'];
 
         $this->assertSame(201, $r['status']);
         $this->assertNull($r['json']['error']);
         $this->assertTrue(AppPasswords::looksLikeToken($made['token']));
         $this->assertSame('Export script', $made['name']);
-        $this->assertSame('Read only', $made['scope_label']);
+        $this->assertSame(['token', 'lookup_id', 'name', 'created_at', 'created_display'], array_keys($made));
         $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $made['created_display']);
         $this->assertSame(substr($made['token'], 0, 12), $made['lookup_id']);
         $this->assertArrayNotHasKey('secret_hash', $made);
 
         $row = AppPasswords::verify($made['token']);
         $this->assertSame($me['user_id'], $row['user_id']);
-        $this->assertSame('read', $row['scope']);
     }
 
     /**
@@ -155,7 +154,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
 
             $this->signedInBy($method);
             $c = new \OWA\Module\Base\Controller\MyAppPasswordCreateAjax([
-                'do' => 'base.myAppPasswordCreateAjax', 'name' => 'Successor', 'scope' => 'full',
+                'do' => 'base.myAppPasswordCreateAjax', 'name' => 'Successor',
                 'nonce' => self::nonceFor('base.myAppPasswordCreateAjax')]);
 
             $this->assertSame(401, $this->ajax($c)['status'], $method);
@@ -171,7 +170,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
 
         foreach (['' => 'none', 'not-the-password' => 'a wrong one'] as $typed => $what) {
 
-            $r = $this->create(['name' => 'Export script', 'scope' => 'read', 'password' => $typed]);
+            $r = $this->create(['name' => 'Export script', 'password' => $typed]);
 
             $this->assertSame(403, $r['status'], $what);
             $this->assertSame('That is not your password.', $r['json']['error'], $what);
@@ -184,7 +183,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     {
         $me = $this->signIn();
 
-        $r = $this->create(['name' => 'Export script', 'scope' => 'read'], false);
+        $r = $this->create(['name' => 'Export script'], false);
 
         $this->assertSame(403, $r['status']);
         $this->assertSame([], AppPasswords::forUser($me['user_id']));
@@ -194,22 +193,22 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     {
         $me = $this->signIn();
 
-        $r = $this->create(['name' => '   ', 'scope' => 'read']);
+        $r = $this->create(['name' => '   ']);
 
         $this->assertSame(422, $r['status']);
         $this->assertSame('Give the application password a name.', $r['json']['error']);
         $this->assertSame([], AppPasswords::forUser($me['user_id']));
     }
 
-    public function testAnUnknownScopeIsRefused(): void
+    /** A password acts with its user's role: scope is not a parameter, so one sent is refused. */
+    public function testScopeIsNotAParameter(): void
     {
         $me = $this->signIn();
 
-        $r = $this->create(['name' => 'Admin script', 'scope' => 'admin']);
+        $r = $this->create(['name' => 'Export script', 'scope' => 'read']);
 
-        // A declared parameter's value it does not take (MyAppPasswordCreateAjax::params()).
         $this->assertSame(400, $r['status']);
-        $this->assertStringContainsString('scope=admin', $r['json']['error']);
+        $this->assertStringContainsString('scope is not a parameter of this route', $r['json']['error']);
         $this->assertSame([], AppPasswords::forUser($me['user_id']));
     }
 
@@ -230,7 +229,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     public function testRevokingYourOwn(): void
     {
         $me   = $this->signIn();
-        $made = AppPasswords::create($me['user_id'], 'Old', AppPasswords::SCOPE_FULL);
+        $made = AppPasswords::create($me['user_id'], 'Old');
 
         $data = $this->run_(\OWA\Module\Base\Controller\MyAppPasswordRevoke::class,
             ['lookup_id' => $made['lookup_id']]);
@@ -245,7 +244,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     {
         $this->signIn();
         $other  = $this->other();
-        $theirs = AppPasswords::create($other['user_id'], 'Theirs', AppPasswords::SCOPE_FULL);
+        $theirs = AppPasswords::create($other['user_id'], 'Theirs');
 
         $data = $this->run_(\OWA\Module\Base\Controller\MyAppPasswordRevoke::class,
             ['lookup_id' => $theirs['lookup_id'], 'user_id' => $other['user_id']]);
@@ -258,7 +257,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     {
         $this->signIn('admin');
         $other  = $this->other();
-        $theirs = AppPasswords::create($other['user_id'], 'Theirs', AppPasswords::SCOPE_FULL);
+        $theirs = AppPasswords::create($other['user_id'], 'Theirs');
 
         $data = $this->run_(\OWA\Module\Base\Controller\UserAppPasswordRevoke::class,
             ['lookup_id' => $theirs['lookup_id'], 'user_id' => $other['user_id']]);
@@ -273,7 +272,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     {
         $this->signIn('admin');
         $other  = $this->other();
-        $theirs = AppPasswords::create($other['user_id'], 'Theirs', AppPasswords::SCOPE_FULL);
+        $theirs = AppPasswords::create($other['user_id'], 'Theirs');
         $third  = $this->makeUser('viewer', 'third');
 
         $data = $this->run_(\OWA\Module\Base\Controller\UserAppPasswordRevoke::class,
@@ -349,8 +348,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     {
         $vars = [
             'app_passwords' => [['lookup_id' => 'abcdefghijkl', 'name' => 'Export script',
-                'scope' => 'read', 'created_at' => time(), 'last_used_at' => null, 'last_used_ip' => null]],
-            'scopes'        => AppPasswords::scopes(),
+                'created_at' => time(), 'last_used_at' => null, 'last_used_ip' => null]],
             'enabled'       => true,
             'require_https' => true,
             'api_url'       => 'https://owa.example.com/api/index.php',
@@ -368,6 +366,12 @@ final class AppPasswordScreensTest extends RestControllerTestCase
         $this->assertStringContainsString('<button type="button" class="owa-button owa_appPasswordAdd">', $html);
         $this->assertStringContainsString('id="owa_appPasswordDialog"', $html);
         $this->assertStringContainsString('class="owa_appPasswordToken"', $html);
+
+        // No access to choose or show: a password has its user's role.
+        $this->assertStringContainsString('It has your role&#039;s access. Revoke one', $html);
+        $this->assertStringNotContainsString('name="scope"', $html);
+        $this->assertStringNotContainsString('data-field="scope"', $html);
+        $this->assertStringNotContainsString('Access', $html);
 
         // The example request is a 2.0 route.
         $this->assertStringContainsString('https://owa.example.com/api/index.php?rest_params=base/v2/profiles', $html);
@@ -392,7 +396,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     public function testTheScreenSaysWhenTheyAreTurnedOff(): void
     {
         $html = $this->render('my_app_passwords.php', [
-            'app_passwords' => [], 'scopes' => AppPasswords::scopes(), 'enabled' => false,
+            'app_passwords' => [], 'enabled' => false,
             'require_https' => false, 'api_url' => '', 'siteId' => '',
         ]);
 
@@ -403,7 +407,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     public function testTheUserScreenListsAnotherUsersPasswords(): void
     {
         $other = $this->other();
-        AppPasswords::create($other['user_id'], 'Their script', AppPasswords::SCOPE_FULL);
+        AppPasswords::create($other['user_id'], 'Their script');
 
         $profile = \OWA\Core\CoreAPI::entityFactory('base.user');
         $profile->load($other['id'], 'id');
@@ -418,7 +422,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
 
         $this->assertStringContainsString('Their script', $html);
         $this->assertStringContainsString('base.userAppPasswordRevoke', $html);
-        $this->assertStringContainsString('Read and write', $html);
+        $this->assertStringNotContainsString('Access', $html, 'a password has no access of its own to show');
         $this->assertDoesNotMatchRegularExpression('/[0-9a-f]{64}/', $html, 'A hash is on the page.');
     }
 
@@ -426,7 +430,7 @@ final class AppPasswordScreensTest extends RestControllerTestCase
     public function testDeletingAUserDeletesTheirPasswords(): void
     {
         $other = $this->other();
-        $made  = AppPasswords::create($other['user_id'], 'Theirs', AppPasswords::SCOPE_FULL);
+        $made  = AppPasswords::create($other['user_id'], 'Theirs');
 
         \OWA\Core\CoreAPI::supportClassFactory('base', 'userManager')->deleteUser($other['user_id']);
 

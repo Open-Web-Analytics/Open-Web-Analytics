@@ -51,7 +51,7 @@ final class SitesV1ContractTest extends RestControllerTestCase
     {
         $user = $this->makeUser($role, 'sdk');
         $this->users[] = $user['user_id'];
-        $made = AppPasswords::create($user['user_id'], 'SDK 1.2.0', AppPasswords::SCOPE_FULL);
+        $made = AppPasswords::create($user['user_id'], 'SDK 1.2.0');
 
         return [
             'HTTP_AUTHORIZATION' => 'Bearer ' . $made['token'],

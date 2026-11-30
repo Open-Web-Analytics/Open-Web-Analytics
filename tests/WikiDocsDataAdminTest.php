@@ -4,16 +4,15 @@ require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/tools/wiki/generate.php';
 
 use PHPUnit\Framework\TestCase;
-use OWA\Module\Base\Classes\AppPasswords;
 use OWA\Module\Base\Classes\Cube\Dimensions;
 use OWA\Module\Base\Classes\DatabaseRequirement;
 use OWA\Module\Base\Classes\EnvironmentCheck;
 use OWA\Module\Base\Entity\CustomDimension;
 
 /**
- * The generated sections for the requirements, application-password and
- * custom-dimension pages list every entry of the constant or registry they are
- * read from, so a new entry cannot be left off the page.
+ * The generated sections for the requirements and custom-dimension pages
+ * list every entry of the constant or registry they are read from, so a new
+ * entry cannot be left off the page.
  *
  * Needs no database: everything here reads constants and checks of the
  * server's environment.
@@ -70,27 +69,6 @@ final class WikiDocsDataAdminTest extends TestCase
         // The trimmed MariaDB floor is the one problemFor() holds a server to.
         $this->assertNull( DatabaseRequirement::problemFor( \OWA\Core\Requirements::MARIADB_MIN . '-MariaDB' ) );
         $this->assertNull( DatabaseRequirement::problemFor( \OWA\Core\Requirements::MYSQL_MIN ) );
-    }
-
-    public function testEveryAppPasswordAccessLevelIsInTheTable(): void
-    {
-        $md = self::section( 'app-password-access' );
-
-        $this->assertCount( 2, AppPasswords::scopes(), 'a new scope needs its own Allows text in the section' );
-
-        foreach ( AppPasswords::scopes() as $scope => $label ) {
-            $this->assertMatchesRegularExpression( '/^\| \*\*' . preg_quote( $label, '/' ) . '\*\* \| .+ \|$/m', $md,
-                "$scope is not in the table" );
-            $this->assertStringNotContainsString( "`$scope`", $md, "the end-user table names the $scope scope value" );
-        }
-
-        $read = AppPasswords::scopes()[ AppPasswords::SCOPE_READ ];
-
-        preg_match( '/^\| \*\*' . preg_quote( $read, '/' ) . '\*\* \| (.+) \|$/m', $md, $m );
-
-        foreach ( AppPasswords::READ_METHODS as $method ) {
-            $this->assertStringContainsString( "`$method`", $m[1] ?? '', "read only allows $method, and the table does not say so" );
-        }
     }
 
     public function testTheCustomDimensionLimitsAreTheEnforcedOnes(): void

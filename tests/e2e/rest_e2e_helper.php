@@ -106,7 +106,7 @@ function provision(): array
 
     return [
         'user_id'  => $user_id,
-        'token'    => (string) (\OWA\Module\Base\Classes\AppPasswords::create($user_id, 'e2e REST', \OWA\Module\Base\Classes\AppPasswords::SCOPE_FULL)['token'] ?? ''),
+        'token'    => (string) (\OWA\Module\Base\Classes\AppPasswords::create($user_id, 'e2e REST')['token'] ?? ''),
         'site_id'  => $s->get('site_id'),
         'domain'   => $site_domain,
     ];

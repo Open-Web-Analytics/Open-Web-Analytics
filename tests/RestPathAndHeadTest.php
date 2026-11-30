@@ -9,7 +9,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  *
  * A segment past the route's params_order indexed a name that is not there
  * (api/base/v1/sites/x on a route with none). HEAD read no parameters and had
- * no route, though a read-only application password allows it.
+ * no route, though an application password is accepted on it.
  */
 final class RestPathAndHeadTest extends TestCase
 {

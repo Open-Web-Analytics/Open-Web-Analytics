@@ -68,7 +68,8 @@ test.describe('application password screens @selfhost-only', () => {
         await page.getByRole('button', { name: 'Add Application Password' }).click();
         await expect(dialog).toBeVisible();
         await dialog.locator('input[name="name"]').fill('e2e screen');
-        await dialog.locator('select[name="scope"]').selectOption('full');
+        // A password has its user's role: there is no access to choose.
+        await expect(dialog.locator('[name="scope"]')).toHaveCount(0);
         await dialog.getByLabel('Your password').fill(fx.password);
         const [response] = await Promise.all([
             page.waitForResponse((r) => r.url().includes('base.myAppPasswordCreateAjax')),
@@ -79,7 +80,8 @@ test.describe('application password screens @selfhost-only', () => {
         expect(response.status()).toBe(201);
         expect(response.request().method()).toBe('POST');
         expect(response.request().headers()['content-type']).toBe('application/json');
-        expect(response.request().postDataJSON()).toMatchObject({ name: 'e2e screen', scope: 'full' });
+        expect(response.request().postDataJSON()).toMatchObject({ name: 'e2e screen' });
+        expect(response.request().postDataJSON()).not.toHaveProperty('scope');
         const headers = response.headers();
         expect(headers['content-type']).toContain('application/json');
         expect(headers['x-content-type-options']).toBe('nosniff');
@@ -103,7 +105,6 @@ test.describe('application password screens @selfhost-only', () => {
         // The row is in the roster as soon as the answer is, behind the dialog.
         const row = page.locator(`tr[data-lookup-id="${token.slice(0, 12)}"]`);
         await expect(row).toContainText('e2e screen');
-        await expect(row).toContainText('Read and write');
 
         await page.click('.owa_appPasswordDone');
         await expect(dialog).toBeHidden();
@@ -172,7 +173,6 @@ test.describe('application password screens @selfhost-only', () => {
 
         const row = page.locator(`tr[data-lookup-id="${token.slice(0, 12)}"]`);
         await expect(row).toContainText('e2e escape');
-        await expect(row).toContainText('Read only');
 
         // The added row revokes like a drawn one: its form carries the page's nonce.
         await confirmAndWait(page, row.locator('.owa_appPasswordRevoke'));
@@ -181,21 +181,21 @@ test.describe('application password screens @selfhost-only', () => {
     });
 
     test('an admin revokes another user\'s password from their user screen', async ({ page, request }) => {
-        expect(await status(request, fx.read.token)).toBeLessThan(300);
+        expect(await status(request, fx.second.token)).toBeLessThan(300);
 
         await adminLogin(page);
         await page.goto(`?owa_do=base.usersProfile&edit=1&user_id=${encodeURIComponent(fx.user_id)}`,
             { waitUntil: 'networkidle' });
 
-        const row = page.locator(`tr[data-lookup-id="${fx.read.lookup_id}"]`);
-        await expect(row).toContainText('e2e read');
-        expect(await page.content()).not.toContain(fx.read.token.slice(12));
+        const row = page.locator(`tr[data-lookup-id="${fx.second.lookup_id}"]`);
+        await expect(row).toContainText('e2e second');
+        expect(await page.content()).not.toContain(fx.second.token.slice(12));
 
         await confirmAndWait(page, row.locator('.owa_appPasswordRevoke'));
 
         await expect(page.getByText('Application password revoked.')).toBeVisible();
         await expect(row).toHaveCount(0);
         await expect(page.locator(`tr[data-lookup-id="${fx.full.lookup_id}"]`)).toHaveCount(1);
-        expect(await status(request, fx.read.token)).toBe(401);
+        expect(await status(request, fx.second.token)).toBe(401);
     });
 });

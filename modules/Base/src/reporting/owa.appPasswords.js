@@ -28,7 +28,6 @@ function addRow( made ) {
 
     $row.attr( 'data-lookup-id', made.lookup_id );
     $row.find( '[data-field="name"]' ).text( made.name );
-    $row.find( '[data-field="scope"]' ).text( made.scope_label );
     $row.find( '[data-field="created"]' ).text( made.created_display );
     $row.find( '[data-field="lookup_id"]' ).val( made.lookup_id );
     $row.find( '.owa_appPasswordRevoke' ).attr( 'data-owa-confirm-body',

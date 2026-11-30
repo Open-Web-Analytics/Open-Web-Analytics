@@ -26,7 +26,6 @@ class MyAppPasswords extends \OWA\Core\AdminController {
         $user_id = (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' );
 
         $this->set( 'app_passwords', \OWA\Module\Base\Classes\AppPasswords::forUser( $user_id ) );
-        $this->set( 'scopes', \OWA\Module\Base\Classes\AppPasswords::scopes() );
         $this->set( 'enabled', (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'app_passwords_enabled' ) );
         $this->set( 'require_https', (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'app_passwords_require_https' ) );
         $this->set( 'api_url', (string) \OWA\Core\CoreAPI::getSetting( 'base', 'rest_api_url' ) );
@@ -38,6 +37,6 @@ class MyAppPasswords extends \OWA\Core\AdminController {
         $this->settingsChrome( [ 'siteId' => $siteId ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $siteId ) );
         $this->setSubview( 'base.myAppPasswords', [
             'template' => 'my_app_passwords.php',
-            'vars'     => [ 'app_passwords', 'scopes', 'enabled', 'require_https', 'api_url', 'siteId' ] ] );
+            'vars'     => [ 'app_passwords', 'enabled', 'require_https', 'api_url', 'siteId' ] ] );
     }
 }

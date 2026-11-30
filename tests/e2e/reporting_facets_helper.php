@@ -227,7 +227,7 @@ function provision(): array
     return [
         'site_id'  => $site_id,
         'user_id'  => $user_id,
-        'token'    => (string) (\OWA\Module\Base\Classes\AppPasswords::create($user_id, 'e2e facets', \OWA\Module\Base\Classes\AppPasswords::SCOPE_READ)['token'] ?? ''),
+        'token'    => (string) (\OWA\Module\Base\Classes\AppPasswords::create($user_id, 'e2e facets')['token'] ?? ''),
         'yyyymmdd' => $yyyymmdd,
         'expected' => [
             'total_visits'      => $n,

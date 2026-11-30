@@ -49,8 +49,8 @@ final class AppPasswordReviewTest extends RestControllerTestCase
 
     public function testAChangeAsksForAReviewAndRevokesNothing(): void
     {
-        $made = AppPasswords::create($this->user_id, 'Export script', 'read');
-        AppPasswords::create($this->user_id, 'Dashboard', 'read');
+        $made = AppPasswords::create($this->user_id, 'Export script');
+        AppPasswords::create($this->user_id, 'Dashboard');
 
         // A notice links over https only.
         $was = \OWA\Core\CoreAPI::getSetting('base', 'public_url');

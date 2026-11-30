@@ -44,7 +44,7 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
 
     private function made(): array
     {
-        $made = AppPasswords::create($this->user_id, 'Export script', 'read');
+        $made = AppPasswords::create($this->user_id, 'Export script');
         $this->assertIsArray($made);
 
         return $made + ['user_id' => $this->user_id];
@@ -119,7 +119,7 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
         $this->assertStringEndsWith('owa_do=base.myAppPasswords', (string) $notice['url']);
     }
 
-    /** The e-mail names the password, its access, where it was made from, and carries the link. */
+    /** The e-mail names the password, where it was made from, and carries the link. */
     public function testTheMailSaysWhatWasMadeAndCarriesTheLink(): void
     {
         $made = $this->made();
@@ -128,7 +128,7 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
         $html = $this->renderMail($made, '203.0.113.5', $key);
 
         $this->assertStringContainsString('Name: Export script', $html);
-        $this->assertStringContainsString('Access: Read only', $html);
+        $this->assertStringNotContainsString('Access', $html, 'a password has no access of its own');
         $this->assertStringContainsString('From: 203.0.113.5', $html);
         $this->assertStringContainsString('base.appPasswordRevokeLink', $html);
         $this->assertStringContainsString($key, $html);
@@ -139,7 +139,6 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
     {
         $t = new \OWA\Core\Template('base');
         $t->set('name', $made['name']);
-        $t->set('scope', 'Read only');
         $t->set('created', date('Y-m-d H:i T', (int) $made['created_at']));
         $t->set('from', $from);
         $t->set('lookup_id', $made['lookup_id']);

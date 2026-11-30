@@ -4,9 +4,7 @@
  * Base's REST API routes: version => route => HTTP method => route.
  *
  * `class` is the controller, PSR-4 autoloadable; `conf` is the route's
- * configuration: params_order names the path segments after the route, and
- * reads says a route that is not a GET only reads, so a read-only application
- * password is taken (Core\Auth::routeOnlyReads()).
+ * configuration: params_order names the path segments after the route.
  * A route named <route>/<child> is reached at <route>/<id>/<child>: its
  * params_order names the id first.
  *
@@ -48,7 +46,7 @@ return [
         ],
 
         'reports' => [
-            'POST' => [ 'class' => 'OWA\\Module\\Base\\Controller\\ReportQueryRestV2', 'conf' => [ 'reads' => true ] ],
+            'POST' => [ 'class' => 'OWA\\Module\\Base\\Controller\\ReportQueryRestV2' ],
         ],
     ],
 ];

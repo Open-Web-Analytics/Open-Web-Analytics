@@ -128,7 +128,7 @@ final class RestTransportTest extends RestControllerTestCase
         $user = $this->makeUser($role, 'apppw');
         $this->users[] = $user['user_id'];
 
-        $made = AppPasswords::create($user['user_id'], 'Transport test', AppPasswords::SCOPE_FULL);
+        $made = AppPasswords::create($user['user_id'], 'Transport test');
         $this->assertIsArray($made);
 
         $this->resetCurrentUser();

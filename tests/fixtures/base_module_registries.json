@@ -511,9 +511,7 @@
                 "reports": {
                     "POST": {
                         "class_name": "OWA\\Module\\Base\\Controller\\ReportQueryRestV2",
-                        "conf": {
-                            "reads": true
-                        }
+                        "conf": []
                     }
                 }
             }

@@ -70,7 +70,7 @@ final class ReportQueryParityTest extends RestControllerTestCase
         // POST base/v2/reports, signed in by an application password.
         $user          = $this->makeUser('admin', 'parity');
         $this->user_id = $user['user_id'];
-        $token         = AppPasswords::create($user['user_id'], 'parity', AppPasswords::SCOPE_READ)['token'];
+        $token         = AppPasswords::create($user['user_id'], 'parity')['token'];
 
         $rest = $this->http('POST', ['owa_rest_params' => 'base/v2/reports'],
             ['HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'CONTENT_TYPE' => 'application/json'], [], json_encode($query));

@@ -163,14 +163,13 @@ final class TranslatedDataTest extends TestCase
         $this->assertSame('3.14159', $rsm->formatDimensionValue('decimal', '3.14159'));
     }
 
-    /** The label tables of goals, app passwords, comparisons and the environment check. */
+    /** The label tables of goals, comparisons and the environment check. */
     public function testTheGoalAndSettingsTablesAreTranslatedWhereShown(): void
     {
         Strings::useTranslations([
             'User agent'                                         => 'Benutzeragent',
             'The tax on the purchase, in minor units of its currency.' => 'Die Steuer.',
             'Exactly matching'                                   => 'Genau',
-            'Read only'                                          => 'Nur lesen',
             'Previous year'                                      => 'Vorjahr',
             'Compressing and reading session recordings.'        => 'Aufnahmen packen.',
         ]);
@@ -178,7 +177,6 @@ final class TranslatedDataTest extends TestCase
         $this->assertSame('Benutzeragent', \OWA\Module\Base\Classes\GoalVocabulary::label('raw_ua'));
         $this->assertSame('Die Steuer.', \OWA\Module\Base\Classes\GoalVocabulary::description('tax'));
         $this->assertSame('Genau', \OWA\Module\Base\Entity\GoalEventDefinition::operators()['exact']);
-        $this->assertSame('Nur lesen', \OWA\Module\Base\Classes\AppPasswords::scopes()['read']);
 
         $period = new \OWA\Module\Base\Classes\TimePeriod();
         $period->set('last_28_days');
