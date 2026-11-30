@@ -7,6 +7,8 @@
  * Usage (from the repo root, under the self-hosted e2e runner only):
  *   php tests/e2e/docs_screenshots_helper.php seed      # prints the ids as JSON
  *   php tests/e2e/docs_screenshots_helper.php cleanup   # removes the reports and favorites
+ *   php tests/e2e/docs_screenshots_helper.php admin spam,events,dimensions,currency,overrides
+ *                                                       # after seed: the admin screens' data
  *
  * Its own site and Property, so the screenshots show none of the reporting
  * fixtures. The page views go through logEvent, as the tracker's do, and the
@@ -116,8 +118,17 @@ switch ($cmd) {
     // v2-Organizations-Properties-and-Profiles, v2-Notifications.
     case 'seed-account':    out(seedAccount());    break;
     case 'cleanup-account': out(cleanupAccount()); break;
+    // The admin screens' pages (docs-screenshots-<settings, spam-detection, ...>.spec.js); after seed.
+    case 'admin':   out(seedAdmin(explode(',', $argv[2] ?? ''))); break;
+    // Tracking pages (tracking tag, channels, campaigns, ecommerce).
+    case 'seed-ecommerce':  out(seedEcommerce());  break;
+    case 'publish-tracker': out(publishTracker()); break;
+    // The Reports group's pages: Goals, Heatmaps and Recordings.
+    case 'goals':      out(seedGoals());                           break;
+    case 'clicks':     out(seedClicks(argJson($argv[2] ?? '')));     break;
+    case 'recordings': out(seedRecordings(argJson($argv[2] ?? ''))); break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup | seed-account | cleanup-account\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: seed | cleanup | seed-account | cleanup-account | admin | seed-ecommerce | publish-tracker | goals | clicks <json> | recordings <json>\n");
         exit(2);
 }
 
@@ -175,6 +186,10 @@ function cleanup(): array
         return ['removed' => 0];
     }
 
+    cleanupAdmin($property_id);
+
+    removeEcommerce($property_id);
+
     db()->selectFrom('owa_custom_report');
     db()->selectColumn('id');
     db()->where('property_id', $property_id);
@@ -183,6 +198,8 @@ function cleanup(): array
         \OWA\Module\Base\Classes\CustomReports::delete((string) $row['id']);
         $removed++;
     }
+
+    cleanupReportsGroup($property_id);
 
     return ['removed' => $removed];
 }
@@ -802,4 +819,801 @@ function reporterRowId(): int
     $u->load(docsReporterId(), 'user_id');
 
     return (int) $u->get('id');
+}
+
+/*
+ * THE ADMIN SCREENS' DATA (case 'admin'), and cleanupAdmin(), which cleanup()
+ * runs: blocked spam counts, two custom dimensions, custom events in the
+ * seeded sessions, the Currency Conversion module with a week of rates, and
+ * the Property and Profile overrides the settings screens show.
+ */
+
+function docsDimensions(): array
+{
+    return [
+        ['key' => 'plan', 'scope' => 'user', 'type' => 'string', 'label' => 'Membership plan'],
+        ['key' => 'gear_category', 'scope' => 'event', 'type' => 'string', 'label' => 'Gear category'],
+    ];
+}
+
+/** A custom event, the page whose views it follows, and how many of those views send it. */
+function docsCustomEvents(): array
+{
+    return [
+        ['size_guide_open', '/tents/alpine-2', 2, ['eps_product' => 'Alpine 2']],
+        ['size_guide_open', '/backpacks/trail-40', 2, ['eps_product' => 'Trail 40']],
+        ['newsletter_signup', '/blog/weekend-hiking-packing-list', 3, ['eps_form' => 'footer']],
+        ['newsletter_signup', '/blog/how-to-choose-a-tent', 3, ['eps_form' => 'inline']],
+        ['coupon_applied', '/checkout', 1, ['eps_code' => 'SPRING10', 'epn_discount' => 10]],
+        ['store_locator_search', '/contact', 1, ['eps_postcode' => '94110']],
+    ];
+}
+
+/** Blocked beacons by day: days ago => list of [how many, the rules each met]. */
+function docsSpamBlocks(): array
+{
+    return [
+        0 => [[23, ['UA_ROBOT_TOKEN']], [9, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']], [4, ['UA_PARSER_SPIDER']]],
+        1 => [[31, ['UA_ROBOT_TOKEN']], [6, ['UA_PARSER_SPIDER', 'UA_ROBOT_TOKEN']]],
+    ];
+}
+
+/** EUR rates of the currencies the screenshots name, per day. */
+function docsRates(): array
+{
+    return ['USD' => '1.0817', 'GBP' => '0.8342', 'JPY' => '160.12', 'CAD' => '1.4950'];
+}
+
+/**
+ * @param list<string> $parts spam, events, dimensions, currency, overrides
+ */
+function seedAdmin(array $parts): array
+{
+    $property_id = propertyOfSite();
+
+    if ($property_id === '') {
+        fwrite(STDERR, "[docs_screenshots_helper] run seed first.\n");
+        exit(1);
+    }
+
+    cleanupAdmin($property_id);
+
+    $out = ['property_id' => $property_id];
+
+    foreach ($parts as $part) {
+        switch ($part) {
+            case 'spam':       $out['spam_blocks'] = seedSpamBlocks(); break;
+            case 'events':     $out['events'] = seedCustomEvents(); $out['cube'] = buildCube($property_id); break;
+            case 'dimensions': $out['dimensions'] = seedDimensions($property_id); break;
+            case 'currency':   $out['currency'] = seedCurrency(); break;
+            case 'overrides':  $out['overrides'] = seedOverrides($property_id); break;
+            default:
+                fwrite(STDERR, "[docs_screenshots_helper] unknown admin part '$part'.\n");
+                exit(2);
+        }
+    }
+
+    return $out;
+}
+
+function seedSpamBlocks(): int
+{
+    $n = 0;
+
+    foreach (docsSpamBlocks() as $days_ago => $groups) {
+
+        $day = (int) date('Ymd', strtotime("-$days_ago day", time()));
+
+        foreach ($groups as [$count, $rules]) {
+            for ($i = 0; $i < $count; $i++) {
+                \OWA\Module\Base\Classes\Spam\Blocks::record($day, DOCS_SITE_ID, $rules);
+                $n++;
+            }
+        }
+    }
+
+    return $n;
+}
+
+/** Custom events sent from some of the seeded page views, twenty seconds after each. */
+function seedCustomEvents(): int
+{
+    mt_srand(20261129);
+
+    $raw    = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $rc     = \OWA\Core\CoreAPI::requestContainerSingleton();
+    $logged = 0;
+
+    foreach (docsCustomEvents() as [$name, $path, $every, $props]) {
+
+        $rows = db()->get_results(sprintf(
+            "SELECT visitor_id, session_id, ts, page_location, page_title, raw_ua, ip_address, visitor_fsts, prior_sessions, session_start_ts"
+            . " FROM %s WHERE site_id = '%s' AND event_type = 'page_view' AND page_path = '%s' ORDER BY ts",
+            $raw, db()->prepare(DOCS_SITE_ID), db()->prepare($path)));
+
+        foreach ((array) $rows as $i => $row) {
+
+            if ($i % $every !== 0) {
+                continue;
+            }
+
+            $at = intdiv((int) $row['ts'], 1000000) + 20;
+            $rc->setTimestamp($at);
+
+            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $event->setEventType($name);
+            $event->setProperties(array_merge([
+                'site_id'            => DOCS_SITE_ID,
+                'session_id'         => $row['session_id'],
+                'visitor_id'         => $row['visitor_id'],
+                'num_prior_sessions' => (int) $row['prior_sessions'],
+                'sts'                => intdiv((int) $row['session_start_ts'], 1000000) ?: $at,
+                'fsts'               => intdiv((int) $row['visitor_fsts'], 1000000) ?: $at,
+                'page_location'      => $row['page_location'],
+                'page_title'         => $row['page_title'],
+                'HTTP_USER_AGENT'    => $row['raw_ua'] ?: DOCS_USER_AGENTS[0],
+                'ip_address'         => $row['ip_address'],
+                'guid'               => guid(),
+            ], $props));
+
+            if (\OWA\Core\CoreAPI::logEvent($name, $event) !== false) {
+                $logged++;
+            }
+        }
+    }
+
+    $rc->setTimestamp(time());
+
+    return $logged;
+}
+
+/** The first dimension added to the cube (Reportable), the second left to the next build (Being added). */
+function seedDimensions(string $property_id): array
+{
+    $out = [];
+
+    foreach (docsDimensions() as $i => $d) {
+
+        $result = \OWA\Module\Base\Classes\Cube\Dimensions::register($property_id, [$d]);
+
+        if (empty($result['ok'])) {
+            fwrite(STDERR, "[docs_screenshots_helper] dimension {$d['key']} refused: {$result['error']}\n");
+            exit(1);
+        }
+
+        if ($i === 0) {
+            $applied = \OWA\Module\Base\Classes\Cube\Dimensions::reconcile($property_id);
+
+            if (empty($applied['ok'])) {
+                fwrite(STDERR, "[docs_screenshots_helper] dimension {$d['key']} not added: {$applied['error']}\n");
+                exit(1);
+            }
+        }
+
+        $out[] = $d['key'];
+    }
+
+    return $out;
+}
+
+/** Currency Conversion active, with the last week of working days' rates. */
+function seedCurrency(): array
+{
+    $problem = null;
+
+    if (!\OWA\Core\CoreAPI::installModule('currency_conversion', $problem)) {
+        fwrite(STDERR, "[docs_screenshots_helper] currency_conversion not installed: $problem\n");
+        exit(1);
+    }
+
+    $rates = [];
+
+    for ($days_ago = 7; $days_ago >= 1; $days_ago--) {
+
+        $midnight = strtotime('today UTC') - $days_ago * 86400;
+
+        if ((int) gmdate('N', $midnight) > 5) {
+            continue;
+        }
+
+        foreach (docsRates() as $currency => $rate) {
+            $rates[] = ['day' => (int) gmdate('Ymd', $midnight), 'currency' => $currency, 'rate' => $rate];
+        }
+    }
+
+    $stored = \OWA\Module\CurrencyConversion\Classes\Rates::store($rates);
+
+    if ($stored === false) {
+        fwrite(STDERR, "[docs_screenshots_helper] the rates were not stored.\n");
+        exit(1);
+    }
+
+    return $stored;
+}
+
+/** A Property and a Profile value of their own, so the screens show an Override switch on. */
+function seedOverrides(string $property_id): int
+{
+    $set = [
+        ['property', $property_id, 'attribution_lookback_days', 30],
+        ['profile', DOCS_SITE_ID, 'anonymize_ips', true],
+        ['profile', DOCS_SITE_ID, 'excluded_ips', '203.0.113.7, 203.0.113.8'],
+        ['profile', DOCS_SITE_ID, 'query_string_filters', 'sessionid, email'],
+    ];
+
+    $n = 0;
+
+    foreach ($set as [$scope, $id, $name, $value]) {
+
+        if (!\OWA\Core\CoreAPI::setScopedSetting($scope, $id, 'base', $name, $value)) {
+            fwrite(STDERR, "[docs_screenshots_helper] $name was not stored at $scope.\n");
+            exit(1);
+        }
+
+        $n++;
+    }
+
+    return $n;
+}
+
+/** Remove what seedAdmin() writes. The cube is rebuilt when custom events were removed. */
+function cleanupAdmin(string $property_id): void
+{
+    \OWA\Core\CoreAPI::clearScopedSetting('property', $property_id, 'base', 'attribution_lookback_days');
+
+    foreach (['anonymize_ips', 'excluded_ips', 'query_string_filters'] as $name) {
+        \OWA\Core\CoreAPI::clearScopedSetting('profile', DOCS_SITE_ID, 'base', $name);
+    }
+
+    $blocks = \OWA\Core\CoreAPI::entityFactory('base.spam_block')->getTableName();
+    db()->query(sprintf("DELETE FROM %s WHERE site_id = '%s'", $blocks, db()->prepare(DOCS_SITE_ID)));
+
+    $registered = array_column(\OWA\Module\Base\Classes\Cube\Dimensions::forProperty($property_id), 'dimension_key');
+
+    $removed = 0;
+
+    foreach (docsDimensions() as $d) {
+        if (in_array($d['key'], $registered, true)) {
+            \OWA\Module\Base\Classes\Cube\Dimensions::deregister($property_id, $d['key']);
+            $removed++;
+        }
+    }
+
+    if ($removed) {
+        \OWA\Module\Base\Classes\Cube\Dimensions::reconcile($property_id);
+    }
+
+    if (\OWA\Core\CoreAPI::getSetting('currency_conversion', 'is_active')) {
+        $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+        db()->query(sprintf("DELETE FROM %s WHERE currency IN ('%s')", $rates, implode("','", array_keys(docsRates()))));
+        \OWA\Core\CoreAPI::deactivateModule('currency_conversion');
+    }
+
+    $raw   = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $names = array_unique(array_column(docsCustomEvents(), 0));
+    $row   = db()->get_row(sprintf("SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type IN ('%s')",
+        $raw, db()->prepare(DOCS_SITE_ID), implode("','", $names)));
+
+    if ((int) ($row['c'] ?? 0) > 0) {
+        db()->query(sprintf("DELETE FROM %s WHERE site_id = '%s' AND event_type IN ('%s')",
+            $raw, db()->prepare(DOCS_SITE_ID), implode("','", $names)));
+        buildCube($property_id);
+    }
+}
+
+/*
+ * The tracking pages (v2-Tracking-Tag, v2-Channels-and-Attribution,
+ * v2-Campaign-Tracking, v2-Ecommerce-Tracking).
+ */
+
+/**
+ * Turn on e-commerce reporting for the docs Property, record a purchase a
+ * minute after each seeded visit to /checkout, and rebuild the cube.
+ *
+ * The purchases go through logEvent as seed_reporting_fixtures.php
+ * seedTransactions() sends them, on the checkout page view's session, so each
+ * is credited to that session's channel and source.
+ */
+function seedEcommerce(): array
+{
+    $property_id = propertyOfSite();
+
+    if ($property_id === '') {
+        fwrite(STDERR, "[docs_screenshots_helper] run seed first.\n");
+        exit(1);
+    }
+
+    \OWA\Core\CoreAPI::setScopedSetting('property', $property_id, 'base', 'enableEcommerceReporting', true);
+
+    // What an order can hold: id, name, category, price. Not constants: the
+    // switch above runs before a const statement down here would.
+    $products = [
+        ['TENT-A2', 'Alpine 2 Backpacking Tent', 'Tents', 249.00],
+        ['TENT-B4', 'Basecamp 4 Family Tent', 'Tents', 399.00],
+        ['PACK-T40', 'Trail 40 Backpack', 'Backpacks', 129.00],
+        ['BAG-S20', 'Summit 20 Sleeping Bag', 'Sleeping Bags', 159.00],
+        ['STAKES-8', 'Aluminium Tent Stakes (8)', 'Accessories', 19.00],
+    ];
+
+    $raw    = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $orders = 0;
+
+    $have = db()->get_row(sprintf(
+        "SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type = 'purchase'",
+        $raw, db()->prepare(DOCS_SITE_ID)));
+
+    if ((int) ($have['c'] ?? 0) === 0) {
+
+        $checkouts = db()->get_results(sprintf(
+            "SELECT session_id, visitor_id, ts FROM %s WHERE site_id = '%s' AND event_type = 'page_view'"
+            . " AND page_path = '/checkout' ORDER BY ts",
+            $raw, db()->prepare(DOCS_SITE_ID)));
+
+        mt_srand(20261129);
+
+        $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
+
+        foreach ((array) $checkouts as $n => $row) {
+
+            $row   = (array) $row;
+            $items = [];
+            $value = 0.0;
+
+            foreach ((array) array_rand($products, mt_rand(1, 3)) as $i) {
+
+                [$sku, $name, $category, $price] = $products[$i];
+                $qty     = $sku === 'STAKES-8' ? mt_rand(1, 3) : 1;
+                $value  += $price * $qty;
+                $items[] = ['item_id' => $sku, 'item_name' => $name, 'item_category' => $category,
+                            'price' => $price, 'quantity' => $qty];
+            }
+
+            $rc->setTimestamp(intdiv((int) $row['ts'], 1000000) + 60);
+
+            $purchase = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $purchase->setEventType('ecommerce.transaction');
+            $purchase->setProperties([
+                'site_id'         => DOCS_SITE_ID,
+                'session_id'      => (string) $row['session_id'],
+                'visitor_id'      => (string) $row['visitor_id'],
+                'guid'            => guid(),
+                'page_url'        => DOCS_SITE_DOMAIN . '/checkout',
+                'page_location'   => DOCS_SITE_DOMAIN . '/checkout',
+                'page_title'      => DOCS_PAGES['/checkout'],
+                'HTTP_USER_AGENT' => $_SERVER['HTTP_USER_AGENT'],
+                'ip_address'      => $_SERVER['REMOTE_ADDR'],
+                'ct_order_id'     => 'EOS-' . (1001 + $n),
+                'ct_order_source' => 'Web store',
+                'ct_value'        => round($value, 2),
+                'ct_tax'          => round($value * 0.08, 2),
+                'ct_shipping'     => $value >= 150 ? 0 : 9.95,
+                'currency'        => 'USD',
+                'ct_line_items'   => json_encode($items),
+            ]);
+
+            if (\OWA\Core\CoreAPI::logEvent('ecommerce.transaction', $purchase) !== false) {
+                $orders++;
+            }
+        }
+
+        $rc->setTimestamp(time());
+    }
+
+    $cube = buildCube($property_id);
+
+    if (!empty($cube['status'])) {
+        fwrite(STDERR, "[docs_screenshots_helper] cube not built: {$cube['status']}\n");
+        exit(1);
+    }
+
+    markCubeBuildRan();
+
+
+    return ['property_id' => $property_id, 'orders' => $orders, 'cube' => $cube];
+}
+
+/**
+ * Undo seedEcommerce(): e-commerce reporting back to the install's value and
+ * the purchases out of raw. The next seed() rebuilds the cube without them.
+ */
+function removeEcommerce(string $property_id): void
+{
+    \OWA\Core\CoreAPI::clearScopedSetting('property', $property_id, 'base', 'enableEcommerceReporting');
+
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+
+    db()->query(sprintf("DELETE FROM %s WHERE site_id = '%s' AND event_type = 'purchase'",
+        $raw, db()->prepare(DOCS_SITE_ID)));
+}
+
+/**
+ * Write the docs Profile's tracking bundle now, as the scheduler's
+ * publish-trackers job would, so the Tracking Tag screen reads Published.
+ */
+function publishTracker(): array
+{
+    return ['published' => \OWA\Module\Base\Classes\TrackerBundle::publish(DOCS_SITE_ID)];
+}
+
+/*
+ * ---------------------------------------------------------------------------
+ * The Reports group: goal event definitions, clicks and recordings, for the
+ * wiki's Goals and Heatmaps and Recordings pages
+ * (docs-screenshots-goals.spec.js, docs-screenshots-heatmaps-and-recordings.spec.js).
+ *
+ * Each adds events to sessions seedTraffic() already logged, so the Property's
+ * session and visitor counts stay as the other pages' screenshots show them.
+ * Each is idempotent: run again, it finds its events and logs none.
+ * ---------------------------------------------------------------------------
+ */
+
+/**
+ * The definitions: name, event, all/any, how often, value in cents, active,
+ * conditions [property, operator, value]. A function, not a const: the switch
+ * above runs before a const down here is defined.
+ */
+function docsGoals(): array
+{
+    return [
+        ['Order_Completed', 'page_view', 'all', 'once_per_session', 0, 1,
+            [['page_path', 'exact', docsThanksPath()]]],
+        ['Newsletter_Signup', 'page_view', 'all', 'once_per_event', 100, 1,
+            [['page_path', 'exact', '/newsletter/thanks']]],
+        ['Size_Guide_Opened', 'size_guide_opened', 'all', 'once_per_event', 0, 0, []],
+    ];
+}
+
+/** The page a goal completes on, after /checkout. */
+function docsThanksPath(): string
+{
+    return '/checkout/thank-you';
+}
+
+/** A command's JSON argument, or exit. */
+function argJson(string $arg): array
+{
+    $data = json_decode($arg, true);
+
+    if (!is_array($data)) {
+        fwrite(STDERR, "[docs_screenshots_helper] expected a JSON argument.\n");
+        exit(2);
+    }
+
+    return $data;
+}
+
+/**
+ * The goal event definitions, then the events they count: an order
+ * confirmation page after most checkouts, and the newsletter's thank-you page
+ * in a third of the sessions that read the blog. The cube is built again at the end.
+ */
+function seedGoals(): array
+{
+    $property_id = propertyOfSite();
+
+    if ($property_id === '') {
+        fwrite(STDERR, "[docs_screenshots_helper] run seed first.\n");
+        exit(1);
+    }
+
+    $ids = [];
+
+    foreach (docsGoals() as $i => [$name, $event, $match, $count, $value, $active, $conditions]) {
+
+        $definition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition');
+        $id         = (string) $definition->generateId('goal_event:docs:' . $name);
+
+        $definition->load($id);
+        $definition->set('property_id', $property_id);
+        $definition->set('name', $name);
+        $definition->set('trigger_event_type', $event);
+        $definition->set('condition_match', $match);
+        $definition->set('count_mode', $count);
+        $definition->set('value', $value);
+        $definition->set('is_active', $active);
+
+        if ($definition->wasPersisted()) {
+            $definition->update();
+        } else {
+            $definition->set('id', $id);
+            $definition->set('creation_date', time() - (30 - $i) * 86400);
+            $definition->create();
+        }
+
+        db()->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition')->getTableName());
+        db()->where('goal_event_definition_id', $id);
+        db()->executeQuery();
+
+        foreach ($conditions as $n => [$property, $operator, $match_value]) {
+            $condition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition');
+            $condition->set('id', $condition->generateId('goal_event_condition:' . $id . ':' . ($n + 1)));
+            $condition->set('goal_event_definition_id', $id);
+            $condition->set('sort_order', $n + 1);
+            $condition->set('condition_property', $property);
+            $condition->set('condition_operator', $operator);
+            $condition->set('condition_value', $match_value);
+            $condition->set('creation_date', time());
+            $condition->create();
+        }
+
+        $ids[$name] = $id;
+    }
+
+    \OWA\Module\Base\Classes\GoalMarking::forget();
+
+    mt_srand(20261102);
+
+    $logged = 0;
+
+    if (!sessionsThatViewed(docsThanksPath())) {
+
+        foreach (sessionsThatViewed('/checkout') as $s) {
+            if (mt_rand(1, 10) <= 7) {
+                $logged += logInSession($s, 'base.page_request', docsThanksPath(), 'Thank you for your order', 40, [
+                    'HTTP_REFERER' => DOCS_SITE_DOMAIN . '/checkout',
+                ]);
+            }
+        }
+
+        foreach (sessionsThatViewed('/blog/', true) as $s) {
+            if (mt_rand(1, 3) === 1) {
+                $logged += logInSession($s, 'base.page_request', '/newsletter/thanks', 'You are subscribed', 25, [
+                    'HTTP_REFERER' => DOCS_SITE_DOMAIN . $s['page_path'],
+                ]);
+            }
+        }
+    }
+
+    $cube = buildCube($property_id);
+
+    $raw  = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $kept = db()->get_results(sprintf(
+        "SELECT event_type, is_goal_event, COUNT(*) AS n FROM %s WHERE site_id = '%s'"
+        . " AND is_goal_event = 1 GROUP BY event_type, is_goal_event",
+        $raw, db()->prepare(DOCS_SITE_ID)));
+
+    return ['goals' => $ids, 'events' => $logged, 'stored' => $kept, 'cube' => $cube];
+}
+
+/**
+ * Clicks on /tents, as the heatmap draws them: each page view of it gets one or
+ * two, on the elements the spec measured on its stand-in page, at a window
+ * width of 1280.
+ *
+ * @param array $points [{x, y, w, h, weight, id, tag}] page boxes of the elements clicked
+ */
+function seedClicks(array $points): array
+{
+    $property_id = propertyOfSite();
+    $logged      = 0;
+
+    if (!$points) {
+        fwrite(STDERR, "[docs_screenshots_helper] no points to click.\n");
+        exit(2);
+    }
+
+    mt_srand(20261103);
+
+    if (rawEventCount('click') === 0) {
+
+        $weighted = array_map(static fn($p) => [max(1, (int) $p['weight']), $p], $points);
+
+        foreach (sessionsThatViewed('/tents') as $s) {
+
+            for ($k = mt_rand(1, 2); $k > 0; $k--) {
+
+                $p = weighted($weighted)[1];
+
+                $logged += logInSession($s, 'dom.click', '/tents', DOCS_PAGES['/tents'], 5 + $k * 7, [
+                    // Near the middle of the element, on a few points, so the busiest elements are the hottest.
+                    'click_x'         => (int) round($p['x'] + $p['w'] / 2) + mt_rand(-2, 2) * 4,
+                    'click_y'         => (int) round($p['y'] + $p['h'] / 2) + mt_rand(-1, 1) * 3,
+                    'page_width'      => 1280,
+                    'page_height'     => 800,
+                    'dom_element_id'  => (string) ($p['id'] ?? ''),
+                    'dom_element_tag' => (string) ($p['tag'] ?? 'a'),
+                    'target_url'      => DOCS_SITE_DOMAIN . (string) ($p['href'] ?? '/tents'),
+                ]);
+            }
+        }
+    }
+
+    return ['clicks' => $logged, 'cube' => buildCube($property_id)];
+}
+
+/**
+ * Recordings of the latest page views of two pages, each a short script of
+ * pointer moves, a scroll and clicks on the elements the spec measured.
+ *
+ * @param array $pages {path: {element: {x, y, w, h, tag, id}}} page boxes
+ */
+function seedRecordings(array $pages): array
+{
+    require_once dirname(__DIR__) . '/DomstreamFixtures.php';
+
+    DomstreamFixtures::ensure();
+    DomstreamFixtures::deleteSite(DOCS_SITE_ID);
+
+    mt_srand(20261104);
+
+    $made = [];
+
+    foreach ([['/tents/alpine-2', 5], ['/tents', 3]] as [$path, $count]) {
+
+        $boxes    = (array) ($pages[$path] ?? []);
+        $sessions = array_slice(array_reverse(sessionsThatViewed($path)), 0, $count);
+
+        foreach ($sessions as $n => $s) {
+
+            $samples = recordingScript($path, $boxes, $n);
+            $length  = array_sum(array_column($samples, 0));
+            $id      = (string) (1000000000 + crc32('docs-recording:' . $path . ':' . $n) % 1000000000);
+
+            DomstreamFixtures::chunk(DOCS_SITE_ID, [
+                'recording_id'  => $id,
+                'visitor_id'    => (string) $s['visitor_id'],
+                'session_id'    => (string) $s['session_id'],
+                'page_location' => DOCS_SITE_DOMAIN . $path,
+                'page_path'     => $path,
+                'ts'            => (int) $s['ts'] + 1000000,
+                'duration_ms'   => $length,
+                'viewport_w'    => 1280,
+                'viewport_h'    => 800,
+            ], $samples);
+
+            $made[] = ['recording_id' => $id, 'page_path' => $path, 'samples' => count($samples), 'ms' => $length];
+        }
+    }
+
+    return ['recordings' => $made];
+}
+
+/**
+ * One recording's samples: [ms since the one before, type, ...], as the
+ * recorder sends them. Pointer moves are relative; clicks are page positions.
+ */
+function recordingScript(string $path, array $boxes, int $variant): array
+{
+    $samples = [];
+    $x = 0;
+    $y = 0;
+
+    $moveTo = static function (array $box, int $ms) use (&$samples, &$x, &$y): void {
+        $tx = (int) round($box['x'] + $box['w'] / 2);
+        $ty = (int) round($box['y'] + $box['h'] / 2);
+
+        // Three steps, as a pointer travels.
+        for ($i = 1; $i <= 3; $i++) {
+            $nx = (int) round($x + ($tx - $x) * $i / 3);
+            $ny = (int) round($y + ($ty - $y) * $i / 3);
+            $samples[] = [$i === 1 ? $ms : 120, 'm', $nx - $x, $ny - $y];
+            $x = $nx;
+            $y = $ny;
+        }
+    };
+
+    $click = static function (array $box, int $ms) use (&$samples, &$x, &$y): void {
+        $samples[] = [$ms, 'c', $x, $y, (string) ($box['tag'] ?? 'a'), (string) ($box['id'] ?? ''), ''];
+    };
+
+    $start = ['x' => 620, 'y' => 380, 'w' => 0, 'h' => 0];
+    $moveTo($start, mt_rand(2000, 3500));
+
+    $order = $path === '/tents'
+        ? [['basecamp', false], ['alpine', true]]
+        : ($variant % 2 === 0
+            ? [['gallery', false], ['sand', true], ['forest', true], ['cart', true]]
+            : [['gallery', false], ['reviews', false], ['cart', true]]);
+
+    if ($variant % 2 === 1) {
+        $samples[] = [mt_rand(3000, 6000), 's', 420];
+        $samples[] = [mt_rand(4000, 9000), 's', 0];
+    }
+
+    foreach ($order as [$name, $clicks]) {
+
+        if (empty($boxes[$name])) {
+            continue;
+        }
+
+        $moveTo($boxes[$name], mt_rand(3000, 8000));
+
+        if ($clicks) {
+            $click($boxes[$name], mt_rand(800, 2000));
+        }
+    }
+
+    return $samples;
+}
+
+/** Events of one type logged for the docs site. */
+function rawEventCount(string $event_type): int
+{
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $row = db()->get_row(sprintf("SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type = '%s'",
+        $raw, db()->prepare(DOCS_SITE_ID), db()->prepare($event_type)));
+
+    return (int) ($row['c'] ?? 0);
+}
+
+/**
+ * The sessions with a page view of the path (or, with $prefix, of a path
+ * starting with it), oldest first: what logInSession() needs to add an event
+ * to each, as of its last page view of that path.
+ *
+ * @return list<array<string, mixed>>
+ */
+function sessionsThatViewed(string $path, bool $prefix = false): array
+{
+    $raw  = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $rows = db()->get_results(sprintf(
+        "SELECT session_id, visitor_id, MAX(ts) AS ts, MIN(page_path) AS page_path, MIN(prior_sessions) AS prior_sessions,"
+        . " MIN(visitor_fsts) AS fsts, MIN(session_start_ts) AS sts, MIN(raw_ua) AS ua, MIN(ip_address) AS ip"
+        . " FROM %s WHERE site_id = '%s' AND event_type = 'page_view' AND page_path %s '%s'"
+        . " GROUP BY session_id, visitor_id ORDER BY ts",
+        $raw, db()->prepare(DOCS_SITE_ID), $prefix ? 'LIKE' : '=',
+        db()->prepare($path) . ($prefix ? '%' : '')));
+
+    return array_map(static fn($r) => (array) $r, (array) $rows);
+}
+
+/**
+ * Log one event into a session seedTraffic() made, $after seconds after the
+ * session's page view in $s.
+ *
+ * @return int 1 if logged
+ */
+function logInSession(array $s, string $type, string $path, string $title, int $after, array $extra = []): int
+{
+    $rc  = \OWA\Core\CoreAPI::requestContainerSingleton();
+    $url = DOCS_SITE_DOMAIN . $path;
+
+    $rc->setTimestamp(intdiv((int) $s['ts'], 1000000) + $after);
+
+    $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+    $event->setEventType($type);
+    $event->setProperties([
+        'site_id'                => DOCS_SITE_ID,
+        'session_id'             => (string) $s['session_id'],
+        'visitor_id'             => (string) $s['visitor_id'],
+        'is_new_session_start'   => false,
+        'is_new_visitor_created' => false,
+        'num_prior_sessions'     => (int) $s['prior_sessions'],
+        'sts'                    => $s['sts'],
+        'fsts'                   => $s['fsts'],
+        'page_url'               => $url,
+        'page_location'          => $url,
+        'page_title'             => $title,
+        'HTTP_USER_AGENT'        => (string) ($s['ua'] ?: DOCS_USER_AGENTS[0]),
+        'ip_address'             => (string) $s['ip'],
+        'guid'                   => guid(),
+    ] + $extra);
+
+    $ok = \OWA\Core\CoreAPI::logEvent($type, $event) !== false;
+
+    $rc->setTimestamp(time());
+
+    return $ok ? 1 : 0;
+}
+
+/** Remove the goal event definitions and the recordings; the events stay, as seedTraffic()'s do. */
+function cleanupReportsGroup(string $property_id): void
+{
+    foreach (docsGoals() as [$name]) {
+
+        $id = (string) \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition')
+            ->generateId('goal_event:docs:' . $name);
+
+        db()->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition')->getTableName());
+        db()->where('goal_event_definition_id', $id);
+        db()->executeQuery();
+
+        db()->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.goal_event_definition')->getTableName());
+        db()->where('id', $id);
+        db()->where('property_id', $property_id);
+        db()->executeQuery();
+    }
+
+    require_once dirname(__DIR__) . '/DomstreamFixtures.php';
+    DomstreamFixtures::deleteSite(DOCS_SITE_ID);
 }
