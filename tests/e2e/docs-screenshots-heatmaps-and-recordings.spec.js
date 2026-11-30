@@ -172,6 +172,15 @@ async function measure(page, path, ids) {
     }, ids);
 }
 
+/*
+ * The store's pages are on www.example.com and fetch from the install on
+ * 127.0.0.1; Chrome's Local Network Access check refuses that before CORS is
+ * consulted (see overlay-cross-origin.spec.js). Top-level: it is a launch option.
+ */
+test.use({
+    launchOptions: { args: ['--disable-features=LocalNetworkAccessChecks'] },
+});
+
 test.describe('docs screenshots: heatmaps and recordings @docs-screenshots', () => {
 
     test.skip(!SELFHOST,
@@ -181,10 +190,6 @@ test.describe('docs screenshots: heatmaps and recordings @docs-screenshots', () 
         viewport: { width: 1280, height: 800 },
         colorScheme: 'light',
         reducedMotion: 'reduce',
-        // The store's pages are on www.example.com and fetch from the install
-        // on 127.0.0.1; Chrome's Local Network Access check refuses that
-        // before CORS is consulted (see overlay-cross-origin.spec.js).
-        launchOptions: { args: ['--disable-features=LocalNetworkAccessChecks'] },
     });
 
     let fx;
