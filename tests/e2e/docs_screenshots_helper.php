@@ -96,6 +96,9 @@ const DOCS_USER_AGENTS = [
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36',
 ];
 
+/** The addresses of the Realtime page's visitors (seedRealtime()), which nothing else uses. */
+const DOCS_REALTIME_IP = '192.0.2.';
+
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
 new owa(['tracking_mode' => true, 'request_type' => 'tracking']);
@@ -1592,9 +1595,6 @@ function logInSession(array $s, string $type, string $path, string $title, int $
 
     return $ok ? 1 : 0;
 }
-
-/** The addresses of the Realtime page's visitors (seedRealtime()), which nothing else uses. */
-const DOCS_REALTIME_IP = '192.0.2.';
 
 /**
  * Sixteen new visitors in the last thirty minutes, for the Realtime page: one
