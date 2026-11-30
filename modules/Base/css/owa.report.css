@@ -4796,6 +4796,14 @@ dialog.owa_typeDialogFrame {
     font-size: 0.875rem;
 }
 
+/* The trigger's help, under the sentence, styled as a condition's help. */
+.owa .owa_goalTriggerHelp {
+    margin: -4px 0 12px 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: #666666;
+}
+
 /* The rows indent under the sentence that opens them. Scoped like the settings
    pane's own row rules (`.owa_hierarchyContent #panel .constraintRow`), which
    set the margin and would otherwise win. */
