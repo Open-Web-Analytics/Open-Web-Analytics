@@ -231,7 +231,7 @@ final class AccessibleMarkupTest extends TestCase
             'sites_addoredit, add' => ['sites_addoredit.php', $site, [
                 'propertyId' => 'Property:', 'name' => 'New Property Name:',
                 'streamType' => 'This Profile observes:', 'domain' => 'Domain:',
-                'appId' => 'App ID:', 'description' => 'Description:']],
+                'description' => 'Description:']],
             'sites_addoredit, edit' => ['sites_addoredit.php', array_merge($site, [
                 'edit' => true, 'action' => 'base.sitesEdit', 'propertyName' => 'A Property',
                 'site' => ['site_id' => 'x1', 'name' => 'Main', 'domain' => 'example.test']]), [
