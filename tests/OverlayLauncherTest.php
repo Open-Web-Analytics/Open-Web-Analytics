@@ -181,7 +181,17 @@ final class OverlayLauncherTest extends TestCase
         $this->assertSame('elementAnchor,anchorX,anchorY,clickX,clickY,viewportWidth', $q['dimensions'] ?? null,
             'the overlay draws a click on its element, and needs the window width for one with no anchor');
         $this->assertSame((string) self::PROPERTY, $q['propertyId'] ?? null);
-        $this->assertSame('last_thirty_days', $q['period'] ?? null);
+        // The report's last_thirty_days, as the days it covers at the click:
+        // every page the overlay reads is of the same days.
+        $tp = new \OWA\Module\Base\Classes\TimePeriod();
+        $tp->set('last_thirty_days');
+        $this->assertSame('date_range', $q['period'] ?? null);
+        $this->assertSame((string) $tp->startDate->get('yyyymmdd'), $q['startDate'] ?? null);
+        $this->assertSame((string) $tp->endDate->get('yyyymmdd'), $q['endDate'] ?? null);
+
+        // Ordered by the click's position, which a rebuild between two pages
+        // cannot change.
+        $this->assertSame('elementAnchor,anchorX,anchorY,clickX,clickY,viewportWidth', $q['sort'] ?? null);
 
         $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'reports',
             static fn($name) => (string) ($q[$name] ?? '')), 'the token does not accept its own data request');
