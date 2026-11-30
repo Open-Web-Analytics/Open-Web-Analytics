@@ -1131,6 +1131,20 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     ];
 
     /**
+     * A widget's constraints as the string ResultSetManager reads, in either
+     * form a definition may give them: the array form built, a string as it is.
+     * The report editor and the save rules read only the string form.
+     *
+     * @param array<array<string, mixed>>|string $constraints
+     * @param array<string, string> $values parameter name => value, for a part's fromParam
+     * @return string
+     */
+    public static function constraintsString( $constraints, array $values = [] ) {
+
+        return is_array( $constraints ) ? self::buildConstraints( $constraints, $values ) : (string) $constraints;
+    }
+
+    /**
      * Build a constraint string from its parts.
      *
      * Structured rather than a string with placeholders, because the two kinds

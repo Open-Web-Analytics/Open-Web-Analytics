@@ -967,6 +967,8 @@ test.describe('custom reports', () => {
             // here as no page at all.
             await expect(page.locator('.notice')).toContainText('needs a name');
             await expect(page.locator('.notice')).not.toHaveText('');
+            // Says the save did not happen, not only why.
+            await expect(page.locator('.notice')).toContainText('Not saved.');
 
             // ...and the builder is back, so the author can fix it here.
             await expect(page.locator('#customReportForm')).toBeVisible();

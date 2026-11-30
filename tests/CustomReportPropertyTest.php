@@ -746,7 +746,8 @@ final class CustomReportPropertyTest extends TestCase
         $refused->refusedWith('Why it was refused.');
         $data = (array) $refused->doAction();
 
-        $this->assertSame('Why it was refused.', (string) ($data['custom_report_error'] ?? ''));
+        $this->assertSame('Not saved. Why it was refused. Your changes are still in the form.',
+            (string) ($data['custom_report_error'] ?? ''));
         $this->assertSame('As submitted', (string) ($data['custom_report_name'] ?? ''));
     }
 

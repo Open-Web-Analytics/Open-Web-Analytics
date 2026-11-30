@@ -175,6 +175,27 @@ final class ReportOverridesTest extends TestCase
     }
 
     /** The filter a shipped report applies is kept with the reader's version of it. */
+    public function testTheEditorOpensAShippedWidgetFilterAsTheStringItReads(): void
+    {
+        // As CustomReportEdit opens it.
+        $opened = CustomReports::drawable(\OWA\Core\ConfiguredReport::translated(ReportOverrides::shipped('dashboard')));
+
+        foreach ($opened['widgets'] as $i => $widget) {
+            if (isset($widget['constraints'])) {
+                $this->assertIsString($widget['constraints'], 'widget ' . ($i + 1));
+            }
+        }
+
+        $this->assertSame('sessionMedium==referral', $opened['widgets'][5]['constraints']);
+        $this->assertSame('sessionStartTime!=(not set)', $opened['widgets'][6]['constraints']);
+
+        $saved = ReportOverrides::save('dashboard', 'Dashboard', $opened, self::READER, self::PROPERTY);
+
+        $this->assertTrue($saved['ok'], $saved['error']);
+        $this->assertSame('sessionStartTime!=(not set)',
+            ReportOverrides::forReader('dashboard', self::READER, self::PROPERTY)['definition']['widgets'][6]['constraints']);
+    }
+
     public function testAFilteredReportKeepsItsFilter(): void
     {
         $shipped = ReportOverrides::shipped('clicks');

@@ -1118,6 +1118,7 @@ return [
     'Not matching' => 'Not matching',
     'Not published: the tracker has not been built on this installation.' => 'Not published: the tracker has not been built on this installation.',
     'Not rotated' => 'Not rotated',
+    'Not saved. %s Your changes are still in the form.' => 'Not saved. %s Your changes are still in the form.',
     'Not set' => 'Not set',
     'Not yet' => 'Not yet',
     'Not yet. The queues are created when a region is saved here, when the module is activated, or by %s.' => 'Not yet. The queues are created when a region is saved here, when the module is activated, or by %s.',
