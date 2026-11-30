@@ -1639,6 +1639,13 @@ function prepare(): array
     $out = ['users' => 0, 'users_deleted' => 0, 'sites_deleted' => 0, 'properties_deleted' => 0];
     $sm  = new \OWA\Module\Base\Classes\SiteManager();
 
+    // The recordings screens are the Domstream module's, which a fresh install
+    // does not activate (seed_reporting_fixtures.php does it for the e2e runs).
+    if (!\OWA\Core\CoreAPI::getSetting('domstream', 'is_active')) {
+        \OWA\Core\CoreAPI::installModule('domstream');
+        $out['domstream_module'] = 'installed';
+    }
+
     foreach (docsUsers() as $user_id => [$password, $role, $name]) {
 
         $u = \OWA\Core\CoreAPI::entityFactory('base.user');
