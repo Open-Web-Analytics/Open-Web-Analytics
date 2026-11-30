@@ -15,6 +15,8 @@ abstract class V2 extends \OWA\Core\Controller\Rest {
 
     use \OWA\Core\Controller\JsonEnvelope;
 
+    final public const AUTH_METHODS = [ 'app_password' ];
+
     /**
      * @param  list<string> $allowed
      * @param  list<string> $allow

@@ -34,7 +34,7 @@ final class OverlayTokenTest extends TestCase
     {
         $a = array_merge([
             'user_id'      => 'reporter',
-            'action'       => 'reports',
+            'action'       => 'clicks',
             'resource_key' => 'document_id',
             'resource'     => 'doc-12345',
             'ttl'          => 300,
@@ -58,7 +58,7 @@ final class OverlayTokenTest extends TestCase
 
         $this->assertIsArray($claims);
         $this->assertSame('reporter', $claims['user_id']);
-        $this->assertSame('reports', $claims['action']);
+        $this->assertSame('clicks', $claims['action']);
         $this->assertSame('doc-12345', $claims['resource']);
     }
 
@@ -68,31 +68,31 @@ final class OverlayTokenTest extends TestCase
      */
     public function testScopeIsEnforcedOnActionAndResource(): void
     {
-        $token = $this->mint(['action' => 'reports', 'resource' => 'doc-12345']);
+        $token = $this->mint(['action' => 'clicks', 'resource' => 'doc-12345']);
 
         $this->assertTrue(\OWA\Core\OverlayToken::permits(
-            $token, 'reports', $this->request(['document_id' => 'doc-12345'])
+            $token, 'clicks', $this->request(['document_id' => 'doc-12345'])
         ));
 
         // Right user, right action, someone else's document.
         $this->assertFalse(\OWA\Core\OverlayToken::permits(
-            $token, 'reports', $this->request(['document_id' => 'doc-99999'])
+            $token, 'clicks', $this->request(['document_id' => 'doc-99999'])
         ));
 
         // Right resource, different endpoint.
         $this->assertFalse(\OWA\Core\OverlayToken::permits(
-            $token, 'domstreams', $this->request(['document_id' => 'doc-12345'])
+            $token, 'recording', $this->request(['document_id' => 'doc-12345'])
         ));
 
         // The resource arriving under a different parameter than the token
         // names does not satisfy it.
         $this->assertFalse(\OWA\Core\OverlayToken::permits(
-            $token, 'reports', $this->request(['recording_id' => 'doc-12345'])
+            $token, 'clicks', $this->request(['recording_id' => 'doc-12345'])
         ));
 
         // Omitting the parameter entirely must not pass unchecked.
         $this->assertFalse(\OWA\Core\OverlayToken::permits(
-            $token, 'reports', $this->request([])
+            $token, 'clicks', $this->request([])
         ));
     }
 
@@ -110,7 +110,7 @@ final class OverlayTokenTest extends TestCase
         $token = $this->mint(['scope' => $scope]);
         $asked = ['document_id' => 'doc-12345'] + $scope;
 
-        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'reports', $this->request($asked)));
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'clicks', $this->request($asked)));
 
         foreach ([
             'another Property'    => ['propertyId' => '222'],
@@ -121,7 +121,7 @@ final class OverlayTokenTest extends TestCase
         ] as $what => $change) {
 
             $this->assertFalse(
-                \OWA\Core\OverlayToken::permits($token, 'reports', $this->request(array_merge($asked, $change))),
+                \OWA\Core\OverlayToken::permits($token, 'clicks', $this->request(array_merge($asked, $change))),
                 "$what was accepted"
             );
         }
@@ -130,7 +130,7 @@ final class OverlayTokenTest extends TestCase
         $unbound = $this->mint(['scope' => ['metrics' => 'eventCount']]);
 
         $this->assertFalse(\OWA\Core\OverlayToken::permits(
-            $unbound, 'reports', $this->request(['document_id' => 'doc-12345', 'metrics' => 'eventCount', 'propertyId' => '111'])
+            $unbound, 'clicks', $this->request(['document_id' => 'doc-12345', 'metrics' => 'eventCount', 'propertyId' => '111'])
         ));
     }
 
@@ -145,7 +145,7 @@ final class OverlayTokenTest extends TestCase
         $token = $this->mint(['scope' => $scope]);
         $asked = ['document_id' => 'doc-12345'] + $scope;
 
-        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'reports', $this->request($asked)));
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'clicks', $this->request($asked)));
 
         foreach ([
             'another period'   => ['period' => 'last_year'],
@@ -156,17 +156,17 @@ final class OverlayTokenTest extends TestCase
         ] as $what => $change) {
 
             $this->assertFalse(
-                \OWA\Core\OverlayToken::permits($token, 'reports', $this->request(array_merge($asked, $change))),
+                \OWA\Core\OverlayToken::permits($token, 'clicks', $this->request(array_merge($asked, $change))),
                 "$what was accepted"
             );
         }
 
-        $recording = $this->mint(['action' => 'domstreams', 'resource_key' => 'recording_id', 'resource' => '42',
+        $recording = $this->mint(['action' => 'recording', 'resource_key' => 'recording_id', 'resource' => '42',
             'scope' => ['siteId' => 's-1']]);
 
-        $this->assertTrue(\OWA\Core\OverlayToken::permits($recording, 'domstreams',
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($recording, 'recording',
             $this->request(['recording_id' => '42', 'siteId' => 's-1'])));
-        $this->assertFalse(\OWA\Core\OverlayToken::permits($recording, 'domstreams',
+        $this->assertFalse(\OWA\Core\OverlayToken::permits($recording, 'recording',
             $this->request(['recording_id' => '42', 'siteId' => 's-1', 'period' => 'today'])));
     }
 
@@ -176,7 +176,7 @@ final class OverlayTokenTest extends TestCase
 
         $this->assertNull(\OWA\Core\OverlayToken::verify($expired));
         $this->assertFalse(\OWA\Core\OverlayToken::permits(
-            $expired, 'reports', $this->request(['document_id' => 'doc-12345'])
+            $expired, 'clicks', $this->request(['document_id' => 'doc-12345'])
         ));
     }
 
@@ -214,7 +214,7 @@ final class OverlayTokenTest extends TestCase
         foreach (['', 'nonsense', 'a.b', '.', 'YWJj', str_repeat('x', 5000)] as $bad) {
             $this->assertNull(\OWA\Core\OverlayToken::verify($bad), "accepted: $bad");
             $this->assertFalse(\OWA\Core\OverlayToken::permits(
-                $bad, 'reports', $this->request(['document_id' => 'doc-12345'])
+                $bad, 'clicks', $this->request(['document_id' => 'doc-12345'])
             ));
         }
     }

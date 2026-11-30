@@ -2,25 +2,27 @@
 namespace OWA\Module\Domstream\Controller;
 
 /**
- * GET domstream/v1/domstreams: one recording, for the player, signed in by
- * the player's overlay token alone (PlayerLauncher).
+ * GET domstream/overlay/recording: one recording, for the player, signed in
+ * by the player's overlay token (Controller\Rest\Overlay, PlayerLauncher).
  *
  * Its chunks' samples in seq order, as one list, with the viewport of the
  * first chunk. The report builds the list of recordings itself; this serves
  * only playback, from the overlay session on the recorded page.
+ *
+ * view_reports, and access to the Property of the Profile the request names.
  */
-class DomstreamsRestController extends \OWA\Core\AdminController {
+class OverlayRecording extends \OWA\Core\Controller\Rest\Overlay {
 
-    // view_reports, and access to the Property of the Profile the request names.
     use \OWA\Core\PropertyScopedAccess;
 
+    /**
+     * @param array<string, mixed> $params
+     */
     public function __construct( $params ) {
 
-        parent::__construct( $params );
         $this->setRequiredCapability( 'view_reports' );
 
-        // The player runs on the recorded page, which holds no OWA session.
-        $this->setAuthMethods( [ 'overlay_token' ] );
+        parent::__construct( $params );
     }
 
     /**
@@ -67,9 +69,12 @@ class DomstreamsRestController extends \OWA\Core\AdminController {
         return array_fill_keys( $carried, 'Carried by the recording player\'s link, with the report\'s period.' );
     }
 
+    /**
+     * @return array<string, mixed> answer()'s data
+     */
     public function action() {
 
-        $this->set( 'response', self::recording( (string) $this->param( 'siteId' ), (string) $this->param( 'recording_id' ) ) );
+        return $this->answer( 200, null, self::recording( (string) $this->param( 'siteId' ), (string) $this->param( 'recording_id' ) ) );
     }
 
     /** Chunks read in one statement. */
@@ -158,15 +163,5 @@ class DomstreamsRestController extends \OWA\Core\AdminController {
         } while ( count( $rows ) === static::READ_BATCH );
 
         return $out;
-    }
-
-    public function success() {
-
-        $this->restResponse( 200, 'response' );
-    }
-
-    public function errorAction() {
-
-        $this->restResponse( 422, 'response' );
     }
 }

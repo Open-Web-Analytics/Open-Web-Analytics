@@ -215,7 +215,7 @@ final class RestParamsTest extends TestCase
     /** A registered route's controller is the route without rest_route, as tests build it. */
     public function testARegisteredRoutesControllerIsTheRoute(): void
     {
-        $c = new \OWA\Module\Base\Controller\ReportsRest(['metrics' => 'pageViews']);
+        $c = new \OWA\Module\Base\Controller\OverlayClicks(['metrics' => 'pageViews']);
 
         $this->assertTrue((new ReflectionMethod($c, 'servesRestRoute'))->invoke($c));
         $probe = new RestParamsProbe([]);
@@ -341,28 +341,26 @@ final class RestParamsTest extends TestCase
         $this->assertSame(['metrics'], array_keys(self::ajaxProblems($class, [])));
     }
 
-    public function testTheHeatmapsReportTakesItsParametersAndFormat(): void
+    public function testTheHeatmapsClicksTakeTheirParameters(): void
     {
-        $class = \OWA\Module\Base\Controller\ReportsRest::class;
+        $class = \OWA\Module\Base\Controller\OverlayClicks::class;
 
-        $this->assertSame([], $class::restParamProblems(['metrics' => 'pageViews', 'format' => 'json', 'period' => 'last_seven_days',
+        $this->assertSame([], $class::restParamProblems(['metrics' => 'pageViews', 'period' => 'last_seven_days',
             'resultsPerPage' => '1000', 'page' => '2', 'sort' => 'pageViews-', 'constraints' => 'pagePath==/a']));
+
+        // The v1 route's format and report_name are not parameters.
+        $this->assertSame(['format', 'report_name'], array_keys($class::restParamProblems(['metrics' => 'pageViews',
+            'format' => 'json', 'report_name' => 'clickstream'])));
 
         $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'resultsPerPage' => '5000', 'page' => '0'])));
         $this->assertSame(['segment', 'rowValues'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'segment' => 'pagePath==/a', 'rowValues' => '{}'])));
         $this->assertSame(['metrics'], array_keys($class::restParamProblems([])));
     }
 
-    public function testAReportNameIsRefusedInPlainWords(): void
-    {
-        $this->assertSame(['report_name' => 'report_name is not supported. Ask for metrics and dimensions instead.'],
-            \OWA\Module\Base\Controller\ReportsRest::restParamProblems(['report_name' => 'clickstream', 'metrics' => 'pageViews']));
-    }
-
     /** The player's link carries the report's period, which a recording does not read. */
     public function testARecordingTakesTheLinksPeriod(): void
     {
-        $class = \OWA\Module\Domstream\Controller\DomstreamsRestController::class;
+        $class = \OWA\Module\Domstream\Controller\OverlayRecording::class;
 
         $this->assertSame(['siteId', 'recording_id'], array_keys($class::restParamProblems(['recording_id' => 'abc'])));
         $this->assertArrayNotHasKey('period', $class::restParamProblems(['period' => 'last_seven_days', 'startDate' => '20260801']));

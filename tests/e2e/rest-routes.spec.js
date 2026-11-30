@@ -86,8 +86,8 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
      * parameters answers 400, which still shows that it resolved and ran.
      */
     const QUERIES = {
-        'GET base/v1/reports':           'owa_metrics=pageViews&owa_siteId={site}',
-        'GET domstream/v1/domstreams':   'owa_siteId={site}&owa_recording_id=1',
+        'GET base/overlay/clicks':           'owa_metrics=pageViews&owa_siteId={site}',
+        'GET domstream/overlay/recording':   'owa_siteId={site}&owa_recording_id=1',
     };
 
     /** A route reached at a path of its own: <route>/<child> is at <route>/<id>/<child>. */
@@ -96,7 +96,7 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
     };
 
     /** The overlays' routes, which take the overlay's token alone, not an application password. */
-    const OVERLAY = ['GET base/v1/reports', 'GET domstream/v1/domstreams'];
+    const OVERLAY = ['GET base/overlay/clicks', 'GET domstream/overlay/recording'];
 
     /**
      * Every route the install registers, read from its registry when the test
@@ -118,7 +118,7 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
     test('the base routes are registered', () => {
         const labels = registered().map((r) => r.label);
 
-        for (const label of ['GET base/v1/sites', 'POST base/v1/sites', 'GET base/v1/reports', 'GET base/v2/profiles',
+        for (const label of ['GET base/v1/sites', 'POST base/v1/sites', 'GET base/overlay/clicks', 'GET base/v2/profiles',
             'POST base/v2/profiles/users', 'GET base/v2/users', 'POST base/v2/users', 'DELETE base/v2/users', 'POST base/v2/reports']) {
             expect(labels).toContain(label);
         }

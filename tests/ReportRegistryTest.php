@@ -116,7 +116,7 @@ final class ReportRegistryTest extends TestCase
             }
         }
 
-        $this->assertArrayHasKey( \OWA\Core\Env::modulesDir() . 'Base/Controller/ReportsRest.php', $files,
+        $this->assertArrayHasKey( \OWA\Core\Env::modulesDir() . 'Base/Controller/ReportQueryAjax.php', $files,
             'no controllers were found -- this asserts nothing without them' );
 
         foreach ( $files as $file => $module_name ) {
@@ -127,10 +127,10 @@ final class ReportRegistryTest extends TestCase
              * ReportingHome matches Report*.php but is not a report -- it
              * resolves which Profile to open and redirects to base.report. It
              * has no id because it is not something you can navigate TO by id;
-             * it is what decides the id. ReportsRest and the ReportQuery
-             * classes answer queries; they are not reports.
+             * it is what decides the id. The ReportQuery classes answer
+             * queries; they are not reports.
              */
-            if ( in_array( $name, [ 'ReportsRest', 'ReportQueryAjax', 'ReportQueryRestV2', 'Report', 'ReportingHome' ], true ) ) {
+            if ( in_array( $name, [ 'ReportQueryAjax', 'ReportQueryRestV2', 'Report', 'ReportingHome' ], true ) ) {
                 continue;
             }
 

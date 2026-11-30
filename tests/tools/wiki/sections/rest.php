@@ -1,7 +1,7 @@
 <?php
 /**
  * The REST routes' parameters, from each controller's params() and
- * passThroughParams(). See lib/rest.php.
+ * passThroughParams(); the overlays' routes are left out. See lib/rest.php.
  *
  *   rest                          every route: its heading, then its parameters
  *   rest-<method>-<module>-<version>-<route>
@@ -13,7 +13,9 @@ require_once __DIR__ . '/../lib/rest.php';
 
 return function ( $arg = null ) {
 
-    $routes = owa_wiki_rest_routes();
+    // An overlay's route (Controller\Rest\Overlay) is not part of the API.
+    $routes = array_filter( owa_wiki_rest_routes(),
+        static fn ( $r ) => $r['version'] !== \OWA\Core\Controller\Rest\Overlay::VERSION );
 
     $table = static function ( array $r ) {
 

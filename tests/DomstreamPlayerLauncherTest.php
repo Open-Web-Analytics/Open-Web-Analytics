@@ -43,7 +43,7 @@ final class DomstreamPlayerLauncherTest extends TestCase
         $query  = $this->query( $params['api_url'] );
 
         $this->assertSame( 'loadPlayer', $params['action'] );
-        $this->assertSame( 'domstreams', $query['do'] );
+        $this->assertSame( [ 'domstream', 'overlay', 'recording' ], [ $query['module'], $query['version'], $query['do'] ] );
         $this->assertSame( self::RECORDING, $query['recording_id'] );
         $this->assertSame( self::SITE, $query['siteId'] );
     }
@@ -55,7 +55,7 @@ final class DomstreamPlayerLauncherTest extends TestCase
         $claims = \OWA\Core\OverlayToken::verify( $query['overlayToken'] ?? null );
 
         $this->assertIsArray( $claims, 'the token does not verify' );
-        $this->assertSame( 'domstreams', $claims['action'] );
+        $this->assertSame( 'recording', $claims['action'] );
         $this->assertSame( 'recording_id', $claims['resource_key'] );
         $this->assertSame( self::RECORDING, $claims['resource'] );
         $this->assertSame( self::SITE, $claims['scope']['siteId'] );
@@ -64,7 +64,7 @@ final class DomstreamPlayerLauncherTest extends TestCase
 
         $reader = static fn( string $key ) => $query[ $key ] ?? '';
 
-        $this->assertTrue( \OWA\Core\OverlayToken::permits( $query['overlayToken'], 'domstreams', $reader ) );
+        $this->assertTrue( \OWA\Core\OverlayToken::permits( $query['overlayToken'], 'recording', $reader ) );
     }
 
     /** The player shows it in its status line when the fetch fails (Player.js). */

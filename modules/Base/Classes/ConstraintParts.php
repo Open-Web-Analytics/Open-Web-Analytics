@@ -18,7 +18,7 @@ namespace OWA\Module\Base\Classes;
  * definition declares one.
  *
  * TEXT is how a filter travels on a URL -- a report link, the report table's
- * filter pills, the `constraints` of the heatmap overlay's v1/reports link -- and what
+ * filter pills, the `constraints` of the heatmap overlay's link -- and what
  * ResultSetManager reads: `name<op>value` clauses joined by commas, each value
  * escaped by ResultSetManager::constraintValue().
  */

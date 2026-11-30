@@ -42,7 +42,7 @@ class RestApi extends \OWA\Core\View {
         // overlays fetch over CORS.
         if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
 
-            $this->addCorsHeaders();
+            self::addCorsHeaders();
         }
 
        
@@ -239,9 +239,12 @@ class RestApi extends \OWA\Core\View {
     }
 
     /**
+     * Sends corsHeaders() for the request's Origin. Every answer of this view
+     * to a REST request, and every answer of a Controller\Rest\Overlay.
+     *
      * @return void
      */
-    public function addCorsHeaders() {
+    public static function addCorsHeaders() {
 
         $origin = \OWA\Core\RequestOrigin::header();
 

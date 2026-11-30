@@ -33,14 +33,14 @@ final class ReportCharacterizationHarness
     /**
      * Files under Controller/Report*.php that are not reports.
      *
-     * ReportsRest, ReportQueryAjax and ReportQueryRestV2 answer report
-     * queries; they are not report configurations.
+     * ReportQueryAjax and ReportQueryRestV2 answer report queries; they
+     * are not report configurations.
      *
      * Report is the dispatcher that resolves a reportId. It matches the glob
      * because of where it lives, and this harness noticed the moment it was
      * added, which is the drift detection working rather than a nuisance.
      */
-    private const NOT_A_REPORT = [ 'ReportsRest', 'ReportQueryAjax', 'ReportQueryRestV2', 'Report' ];
+    private const NOT_A_REPORT = [ 'ReportQueryAjax', 'ReportQueryRestV2', 'Report' ];
 
     /**
      * A fixed value for every request parameter a report reads.

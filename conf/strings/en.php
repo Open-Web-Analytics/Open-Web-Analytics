@@ -2350,7 +2350,6 @@ return [
     'published' => 'published',
     'reading the queue\'s attributes failed: %s' => 'reading the queue\'s attributes failed: %s',
     'refused' => 'refused',
-    'report_name is not supported. Ask for metrics and dimensions instead.' => 'report_name is not supported. Ask for metrics and dimensions instead.',
     'rest_api_url is not set.' => 'rest_api_url is not set.',
     'rotate-partitions is not running, so new periods get no partitions of their own and retention is not applied.' => 'rotate-partitions is not running, so new periods get no partitions of their own and retention is not applied.',
     'rotate-partitions is running.' => 'rotate-partitions is running.',

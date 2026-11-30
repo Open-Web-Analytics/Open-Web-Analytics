@@ -2,10 +2,12 @@
 namespace OWA\Core\Controller;
 
 /**
- * A REST API route: what Controller\Rest\V1 and Controller\Rest\V2 share.
+ * A REST API route: what Controller\Rest\V1, Controller\Rest\V2 and
+ * Controller\Rest\Overlay share.
  *
- *  - An application password in the Authorization header is the only
- *    credential. The session cookies are not read, and there is no nonce.
+ *  - One credential (AUTH_METHODS): an application password in the
+ *    Authorization header, or on an overlay's route its token. The session
+ *    cookies are not read, and there is no nonce.
  *  - The request's method is one the route registers this controller under
  *    (405 otherwise, once the caller is signed in).
  *  - It takes the parameters it declares (params()), what it passes through
@@ -28,14 +30,15 @@ abstract class Rest extends \OWA\Core\Controller {
      */
     const ROUTE_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route' ];
 
+    /** The credential, in every request mode: an application password. Rest\Overlay takes its token. */
+    const AUTH_METHODS = [ 'app_password' ];
+
     /**
-     * An application password, in every request mode.
-     *
      * @return string[]
      */
     final public function acceptedAuthMethods() {
 
-        return [ 'app_password' ];
+        return static::AUTH_METHODS;
     }
 
     /**
