@@ -20,6 +20,9 @@ final class SessionEndTest extends RestControllerTestCase
     {
         parent::setUp();
 
+        // A browser's request to a screen: a REST request is not signed in by the session.
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::UI);
+
         $table = \OWA\Core\CoreAPI::entityFactory('base.user')->getTableName();
 
         if (!\OWA\Core\CoreAPI::dbSingleton()->get_results("SHOW COLUMNS FROM $table LIKE 'session_epoch'")) {
@@ -35,6 +38,7 @@ final class SessionEndTest extends RestControllerTestCase
         \OWA\Core\CoreAPI::serviceSingleton()->request->state->stores = $this->stores;
         $this->resetAuth();
         $this->resetCurrentUser();
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::REST);
 
         parent::tearDown();
     }

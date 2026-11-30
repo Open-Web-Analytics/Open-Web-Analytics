@@ -17,20 +17,39 @@ final class ReportsRestControllerTest extends RestControllerTestCase
     {
         $this->assertSame(['overlay_token'], (new \OWA\Module\Base\Controller\ReportsRest([]))->acceptedAuthMethods());
 
-        $site = $this->profile(true);
+        $site  = $this->profile(true);
+        $query = ['metrics' => 'pageViews', 'period' => 'today', 'siteId' => $site];
 
-        foreach (['cookies', 'app_password'] as $method) {
-            $this->authenticateAs('admin');
-            $this->signedInBy($method);
+        // An application password, signed in earlier in the request.
+        $this->authenticateAs('admin');
+        $this->signedInBy('app_password');
 
-            $resp = $this->callEndpoint(\OWA\Module\Base\Controller\ReportsRest::class, 'reportsRestController.php',
-                ['metrics' => 'pageViews', 'period' => 'today', 'siteId' => $site]);
+        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\ReportsRest::class, 'reportsRestController.php', $query);
 
-            $this->assertSame(401, $resp['status'], $method);
-            $this->assertNull($resp['data'], $method);
+        $this->assertSame(401, $resp['status'], 'app_password');
+        $this->assertNull($resp['data'], 'app_password');
+
+        // The session cookies an admin's browser carries.
+        $user = $this->makeUser('admin', 'session');
+        $row  = new \OWA\Module\Base\Entity\User();
+        $row->load($user['user_id'], 'user_id');
+        $stores = &\OWA\Core\CoreAPI::serviceSingleton()->request->state->stores;
+        $saved  = $stores;
+        $stores['u'] = $user['user_id'];
+        $stores['p'] = \OWA\Core\Auth::sessionCredential($user['user_id'], $row->get('session_epoch'),
+            $row->get('password'), time() + \OWA\Core\Auth::SESSION_LIFETIME);
+        $this->resetCurrentUser();
+        $this->signedInBy('');
+
+        try {
+            $resp = $this->callEndpoint(\OWA\Module\Base\Controller\ReportsRest::class, 'reportsRestController.php', $query);
+
+            $this->assertSame(401, $resp['status'], 'cookies');
+            $this->assertNull($resp['data'], 'cookies');
+        } finally {
+            $stores = $saved;
+            $this->signedInBy(null);
         }
-
-        $this->signedInBy(null);
     }
 
     /** A report name, also the path segment after reports/, is refused. */
