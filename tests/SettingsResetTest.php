@@ -4,11 +4,17 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 
-/** Settings whose save() records instead of writing, so nothing reaches the database. */
+/** Settings whose save() records instead of writing; deletes nothing unless told to. */
 class SettingsResetProbe extends \OWA\Module\Base\Classes\Settings
 {
     /** @var int */
     public $saved = 0;
+
+    /** @var array<string, array<string>> module => the keys its reset kept */
+    public $kept = [];
+
+    /** @var bool */
+    public $deletes = false;
 
     public function save()
     {
@@ -16,18 +22,26 @@ class SettingsResetProbe extends \OWA\Module\Base\Classes\Settings
 
         return true;
     }
+
+    protected function deleteInstallSettingsExcept( $module, array $keep )
+    {
+        $this->kept[ $module ] = $keep;
+
+        return $this->deletes ? parent::deleteInstallSettingsExcept( $module, $keep ) : true;
+    }
 }
 
 /**
  * Settings::reset($module) resets THAT module's stored settings.
  *
- * It replaces the module's own values,
- * keeping its schema version and is_active (database state, not
- * configuration), and base's install flag; a module that is not installed is
- * refused.
+ * It replaces the module's own values and deletes its install-scope rows,
+ * keeping its schema version and is_active, base's install flag, and the
+ * settings the module declares internal (database state, not configuration);
+ * a module that is not installed is refused.
  *
  * Runs on a copy of the live settings with save() stubbed, and a made-up module
- * injected, so it depends on no installed module and writes nothing.
+ * injected, so it depends on no installed module. Only the made-up module's
+ * rows are ever written or deleted.
  */
 final class SettingsResetTest extends TestCase
 {
@@ -104,6 +118,70 @@ final class SettingsResetTest extends TestCase
 
         $this->assertTrue( $s->reset( 'base' ) );
         $this->assertSame( [ 'schema_version' => 90, 'install_complete' => true ], $s->db_settings['base'] );
+    }
+
+    /** base.tracker_build records the tracker build; a reset of base keeps it, and its row. */
+    public function testResettingBaseKeepsTheInternalStateItRecords(): void
+    {
+        $s = $this->probe();
+        $s->db_settings['base']['tracker_build'] = [ 'hash' => 'abc123' ];
+        $s->db_settings['base']['timezone'] = 'Europe/Paris';
+
+        $this->assertTrue( $s->reset( 'base' ) );
+
+        $this->assertSame( [ 'hash' => 'abc123' ], $s->db_settings['base']['tracker_build'] ?? null );
+        $this->assertArrayNotHasKey( 'timezone', $s->db_settings['base'] );
+        $this->assertContains( 'tracker_build', $s->kept['base'] );
+        $this->assertNotContains( 'timezone', $s->kept['base'] );
+    }
+
+    /**
+     * Against the database: a reset deletes the module's configuration rows,
+     * the one boot reads and the one fetched on demand, and keeps its
+     * internal-state row and schema version.
+     */
+    public function testResetDeletesConfigurationRowsAndKeepsInternalStateRows(): void
+    {
+        $s = $this->probe();
+        $s->deletes = true;
+
+        $registry = new ReflectionProperty( \OWA\Core\Module::class, 'settings_registry' );
+        $real     = \OWA\Core\Module::settingsRegistry();
+        $declared = $real;
+        $declared['fields']['resetprobe|recorded_state'] = [ 'default' => [], 'storable' => true, 'internal' => true ];
+        $declared['fields']['resetprobe|eager_colour']   = [ 'default' => 'red', 'storable' => true, 'autoload' => true ];
+        $declared['fields']['resetprobe|lazy_colour']    = [ 'default' => 'red', 'storable' => true ];
+        $declared['declared']['resetprobe'] = true;
+
+        $write = new ReflectionMethod( \OWA\Module\Base\Classes\Settings::class, 'writeInstallSetting' );
+
+        $registry->setValue( null, $declared );
+
+        try {
+            foreach ( [ 'schema_version' => 3, 'recorded_state' => [ 'built' => 'abc123' ],
+                    'eager_colour' => 'blue', 'lazy_colour' => 'green' ] as $key => $value ) {
+                $this->assertTrue( $write->invoke( $s, 'resetprobe', $key, $value ) );
+            }
+
+            $this->assertTrue( $s->reset( 'resetprobe' ) );
+
+            $this->assertSame( [ 'recorded_state', 'schema_version' ], $this->storedKeys( 'resetprobe' ) );
+
+        } finally {
+            $registry->setValue( null, $real );
+            \OWA\Core\CoreAPI::dbSingleton()->query( sprintf( "DELETE FROM %s WHERE scope_type = 'install' AND module = 'resetprobe'",
+                \OWA\Core\CoreAPI::entityFactory( 'base.setting' )->getTableName() ) );
+        }
+    }
+
+    /** @return array<string> the install-scope keys stored for $module, sorted */
+    private function storedKeys( string $module ): array
+    {
+        $rows = (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf(
+            "SELECT name FROM %s WHERE scope_type = 'install' AND module = ? ORDER BY name",
+            \OWA\Core\CoreAPI::entityFactory( 'base.setting' )->getTableName() ), [ $module ] );
+
+        return array_map( static function ( $row ) { return (string) $row['name']; }, $rows );
     }
 
     public function testAModuleThatIsNotInstalledIsRefused(): void

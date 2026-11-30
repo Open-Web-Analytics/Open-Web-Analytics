@@ -228,23 +228,24 @@ class ReportDomstreams extends \OWA\Core\ReportController {
             $length  = intdiv( (int) $r['length_ms'], 1000 );
 
             $rows[] = [
-                'recorded'   => self::cell( 'dimension', 'recorded', 'Recorded', $started,
+                'recorded'   => self::cell( 'dimension', 'recorded', \OWA\Core\CoreAPI::t( 'Recorded' ), $started,
                                     date( 'M j, Y g:i a', $started ), 'number' ),
-                'page'       => self::cell( 'dimension', 'page', 'Page',
+                'page'       => self::cell( 'dimension', 'page', \OWA\Core\CoreAPI::t( 'Page' ),
                                     (string) $r['page_location'], (string) $r['page_location'] ),
-                'length'     => self::cell( 'metric', 'length', 'Length', $length,
+                'length'     => self::cell( 'metric', 'length', \OWA\Core\CoreAPI::t( 'Length' ), $length,
                                     self::asClock( $length ), 'number' ),
-                'clicks'     => self::cell( 'metric', 'clicks', 'Clicks', (int) $r['clicks'],
+                'clicks'     => self::cell( 'metric', 'clicks', \OWA\Core\CoreAPI::t( 'Clicks' ), (int) $r['clicks'],
                                     (string) (int) $r['clicks'], 'number' ),
-                'keypresses' => self::cell( 'metric', 'keypresses', 'Key Presses', (int) $r['keypresses'],
+                'keypresses' => self::cell( 'metric', 'keypresses', \OWA\Core\CoreAPI::t( 'Key Presses' ), (int) $r['keypresses'],
                                     (string) (int) $r['keypresses'], 'number' ),
-                'samples'    => self::cell( 'metric', 'samples', 'Events', (int) $r['samples'],
+                'samples'    => self::cell( 'metric', 'samples', \OWA\Core\CoreAPI::t( 'Events' ), (int) $r['samples'],
                                     (string) (int) $r['samples'], 'number' ),
                 /*
                  * The player's parameters as the cell's DATA; the grid's
                  * overlayLink formatter turns them into the link.
                  */
-                'play'       => self::cell( 'dimension', 'play', '', $this->playerPayload( $r ), 'Play' ),
+                'play'       => self::cell( 'dimension', 'play', \OWA\Core\CoreAPI::t( 'Play' ), $this->playerPayload( $r ),
+                                    \OWA\Core\CoreAPI::t( 'Play' ) ),
             ];
         }
 

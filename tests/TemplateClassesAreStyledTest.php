@@ -50,6 +50,23 @@ final class TemplateClassesAreStyledTest extends TestCase
         $this->assertSame([], $unstyled, 'classes no stylesheet defines');
     }
 
+    /** The goal edit form's help text classes. The rest of that template's classes are script hooks. */
+    public function testTheGoalFormsHelpIsStyled(): void
+    {
+        $css = '';
+
+        foreach ((array) glob(\OWA\Core\Env::root() . '/modules/Base/css/*.css') as $file) {
+            $css .= file_get_contents($file);
+        }
+
+        $markup = (string) file_get_contents(\OWA\Core\Env::root() . '/modules/Base/templates/goal_event_definition_edit.php');
+
+        foreach (['owa_goalTriggerHelp', 'owa_goalConditionHelp'] as $class) {
+            $this->assertStringContainsString('class="' . $class . '"', $markup);
+            $this->assertMatchesRegularExpression('/\.' . $class . '(?![A-Za-z0-9_-])[^{]*\{[^}]*font-size/', $css, $class);
+        }
+    }
+
     /** The code block's classes come from Template::codeBlock(), not a template file. */
     public function testTheCodeBlockIsStyled(): void
     {
