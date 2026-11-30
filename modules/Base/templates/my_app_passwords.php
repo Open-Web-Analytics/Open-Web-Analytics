@@ -85,7 +85,7 @@ $owa_password_row = function ( array $owa_row ) use ( $view, $owa_scopes ) {
 <div id="owa_appPasswordDialog" class="owa_appPasswordDialog" data-ui="dialog:app-password" title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Add an application password' ) ); ?>" hidden>
 
     <form method="post" class="owa_appPasswordForm" novalidate
-          action="<?php echo $view->makeLink( [ 'do' => 'base.myAppPasswordCreateAjax' ] ); ?>">
+          action="<?php echo $view->makeAjaxLink( 'base.myAppPasswordCreateAjax' ); ?>">
         <?php echo $view->createNonceFormField( 'base.myAppPasswordCreateAjax' ); ?>
         <div class="setting">
             <div class="title"><label for="owa_appPasswordName"><?php $view->out( \OWA\Core\CoreAPI::t( 'Name' ) ); ?></label></div>

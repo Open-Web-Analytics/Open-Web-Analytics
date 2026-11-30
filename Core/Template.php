@@ -393,6 +393,20 @@ class Template extends TemplateEngine {
     }
 
     /**
+     * The URL an Ajax action (Core\Controller\Ajax) is posted to: the action
+     * alone. Not a link: the screen's kept state (keepStateInLinks()) is not
+     * added, since an Ajax action refuses a parameter it does not declare and
+     * takes its input from the JSON body.
+     *
+     * @param  string $action e.g. base.myAppPasswordCreateAjax
+     * @return string
+     */
+    public function makeAjaxLink( $action ) {
+
+        return $this->makeLink( [ 'do' => (string) $action ], [] );
+    }
+
+    /**
      * Makes Links, adds state to links optionaly.
      *
      * @param array $params

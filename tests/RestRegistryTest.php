@@ -131,6 +131,20 @@ final class RestRegistryTest extends TestCase
         $this->assertSame(self::ON_V1, $onV1);
     }
 
+    /** A template posts to an Ajax action at makeAjaxLink(): makeLink() adds the screen's kept state, which the action refuses. */
+    public function testNoTemplateLinksToAnAjaxActionWithMakeLink(): void
+    {
+        $found = [];
+
+        foreach (glob(dirname(__DIR__) . '/modules/*/templates/*.php') as $file) {
+            if (preg_match_all('/makeLink\s*\([^;]*?Ajax[\'"]/', (string) file_get_contents($file), $m)) {
+                $found[] = basename(dirname($file, 2)) . '/' . basename($file);
+            }
+        }
+
+        $this->assertSame([], $found);
+    }
+
     public function testEveryAjaxActionIsAnAjax(): void
     {
         $this->assertArrayHasKey('base.myAppPasswordCreateAjax', self::ajaxActions());
