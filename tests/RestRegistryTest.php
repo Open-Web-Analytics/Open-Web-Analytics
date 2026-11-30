@@ -141,7 +141,10 @@ final class RestRegistryTest extends TestCase
 
         // And no Ajax is reached under another name.
         foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->getMap('actions') as $action => $map) {
-            if (is_subclass_of((string) $map['class_name'], Ajax::class)) {
+            // An action registered without a class is not a controller.
+            $class = is_array($map) ? (string) ($map['class_name'] ?? '') : '';
+
+            if ($class !== '' && is_subclass_of($class, Ajax::class)) {
                 $this->assertStringEndsWith('Ajax', (string) $action);
             }
         }

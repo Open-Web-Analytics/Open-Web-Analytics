@@ -508,6 +508,18 @@
                         "conf": []
                     }
                 }
+            },
+            "v2": {
+                "profiles": {
+                    "GET": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\ProfilesRestV2",
+                        "conf": []
+                    },
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\AddProfileRestV2",
+                        "conf": []
+                    }
+                }
             }
         }
     },
