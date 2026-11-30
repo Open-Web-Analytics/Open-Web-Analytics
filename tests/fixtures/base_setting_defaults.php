@@ -12,6 +12,7 @@ return [
     'action_url' => '',
     'admin_notice_email' => '',
     'anonymize_ips' => false,
+    'app_password_scope_before_110' => [],
     'app_passwords_enabled' => true,
     'app_passwords_require_https' => true,
     'archive_old_events' => true,

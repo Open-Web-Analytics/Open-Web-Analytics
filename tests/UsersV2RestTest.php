@@ -34,7 +34,7 @@ final class UsersV2RestTest extends RestControllerTestCase
     {
         $user = $this->makeUser($role, 'v2u');
         $this->users[] = $user['user_id'];
-        $made = AppPasswords::create($user['user_id'], 'v2 users test', AppPasswords::SCOPE_FULL);
+        $made = AppPasswords::create($user['user_id'], 'v2 users test');
 
         return ['HTTP_AUTHORIZATION' => 'Bearer ' . $made['token']];
     }
@@ -106,20 +106,19 @@ final class UsersV2RestTest extends RestControllerTestCase
         $this->assertFalse($this->userExists('v2role-' . $this->tok));
     }
 
-    /** A read-only application password reads the users and adds none: of the v2 writes, only POST reports reads. */
-    public function testAReadOnlyPasswordAddsNoUser(): void
+    /** A password writes with its user's role: an admin's adds a user, a viewer's adds none. */
+    public function testAPasswordAddsAUserWhenItsUsersRoleMay(): void
     {
-        $user = $this->makeUser('admin', 'v2ro');
-        $this->users[] = $user['user_id'];
-        $read = ['HTTP_AUTHORIZATION' => 'Bearer ' . AppPasswords::create($user['user_id'], 'read only', AppPasswords::SCOPE_READ)['token']];
+        foreach (['viewer' => 403, 'admin' => 201] as $role => $status) {
+            $user_id = 'v2' . $role . '-' . $this->tok;
+            $this->trackForCleanup('base.user', $user_id, 'user_id');
 
-        $this->assertSame(200, $this->http('GET', ['owa_rest_params' => 'base/v2/users'], $read)['status']);
+            $r = $this->json('POST', 'base/v2/users', ['userId' => $user_id,
+                'emailAddress' => $user_id . '@owatest.example.com', 'role' => 'viewer'], $this->bearer($role));
 
-        $r = $this->json('POST', 'base/v2/users', ['userId' => 'v2ro-' . $this->tok,
-            'emailAddress' => 'v2ro-' . $this->tok . '@owatest.example.com', 'role' => 'viewer'], $read);
-
-        $this->assertSame(401, $r['status'], $r['raw']);
-        $this->assertFalse($this->userExists('v2ro-' . $this->tok));
+            $this->assertSame($status, $r['status'], $r['raw']);
+            $this->assertSame($status === 201, $this->userExists($user_id), $role);
+        }
     }
 
     /** The v1 names are not v2's. */

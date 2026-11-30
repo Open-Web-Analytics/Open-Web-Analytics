@@ -203,7 +203,7 @@ final class RestSessionCookieRefusedTest extends RestControllerTestCase
     {
         $user = $this->makeUser('admin', 'apppw');
         $this->users[] = $user['user_id'];
-        $made = AppPasswords::create($user['user_id'], 'Module route', AppPasswords::SCOPE_FULL);
+        $made = AppPasswords::create($user['user_id'], 'Module route');
         $this->assertIsArray($made);
 
         $this->resetCurrentUser();

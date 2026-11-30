@@ -38,12 +38,6 @@ class MyAppPasswordCreateAjax extends \OWA\Core\Controller\Ajax {
                 'blank'       => true,
                 'description' => 'What the password is for.',
             ],
-            'scope' => [
-                'type'        => 'select',
-                'options'     => array_keys( \OWA\Module\Base\Classes\AppPasswords::scopes() ),
-                'default'     => \OWA\Module\Base\Classes\AppPasswords::SCOPE_READ,
-                'description' => 'Read only, or read and write.',
-            ],
             'password' => [
                 'type'        => 'string',
                 'value'       => '<password>',
@@ -68,8 +62,7 @@ class MyAppPasswordCreateAjax extends \OWA\Core\Controller\Ajax {
             return $this->answer( 403, \OWA\Core\CoreAPI::t( 'That is not your password.' ) );
         }
 
-        $made = \OWA\Module\Base\Classes\AppPasswords::create(
-            $user_id, trim( (string) $this->param( 'name' ) ), (string) $this->param( 'scope' ) );
+        $made = \OWA\Module\Base\Classes\AppPasswords::create( $user_id, trim( (string) $this->param( 'name' ) ) );
 
         if ( ! $made ) {
 
@@ -78,7 +71,6 @@ class MyAppPasswordCreateAjax extends \OWA\Core\Controller\Ajax {
 
         \OWA\Module\Base\Classes\AppPasswords::announce( $made, $user_id, \OWA\Core\ClientAddress::fromRequest() );
 
-        $made['scope_label']     = \OWA\Module\Base\Classes\AppPasswords::scopes()[ $made['scope'] ];
         $made['created_display'] = date( 'Y-m-d H:i', (int) $made['created_at'] );
 
         return $this->answer( 201, null, $made );

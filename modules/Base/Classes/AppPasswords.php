@@ -3,7 +3,8 @@ namespace OWA\Module\Base\Classes;
 
 /**
  * Application passwords: named, revocable REST API credentials, any number
- * per user.
+ * per user. A password acts as its user, with the user's role and Property
+ * access at the time of each request (Core\Auth::authByAppPassword()).
  *
  * A token is LOOKUP_LENGTH + SECRET_LENGTH base62 characters with nothing
  * around them. The first part is stored as written and says which row to
@@ -28,15 +29,6 @@ class AppPasswords {
 
     const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
-    /** The READ_METHODS only. */
-    const SCOPE_READ = 'read';
-
-    /** The request methods a SCOPE_READ password is accepted on (Core\Auth). */
-    const READ_METHODS = [ 'GET', 'HEAD' ];
-
-    /** Whatever the user's role allows. */
-    const SCOPE_FULL = 'full';
-
     /** Matches Entity\AppPassword's name column. */
     const NAME_LENGTH = 255;
 
@@ -47,19 +39,10 @@ class AppPasswords {
     const HMAC_CONTEXT = 'owa-app-password:';
 
     /** Columns safe to hand back: everything but the hash. */
-    const PUBLIC_COLUMNS = 'lookup_id, user_id, name, scope, created_at, last_used_at, last_used_ip';
+    const PUBLIC_COLUMNS = 'lookup_id, user_id, name, created_at, last_used_at, last_used_ip';
 
     /** @var string|null a table to use instead of the install's. TESTS ONLY. */
     public static $table = null;
-
-    /** @return string[] scope => what a person is shown */
-    public static function scopes() {
-
-        return [
-            self::SCOPE_READ => \OWA\Core\CoreAPI::t( 'Read only' ),
-            self::SCOPE_FULL => \OWA\Core\CoreAPI::t( 'Read and write' ),
-        ];
-    }
 
     /**
      * Make a password for a user.
@@ -68,16 +51,14 @@ class AppPasswords {
      *
      * @param  string $user_id
      * @param  string $name
-     * @param  string $scope SCOPE_READ or SCOPE_FULL. Read when not given, as
-     *                       the dialog's first choice and cmd=app-password-create are.
-     * @return array{token: string, lookup_id: string, name: string, scope: string, created_at: int}|false
+     * @return array{token: string, lookup_id: string, name: string, created_at: int}|false
      */
-    public static function create( $user_id, $name, $scope = self::SCOPE_READ ) {
+    public static function create( $user_id, $name ) {
 
         $user_id = (string) $user_id;
         $name    = trim( (string) $name );
 
-        if ( $user_id === '' || $name === '' || ! isset( self::scopes()[ $scope ] ) || ! self::key() ) {
+        if ( $user_id === '' || $name === '' || ! self::key() ) {
 
             return false;
         }
@@ -92,10 +73,10 @@ class AppPasswords {
             $lookup = substr( $token, 0, self::LOOKUP_LENGTH );
 
             $inserted = self::db()->query( sprintf(
-                'INSERT INTO %s (id, lookup_id, user_id, name, secret_hash, scope, created_at)'
-              . ' VALUES (?, ?, ?, ?, ?, ?, ?)', self::table() ),
+                'INSERT INTO %s (id, lookup_id, user_id, name, secret_hash, created_at)'
+              . ' VALUES (?, ?, ?, ?, ?, ?)', self::table() ),
                 [ \OWA\Core\Lib::randomId(), $lookup, $user_id, $name,
-                       self::hash( $token ), $scope, $now ] );
+                       self::hash( $token ), $now ] );
 
             if ( $inserted !== false ) {
 
@@ -103,7 +84,6 @@ class AppPasswords {
                     'token'      => $token,
                     'lookup_id'  => $lookup,
                     'name'       => $name,
-                    'scope'      => $scope,
                     'created_at' => $now,
                 ];
             }

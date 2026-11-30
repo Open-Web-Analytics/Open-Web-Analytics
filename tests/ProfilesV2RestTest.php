@@ -35,7 +35,7 @@ final class ProfilesV2RestTest extends RestControllerTestCase
     {
         $user = $this->makeUser($role, 'v2');
         $this->users[] = $user['user_id'];
-        $made = AppPasswords::create($user['user_id'], 'v2 test', AppPasswords::SCOPE_FULL);
+        $made = AppPasswords::create($user['user_id'], 'v2 test');
 
         return ['HTTP_AUTHORIZATION' => 'Bearer ' . $made['token']];
     }

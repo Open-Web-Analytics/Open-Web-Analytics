@@ -461,9 +461,9 @@ other credential it also carries.
 **Instead.** An application password, sent in the `Authorization` header
 (`Bearer <token>`, or Basic with the user name and the token). Each user makes
 them under My Preferences → Application passwords, or with
-`php cli.php cmd=app-password-create`; each can be read-only and revoked on its
-own. A script that calls the API with an API key, including a WordPress
-plugin's server-side calls, needs an application password instead.
+`php cli.php cmd=app-password-create`; each acts with the user's role and is
+revoked on its own. A script that calls the API with an API key, including a
+WordPress plugin's server-side calls, needs an application password instead.
 
 **Also removed:** the API Key row on the user edit screen, and the `api_key`
 column of `owa_user`, which Update089 drops. Its down() adds the column back

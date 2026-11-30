@@ -64,26 +64,25 @@ final class AppPasswordsTest extends TestCase
         $this->assertStringNotContainsString(substr($made['token'], 12), implode('|', $row));
     }
 
-    public function testATokenVerifiesAsItsUserAndScope(): void
+    public function testATokenVerifiesAsItsUser(): void
     {
-        $made = AppPasswords::create(self::USER, 'Dashboard export', AppPasswords::SCOPE_READ);
+        $made = AppPasswords::create(self::USER, 'Dashboard export');
         $row  = AppPasswords::verify($made['token']);
 
         $this->assertSame(self::USER, $row['user_id'] ?? null);
-        $this->assertSame('read', $row['scope'] ?? null);
         $this->assertSame('Dashboard export', $row['name'] ?? null);
         $this->assertArrayNotHasKey('secret_hash', $row);
     }
 
-    /** Read only unless asked for more: the dialog's first choice and the CLI's default. */
-    public function testAPasswordIsReadOnlyWhenNoScopeIsGiven(): void
+    /** A password acts with its user's role: it has no scope of its own, stored or answered. */
+    public function testAPasswordHasNoScope(): void
     {
         $made = AppPasswords::create(self::USER, 'Reporting script');
 
-        $this->assertSame(AppPasswords::SCOPE_READ, $made['scope']);
-        $this->assertSame(AppPasswords::SCOPE_READ, AppPasswords::verify($made['token'])['scope'] ?? null);
-        $this->assertSame(AppPasswords::SCOPE_READ, array_key_first(AppPasswords::scopes()),
-            'the dialog offers the scopes in this order, so its first choice is read');
+        $this->assertSame(['token', 'lookup_id', 'name', 'created_at'], array_keys($made));
+        $this->assertArrayNotHasKey('scope', AppPasswords::verify($made['token']));
+        $this->assertArrayNotHasKey('scope', AppPasswords::forUser(self::USER)[0]);
+        $this->assertNotContains('scope', \OWA\Core\CoreAPI::dbSingleton()->listColumns(AppPasswords::table()));
     }
 
     public function testAnAlteredTokenDoesNotVerify(): void
@@ -150,11 +149,10 @@ final class AppPasswordsTest extends TestCase
         $this->assertFalse(AppPasswords::revokeAllForUser(''), 'An empty user would match nothing, or everything.');
     }
 
-    public function testAPasswordNeedsAUserANameAndAKnownScope(): void
+    public function testAPasswordNeedsAUserAndAName(): void
     {
         $this->assertFalse(AppPasswords::create('', 'Name'));
         $this->assertFalse(AppPasswords::create(self::USER, '   '));
-        $this->assertFalse(AppPasswords::create(self::USER, 'Name', 'admin'));
         $this->assertSame([], AppPasswords::forUser(self::USER));
 
         $long = AppPasswords::create(self::USER, str_repeat('n', 300));

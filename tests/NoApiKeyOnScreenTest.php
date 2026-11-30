@@ -18,7 +18,7 @@ final class NoApiKeyOnScreenTest extends TestCase
 
         foreach ([
             'headline' => 'Edit user', 'action' => 'base.usersEdit', 'edit' => true,
-            'roles' => ['admin', 'viewer'], 'app_passwords' => [], 'app_password_scopes' => [],
+            'roles' => ['admin', 'viewer'], 'app_passwords' => [],
             'user' => ['user_id' => 'someone', 'real_name' => 'Someone', 'role' => 'viewer',
                 'email_address' => 'someone@example.test', 'api_key' => self::KEY],
         ] as $k => $v) {

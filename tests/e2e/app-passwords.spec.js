@@ -31,7 +31,7 @@ test.describe('application passwords authenticate REST requests @selfhost-only',
     test.beforeAll(() => {
         fx = helper('provision');
         expect(fx.full.token, 'no full password was made').toBeTruthy();
-        expect(fx.read.token, 'no read-only password was made').toBeTruthy();
+        expect(fx.second.token, 'no second password was made').toBeTruthy();
     });
 
     test.afterAll(() => {
@@ -82,12 +82,13 @@ test.describe('application passwords authenticate REST requests @selfhost-only',
         expect(await res.text()).toContain('Authorization header');
     });
 
-    test('a read-only password reads but cannot write', async ({ request }) => {
-        expect((await sites(request, bearer(fx.read.token))).status()).toBeLessThan(300);
-
+    test('a password writes with its user\'s role', async ({ request }) => {
         const post = await request.fetch(url('base/v1/sites'),
-            { method: 'POST', headers: bearer(fx.read.token) });
-        expect(post.status()).toBe(401);
+            { method: 'POST', headers: bearer(fx.second.token) });
+
+        // No parameters: refused for those, not for the credential.
+        expect(post.status()).not.toBe(401);
+        expect(post.status()).toBeLessThan(500);
     });
 
     test('over plain HTTP the password is refused', async ({ request }) => {
@@ -101,7 +102,7 @@ test.describe('application passwords authenticate REST requests @selfhost-only',
         expect(helper('revoke', fx.full.lookup_id).revoked).toBe(true);
 
         expect((await sites(request, bearer(fx.full.token))).status()).toBe(401);
-        expect((await sites(request, bearer(fx.read.token))).status(), 'revoking one revoked both')
+        expect((await sites(request, bearer(fx.second.token))).status(), 'revoking one revoked both')
             .toBeLessThan(300);
     });
 });
