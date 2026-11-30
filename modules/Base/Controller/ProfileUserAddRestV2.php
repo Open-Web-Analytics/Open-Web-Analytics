@@ -28,7 +28,7 @@ class ProfileUserAddRestV2 extends \OWA\Core\Controller\Rest\V2 {
                 'type'        => 'profile',
                 'live'        => true,
                 'required'    => true,
-                'description' => 'The Profile: the path segment after profiles/. A grant on one Profile of a Property is a grant on the Property.',
+                'description' => 'The Profile. A grant on one Profile of a Property is a grant on the Property.',
             ],
             'userId' => [
                 'type'        => 'user',
