@@ -38,6 +38,7 @@ test.describe('docs screenshots: goals @docs-screenshots', () => {
         fs.mkdirSync(SHOTS, { recursive: true });
         fx = helper('seed');
         fx.goals = helper('goals');
+        console.log('[docs goals]', JSON.stringify(fx.goals));
     });
 
     test.afterAll(() => {

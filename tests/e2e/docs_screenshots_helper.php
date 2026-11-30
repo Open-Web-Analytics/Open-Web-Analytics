@@ -706,7 +706,13 @@ function seedGoals(): array
 
     $cube = buildCube($property_id);
 
-    return ['goals' => $ids, 'events' => $logged, 'cube' => $cube];
+    $raw  = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+    $kept = db()->get_results(sprintf(
+        "SELECT event_type, is_goal_event, COUNT(*) AS n FROM %s WHERE site_id = '%s'"
+        . " AND (is_goal_event = 1 OR event_type = 'newsletter_signup') GROUP BY event_type, is_goal_event",
+        $raw, db()->prepare(DOCS_SITE_ID)));
+
+    return ['goals' => $ids, 'events' => $logged, 'stored' => $kept, 'cube' => $cube];
 }
 
 /**
@@ -830,7 +836,7 @@ function recordingScript(string $path, array $boxes, int $variant): array
     };
 
     $start = ['x' => 620, 'y' => 380, 'w' => 0, 'h' => 0];
-    $moveTo($start, 400);
+    $moveTo($start, mt_rand(2000, 3500));
 
     $order = $path === '/tents'
         ? [['basecamp', false], ['alpine', true]]
@@ -839,8 +845,8 @@ function recordingScript(string $path, array $boxes, int $variant): array
             : [['gallery', false], ['reviews', false], ['cart', true]]);
 
     if ($variant % 2 === 1) {
-        $samples[] = [1500, 's', 420];
-        $samples[] = [1800, 's', 0];
+        $samples[] = [mt_rand(3000, 6000), 's', 420];
+        $samples[] = [mt_rand(4000, 9000), 's', 0];
     }
 
     foreach ($order as [$name, $clicks]) {
@@ -849,10 +855,10 @@ function recordingScript(string $path, array $boxes, int $variant): array
             continue;
         }
 
-        $moveTo($boxes[$name], mt_rand(700, 1600));
+        $moveTo($boxes[$name], mt_rand(3000, 8000));
 
         if ($clicks) {
-            $click($boxes[$name], mt_rand(300, 700));
+            $click($boxes[$name], mt_rand(800, 2000));
         }
     }
 
