@@ -27,7 +27,14 @@ $owa_max        = (int) $view->get('max_widgets');
 <div class="notice error" role="alert"><?php $view->out( $owa_error ); ?></div>
 <?php endif; ?>
 
-<form id="customReportForm" class="owa_editor" action="<?php echo $view->makeLink( [ 'do' => 'base.customReportSave' ] ); ?>" method="post">
+<?php
+    /*
+     * The action carries the period, the comparison and the Property the
+     * reader came with (Controller::reportState()). The save's redirect keeps
+     * them (setRedirectAction()), and a refused save draws this form on them.
+     */
+?>
+<form id="customReportForm" class="owa_editor" action="<?php echo $view->makeLink( [ 'do' => 'base.customReportSave' ], \OWA\Core\Controller::reportState() ); ?>" method="post">
 
     <?php echo $view->createNonceFormField( 'base.customReportSave' ); ?>
 
@@ -152,11 +159,11 @@ $owa_max        = (int) $view->get('max_widgets');
 
     <?php if ( $owa_id && $owa_replaces !== '' ): ?>
     <div class="owa_editorFoot">
-        <?php // Reset: deletes your version; base.customReportDelete sends you back to the default. ?>
+        <?php // Reset: deletes your version; base.customReportDelete sends you back to the shipped report, on the same period. ?>
         <a class="owa_builderDelete" data-ui="custom-report-editor:reset" href="<?php echo $view->makeLink( [
             'do'             => 'base.customReportDelete',
             'customReportId' => $owa_id,
-        ], false, '', false, true ); ?>"
+        ], \OWA\Core\Controller::reportState(), '', false, true ); ?>"
            data-owa-confirm
            data-owa-confirm-title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Reset this report to its default?' ) ); ?>"
            data-owa-confirm-body="<?php $view->out( \OWA\Core\CoreAPI::t( 'Your version is deleted, and you see the report as it ships.' ) ); ?>"
@@ -164,11 +171,11 @@ $owa_max        = (int) $view->get('max_widgets');
     </div>
     <?php elseif ( $owa_id ): ?>
     <div class="owa_editorFoot">
-        <?php // 5th arg = $add_nonce: base.customReportDelete is setNonceRequired(). ?>
+        <?php // 5th arg = $add_nonce: base.customReportDelete is setNonceRequired(). Back to the roster on the same period. ?>
         <a class="owa_builderDelete" href="<?php echo $view->makeLink( [
             'do'             => 'base.customReportDelete',
             'customReportId' => $owa_id,
-        ], false, '', false, true ); ?>"
+        ], \OWA\Core\Controller::reportState(), '', false, true ); ?>"
            data-owa-confirm
            data-owa-confirm-title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Delete this report?' ) ); ?>"
            data-owa-confirm-body="<?php $view->out( \OWA\Core\CoreAPI::t( 'This is final. Unlike a Profile, a custom report is not archived.' ) ); ?>"

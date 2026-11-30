@@ -30,9 +30,11 @@ const reportName = (label) => `E2E ${label} ${Date.now()}`;
  * the author is looking at travels into the form, into the save, and into the
  * URL the author lands on -- which is the URL they then share. Building on a
  * site the recipient cannot see produces a link that only works for its author.
+ *
+ * @param query more of the URL, e.g. `&owa_period=last_thirty_days`
  */
-async function openBuilder(page) {
-    await page.goto(`?owa_do=base.customReportEdit&owa_siteId=${FIXTURE.siteId}`,
+async function openBuilder(page, query = '') {
+    await page.goto(`?owa_do=base.customReportEdit&owa_siteId=${FIXTURE.siteId}${query}`,
         { waitUntil: 'networkidle' });
     await page.waitForSelector('#customReportForm', { timeout: 20_000 });
 }
@@ -2504,7 +2506,8 @@ test.describe('custom reports', () => {
         test('every widget on a custom report renders data', async ({ page }) => {
             const name = reportName('Loads');
 
-            await openBuilder(page);
+            // Over a period the fixture covers.
+            await openBuilder(page, '&owa_period=last_thirty_days');
             await page.fill('#customReportName', name);
 
             // A grid...
@@ -2525,17 +2528,8 @@ test.describe('custom reports', () => {
 
             await expect(page.locator('body')).toContainText(name);
 
-            /*
-             * Re-opened over a period the fixture covers. Saving lands on the
-             * report with the installation's default period, which is correct
-             * -- the builder runs no query and so has no period of its own --
-             * but it is not necessarily one the seeded pageviews fall in, and
-             * this test is about whether the widgets FETCH, not about which
-             * dates they fetch.
-             */
-            const url = new URL(page.url());
-            url.searchParams.set('period', 'last_thirty_days');
-            await page.goto(url.toString(), { waitUntil: 'networkidle' });
+            // Saved, it opens on the period the builder was opened on.
+            expect(new URL(page.url()).searchParams.get('period')).toBe('last_thirty_days');
 
             // No tabs: a custom report is not rendered per site metric set.
             await expect(page.locator('#report-tabs')).toHaveCount(0);
