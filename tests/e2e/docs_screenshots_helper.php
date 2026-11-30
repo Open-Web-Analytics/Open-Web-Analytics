@@ -31,7 +31,7 @@ $_SERVER['REMOTE_ADDR'] = $_SERVER['REMOTE_ADDR'] ?? '198.51.100.1';
 const SCRATCH_DB_SENTINEL = 'owa_e2e_selfhost';
 
 const DOCS_SITE_DOMAIN = 'https://www.example.com';
-const DOCS_SITE_ID     = 'OWA-docs-screenshots';
+const DOCS_SITE_ID     = 'OWA-5e1c9a07d24b38f6';
 const DOCS_SITE_NAME   = 'Example Outdoor Supply';
 
 // The store's administrator, whom the specs sign in as (docsUsers(), made by `prepare`).
@@ -84,7 +84,7 @@ const DOCS_SOURCES = [
     [7,  'https://www.facebook.com/', ''],
     [5,  'https://www.reddit.com/r/hiking/', ''],
     [4,  'https://www.trailguides.example.org/gear', ''],
-    [10, '', 'source=newsletter&medium=email&campaign=spring_sale'],
+    [10, '', 'source=newsletter&medium=email&campaign=spring-sale'],
 ];
 
 const DOCS_USER_AGENTS = [

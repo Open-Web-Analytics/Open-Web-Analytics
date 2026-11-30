@@ -50,7 +50,7 @@ test.describe('docs screenshots: campaign tracking @docs-screenshots', () => {
         await page.goto(`?owa_do=base.report&owa_reportId=campaigns&owa_siteId=${fx.site_id}&owa_period=${PERIOD}`,
             { waitUntil: 'networkidle' });
         await page.waitForSelector('.owa_reportGridItem svg, .owa_reportGridItem canvas', { timeout: 20_000 });
-        await expect(page.locator('.owa_reportGridItem tbody tr').first()).toContainText('spring_sale');
+        await expect(page.locator('.owa_reportGridItem tbody tr').first()).toContainText('spring-sale');
         await settle(page);
 
         await shot(page, 'campaigns-report');

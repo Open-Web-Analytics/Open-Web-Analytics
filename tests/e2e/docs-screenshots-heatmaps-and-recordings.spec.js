@@ -124,6 +124,9 @@ const PAGES = {
 </div>`,
 };
 
+/** The store's Profile id, from docs_screenshots_helper.php seed. */
+let siteId = '';
+
 /** A page of the store, with this install's tag when `root` is given. */
 function storePage(path, root) {
     const tag = root ? `
@@ -131,7 +134,7 @@ function storePage(path, root) {
   window.owa_track_automated_browsers = true;
   window.owa_baseUrl = ${JSON.stringify(root)};
   window.owa_cmds = window.owa_cmds || [];
-  window.owa_cmds.push(['setSiteId', 'OWA-docs-screenshots']);
+  window.owa_cmds.push(['setSiteId', ${JSON.stringify(siteId)}]);
   (function () {
     var s = document.createElement('script');
     s.async = true;
@@ -207,6 +210,7 @@ test.describe('docs screenshots: heatmaps and recordings @docs-screenshots', () 
         test.setTimeout(300_000);
         fs.mkdirSync(SHOTS, { recursive: true });
         fx = helper('seed');
+        siteId = fx.site_id;
 
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await context.newPage();
