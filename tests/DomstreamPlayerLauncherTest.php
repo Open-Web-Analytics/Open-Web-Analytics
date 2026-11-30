@@ -18,15 +18,36 @@ final class DomstreamPlayerLauncherTest extends TestCase
     private const SITE = 'owa-player-launcher-site';
     private const RECORDING = '4921417228';
 
-    /** @return array<string, mixed> the fragment's params, decoded as the tracker decodes them */
+    /**
+     * The fragment's params, decoded in the tracker's steps
+     * (Tracker.checkForOverlaySession()): url-decode, base64, url-decode, JSON.
+     *
+     * @return array<string, mixed>
+     */
     private function params(): array
     {
         $fragment = PlayerLauncher::overlayParams( self::SITE, self::RECORDING );
-        $decoded  = json_decode( (string) base64_decode( rawurldecode( $fragment ), true ), true );
+        $decoded  = json_decode( self::urldecode( (string) base64_decode( self::urldecode( $fragment ), true ) ), true );
 
         $this->assertIsArray( $decoded, 'the fragment is not base64 JSON' );
 
         return $decoded;
+    }
+
+    /**
+     * Util.urldecode(): decodeURIComponent() after `+` becomes a space. A `%`
+     * not followed by two hex digits throws in the browser, where PHP's
+     * rawurldecode() leaves it.
+     */
+    private static function urldecode( string $value ): string
+    {
+        $value = str_replace( '+', '%20', $value );
+
+        if ( preg_match( '/%(?![0-9A-Fa-f]{2})/', $value ) ) {
+            self::fail( 'decodeURIComponent() would throw: a % is not an escape in ' . substr( $value, 0, 200 ) );
+        }
+
+        return rawurldecode( $value );
     }
 
     /** @return array<string, string> the data link's query */
