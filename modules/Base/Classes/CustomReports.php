@@ -622,6 +622,9 @@ class CustomReports {
      * applies. A report saved before these were refused still draws; one
      * debug line says what was dropped.
      *
+     * A widget's constraints are given as a string. A shipped definition may
+     * give them in the array form, which the report editor cannot read.
+     *
      * @param  array<mixed> $definition
      * @return array<mixed>
      */
@@ -639,6 +642,11 @@ class CustomReports {
             if ( ! is_array( $widget ) ) {
 
                 continue;
+            }
+
+            if ( isset( $widget['constraints'] ) && is_array( $widget['constraints'] ) ) {
+
+                $definition['widgets'][ $i ]['constraints'] = \OWA\Core\ConfiguredReport::constraintsString( $widget['constraints'] );
             }
 
             foreach ( array_keys( $widget ) as $key ) {
