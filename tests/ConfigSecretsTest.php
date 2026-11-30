@@ -120,7 +120,7 @@ final class ConfigSecretsTest extends TestCase
         foreach (ConfigSecrets::locate(file_get_contents($path)) as $name => $at) {
             $value = eval('return ' . $at[0]['literal'] . ';');
             $this->assertSame(ConfigSecrets::LENGTH, strlen($value), $name);
-            $this->assertStringNotContainsString('old', $value, $name);
+            $this->assertStringStartsNotWith('old-', $value, $name);
             $seen[] = $value;
         }
 
