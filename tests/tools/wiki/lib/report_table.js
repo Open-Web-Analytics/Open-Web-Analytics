@@ -56,12 +56,53 @@ function renderConditions() {
     return out;
 }
 
+/**
+ * The page sizes the shipped reports' tables (`grid` widgets) open with that
+ * PAGE_SIZES does not have, the most used first. The grid adds a table's own
+ * size to Rows per page.
+ */
+function openingSizes( sizes = gridConstant( 'PAGE_SIZES' ) ) {
+
+    const counts = new Map();
+    const modules = path.join( ROOT, 'modules' );
+
+    for ( const mod of fs.readdirSync( modules ).sort() ) {
+
+        const dir = path.join( modules, mod, 'reports' );
+
+        if ( ! fs.existsSync( dir ) ) {
+            continue;
+        }
+
+        for ( const file of fs.readdirSync( dir ).filter( ( f ) => f.endsWith( '.json' ) ).sort() ) {
+
+            const report = JSON.parse( fs.readFileSync( path.join( dir, file ), 'utf8' ) );
+
+            for ( const widget of report.widgets || [] ) {
+
+                const n = parseInt( ( widget.query || {} ).resultsPerPage, 10 );
+
+                if ( widget.type === 'grid' && n > 0 && ! sizes.includes( n ) ) {
+                    counts.set( n, ( counts.get( n ) || 0 ) + 1 );
+                }
+            }
+        }
+    }
+
+    return [ ...counts.keys() ].sort( ( a, b ) => counts.get( b ) - counts.get( a ) || a - b );
+}
+
 /** Rows per page, and how many dimensions the headings let a reader choose. */
 function renderLimits() {
 
+    const sizes = gridConstant( 'PAGE_SIZES' );
+    const own = openingSizes( sizes );
+
     return '| Control | Offers |\n|---|---|\n'
-        + '| **Rows per page** | ' + either( gridConstant( 'PAGE_SIZES' ).map( String ) ) + ' |\n'
+        + '| **Rows per page** | ' + either( sizes.map( String ) )
+        + ( own.length ? '. A table that opens with another number of rows, such as ' + either( own.map( String ) ) + ', also offers that number' : '' )
+        + ' |\n'
         + '| Dimension pickers in the headings | On a table grouped by up to ' + gridConstant( 'MAX_DIMENSIONS' ) + ' dimensions |\n';
 }
 
-module.exports = { gridConstant, renderConditions, renderLimits, SOURCE, FIELDS };
+module.exports = { gridConstant, openingSizes, renderConditions, renderLimits, SOURCE, FIELDS };
