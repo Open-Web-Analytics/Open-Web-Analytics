@@ -41,12 +41,15 @@ class ProfileUserAddRestV2 extends \OWA\Core\Controller\Rest\V2 {
     /**
      * The Profile the path names, as PropertyScopedAccess reads a siteId: its
      * Property's access is checked, or the Profile's when it has none.
+     * Without one, the siteId as every controller reads it.
      *
-     * @return string
+     * @return int|string|false
      */
     protected function getCurrentSiteId() {
 
-        return (string) $this->param( 'profileId' );
+        $profileId = (string) $this->param( 'profileId' );
+
+        return $profileId !== '' ? $profileId : parent::getCurrentSiteId();
     }
 
     /**
