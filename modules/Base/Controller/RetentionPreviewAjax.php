@@ -2,7 +2,7 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * GET v1/retentionPreview -- what saving the Data Retention form would do.
+ * base.retentionPreviewAjax: what saving a Data Retention form would do.
  *
  * Read-only: it plans and describes, and stores nothing. The browser asks it
  * before a save and shows the confirmation it returns (owa.retention.js).
@@ -12,18 +12,19 @@ namespace OWA\Module\Base\Controller;
  *   property_id=ID    the Property page, with cube=N when overriding, or
  *   cube_inherit=1    when it takes the install's window
  *
- * Each as params() declares it: a value of another form is refused (400).
+ * { preview: Retention::preview() }. Each as params() declares it: a value
+ * of another form is refused (400).
  */
-class RetentionPreviewRest extends \OWA\Core\AdminController {
+class RetentionPreviewAjax extends \OWA\Core\Controller\Ajax {
 
     // edit_settings, and access to the Property its property_id names.
     use \OWA\Core\PropertyScopedAccess;
 
     public function __construct( $params ) {
 
-        parent::__construct( $params );
-
         $this->setRequiredCapability( 'edit_settings' );
+
+        parent::__construct( $params );
     }
 
     /**
@@ -79,7 +80,7 @@ class RetentionPreviewRest extends \OWA\Core\AdminController {
             $given[ $name ] = $this->param( $name );
         }
 
-        $this->set( 'response', [ 'preview' => (array) \OWA\Module\Base\Classes\Retention::preview( self::proposed( $given ) ) ] );
+        return $this->answer( 200, null, [ 'preview' => (array) \OWA\Module\Base\Classes\Retention::preview( self::proposed( $given ) ) ] );
     }
 
     /**
@@ -127,10 +128,5 @@ class RetentionPreviewRest extends \OWA\Core\AdminController {
         }
 
         return $out;
-    }
-
-    public function success() {
-
-        $this->restResponse( 200, 'response' );
     }
 }

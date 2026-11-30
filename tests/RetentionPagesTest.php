@@ -24,8 +24,8 @@ final class RetentionPagesTest extends TestCase
         'base.propertyRetentionUpdate' => \OWA\Module\Base\Controller\PropertyRetentionUpdate::class,
     ];
 
-    /** Reached by its REST route only (v1/retentionPreview). */
-    const PREVIEW = \OWA\Module\Base\Controller\RetentionPreviewRest::class;
+    /** What the confirmation asks (base.retentionPreviewAjax). */
+    const PREVIEW = \OWA\Module\Base\Controller\RetentionPreviewAjax::class;
 
     public function testEveryActionAndTheRouteAreRegistered(): void
     {
@@ -35,15 +35,16 @@ final class RetentionPagesTest extends TestCase
             $this->assertArrayHasKey( $action, $actions, "$action is linked to but not registered" );
         }
 
-        $this->assertSame( self::PREVIEW,
-            \OWA\Core\CoreAPI::serviceSingleton()->getRestApiRoute( 'base', 'v1', 'retentionPreview', 'GET' )['class_name'] ?? null,
-            'GET v1/retentionPreview is what the confirmation asks' );
+        $this->assertSame( self::PREVIEW, $actions['base.retentionPreviewAjax']['class_name'] ?? null,
+            'base.retentionPreviewAjax is what the confirmation asks' );
+        $this->assertNull( \OWA\Core\CoreAPI::serviceSingleton()->getRestApiRoute( 'base', 'v1', 'retentionPreview', 'GET' ),
+            'the preview is not a REST route' );
     }
 
     /** Retention is an install administrator's, even where it is set per Property. */
     public function testEveryScreenNeedsEditSettings(): void
     {
-        foreach ( self::ACTIONS + [ 'v1/retentionPreview' => self::PREVIEW ] as $action => $class ) {
+        foreach ( self::ACTIONS + [ 'base.retentionPreviewAjax' => self::PREVIEW ] as $action => $class ) {
             $this->assertSame( 'edit_settings', ( new $class( [] ) )->getRequiredCapability(), $action );
         }
 
@@ -77,7 +78,8 @@ final class RetentionPagesTest extends TestCase
         $this->assertStringContainsString( 'config[base.cube_retention_months]', $html );
         $this->assertStringContainsString( 'data-owa-retention-form="install"', $html );
         $this->assertStringContainsString( 'data-owa-retention-preview=', $html );
-        $this->assertStringContainsString( 'retentionPreview', $html );
+        $this->assertStringContainsString( 'base.retentionPreviewAjax', $html );
+        $this->assertStringContainsString( 'data-owa-retention-preview-nonce=', $html );
         $this->assertStringContainsString( 'value="base.optionsRetentionUpdate"', $html );
     }
 

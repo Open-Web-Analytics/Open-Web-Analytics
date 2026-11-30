@@ -94,28 +94,18 @@
     </span>
 <?php
     /*
-     * The badge count is NOT rendered here and is not a call of its own: the
-     * bell's code (owa.header.js) counts the rows its one fetch returns.
-     *
-     * makeApiLink() builds the endpoint AND mints the nonce, so this does not
-     * hard-code where the API lives or how a nonce is derived. The routes are
-     * all named `notifications` and differ by HTTP method, and a nonce is
-     * minted for one method: a URL each for the read, the mark-read and the
-     * dismiss.
+     * The badge count is not rendered here: the bell's code (owa.header.js)
+     * counts the unread rows of its one fetch. Each Ajax action's URL and
+     * nonce are on the element.
      */
-    $owa_notificationRoute = [
-        'do'      => 'notifications',
-        'module'  => 'base',
-        'version' => 'v1',
-    ];
-    $owa_apiUrl      = $view->makeApiLink( $owa_notificationRoute );
-    $owa_markReadUrl = $view->makeApiLink( $owa_notificationRoute, false, 'POST' );
-    $owa_dismissUrl  = $view->makeApiLink( $owa_notificationRoute, false, 'DELETE' );
 ?>
     <span class="owa_notificationBell" data-ui="header:notifications"
-          data-owa-notifications-read="<?php $view->out( $owa_apiUrl ); ?>"
-          data-owa-notifications-mark-read="<?php $view->out( $owa_markReadUrl ); ?>"
-          data-owa-notifications-dismiss="<?php $view->out( $owa_dismissUrl ); ?>">
+          data-owa-notifications-read="<?php $view->out( $view->makeAjaxLink( 'base.notificationsAjax' ) ); ?>"
+          data-owa-notifications-read-nonce="<?php $view->out( $view->ajaxNonce( 'base.notificationsAjax' ) ); ?>"
+          data-owa-notifications-mark-read="<?php $view->out( $view->makeAjaxLink( 'base.notificationMarkReadAjax' ) ); ?>"
+          data-owa-notifications-mark-read-nonce="<?php $view->out( $view->ajaxNonce( 'base.notificationMarkReadAjax' ) ); ?>"
+          data-owa-notifications-dismiss="<?php $view->out( $view->makeAjaxLink( 'base.notificationDismissAjax' ) ); ?>"
+          data-owa-notifications-dismiss-nonce="<?php $view->out( $view->ajaxNonce( 'base.notificationDismissAjax' ) ); ?>">
         <button type="button" id="owa_notificationToggle" class="owa_notificationToggle"
                 aria-expanded="false" aria-controls="owa_notificationPanel"
                 aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Notifications' ) ); ?>">

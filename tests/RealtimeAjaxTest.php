@@ -1,32 +1,42 @@
 <?php
 
 require_once(__DIR__ . '/RestControllerTestCase.php');
+require_once(__DIR__ . '/AjaxRequestTrait.php');
 
 /**
- * Contract + auth tests for the realtime REST endpoint:
- *
- *   GET /owa/api/base/v1/realtime  -> RealtimeRest (view_reports)
- *
- * success() -> 200 with the cards; a missing siteId -> 422.
+ * base.realtimeAjax: the realtime screen's cards (view_reports on the
+ * Property), or one visitor's events.
  */
-final class RealtimeRestControllerTest extends RestControllerTestCase
+final class RealtimeAjaxTest extends RestControllerTestCase
 {
-    public function testRealtimeRejectsUnauthenticated(): void
-    {
-        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\RealtimeRest::class,
-            'RealtimeRest.php', ['siteId' => 'any']);
+    use AjaxRequestTrait;
 
-        $this->assertNotAuthenticated($resp, 'GET /realtime');
+    protected function tearDown(): void
+    {
+        $this->signedInBy(null);
+
+        parent::tearDown();
+    }
+
+    /** The action answered: status, raw (the body), data, error. */
+    private function ask(array $params): array
+    {
+        $this->signedInBy('cookies');
+
+        $r = $this->ajax(new \OWA\Module\Base\Controller\RealtimeAjax($params
+            + ['do' => 'base.realtimeAjax', 'nonce' => self::nonceFor('base.realtimeAjax')]));
+
+        return ['status' => $r['status'], 'raw' => (string) json_encode($r['json']),
+                'data' => $r['json']['data'] ?? null, 'error' => $r['json']['error'] ?? null];
     }
 
     public function testAPropertyIsRequired(): void
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\RealtimeRest::class, 'RealtimeRest.php', []);
+        $resp = $this->ask([]);
 
         $this->assertSame(422, $resp['status']);
-        $this->assertSame('base.restApi', $resp['view']);
         $this->assertStringContainsString('Name the Property with propertyId', $resp['raw']);
     }
 
@@ -40,10 +50,10 @@ final class RealtimeRestControllerTest extends RestControllerTestCase
 
         $site = $this->makeSite('realtime');
 
-        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\RealtimeRest::class,
-            'RealtimeRest.php', ['siteId' => $site['site_id']]);
+        $resp = $this->ask(['siteId' => $site['site_id']]);
 
-        $this->assertEnvelope($resp, 200);
+        $this->assertSame(200, $resp['status'], $resp['raw']);
+        $this->assertNull($resp['error']);
 
         foreach (['window', 'activeUsers', 'perMinute', 'pages', 'events', 'goals', 'sources',
                   'countries', 'located', 'devices', 'recent', 'queued'] as $card) {
@@ -65,8 +75,7 @@ final class RealtimeRestControllerTest extends RestControllerTestCase
 
         $site = $this->makeSite('realtime-visitor');
 
-        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\RealtimeRest::class,
-            'RealtimeRest.php', ['siteId' => $site['site_id'], 'visitorId' => '8899500000000001']);
+        $resp = $this->ask(['siteId' => $site['site_id'], 'visitorId' => '8899500000000001']);
 
         $this->assertSame(200, $resp['status']);
         $this->assertSame('8899500000000001', $resp['data']['visitor']);
@@ -80,8 +89,7 @@ final class RealtimeRestControllerTest extends RestControllerTestCase
 
         $site = $this->makeSite('realtime-badvisitor');
 
-        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\RealtimeRest::class,
-            'RealtimeRest.php', ['siteId' => $site['site_id'], 'visitorId' => 'abc']);
+        $resp = $this->ask(['siteId' => $site['site_id'], 'visitorId' => 'abc']);
 
         $this->assertSame(400, $resp['status']);
         $this->assertStringContainsString('A visitor id is a whole number.', $resp['raw']);

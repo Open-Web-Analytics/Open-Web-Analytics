@@ -2,7 +2,7 @@ import { OWA } from '../../modules/Base/src/reporting/owa.format.js';
 import '../../modules/Base/src/reporting/owa.realtime.js';
 
 /**
- * What the realtime screen draws from one answer of v1/realtime.
+ * What the realtime screen draws from one answer of base.realtimeAjax.
  *
  * Page titles, paths and campaign names are what visitors' browsers sent, so
  * the check that matters most is that none of it becomes markup.
@@ -86,6 +86,24 @@ test('the counts, thirty bars, an empty card and the queue note', () => {
     expect(root.querySelector('[data-card="devices"] tbody').textContent).toBe('None in the last 30 minutes');
     expect(root.querySelector('.owa_realtimeQueued').hidden).toBe(false);
     expect(root.querySelector('.owa_realtimeRecent li').getAttribute('data-visitor')).toBe('8899300000000001');
+});
+
+test('it asks its Ajax action for its Property, and one visitor by id, with the nonce', async () => {
+    document.body.innerHTML = FRAME;
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ data: ANSWER, error: null }) }));
+
+    const rt = new OWA.realtime(document.getElementById('rt'), { apiUrl: '/index.php?owa_do=base.realtimeAjax', nonce: 'n', propertyId: 42, mapUrl: '' });
+
+    await rt.load();
+    await rt.showVisitor('8899300000000001');
+
+    expect(global.fetch.mock.calls.map((c) => [c[0], c[1].method, JSON.parse(c[1].body)])).toEqual([
+        ['/index.php?owa_do=base.realtimeAjax', 'POST', { propertyId: '42', nonce: 'n' }],
+        ['/index.php?owa_do=base.realtimeAjax', 'POST', { propertyId: '42', visitorId: '8899300000000001', nonce: 'n' }],
+    ]);
+    expect(rt.last).toEqual(ANSWER);
+
+    delete global.fetch;
 });
 
 test('a refused refresh stops polling and says to reload', async () => {

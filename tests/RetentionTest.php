@@ -125,7 +125,7 @@ final class RetentionTest extends TestCase
     /** The preview route reads only whole months; anything else is no change. */
     public function testThePreviewRouteReadsOnlyWholeMonths(): void
     {
-        $proposed = \OWA\Module\Base\Controller\RetentionPreviewRest::proposed([
+        $proposed = \OWA\Module\Base\Controller\RetentionPreviewAjax::proposed([
             'raw' => '12', 'cube_default' => 'lots', 'cube' => '-1', 'property_id' => 'x',
         ]);
 
@@ -134,7 +134,7 @@ final class RetentionTest extends TestCase
         \OWA\Core\CoreAPI::setSetting('base', Retention::CUBE, 9);
 
         $this->assertSame(['property_id' => '5', 'cube' => 9],
-            \OWA\Module\Base\Controller\RetentionPreviewRest::proposed(['property_id' => '5', 'cube_inherit' => '1']),
+            \OWA\Module\Base\Controller\RetentionPreviewAjax::proposed(['property_id' => '5', 'cube_inherit' => '1']),
             'taking the install\'s window previews as that window');
     }
 
@@ -154,7 +154,7 @@ final class RetentionTest extends TestCase
         }
 
         $this->assertSame(['raw' => 0, 'cube_default' => 6],
-            \OWA\Module\Base\Controller\RetentionPreviewRest::proposed(['raw' => '', 'cube_default' => '6']),
+            \OWA\Module\Base\Controller\RetentionPreviewAjax::proposed(['raw' => '', 'cube_default' => '6']),
             'a field cleared is "keep everything", and is still asked about');
 
         $html = \OWA\Module\Base\Classes\SettingsForm::field('base', Retention::RAW);
