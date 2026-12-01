@@ -290,8 +290,8 @@ final class TemplateScriptDataTest extends TestCase
         $this->requireDb();
 
         $html = $this->report( 'browsers', [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions', 'chartMetric' => 'sessions' ],
-            'ecommerce'  => [ 'label' => 'Sales & returns', 'metrics' => 'transactions', 'chartMetric' => 'transactions' ],
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ], 'chartMetric' => 'sessions' ],
+            'ecommerce'  => [ 'label' => 'Sales & returns', 'metrics' => [ 'transactions' ], 'chartMetric' => 'transactions' ],
         ] );
 
         $item = $this->configs( $html, 'report:item' );

@@ -674,7 +674,7 @@ final class PropertyScopedReportingTest extends TestCase
 
     public function testTheHeatmapsQueryKeepsASiteIdAsAFilter(): void
     {
-        $c   = new \OWA\Module\Base\Controller\OverlayClicks(['metrics' => 'eventCount', 'siteId' => self::TWO, 'period' => 'today']);
+        $c   = new \OWA\Module\Base\Controller\OverlayClicks(['pagePath' => '/a', 'siteId' => self::TWO, 'period' => 'today']);
         $rsm = (new ReflectionMethod($c, 'runner'))->invoke($c)->resultSetManager();
 
         $this->assertSame(self::TWO, $rsm->query_params['siteId'] ?? null,
