@@ -66,7 +66,7 @@ trait ReportWidgetRunner
                 $this->assertArrayHasKey( $metricSet, $sets,
                     "the Property does not offer the '$metricSet' metric set" );
 
-                $query['metrics'] = \OWA\Module\Base\Classes\QueryParts::fromText( 'metrics', $sets[ $metricSet ]['metrics'] );
+                $query['metrics'] = $sets[ $metricSet ]['metrics'];
             }
         }
 
