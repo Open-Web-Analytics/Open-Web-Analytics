@@ -160,8 +160,8 @@ test.describe('e-commerce reporting', () => {
         expect(text).toContain('Revenue Per Session');
     });
 
-    // An unresolvable sort comes back as a null sortColumn/sortOrder, which
-    // throws while building the grid. The page still renders, so the only trace
+    // An unresolvable sort once came back as a null sort, which threw while
+    // building the grid. The page still renders, so the only trace
     // is the browser console.
     test('no report page raises a browser console error', async ({ page }) => {
         // The dimension-resolution warning that started this work was invisible

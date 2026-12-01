@@ -66,7 +66,7 @@ class ReportDomstreams extends \OWA\Core\ReportController implements \OWA\Module
         $recordings = $this->listRecordings( $page_path, $subjects, $page );
         $total      = $this->countRecordings( $page_path, $subjects );
 
-        $this->set( 'domstreams', $this->asResultSet( $recordings, $total ) );
+        $this->set( 'domstreams', $this->asResultSet( $recordings ) );
         $this->set( 'domstreams_total', $total );
         $this->set( 'domstreams_pagination', (object) [
             'page'        => $page,
@@ -235,17 +235,15 @@ class ReportDomstreams extends \OWA\Core\ReportController implements \OWA\Module
     }
 
     /**
-     * The recordings in a result set's shape, for the grid.
-     *
-     * resultsTotal is every recording the report lists, on all its pages: the
-     * count domstreams_total holds. The set carries no page or resultsPerPage,
-     * so OWA.dataGrid.range() adds no offset to it.
+     * The recordings in a result set's shape (PaginatedResultSet::FIELDS),
+     * for the grid. The report pages them itself (domstreams_pagination), so
+     * the set carries no page, resultsPerPage or count, and the grid draws no
+     * pager of its own.
      *
      * @param  list<Row> $recordings this page of them, as listRecordings() answers it
-     * @param  int       $total      every recording listed, as countRecordings() answers it
-     * @return array{resultsRows: list<ResultRow>, resultsReturned: int, resultsTotal: int, guid: string}
+     * @return array{resultsRows: list<ResultRow>, guid: string}
      */
-    private function asResultSet( array $recordings, $total ) {
+    private function asResultSet( array $recordings ) {
 
         $rows = [];
 
@@ -278,10 +276,8 @@ class ReportDomstreams extends \OWA\Core\ReportController implements \OWA\Module
         }
 
         return [
-            'resultsRows'     => $rows,
-            'resultsReturned' => count( $rows ),
-            'resultsTotal'    => $total,
-            'guid'            => md5( json_encode( $rows ) ),
+            'resultsRows' => $rows,
+            'guid'        => md5( json_encode( $rows ) ),
         ];
     }
 

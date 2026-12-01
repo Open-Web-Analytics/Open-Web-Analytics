@@ -10,13 +10,28 @@ import './owa.fieldchooser.js';
 import { closeMetricInfo, describeMetric } from './owa.metricinfo.js';
 import { describeChange } from './owa.periodpicker.js';
 
+/**
+ * A result set, as base.reportQueryAjax answers it: the fields the server
+ * declares (PaginatedResultSet::FIELDS, OWA.resultSet.FIELDS) and no others.
+ */
 OWA.resultSet = function( attributes ) {
 
-    for (var attribute in attributes) {
+    var that = this;
 
-        this[attribute] = attributes[attribute];
-    }
+    OWA.resultSet.FIELDS.forEach( function ( name ) {
+
+        if ( attributes && Object.prototype.hasOwnProperty.call( attributes, name ) ) {
+            that[ name ] = attributes[ name ];
+        }
+    } );
 };
+
+/** The response's fields, as PaginatedResultSet::FIELDS declares them (tests/fixtures/result_set_contract.json). */
+OWA.resultSet.FIELDS = [
+    'aggregates', 'resultsRows', 'page', 'resultsPerPage', 'more', 'totalRows', 'totalCapped', 'query',
+    'timePeriod', 'labels', 'compare', 'asOf', 'currencyExponent', 'relatedDimensions', 'relatedMetrics',
+    'notReady', 'unavailable', 'errors', 'request_errors', 'guid'
+];
 
 /**
  * A report query (base.reportQueryAjax) as the widgets hold it: an object,
@@ -409,7 +424,9 @@ OWA.resultSetExplorer.prototype = {
     },
 
     /**
-     * Show this page, at this many rows a page.
+     * Show this page, at this many rows a page. Another page size starts
+     * again at page 1: page N is rows (N - 1) * resultsPerPage + 1 to
+     * N * resultsPerPage, so a page number means nothing at another size.
      *
      * @param int page           1 is the first
      * @param int resultsPerPage
@@ -417,9 +434,15 @@ OWA.resultSetExplorer.prototype = {
     changePage : function ( page, resultsPerPage ) {
 
         var changes = { page: page };
+        var current = this.resultSet && this.resultSet.query ? parseInt( this.resultSet.query.resultsPerPage, 10 ) : NaN;
 
         if ( resultsPerPage ) {
+
             changes.resultsPerPage = resultsPerPage;
+
+            if ( parseInt( resultsPerPage, 10 ) !== current ) {
+                changes.page = 1;
+            }
         }
 
         this.getNewResultSet( this.queryWith( changes ) );
@@ -1451,6 +1474,33 @@ OWA.dataGrid.emptyText = function ( rs, own ) {
 };
 
 /**
+ * How many pages a result set has: its counted rows (totalRows) over
+ * resultsPerPage, or, with no count, one past this page while there are more.
+ */
+OWA.dataGrid.pages = function ( rs ) {
+
+    var per  = parseInt( rs.resultsPerPage, 10 ) || 0;
+    var page = parseInt( rs.page, 10 ) || 1;
+
+    if ( per && rs.totalRows !== undefined && rs.totalRows !== null ) {
+        return Math.max( 1, Math.ceil( ( parseInt( rs.totalRows, 10 ) || 0 ) / per ) );
+    }
+
+    return page + ( rs.more ? 1 : 0 );
+};
+
+/**
+ * The result set's sort, as its query asked for it: the first item of
+ * query.sort, {name, desc}; no name when it is unsorted.
+ */
+OWA.dataGrid.sortOf = function ( rs ) {
+
+    var first = OWA.reportQuery.list( rs && rs.query, 'sort' )[0] || {};
+
+    return { name: first.name, desc: first.descending === true || first.descending === '1' };
+};
+
+/**
  * Which rows a page shows, and of how many.
  *
  * The server counts the rows apart from the page, up to ten pages past it
@@ -1464,7 +1514,7 @@ OWA.dataGrid.range = function ( rs ) {
 
     var per      = parseInt( rs.resultsPerPage, 10 ) || 0;
     var page     = parseInt( rs.page, 10 ) || 1;
-    var returned = parseInt( rs.resultsReturned, 10 ) || 0;
+    var returned = ( rs.resultsRows || [] ).length;
     var offset   = per * ( page - 1 );
     var counted  = rs.totalRows !== undefined && rs.totalRows !== null;
 
@@ -1908,7 +1958,7 @@ OWA.dataGrid.prototype = {
 
         var that     = this;
         var explore  = this.options.showExplorerControls !== false && !! rs.query;
-        var pages    = parseInt( rs.total_pages, 10 ) || 1;
+        var pages    = OWA.dataGrid.pages( rs );
         var page     = parseInt( rs.page, 10 ) || 1;
 
         // A card shows more rows with the bar under them, not pages.
@@ -2241,7 +2291,7 @@ OWA.dataGrid.prototype = {
         columns.forEach( function ( col ) {
 
             var $th = jQuery( '<th scope="col"></th>' ).attr( 'data-column', col.name );
-            var sorted = rs.sortColumn === col.name;
+            var sorted = OWA.dataGrid.sortOf( rs ).name === col.name;
 
             $th.addClass( col.kind === 'dimension' ? 'owa_gridDim' : 'owa_gridMetric' );
 
@@ -2257,7 +2307,7 @@ OWA.dataGrid.prototype = {
                 $th.addClass( 'is-sorted' );
             }
 
-            $th.attr( 'aria-sort', sorted ? ( rs.sortOrder === 'desc' ? 'descending' : 'ascending' ) : 'none' );
+            $th.attr( 'aria-sort', sorted ? ( OWA.dataGrid.sortOf( rs ).desc ? 'descending' : 'ascending' ) : 'none' );
 
             var slot = lists.shown.indexOf( col.name );
 
@@ -2279,8 +2329,8 @@ OWA.dataGrid.prototype = {
     sortHeading : function ( rs, col, meta ) {
 
         var that   = this;
-        var sorted = rs.sortColumn === col.name;
-        var desc   = sorted && rs.sortOrder === 'desc';
+        var sorted = OWA.dataGrid.sortOf( rs ).name === col.name;
+        var desc   = sorted && OWA.dataGrid.sortOf( rs ).desc;
 
         /*
          * A metric sorts largest first, a dimension A to Z; a second click on
@@ -2793,7 +2843,7 @@ OWA.dataGrid.prototype = {
 
         [ [ 'asc', OWA.l( 'Sort A to Z' ) ], [ 'desc', OWA.l( 'Sort Z to A' ) ] ].forEach( function ( s ) {
 
-            var on = rs.sortColumn === mine && ( rs.sortOrder === 'desc' ) === ( s[0] === 'desc' );
+            var on = OWA.dataGrid.sortOf( rs ).name === mine && OWA.dataGrid.sortOf( rs ).desc === ( s[0] === 'desc' );
 
             $sorts.append( jQuery( '<button type="button" class="owa_gridPopOption"></button>' )
                 .toggleClass( 'is-current', on )
@@ -3034,7 +3084,7 @@ OWA.linkTrendToGrid = function ( trend, grid, count ) {
 
     count = count || OWA.GRID_ROWS_CHARTED;
 
-    var sortedBy = grid.resultSet ? grid.resultSet.sortColumn : undefined;
+    var sortedBy = grid.resultSet ? OWA.dataGrid.sortOf( grid.resultSet ).name : undefined;
 
     var isMetric = function ( rs, name ) {
 
@@ -3048,7 +3098,7 @@ OWA.linkTrendToGrid = function ( trend, grid, count ) {
 
         var rs = grid.resultSet;
 
-        if ( rs && isMetric( rs, metric ) && ! ( rs.sortColumn === metric && rs.sortOrder === 'desc' ) ) {
+        if ( rs && isMetric( rs, metric ) && ! ( OWA.dataGrid.sortOf( rs ).name === metric && OWA.dataGrid.sortOf( rs ).desc ) ) {
 
             grid.changeSort( metric, 'desc' );
         }
@@ -3065,9 +3115,9 @@ OWA.linkTrendToGrid = function ( trend, grid, count ) {
 
         // A new sort by a metric: chart it. Not the first load -- the report
         // names what its chart draws.
-        var resorted = rs.sortColumn !== sortedBy;
+        var resorted = OWA.dataGrid.sortOf( rs ).name !== sortedBy;
 
-        sortedBy = rs.sortColumn;
+        sortedBy = OWA.dataGrid.sortOf( rs ).name;
 
         var dims = OWA.reportQuery.list( rs.query, 'dimensions' );
 
@@ -3108,7 +3158,7 @@ OWA.linkTrendToGrid = function ( trend, grid, count ) {
 
             trend.areaChart.plotRows( dims, rows, label );
 
-            if ( resorted && isMetric( rs, rs.sortColumn ) && trend.areaChart.changeMetric( rs.sortColumn ) ) {
+            if ( resorted && isMetric( rs, sortedBy ) && trend.areaChart.changeMetric( sortedBy ) ) {
 
                 trend.markChartedMetric();
             }

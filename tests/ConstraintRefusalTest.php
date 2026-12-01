@@ -229,7 +229,7 @@ final class ConstraintRefusalTest extends TestCase
 
         $rs = $rsm->getResults();
 
-        $this->assertSame(0, (int) $rs->resultsTotal,
+        $this->assertSame(0, (int) $rs->rowsRead,
             'a refused request must not return rows -- unfiltered numbers look real');
         $this->assertNotEmpty($rs->request_errors,
             'the caller must be told why nothing came back');

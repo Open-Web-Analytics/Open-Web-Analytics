@@ -2,8 +2,15 @@
 namespace OWA\Module\Base\Classes;
 
 /**
- * Pagination
- * 
+ * A result set: what a report query answers (ResultSetManager::getResults(),
+ * base.reportQueryAjax, POST base/v2/reports).
+ *
+ * Its response is FIELDS and nothing else (jsonSerialize()): each declared
+ * once, here, with its type and what it holds. OWA.resultSet copies the same
+ * names, tests/fixtures/result_set_contract.json pins them, and the wiki's
+ * table of them is generated from FIELDS.
+ *
+ * Page N is rows (N - 1) * resultsPerPage + 1 to N * resultsPerPage.
  *
  * @phpstan-import-type PeriodInfo from \OWA\Module\Base\Classes\TimePeriod
  * @phpstan-import-type Readiness from \OWA\Module\Base\Classes\Cube\Status
@@ -12,7 +19,34 @@ namespace OWA\Module\Base\Classes;
  * @phpstan-type RelatedDimensions array<string, list<array{name: string, label: string, description: string, group_label: string, data_type: string}>>
  * @phpstan-type RelatedMetrics array<string, list<array{name: string, label: string, description: string, group: string, group_label: string, metric_type: string}>>
  */
-class PaginatedResultSet {
+class PaginatedResultSet implements \JsonSerializable {
+
+    /**
+     * The response's fields: name => [type, description], in the order a
+     * reader meets them.
+     */
+    const FIELDS = [
+        'aggregates'        => [ 'type' => 'object', 'description' => 'The totals over every row: metric name => cell.' ],
+        'resultsRows'       => [ 'type' => 'list', 'description' => 'The rows of this page, each name => cell. Empty without dimensions.' ],
+        'page'              => [ 'type' => 'integer', 'description' => 'This page, from 1: rows (page - 1) * resultsPerPage + 1 to page * resultsPerPage.' ],
+        'resultsPerPage'    => [ 'type' => 'integer|null', 'description' => 'Rows a page. null when the result set is not paged.' ],
+        'more'              => [ 'type' => 'boolean|null', 'description' => 'true when a row exists past this page.' ],
+        'totalRows'         => [ 'type' => 'integer|null', 'description' => 'The rows of the result, counted up to ten pages past this one. null when the result set is not paged.' ],
+        'totalCapped'       => [ 'type' => 'boolean', 'description' => 'true when the count stopped ten pages past this one, and totalRows is a lower bound.' ],
+        'query'             => [ 'type' => 'object|null', 'description' => 'The request as it was taken, the defaults filled: its parameters, with page and resultsPerPage. Post it again with another page for that page.' ],
+        'timePeriod'        => [ 'type' => 'object|null', 'description' => 'period, startDate, endDate, startTime, endTime, label, currentHour, axisEndDate.' ],
+        'labels'            => [ 'type' => 'object|null', 'description' => 'Name => label for each metric and dimension of the query, rows or none.' ],
+        'compare'           => [ 'type' => 'object|null', 'description' => 'The comparison, when compare was asked for: compare, startDate, endDate and its aggregates.' ],
+        'asOf'              => [ 'type' => 'integer|null', 'description' => 'When the cube rows read were built, Unix time. null with no rows.' ],
+        'currencyExponent'  => [ 'type' => 'integer', 'description' => 'How many digits of a currency value are below the major unit, for the Property\'s currency.' ],
+        'relatedDimensions' => [ 'type' => 'object', 'description' => 'The dimensions that could be added to this query, by group.' ],
+        'relatedMetrics'    => [ 'type' => 'object', 'description' => 'The metrics that could be added to this query, by group.' ],
+        'notReady'          => [ 'type' => 'object|null', 'description' => 'Why the Property has no cube yet. null otherwise.' ],
+        'unavailable'       => [ 'type' => 'string|null', 'description' => 'Why the database could not answer. null otherwise.' ],
+        'errors'            => [ 'type' => 'list|null', 'description' => 'Messages about the query, the request errors among them.' ],
+        'request_errors'    => [ 'type' => 'list', 'description' => 'The messages that refused the query: it was not run.' ],
+        'guid'              => [ 'type' => 'string|null', 'description' => 'A hash of the result set, which changes when its content does.' ],
+    ];
 
     /**
      * Unique hash of result set used by front end
@@ -33,26 +67,12 @@ class PaginatedResultSet {
     public $resultsPerPage = 25;
     
     /**
-     * The total number of result rows available
-     * in the database
+     * How many rows the query read for this page: a row past the page at
+     * most, which is how `more` is known. Not in the response.
      *
      * @var int
      */
-    public $resultsTotal = 0;
-    
-    /**
-     * The total number of result rows
-     * contained in this result set
-     *
-     * @var int|null
-     */
-    public $resultsReturned;
-    
-    /** @var string|null */
-    public $sortColumn;
-    
-    /** @var string|null asc or desc */
-    public $sortOrder;
+    public $rowsRead = 0;
 
     /**
      * Aggregate values for metrics
@@ -85,18 +105,11 @@ class PaginatedResultSet {
     
     /** @var int|null */
     public $page = 1;
-    
-    /**
-     * Total number of pages of results available
-     *
-     * @var float|null
-     */
-    public $total_pages;
 
     /**
      * The query that produced these results, as base.reportQueryAjax and
      * POST base/v2/reports take it, with this page and page size
-     * (setResultSetUrls()). Null before generate().
+     * (setQuery()). Null before generate().
      *
      * @var array<string, mixed>|null
      */
@@ -115,13 +128,6 @@ class PaginatedResultSet {
      * @var RelatedMetrics group => metrics
      */
     public $relatedMetrics = [];
-    
-    /**
-     * The list of params that make up the query
-     *
-     * @var array<string, mixed>|null
-     */
-    public $queryParams;
     
     /**
      * When the newest data this result reads was built, as unix seconds: the
@@ -241,22 +247,12 @@ class PaginatedResultSet {
      * @return void
      */
     public function countResults( $results = [] ) {
-        
-        $results = $results ?: [];
-        
-        $this->resultsTotal = count( $results );
 
-        if ($this->resultsPerPage) {
-            
-            $this->total_pages = ceil( ( $this->resultsTotal + $this->calculateOffset() ) / $this->resultsPerPage );
-        
-            if ( $this->resultsTotal <= $this->resultsPerPage ) {
-            // no more pages
-            } else {
-                // more pages
-                $this->setMorePages();
+        $this->rowsRead = count( $results ?: [] );
 
-            }
+        if ( $this->resultsPerPage && $this->rowsRead > $this->resultsPerPage ) {
+
+            $this->setMorePages();
         }
     }
 
@@ -269,18 +265,12 @@ class PaginatedResultSet {
 
         $this->totalRows   = max( 0, (int) $rows );
         $this->totalCapped = (bool) $capped;
-
-        if ( $this->resultsPerPage ) {
-
-            $this->total_pages = max( 1, (int) ceil( $this->totalRows / $this->resultsPerPage ) );
-        }
     }
 
     /**
      * Rows from another query after this page's own: as many as the page has
      * room for. $fetched is how many that query read, a row past the page at most,
-     * and is counted with this page's (countResults()), so the pager and the
-     * next link reach them.
+     * and is counted with this page's (countResults()), so `more` reaches them.
      *
      * @param array<ResultRow> $rows
      * @param int   $fetched
@@ -290,43 +280,23 @@ class PaginatedResultSet {
 
         $room = max( 0, (int) $this->resultsPerPage - count( (array) $this->resultsRows ) );
 
-        $this->resultsRows     = array_merge( array_values( (array) $this->resultsRows ), array_slice( array_values( $rows ), 0, $room ) );
-        $this->resultsReturned = count( $this->resultsRows );
-        $this->resultsTotal    = (int) $this->resultsTotal + (int) $fetched;
+        $this->resultsRows = array_merge( array_values( (array) $this->resultsRows ), array_slice( array_values( $rows ), 0, $room ) );
+        $this->rowsRead    = (int) $this->rowsRead + (int) $fetched;
 
-        if ( $this->resultsPerPage ) {
+        if ( $this->resultsPerPage && $this->rowsRead > $this->resultsPerPage ) {
 
-            // A counted total is set by its caller (setTotalRows()); otherwise the rows read are what is known.
-            if ( $this->totalRows === null ) {
-
-                $this->total_pages = ceil( ( $this->resultsTotal + $this->calculateOffset() ) / $this->resultsPerPage );
-            }
-
-            if ( $this->resultsTotal > $this->resultsPerPage ) {
-
-                $this->setMorePages();
-            }
+            $this->setMorePages();
         }
 
-        $this->setResultSetUrls( (array) $this->queryParams );
         $this->createResultSetHash();
     }
 
     /**
-     * @return int
+     * @return int the rows of this page
      */
     public function getRowCount() {
 
-        return $this->resultsTotal;
-    }
-    
-    /**
-     * @param  array<string, mixed> $params
-     * @return void
-     */
-    public function setQueryParams( $params ) {
-        
-        $this->queryParams = $params;
+        return count( (array) $this->resultsRows );
     }
 
     /**
@@ -361,12 +331,9 @@ class PaginatedResultSet {
         
                 $this->resultsRows = $results;
             }
-
-            $this->resultsReturned = count( $this->resultsRows );
         }
-        
-        // add REST request urls
-        $this->setResultSetUrls( $query_params );
+
+        $this->setQuery( $query_params );
         
         // geenrated a unique hash of the results
         $this->createResultSetHash();
@@ -382,9 +349,7 @@ class PaginatedResultSet {
      * @param  array<string, mixed> $query_params
      * @return void
      */
-    public function setResultSetUrls( $query_params ) {
-
-        $this->setQueryParams( $query_params );
+    public function setQuery( $query_params ) {
 
         $this->query = (array) $query_params;
 
@@ -520,6 +485,24 @@ class PaginatedResultSet {
         unset( $content['guid'], $content['relatedDimensions'], $content['relatedMetrics'] );
 
         $this->guid = md5( serialize( $content ) );
+    }
+
+    /**
+     * The response: FIELDS, each as this result set holds it, and nothing
+     * else.
+     *
+     * @return array<string, mixed>
+     */
+    public function jsonSerialize(): array {
+
+        $out = [];
+
+        foreach ( array_keys( self::FIELDS ) as $name ) {
+
+            $out[ $name ] = $this->$name;
+        }
+
+        return $out;
     }
 
     /**

@@ -589,7 +589,7 @@ final class ReportQueryTest extends RestControllerTestCase
         $data = $this->comparedGrid($site, ['metrics' => [ 'pageViews', 'totalUsers' ]]);
 
         $this->assertSame([['/a', 3, 1], ['/b', 1, null], ['/c', 0, 5], ['/d', 0, 2]], self::compared($data));
-        $this->assertSame(4, (int) $data['resultsTotal']);
+        $this->assertCount(4, $data['resultsRows']);
 
         $c = $data['resultsRows'][2];
         $this->assertSame('0', (string) $c['pageViews']['formatted_value']);
@@ -657,12 +657,15 @@ final class ReportQueryTest extends RestControllerTestCase
              'siteId' => $site, 'resultsPerPage' => 2, 'page' => $page])['data'];
 
         $first = $grid(1);
-        $this->assertSame(3, (int) $first['resultsTotal'], 'the page and one row');
-        $this->assertSame([20, true, 10], [(int) $first['totalRows'], (bool) $first['totalCapped'], (int) $first['total_pages']],
+        $this->assertCount(2, $first['resultsRows']);
+        $this->assertTrue($first['more'], 'a row past the page');
+        $this->assertSame([20, true], [(int) $first['totalRows'], (bool) $first['totalCapped']],
             'counted ten pages on, and no further');
 
         $late = $grid(12);
-        $this->assertSame([25, false, 13], [(int) $late['totalRows'], (bool) $late['totalCapped'], (int) $late['total_pages']]);
+        $this->assertSame([25, false], [(int) $late['totalRows'], (bool) $late['totalCapped']]);
+        $this->assertSame(['/p23', '/p24'], array_map(fn ($r) => $r['pagePath']['value'], $late['resultsRows']),
+            'page 12 is rows 23 and 24');
 
         $past = $grid(14);
         $this->assertSame([], $past['resultsRows']);
@@ -685,7 +688,7 @@ final class ReportQueryTest extends RestControllerTestCase
         $data = $this->comparedGrid($site);
 
         $this->assertSame([['/a', 0, 2], ['/b', 0, 1]], self::compared($data));
-        $this->assertSame(2, (int) $data['resultsTotal']);
+        $this->assertCount(2, $data['resultsRows']);
         $this->assertSame([0, 3], [(int) $data['aggregates']['pageViews']['value'], (int) $data['aggregates']['pageViews']['compare_value']]);
 
         // A second page of an empty period starts where the comparison's rows do.

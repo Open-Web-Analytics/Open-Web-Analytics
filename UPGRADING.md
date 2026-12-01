@@ -360,6 +360,26 @@ For module authors:
   | `OWA.dataGrid.parseConstraints()`, `formatConstraints()`, `parseClause()`, `constraintValue()`, `readConstraintValue()`, `operators()` | `OWA.reportQuery.filters()`, `withFilters()` |
   | `OWA.filterPills.parse()`, `stringify()`, `split()`, and a pill set's `set()` and `get()` | `setParts()`, `getParts()`, `partsOf()`, `byKind()` |
 
+### A result set answers with its declared fields
+
+A result set (`base.reportQueryAjax`, `POST base/v2/reports`) answers with the
+fields `PaginatedResultSet::FIELDS` declares, and no others. Paging is `page`,
+`resultsPerPage`, `more`, `totalRows` and `totalCapped`, with `query`, the
+request as it was taken: page N is rows (N − 1) × `resultsPerPage` + 1 to
+N × `resultsPerPage`, and another page is the same `query` posted with another
+`page`.
+
+| Removed | Use |
+|---|---|
+| `resultsReturned` | the length of `resultsRows` |
+| `resultsTotal` | `more`; on the PHP object, `rowsRead` |
+| `total_pages` | `totalRows` over `resultsPerPage`, rounded up |
+| `sortColumn`, `sortOrder` | `query.sort` |
+| `queryParams` | `query` |
+| `PaginatedResultSet::setResultSetUrls()`, `setQueryParams()` | `setQuery()` |
+
+`OWA.resultSet` keeps the same fields (`OWA.resultSet.FIELDS`) from an answer.
+
 ### Settings screens have no breadcrumb, and Events is under Visitors
 
 The line above a settings screen naming its Organization, Property and Profile

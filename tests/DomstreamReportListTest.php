@@ -201,19 +201,20 @@ final class DomstreamReportListTest extends TestCase
     }
 
     /**
-     * The grid's result set totals every recording listed, as the count above
-     * the grid does, not the rows of the page it holds.
+     * The grid's result set is this page's recordings, in a result set's
+     * declared fields: the report pages them itself.
      */
-    public function testTheResultSetTotalsEveryRecordingNotThePage(): void
+    public function testTheResultSetIsThePagesRecordingsInDeclaredFields(): void
     {
-        $set = $this->call('asResultSet', [], array_slice(array_values($this->recordings()), 0, 2), 3);
+        $set = $this->call('asResultSet', [], array_slice(array_values($this->recordings()), 0, 2));
 
-        $this->assertSame(2, $set['resultsReturned']);
-        $this->assertSame(3, $set['resultsTotal']);
+        $this->assertCount(2, $set['resultsRows']);
+        $this->assertSame([], array_diff(array_keys($set), array_keys(\OWA\Module\Base\Classes\PaginatedResultSet::FIELDS)),
+            'only the fields a result set declares');
     }
 
-    /** As the report renders it: a page past the last row holds none, of three. */
-    public function testTheReportsResultSetTotalIsItsCount(): void
+    /** As the report renders it: a page past the last row holds none, and the report's pager says it is past the last. */
+    public function testAPagePastTheLastHoldsNone(): void
     {
         $controller = $this->controller(['page' => 2]);
         $controller->action();
@@ -221,8 +222,8 @@ final class DomstreamReportListTest extends TestCase
         $set = (array) $controller->data['domstreams'];
 
         $this->assertSame(3, $controller->data['domstreams_total']);
-        $this->assertSame(0, $set['resultsReturned']);
-        $this->assertSame(3, $set['resultsTotal']);
+        $this->assertSame([], $set['resultsRows']);
+        $this->assertSame(['page' => 2, 'total_pages' => 1], (array) $controller->data['domstreams_pagination']);
     }
 
     public function testTheGridRowCarriesFormattedValuesAndPlayerData(): void

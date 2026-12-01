@@ -423,8 +423,7 @@ describe( 'OWA.linkTrendToGrid', () => {
     describe( 'the chart\'s metric and the grid\'s sort are one choice', () => {
 
         const sortedBy = ( column ) => ( {
-            query: { metrics: [ 'visits', 'pageViews' ], dimensions: [ 'browserType' ] },
-            sortColumn: column, sortOrder: 'desc',
+            query: { metrics: [ 'visits', 'pageViews' ], dimensions: [ 'browserType' ], sort: [ { name: column, descending: true } ] },
             resultsRows: [ {
                 browserType: { value: 'Chrome', formatted_value: 'Chrome', result_type: 'dimension' },
                 visits: { value: 3, result_type: 'metric' },

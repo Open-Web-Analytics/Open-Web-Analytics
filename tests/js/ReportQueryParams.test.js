@@ -172,8 +172,12 @@ describe( 'the query a grid asks for next', () => {
         explorer.changePage( 4 );
         expect( requested ).toEqual( params( { page: 4 } ) );
 
+        // Another page size starts again at page one.
         explorer.changePage( 2, 50 );
-        expect( requested ).toEqual( params( { page: 2, resultsPerPage: 50 } ) );
+        expect( requested ).toEqual( params( { page: 1, resultsPerPage: 50 } ) );
+
+        explorer.changePage( 2, 25 );
+        expect( requested ).toEqual( params( { page: 2 } ) );
     } );
 } );
 
