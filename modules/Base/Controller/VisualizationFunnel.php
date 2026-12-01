@@ -304,12 +304,10 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
         }
 
         return [
-            'resultsRows'     => $rows,
-            'resultsReturned' => count( $rows ),
-            'resultsTotal'    => count( $rows ),
+            'resultsRows' => $rows,
             // The grid skips a redraw when the guid is unchanged, so it has to
             // differ whenever the numbers do.
-            'guid'            => md5( json_encode( $rows ) ),
+            'guid'        => md5( json_encode( $rows ) ),
         ];
     }
 

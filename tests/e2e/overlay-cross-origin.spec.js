@@ -180,20 +180,21 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
          * prefix of the response, so JSON.parse would throw on a perfectly good
          * body and report a data problem that is really a truncation.
          *
-         * On resultsTotal, and NOT on the presence of 'clickX' or 'resultsRows'.
-         * Those strings appear in the envelope's own self/next links, which echo
-         * the request's dimensions back -- so an EMPTY result set contains every
-         * one of them, and asserting on them passes whether or not a single
-         * click was found. Verified by breaking the fixture's document row: the
-         * substring version stayed green with nothing joined.
+         * On the eventCount total, and NOT on the presence of 'clickX' or
+         * 'resultsRows'. Those strings appear in the envelope's own query and
+         * labels, which name the request's dimensions -- so an EMPTY result
+         * set contains every one of them, and asserting on them passes whether
+         * or not a single click was found. The total is the response's first
+         * field group, before the rows (PaginatedResultSet::FIELDS), so a prefix of the
+         * body holds it, and totalRows with it.
          */
         const body = String(call.body);
 
         const failure = `  body: ${body.slice(0, 600)}`;
 
-        const total = body.match(/"resultsTotal"\s*:\s*"?(\d+)/);
+        const total = body.match(/"eventCount"\s*:\s*\{[^}]*?"value"\s*:\s*"?(\d+)/);
 
-        expect(total, `the response carried no resultsTotal\n${failure}`).not.toBeNull();
+        expect(total, `the response carried no eventCount total\n${failure}`).not.toBeNull();
 
         expect(Number(total[1]),
             `the heatmap query resolved the page but matched no clicks\n${failure}`
@@ -202,7 +203,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         /*
          * AND THE POINTS ARE WEIGHTED.
          *
-         * resultsTotal above zero says clicks came back. It does not say they
+         * An eventCount total above zero says clicks came back. It does not say they
          * were GROUPED -- a heatmap that returned one row per click and plotted
          * every one identically satisfies it exactly as well, and that is the
          * difference between a heat map and a scatter of dots.
@@ -218,9 +219,14 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
             'the overlay fixture no longer reports how many distinct points it seeded'
         ).toBeGreaterThan(0);
 
-        expect(Number(total[1]),
+        // The grouped rows, counted apart from the page (PaginatedResultSet::FIELDS totalRows).
+        const rows = body.match(/"totalRows"\s*:\s*(\d+)/);
+
+        expect(rows, `the response carried no totalRows\n${failure}`).not.toBeNull();
+
+        expect(Number(rows[1]),
             `the heatmap returned a row per CLICK rather than per POINT, so the points carry `
-            + `no weight -- ${fx.clicks} clicks came back as ${total[1]} rows and should have `
+            + `no weight -- ${fx.clicks} clicks came back as ${rows[1]} rows and should have `
             + `come back as ${fx.click_points}\n${failure}`
         ).toBe(fx.click_points);
 

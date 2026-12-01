@@ -2989,7 +2989,7 @@ class ResultSetManager extends \OWA\Core\Base {
 
         if ( ! $this->resultSet->more ) {
 
-            $returned = (int) $this->resultSet->resultsReturned;
+            $returned = count( (array) $this->resultSet->resultsRows );
 
             // A page past the last row says nothing of where they end: counted.
             $this->resultSet->setTotalRows( $returned || ! $offset ? $offset + $returned : $this->countGroups(), false );
@@ -3305,22 +3305,10 @@ class ResultSetManager extends \OWA\Core\Base {
                 
                     $sorts = $this->params['orderby'];
                     
-                    // apply sort by
+                    // apply sort by; the result set says it in its query's sort
                     if ($sorts) {
-                        
+
                         $this->applySorts();
-                    
-                        foreach ($sorts as $sort) {
-                            $this->resultSet->sortColumn = $sort[0];
-                            
-                            if (isset($sort[1])){
-                                
-                                $this->resultSet->sortOrder = strtolower($sort[1]);
-                            } else {
-                                
-                                $this->resultSet->sortOrder = 'asc';
-                            }
-                        }
                     }
                 }
 

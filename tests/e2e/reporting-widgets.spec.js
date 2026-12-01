@@ -137,7 +137,7 @@ test.describe('every configured report renders in a browser', () => {
             expect(body.data.errors, asked).toEqual([]);
             expect(body.data.request_errors || [], asked).toEqual([]);
             // ...and the server read the same pattern the browser sent.
-            expect(body.data.queryParams.dimensionFilters).toContainEqual({ dimension: 'eventName', operator: '=~', value: '^form_(start|submit)$' });
+            expect(body.data.query.dimensionFilters).toContainEqual({ dimension: 'eventName', operator: '=~', value: '^form_(start|submit)$' });
         }
     });
 

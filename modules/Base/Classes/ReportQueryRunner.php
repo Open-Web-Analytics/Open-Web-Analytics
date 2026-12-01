@@ -338,7 +338,7 @@ class ReportQueryRunner {
         $per     = (int) $rsm->getLimit();
         $offset  = $per * ( max( 1, (int) $rsm->getPage() ) - 1 );
         $ahead   = $per + 1;
-        $fetched = (int) $rs->resultsTotal;
+        $fetched = (int) $rs->rowsRead;
 
         if ( $per < 1 || $rsm->metricConstraints() || $this->wasRefused() ) {
 

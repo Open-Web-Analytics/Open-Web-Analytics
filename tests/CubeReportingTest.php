@@ -480,7 +480,7 @@ final class CubeReportingTest extends TestCase
 
         $rs = $rsm->getResults();
 
-        $this->assertGreaterThan(1, (int) $rs->resultsTotal, 'the fixture has more than one event name');
+        $this->assertGreaterThan(1, (int) $rs->rowsRead, 'the fixture has more than one event name');
         $this->assertCount(1, (array) $rs->resultsRows);
         $this->assertSame(2, $rsm->formatted, 'the totals and the one row on the page');
         $this->assertTrue((bool) $rs->more);

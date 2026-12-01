@@ -52,16 +52,11 @@ function resultSet(overrides = {}) {
 
     return Object.assign({
         // The filters ({name, operator, value} each) as the query's dimensionFilters and metricFilters.
-        query: OWA.reportQuery.withFilters(url({ dimensions: dims, metrics: ['sessions', 'bounceRate'], page: overrides.page || 1 }),
-            overrides.filters || []),
+        query: OWA.reportQuery.withFilters(url({ dimensions: dims, metrics: ['sessions', 'bounceRate'], page: overrides.page || 1,
+            sort: [{ name: 'sessions', descending: true }] }), overrides.filters || []),
         resultsRows: rows,
-        resultsReturned: rows.length,
-        resultsTotal: rows.length,
         resultsPerPage: 25,
         page: 1,
-        total_pages: 1,
-        sortColumn: 'sessions',
-        sortOrder: 'desc',
         aggregates: {
             sessions: { name: 'sessions', value: 100, formatted_value: '100' },
             bounceRate: { name: 'bounceRate', value: 0.38, formatted_value: '38.00%' },
@@ -102,18 +97,32 @@ afterEach(() => {
 describe('which rows a page shows', () => {
 
     test('the total is the server\'s count', () => {
-        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 2, resultsReturned: 10, resultsTotal: 11, totalRows: 48, totalCapped: false }))
+        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 2, resultsRows: new Array(10).fill({}), more: true, totalRows: 48, totalCapped: false }))
             .toEqual({ start: 11, end: 20, total: 48, more: false });
     });
 
     test('a count stopped ten pages on is a lower bound', () => {
-        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsReturned: 10, resultsTotal: 11, totalRows: 100, totalCapped: true }))
+        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsRows: new Array(10).fill({}), more: true, totalRows: 100, totalCapped: true }))
             .toEqual({ start: 1, end: 10, total: 100, more: true });
     });
 
     test('a result set with no count is as many as it holds', () => {
-        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsReturned: 4 }))
+        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsRows: new Array(4).fill({}) }))
             .toEqual({ start: 1, end: 4, total: 4, more: false });
+    });
+
+    test('the pages are the count over the page size; with no count, one past this page while there are more', () => {
+        expect(OWA.dataGrid.pages({ resultsPerPage: 10, page: 2, totalRows: 48 })).toBe(5);
+        expect(OWA.dataGrid.pages({ resultsPerPage: 10, page: 1, totalRows: 0 })).toBe(1);
+        expect(OWA.dataGrid.pages({ resultsPerPage: 10, page: 3, more: true, totalRows: null })).toBe(4);
+        expect(OWA.dataGrid.pages({ page: 3 })).toBe(3);
+    });
+
+    test('the sort is the first of the query\'s', () => {
+        expect(OWA.dataGrid.sortOf({ query: { sort: [{ name: 'sessions', descending: true }, { name: 'date' }] } })).toEqual({ name: 'sessions', desc: true });
+        expect(OWA.dataGrid.sortOf({ query: { sort: [{ name: 'date', descending: '1' }] } })).toEqual({ name: 'date', desc: true });
+        expect(OWA.dataGrid.sortOf({ query: { sort: [{ name: 'date' }] } })).toEqual({ name: 'date', desc: false });
+        expect(OWA.dataGrid.sortOf({ query: {} })).toEqual({ name: undefined, desc: false });
     });
 });
 
@@ -186,7 +195,7 @@ describe('the table', () => {
     });
 
     test('row numbers continue from the page before', () => {
-        const { $root } = draw(resultSet({ rs: { page: 3, resultsPerPage: 25, total_pages: 3, previous: 'x' } }));
+        const { $root } = draw(resultSet({ rs: { page: 3, resultsPerPage: 25, totalRows: 75 } }));
 
         expect($root.find('tr.owa_gridRow td.owa_gridRowNum').first().text()).toBe('51');
     });
@@ -451,7 +460,7 @@ describe('a heading\'s description', () => {
     test('the arrow points the way the sort goes: down unsorted, the direction when sorted', () => {
         const { $root } = draw(resultSet({ rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), sessions: cell('sessions', 'metric', 1), pageViews: cell('pageViews', 'metric', 2) },
-        ], rs: { query: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1 }), sortOrder: 'asc' } }));
+        ], rs: { query: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1, sort: [{ name: 'sessions' }] }) } }));
 
         expect(arrow($root, 'sessions').find('.fa-arrow-up').length).toBe(1);
         expect(arrow($root, 'pageViews').find('.fa-arrow-down').length).toBe(1);
@@ -696,7 +705,7 @@ describe('the bar', () => {
     });
 
     test('the pager names the rows, and Rows per page starts again at page one', () => {
-        const rs = resultSet({ rs: { page: 2, resultsPerPage: 25, resultsReturned: 3, resultsTotal: 3, total_pages: 2, previous: 'p' } });
+        const rs = resultSet({ rs: { page: 2, resultsPerPage: 25, totalRows: 28 } });
         const { $root, events } = draw(rs);
 
         expect($root.find('.owa_gridRange').text()).toBe('26–28 of 28');
@@ -710,7 +719,7 @@ describe('the bar', () => {
     });
 
     test('Go to is held to the pages there are', () => {
-        const { $root, events } = draw(resultSet({ rs: { resultsPerPage: 25, total_pages: 4, next: 'n' } }));
+        const { $root, events } = draw(resultSet({ rs: { resultsPerPage: 25, more: true, totalRows: 100 } }));
 
         $root.find('.owa_gridGoTo').val('9').trigger('change');
 
@@ -733,7 +742,7 @@ describe('the bar', () => {
     });
 
     test('without explorer controls, more than one page still pages', () => {
-        const { $root } = draw(resultSet({ rs: { total_pages: 2, next: 'n' } }), { showExplorerControls: false });
+        const { $root } = draw(resultSet({ rs: { more: true, totalRows: 50 } }), { showExplorerControls: false });
 
         expect($root.find('.owa_gridFilterButton').length).toBe(0);
         expect($root.find('.owa_gridPageSize').length).toBe(0);
@@ -818,12 +827,9 @@ describe('a card\'s Show more', () => {
             filters: [{ name: 'medium', operator: '==', value: 'referral' }],
             rs: Object.assign({
                 resultsPerPage: shown,
-                resultsReturned: Math.min(shown, total),
-                resultsTotal: Math.min(total, shown + 1),
                 totalRows: total,
                 totalCapped: false,
-                total_pages: Math.ceil(total / shown),
-                next: total > shown ? 'n' : undefined,
+                more: total > shown,
             }, extra || {}),
         });
     }
@@ -957,7 +963,7 @@ describe('a card\'s Show more', () => {
     test('a redraw that was not asked for by the bar moves no focus', () => {
         const { $root } = draw(card(10, 23), CARD);
 
-        $root.trigger('new_result_set', [card(10, 23, { sortColumn: 'browserType', sortOrder: 'asc' })]);
+        $root.trigger('new_result_set', [card(10, 23, { query: Object.assign({}, card(10, 23).query, { sort: [{ name: 'browserType' }] }) })]);
 
         expect(bar($root).length).toBe(1);
         expect(document.activeElement).toBe(document.body);
@@ -1015,8 +1021,7 @@ describe('a card\'s explorer', () => {
                     browserType: cell('browserType', 'dimension', 'Browser ' + i),
                     sessions: cell('sessions', 'metric', 100 - i),
                 })),
-                resultsPerPage: per, resultsReturned: shown, resultsTotal: Math.min(total, per + 1), totalRows: total, totalCapped: false, page: 1,
-                total_pages: Math.ceil(total / per), sortColumn: 'sessions', sortOrder: 'desc',
+                resultsPerPage: per, more: per < total, totalRows: total, totalCapped: false, page: 1,
             });
             return $.Deferred().resolve().promise();
         });
@@ -1066,7 +1071,7 @@ describe('popovers', () => {
         const { $root } = draw(resultSet());
 
         $root.find('.owa_gridFilterButton').trigger('click');
-        $root.trigger('new_result_set', [resultSet({ rs: { sortColumn: 'bounceRate' } })]);
+        $root.trigger('new_result_set', [resultSet({ rs: { query: Object.assign({}, resultSet().query, { sort: [{ name: 'bounceRate' }] }) } })]);
 
         expect($root.find('.owa_gridPop').length).toBe(0);
         expect($root.find('.owa_grid').length).toBe(1);
@@ -1276,7 +1281,7 @@ describe('in a translated locale', () => {
     });
 
     test('Rows per page and Go to are one sentence each, with the control where the translation puts it', () => {
-        const paged = () => draw(resultSet({ rs: { resultsPerPage: 25, total_pages: 4, next: 'n' } })).$root;
+        const paged = () => draw(resultSet({ rs: { resultsPerPage: 25, more: true, totalRows: 100 } })).$root;
 
         let $labels = paged().find('label.owa_gridPagingItem');
 
@@ -1304,7 +1309,7 @@ describe('in a translated locale', () => {
             '%1$s–%2$s of %3$s+': '%1$s à %2$s sur plus de %3$s',
         };
 
-        const paged = resultSet({ rs: { page: 2, resultsPerPage: 25, resultsReturned: 3, resultsTotal: 3, total_pages: 2, previous: 'p' } });
+        const paged = resultSet({ rs: { page: 2, resultsPerPage: 25, totalRows: 28 } });
 
         expect(draw(paged).$root.find('.owa_gridRange').text()).toBe('26 à 28 sur 28');
 
@@ -1492,8 +1497,7 @@ describe('a compared grid\'s rows only the comparison has', () => {
         const page = (shown) => {
             const all = [own('Chrome', 60, 50), own('Safari', 30, 20), only('Firefox', 12), only('Edge', 3)];
             const rows = all.slice(0, shown);
-            return compared(rows, { resultsPerPage: shown, resultsReturned: rows.length, resultsTotal: Math.min(all.length, shown + 1), totalRows: all.length, totalCapped: false,
-                total_pages: Math.ceil(all.length / shown), next: all.length > shown ? 'n' : undefined });
+            return compared(rows, { resultsPerPage: shown, totalRows: all.length, totalCapped: false, more: all.length > shown });
         };
 
         const { $root, events } = draw(page(2), CARD);
