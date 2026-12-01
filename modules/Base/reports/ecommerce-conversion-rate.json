@@ -1,15 +1,15 @@
 {
     "title": "Conversion Rate",
     "description": "The share of sessions with a transaction, by day, and by attributed channel.",
-    "metrics": "sessions,ecommerceConversionRate",
+    "metrics": [ "sessions", "ecommerceConversionRate" ],
     "widgets": [
         {
             "type": "trend",
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             },
             "chartMetric": "ecommerceConversionRate"
         },
@@ -18,8 +18,8 @@
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "attributedChannel",
-                "sort": "ecommerceConversionRate-",
+                "dimensions": [ "attributedChannel" ],
+                "sort": [ { "name": "ecommerceConversionRate", "descending": true } ],
                 "resultsPerPage": 30
             }
         }

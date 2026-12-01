@@ -1,7 +1,7 @@
 {
     "title": "Clicks",
     "description": "Click events by page and by the id of the element clicked.",
-    "metrics": "eventCount",
+    "metrics": [ "eventCount" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,9 +9,9 @@
             "container": "trend-chart",
             "chartMetric": "eventCount",
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "eventCount"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "eventCount" ]
             }
         },
         {
@@ -20,14 +20,14 @@
             "container": "clicked-elements",
             "title": "Clicked Elements",
             "query": {
-                "metrics": "eventCount",
-                "dimensions": "pagePath,domElementId",
-                "sort": "eventCount-"
+                "metrics": [ "eventCount" ],
+                "dimensions": [ "pagePath", "domElementId" ],
+                "sort": [ { "name": "eventCount", "descending": true } ]
             }
         }
     ],
     "settings": {
-        "constraints": [
+        "dimensionFilters": [
             {
                 "dimension": "eventName",
                 "value": "click"

@@ -115,7 +115,7 @@ final class NewVsReturningTest extends TestCase
 
         $this->assertNotNull($widget, 'the visitorTypes widget is gone, so this asserts nothing');
 
-        $this->assertSame('newVsReturning', $widget['query']['dimensions']);
+        $this->assertSame(['newVsReturning'], $widget['query']['dimensions']);
         $this->assertArrayNotHasKey('valueLabels', $widget);
     }
 
@@ -171,7 +171,7 @@ final class NewVsReturningTest extends TestCase
             foreach ((array) ($json['widgets'] ?? []) as $w) {
 
                 $this->assertStringNotContainsString('exitPage',
-                    (string) ($w['query']['dimensions'] ?? ''),
+                    implode(',', (array) ($w['query']['dimensions'] ?? [])),
                     basename($file) . ' still groups by an exit page dimension');
             }
         }

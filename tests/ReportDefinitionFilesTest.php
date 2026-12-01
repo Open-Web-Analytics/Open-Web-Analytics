@@ -70,7 +70,7 @@ final class ReportDefinitionFilesTest extends TestCase
     {
         return [
             'not an object'   => [ 'pages', 'must be an object' ],
-            'no title'        => [ [ 'metrics' => 'sessions' ], 'needs a "title"' ],
+            'no title'        => [ [ 'metrics' => [ 'sessions' ] ], 'needs a "title"' ],
             'empty title'     => [ [ 'title' => '' ], 'needs a "title"' ],
             'names a renderer' => [
                 [ 'title' => 'Pages', 'subview' => 'base.reportWidgets' ], 'unknown key' ],
@@ -95,7 +95,7 @@ final class ReportDefinitionFilesTest extends TestCase
             'title'       => 'Web Pages',
             'titleSuffix' => '',
             'description' => 'Page views by page.',
-            'settings'    => [ 'metrics' => 'pageViews' ],
+            'settings'    => [ 'metrics' => [ 'pageViews' ] ],
         ] ) );
     }
 }

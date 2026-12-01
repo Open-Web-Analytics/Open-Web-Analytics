@@ -84,39 +84,48 @@ final class ConstraintPartsTest extends TestCase
         $this->assertSame( 'pagePath==,eventName==click', ConstraintParts::toText( $parts ) );
     }
 
-    /** Every filter in every shipped definition is parts, at the report and at each widget. */
+    /**
+     * Every filter in every shipped definition is parts in dimensionFilters
+     * or metricFilters, at the report and at each widget, and none is under
+     * the old key.
+     */
     public function testEveryShippedFilterIsParts(): void
     {
         $seen = 0;
-        $text = [];
+        $bad  = [];
 
         foreach ( glob( \OWA\Core\Env::root() . '/modules/*/reports/*.json' ) as $file ) {
 
             $definition = json_decode( (string) file_get_contents( $file ), true );
             $name       = basename( $file );
-            $filters    = [];
-
-            if ( isset( $definition['settings'] ) && array_key_exists( 'constraints', (array) $definition['settings'] ) ) {
-                $filters[ "$name settings" ] = $definition['settings']['constraints'];
-            }
+            $holders    = [ "$name settings" => (array) ( $definition['settings'] ?? [] ) ];
 
             foreach ( (array) ( $definition['widgets'] ?? [] ) as $i => $widget ) {
-                if ( array_key_exists( 'constraints', (array) $widget ) ) {
-                    $filters[ "$name widget $i" ] = $widget['constraints'];
-                }
+                $holders[ "$name widget $i" ] = (array) $widget;
             }
 
-            foreach ( $filters as $where => $filter ) {
+            foreach ( $holders as $where => $holder ) {
 
-                $seen++;
+                if ( array_key_exists( 'constraints', $holder ) ) {
+                    $bad[] = "$where: constraints";
+                }
 
-                if ( ! is_array( $filter ) || ! array_is_list( $filter ) || array_filter( $filter, 'is_array' ) !== $filter ) {
-                    $text[] = $where . ': ' . json_encode( $filter );
+                foreach ( [ 'dimension', 'metric' ] as $kind ) {
+
+                    if ( ! array_key_exists( $kind . 'Filters', $holder ) ) {
+                        continue;
+                    }
+
+                    $seen++;
+
+                    foreach ( ConstraintParts::problems( $holder[ $kind . 'Filters' ], $kind, true ) as $problem ) {
+                        $bad[] = "$where: $problem";
+                    }
                 }
             }
         }
 
         $this->assertGreaterThan( 15, $seen, 'no filters were read, so this would pass vacuously' );
-        $this->assertSame( [], $text, "Shipped filters that are not parts:\n" . implode( "\n", $text ) );
+        $this->assertSame( [], $bad, "Shipped filters that are not parts:\n" . implode( "\n", $bad ) );
     }
 }

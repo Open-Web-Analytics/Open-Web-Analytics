@@ -1,7 +1,7 @@
 {
     "title": "User Acquisition",
     "description": "New and total users by the channel and source / medium that first acquired them.",
-    "metrics": "newUsers,totalUsers,sessions",
+    "metrics": [ "newUsers", "totalUsers", "sessions" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,9 +9,9 @@
             "container": "trend-chart",
             "chartMetric": "newUsers",
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "newUsers,totalUsers"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "newUsers", "totalUsers" ]
             }
         },
         {
@@ -20,9 +20,9 @@
             "container": "first-channel",
             "title": "First Channel",
             "query": {
-                "metrics": "newUsers,totalUsers,sessions",
-                "dimensions": "firstChannel",
-                "sort": "newUsers-",
+                "metrics": [ "newUsers", "totalUsers", "sessions" ],
+                "dimensions": [ "firstChannel" ],
+                "sort": [ { "name": "newUsers", "descending": true } ],
                 "resultsPerPage": 30
             }
         },
@@ -32,9 +32,9 @@
             "container": "first-source-medium",
             "title": "First Source / Medium",
             "query": {
-                "metrics": "newUsers,totalUsers,sessions",
-                "dimensions": "firstSourceMedium",
-                "sort": "newUsers-",
+                "metrics": [ "newUsers", "totalUsers", "sessions" ],
+                "dimensions": [ "firstSourceMedium" ],
+                "sort": [ { "name": "newUsers", "descending": true } ],
                 "resultsPerPage": 30
             }
         }

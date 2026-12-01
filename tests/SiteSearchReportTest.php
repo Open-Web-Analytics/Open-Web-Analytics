@@ -176,25 +176,20 @@ final class SiteSearchReportTest extends TestCase
 
         $this->assertNotNull( $query, "the report has no widget '$widgetId'" );
 
-        $constraints = [];
-
-        foreach ( (array) ( $report['settings']['constraints'] ?? [] ) as $c ) {
-            if ( isset( $c['value'] ) ) {
-                $constraints[] = $c['dimension'] . '==' . $c['value'];
-            }
-        }
+        $filters = array_values( array_filter( (array) ( $report['settings']['dimensionFilters'] ?? [] ),
+            static fn ( $c ) => isset( $c['value'] ) ) );
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( $query['metrics'] ?? $report['metrics'] );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $query['dimensions'] ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( implode( ',', $constraints ) ) );
+        $rsm->setMetrics( $query['metrics'] ?? $report['metrics'] );
+        $rsm->setDimensions( $query['dimensions'] );
+        $rsm->setFilters( $filters );
         $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
         $rsm->setSiteId( self::SITE );
         $rsm->setLimit( 100 );
 
         if ( ! empty( $query['sort'] ) ) {
-            $rsm->setSorts( $rsm->sortStringToArray( $query['sort'] ) );
+            $rsm->setSort( $query['sort'] );
         }
 
         $rs = $rsm->getResults();

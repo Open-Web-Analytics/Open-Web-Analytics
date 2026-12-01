@@ -1,7 +1,7 @@
 {
     "title": "Transactions Overview",
     "description": "Each transaction by order id, with its revenue, tax, shipping and refunds.",
-    "metrics": "transactions,transactionRevenue,netRevenue,revenuePerTransaction",
+    "metrics": [ "transactions", "transactionRevenue", "netRevenue", "revenuePerTransaction" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,8 +9,8 @@
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             },
             "chartMetric": "transactions"
         },
@@ -20,7 +20,7 @@
             "container": "costs-boxes",
             "title": "Tax, shipping and refunds",
             "query": {
-                "metrics": "taxRevenue,shippingRevenue,refunds,refundAmount"
+                "metrics": [ "taxRevenue", "shippingRevenue", "refunds", "refundAmount" ]
             }
         },
         {
@@ -29,7 +29,7 @@
             "container": "rates-boxes",
             "title": "Per session",
             "query": {
-                "metrics": "sessions,revenuePerSession,ecommerceConversionRate"
+                "metrics": [ "sessions", "revenuePerSession", "ecommerceConversionRate" ]
             }
         },
         {
@@ -39,9 +39,9 @@
             "title": "Orders",
             "compare": false,
             "query": {
-                "metrics": "transactionRevenue,taxRevenue,shippingRevenue",
-                "dimensions": "transactionId",
-                "sort": "transactionRevenue-",
+                "metrics": [ "transactionRevenue", "taxRevenue", "shippingRevenue" ],
+                "dimensions": [ "transactionId" ],
+                "sort": [ { "name": "transactionRevenue", "descending": true } ],
                 "resultsPerPage": 25
             }
         }

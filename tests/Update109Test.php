@@ -129,6 +129,10 @@ final class Update109Test extends TestCase
             $shipped = \OWA\Module\Base\Classes\ReportOverrides::shipped($id);
 
             $this->assertNotNull($shipped, $id);
+
+            // As it was written when this update ran, before Update111.
+            $shipped = \OWA\Module\Base\Update\Update111::toOld($shipped);
+
             $this->assertSame($text, \OWA\Module\Base\Classes\ConstraintParts::toText($shipped['settings']['constraints']), $id);
         }
     }
@@ -277,7 +281,9 @@ final class Update109Test extends TestCase
     public function testAConvertedReportValidates(): void
     {
         $this->assertNotSame('', \OWA\Module\Base\Classes\CustomReports::validate($this->oldReport()), 'text is refused');
-        $this->assertSame('', \OWA\Module\Base\Classes\CustomReports::validate($this->newReport()));
+        // As Update111 then writes it.
+        $this->assertSame('', \OWA\Module\Base\Classes\CustomReports::validate(\OWA\Module\Base\Update\Update111::toNew(
+            $this->newReport(), static fn ($name) => \OWA\Module\Base\Classes\CustomReports::isMetric($name))));
     }
 
     /* ---------------- helpers ---------------- */

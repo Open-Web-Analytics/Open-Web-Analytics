@@ -167,7 +167,7 @@ final class CustomReportPropertyTest extends TestCase
                 'id'        => 'pages',
                 'container' => 'pages',
                 'title'     => 'Pages',
-                'query'     => ['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pageViews-'],
+                'query'     => ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ]],
             ]],
         ];
     }
@@ -556,7 +556,7 @@ final class CustomReportPropertyTest extends TestCase
 
         $definition = $this->definition('Stored before the check');
         $definition['widgets'][] = [
-            'type' => 'metric-boxes', 'id' => 'boxes', 'container' => 'boxes', 'query' => ['metrics' => 'pageViews'],
+            'type' => 'metric-boxes', 'id' => 'boxes', 'container' => 'boxes', 'query' => ['metrics' => [ 'pageViews' ]],
             'boxWidth'   => '150px;background:url(https://example.com/owatest-box)',
             'owatestKey' => 'owatest-unknown-value',
         ];
@@ -933,7 +933,7 @@ final class CustomReportPropertyTest extends TestCase
     private function makeUndrawable(string $id): void
     {
         $definition = $this->definition();
-        $definition['widgets'][0]['query']['dimensions'] = 'aDimensionThatNoLongerExists';
+        $definition['widgets'][0]['query']['dimensions'] = [ 'aDimensionThatNoLongerExists' ];
 
         CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET definition = ? WHERE id = ?',
             [json_encode($definition), $id]);

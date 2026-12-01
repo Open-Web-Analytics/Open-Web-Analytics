@@ -116,7 +116,7 @@ final class DimensionRegistryTest extends TestCase
                 'id'        => 'rows',
                 'container' => 'rows',
                 'title'     => 'Rows',
-                'query'     => ['metrics' => 'pageViews', 'dimensions' => $dimension, 'sort' => 'pageViews-'],
+                'query'     => ['metrics' => [ 'pageViews' ], 'dimensions' => [ $dimension ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ]],
             ]],
         ];
     }
@@ -221,22 +221,26 @@ final class DimensionRegistryTest extends TestCase
     public function testTheRestRouteChecksNamesAgainstTheRequestsProperty(): void
     {
         $rest = function (array $params) {
-            return (new \OWA\Module\Base\Classes\ReportQueryRunner($params + ['metrics' => 'pageViews'], $params['constraints'] ?? ''))
-                ->resultSetManager();
+            $runner = new \OWA\Module\Base\Classes\ReportQueryRunner($params + ['metrics' => [ 'pageViews' ]]);
+            $runner->setFilters($params['dimensionFilters'] ?? []);
+
+            return $runner->resultSetManager();
         };
 
-        $a = $rest(['siteId' => self::SITE_A, 'dimensions' => 'cd_plan',
-            'constraints' => 'cd_plan==gold', 'segment' => 'cd_plan==gold']);
+        $gold = [['dimension' => 'cd_plan', 'value' => 'gold']];
+
+        $a = $rest(['siteId' => self::SITE_A, 'dimensions' => [ 'cd_plan' ],
+            'dimensionFilters' => $gold, 'segment' => $gold]);
 
         $this->assertSame([], $a->request_errors);
         $this->assertSame('gold', $a->getConstraint('cd_plan')['value'] ?? null);
         $this->assertSame(['cd_plan'], $a->getDimensionNamesFromSegment());
 
-        $b = $rest(['propertyId' => self::B, 'constraints' => 'cd_plan==gold']);
+        $b = $rest(['propertyId' => self::B, 'dimensionFilters' => $gold]);
 
         $this->assertNotSame([], $b->request_errors, "another Property's, as a constraint");
 
-        $b = $rest(['propertyId' => self::B, 'segment' => 'cd_plan==gold']);
+        $b = $rest(['propertyId' => self::B, 'segment' => $gold]);
 
         $this->assertNotSame([], $b->request_errors, "another Property's, as a segment");
     }
@@ -247,10 +251,12 @@ final class DimensionRegistryTest extends TestCase
      */
     public function testASiteIdConstraintDoesNotOverrideTheSiteParam(): void
     {
-        $rsm = (new \OWA\Module\Base\Classes\ReportQueryRunner([
-            'metrics'     => 'pageViews',
+        $runner = new \OWA\Module\Base\Classes\ReportQueryRunner([
+            'metrics'     => [ 'pageViews' ],
             'siteId'      => self::SITE_A,
-        ], 'siteId==some-other-site,cd_plan==gold'))->resultSetManager();
+        ]);
+        $runner->setFilters([['dimension' => 'siteId', 'value' => 'some-other-site'], ['dimension' => 'cd_plan', 'value' => 'gold']]);
+        $rsm = $runner->resultSetManager();
 
         $this->assertSame([], $rsm->request_errors);
         $this->assertSame(self::SITE_A, $rsm->getConstraint('siteId')['value'] ?? null);
@@ -277,14 +283,14 @@ final class DimensionRegistryTest extends TestCase
         $this->assertStringContainsString('cd_plan', CustomReports::validate($definition, self::B));
         $this->assertStringContainsString('cd_plan', CustomReports::validate($definition));
 
-        $gold = [['dimension' => 'cd_plan', 'value' => 'gold']];
+        $gold = ['dimensionFilters' => [['dimension' => 'cd_plan', 'value' => 'gold']]];
 
-        $this->assertSame('', CustomReports::constraintsProblem($gold, 'The funnel', self::A));
+        $this->assertSame('', CustomReports::filtersProblem($gold, 'The funnel', self::A));
         $this->assertStringContainsString('cd_plan',
-            CustomReports::constraintsProblem($gold, 'The funnel', self::B));
+            CustomReports::filtersProblem($gold, 'The funnel', self::B));
 
-        $this->assertSame(['Plan is gold'], CustomReports::constraintsInWords($gold, self::A));
-        $this->assertSame(['cd_plan is gold'], CustomReports::constraintsInWords($gold, self::B));
+        $this->assertSame(['Plan is gold'], CustomReports::filtersInWords($gold, self::A));
+        $this->assertSame(['cd_plan is gold'], CustomReports::filtersInWords($gold, self::B));
     }
 
     /**
@@ -318,7 +324,7 @@ final class DimensionRegistryTest extends TestCase
         $this->assertSame(self::A, (string) ($data['propertyId'] ?? ''));
         $this->assertContains('cd_plan', self::names((array) ($data['dimension_choices'] ?? [])),
             'offered, so the widget keeps it selected');
-        $this->assertSame('cd_plan',
+        $this->assertSame(['cd_plan'],
             $data['custom_report_definition']['widgets'][0]['query']['dimensions'] ?? null);
     }
 

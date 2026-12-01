@@ -61,7 +61,7 @@ return function () {
         foreach ( (array) ( $d['widgets'] ?? [] ) as $widget ) {
 
             $card  = ( $widget['type'] ?? '' ) === 'grid-card';
-            $first = trim( explode( ',', (string) ( $widget['query']['dimensions'] ?? '' ) )[0] );
+            $first = (string) ( ( (array) ( $widget['query']['dimensions'] ?? [] ) )[0] ?? '' );
 
             foreach ( (array) ( $widget['rowActions'] ?? [] ) as $name ) {
 

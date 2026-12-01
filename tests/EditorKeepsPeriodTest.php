@@ -158,7 +158,7 @@ final class EditorKeepsPeriodTest extends RestControllerTestCase
                 'type'  => 'grid',
                 'id'    => 'pages',
                 'title' => 'Pages',
-                'query' => ['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pageViews-'],
+                'query' => ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ]],
             ]],
         ]);
     }

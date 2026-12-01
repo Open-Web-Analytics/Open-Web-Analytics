@@ -19,7 +19,7 @@ return function () {
 
     $code = fn ( $v ) => '`' . $v . '`';
     $list = fn ( array $v ) => $v ? implode( ', ', array_map( $code, $v ) ) : '—';
-    $csv  = fn ( $v ) => array_values( array_filter( array_map( 'trim', explode( ',', (string) $v ) ) ) );
+    $csv  = fn ( $v ) => array_values( array_filter( array_map( 'trim', (array) $v ) ) );
 
     $definitions = [];
 
@@ -101,7 +101,7 @@ return function () {
 
         $constrained = [];
 
-        $c = (array) ( $d['settings']['constraints'] ?? [] );
+        $c = (array) ( $d['settings']['dimensionFilters'] ?? [] );
 
         foreach ( $c as $part ) {
 

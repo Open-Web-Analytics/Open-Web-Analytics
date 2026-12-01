@@ -147,7 +147,7 @@ final class ScreenTemplateTest extends TestCase
 
                 $controller = new \OWA\Core\ConfiguredReport( [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days' ] );
                 $controller->setDefinition( [ 'title' => 'Fixture report', 'widgets' => [ [
-                    'type' => 'grid', 'id' => 'dim', 'query' => [ 'metrics' => 'sessions', 'dimensions' => 'pagePath' ] ] ] ] );
+                    'type' => 'grid', 'id' => 'dim', 'query' => [ 'metrics' => [ 'sessions' ], 'dimensions' => [ 'pagePath' ] ] ] ] ] );
                 ( new \ReflectionProperty( \OWA\Core\ReportController::class, 'reads_reporting_data' ) )->setValue( $controller, false );
 
                 return (array) $controller->doAction();

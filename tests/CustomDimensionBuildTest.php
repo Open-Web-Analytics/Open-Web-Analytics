@@ -867,8 +867,8 @@ final class CustomDimensionBuildTest extends TestCase
         $day = (string) $this->yyyymmdd;
 
         $rs = (new \OWA\Module\Base\Classes\ReportQueryRunner([
-            'metrics'     => 'pageViews',
-            'dimensions'  => 'cd_tier',
+            'metrics'     => [ 'pageViews' ],
+            'dimensions'  => [ 'cd_tier' ],
             'siteId'      => self::SITE,
             'period'      => 'date_range',
             'startDate'   => $day,

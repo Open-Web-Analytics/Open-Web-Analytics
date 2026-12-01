@@ -204,7 +204,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      */
     private function restRefuses( string $period ): array
     {
-        $params = [ 'metrics' => 'pageViews', 'period' => $period, 'startDate' => '20260801', 'endDate' => '20260815' ];
+        $params = [ 'metrics' => [ 'pageViews' ], 'period' => $period, 'startDate' => '20260801', 'endDate' => '20260815' ];
 
         $rest = new \OWA\Module\Base\Controller\ReportQueryRestV2( $params );
         $rest->validate();

@@ -5,7 +5,7 @@
     "params": {
         "pagePath": {}
     },
-    "metrics": "sessions,pageViews",
+    "metrics": [ "sessions", "pageViews" ],
     "widgets": [
         {
             "type": "trend",
@@ -13,10 +13,10 @@
             "container": "trend-chart",
             "chartMetric": "pageViews",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "pagePath",
                     "fromParam": "pagePath"
@@ -30,11 +30,11 @@
             "title": "Previous Pages",
             "colspan": 6,
             "query": {
-                "metrics": "pageViews",
-                "dimensions": "previousPagePath",
-                "sort": "pageViews-"
+                "metrics": [ "pageViews" ],
+                "dimensions": [ "previousPagePath" ],
+                "sort": [ { "name": "pageViews", "descending": true } ]
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "pagePath",
                     "fromParam": "pagePath"
@@ -60,11 +60,11 @@
             "title": "Next Pages",
             "colspan": 6,
             "query": {
-                "metrics": "pageViews",
-                "dimensions": "nextPagePath",
-                "sort": "pageViews-"
+                "metrics": [ "pageViews" ],
+                "dimensions": [ "nextPagePath" ],
+                "sort": [ { "name": "pageViews", "descending": true } ]
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "pagePath",
                     "fromParam": "pagePath"

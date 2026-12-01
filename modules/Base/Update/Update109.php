@@ -397,7 +397,9 @@ class Update109 extends \OWA\Core\Update {
             return null;
         }
 
-        $before = $shipped;
+        // As it was written before Update111, which this update precedes.
+        $shipped = Update111::toOld( $shipped );
+        $before  = $shipped;
         $before['settings']['constraints'] = $text;
 
         return [

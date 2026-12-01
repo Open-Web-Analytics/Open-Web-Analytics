@@ -146,7 +146,7 @@ final class WikiDocsReportingTest extends TestCase
 
             foreach ( (array) ( $d['widgets'] ?? [] ) as $widget ) {
 
-                $first = trim( explode( ',', (string) ( $widget['query']['dimensions'] ?? '' ) )[0] );
+                $first = (string) ( ( (array) ( $widget['query']['dimensions'] ?? [] ) )[0] ?? '' );
 
                 foreach ( (array) ( $widget['rowActions'] ?? [] ) as $name ) {
 

@@ -639,9 +639,9 @@ function seedOthersReport(): array
                 'container' => 'pages',
                 'title'     => 'Pages',
                 'query'     => [
-                    'metrics'    => 'pageViews',
-                    'dimensions' => 'pagePath',
-                    'sort'       => 'pageViews-',
+                    'metrics'    => [ 'pageViews' ],
+                    'dimensions' => [ 'pagePath' ],
+                    'sort'       => [ [ 'name' => 'pageViews', 'descending' => true ] ],
                 ],
             ]],
         ],
@@ -686,9 +686,9 @@ function seedBreakdownReport(): array
                     // date first is the axis, pagePath second is the breakdown:
                     // a line per page over the filled total, and the grid of
                     // those pages underneath.
-                    'metrics'    => 'sessions,pageViews',
-                    'dimensions' => 'date,pagePath',
-                    'sort'       => 'date',
+                    'metrics'    => [ 'sessions', 'pageViews' ],
+                    'dimensions' => [ 'date', 'pagePath' ],
+                    'sort'       => [ [ 'name' => 'date' ] ],
                 ],
             ]],
         ],
@@ -728,7 +728,7 @@ function seedBoxesReport(): array
                 'title'     => 'Totals',
                 'showTitle' => true,
                 'query'     => [
-                    'metrics' => 'sessions,pageViews',
+                    'metrics' => [ 'sessions', 'pageViews' ],
                 ],
             ]],
         ],

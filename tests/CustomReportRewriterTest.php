@@ -156,7 +156,12 @@ final class CustomReportRewriterTest extends TestCase
 
         $this->assertArrayNotHasKey('more', $out['definition']['widgets'][0]);
         $this->assertStringContainsString('"more" link to report "pages" is removed', implode("\n", $out['changes']));
-        $this->assertSame('', \OWA\Module\Base\Classes\CustomReports::validate($out['definition']), 'it renders');
+        // As the updates after Update061 leave it: filters as parts (109), the query as lists (111).
+        $later = \OWA\Module\Base\Update\Update111::toNew(
+            \OWA\Module\Base\Update\Update109::toParts($out['definition']),
+            static fn ($name) => \OWA\Module\Base\Classes\CustomReports::isMetric($name));
+
+        $this->assertSame('', \OWA\Module\Base\Classes\CustomReports::validate($later), 'it renders');
     }
 
     public function testAWidgetWhoseDimensionsDidNotChangeKeepsItsLinks(): void

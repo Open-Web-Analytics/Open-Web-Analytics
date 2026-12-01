@@ -1,7 +1,7 @@
 {
     "title": "Site Search",
     "description": "What visitors searched the Property's sites for, as searches and as the sessions that searched.",
-    "metrics": "eventCount,sessions",
+    "metrics": [ "eventCount", "sessions" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,9 +9,9 @@
             "container": "trend-chart",
             "chartMetric": "eventCount",
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "eventCount"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "eventCount" ]
             }
         },
         {
@@ -20,14 +20,14 @@
             "container": "search-terms",
             "title": "Search Terms",
             "query": {
-                "metrics": "eventCount,sessions",
-                "dimensions": "searchTerm",
-                "sort": "eventCount-"
+                "metrics": [ "eventCount", "sessions" ],
+                "dimensions": [ "searchTerm" ],
+                "sort": [ { "name": "eventCount", "descending": true } ]
             }
         }
     ],
     "settings": {
-        "constraints": [
+        "dimensionFilters": [
             {
                 "dimension": "eventName",
                 "value": "view_search_results"

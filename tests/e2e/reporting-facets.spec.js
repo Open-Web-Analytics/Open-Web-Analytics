@@ -57,7 +57,7 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
     /**
      * Query POST base/v2/reports and return the parsed resultset. The params
      * are as a link writes them (owa_ names, constraints as `name==value`);
-     * they are sent as v2's JSON body, the constraints as dimensionFilters.
+     * they are sent as v2's JSON body: lists, the constraints as dimensionFilters.
      * A refusal's message is the resultset's `errors`.
      */
     async function report(request, params) {
@@ -65,6 +65,18 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
 
         for (const [name, value] of Object.entries(params)) {
             body[name.replace(/^owa_/, '')] = value;
+        }
+
+        // Lists, as REST takes them (ResultSetManager::QUERY_PARAMS).
+        for (const name of ['metrics', 'dimensions']) {
+            if (typeof body[name] === 'string') {
+                body[name] = body[name].split(',').filter(Boolean);
+            }
+        }
+
+        if (typeof body.sort === 'string') {
+            body.sort = body.sort.split(',').filter(Boolean).map((s) => (s.endsWith('-')
+                ? { name: s.slice(0, -1), descending: true } : { name: s }));
         }
 
         if (body.constraints !== undefined) {
@@ -94,12 +106,13 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
          * with numbers computed without the filter. The tests below assert on
          * which of the two came back.
          */
-        expect([200, 422], `report request failed: ${text.slice(0, 200)}`)
+        // A filter whose value went missing is refused as the parameter's form (400).
+        expect([200, 400, 422], `report request failed: ${text.slice(0, 200)}`)
             .toContain(res.status());
 
         const json = JSON.parse(text);
 
-        if (res.status() === 422) {
+        if (res.status() !== 200) {
             return Object.assign({}, json.data || {}, { errors: [json.error] });
         }
 

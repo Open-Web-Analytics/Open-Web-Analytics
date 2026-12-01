@@ -108,7 +108,7 @@ final class FunnelBuilderTest extends TestCase
         ], $visualization['definition']['steps'] );
 
         $this->assertSame( [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ] ],
-            $visualization['definition']['constraints'] );
+            $visualization['definition']['dimensionFilters'] );
 
         $many = new \OWA\Module\Base\Controller\VisualizationPreview( [
             'steps' => json_encode( array_fill( 0, 15, self::page( '/x' ) ) ),
@@ -163,7 +163,7 @@ final class FunnelBuilderTest extends TestCase
         $text = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'funnelFilter' => 'pagePath=@/blog/' ] );
         $text->action();
 
-        $this->assertSame( 'The funnel does not give its filters as a list.', $text->data['ajax_error'] ?? null );
+        $this->assertSame( 'The funnel: Not a list of filters.', $text->data['ajax_error'] ?? null );
         $this->assertArrayNotHasKey( 'funnel', $text->data, 'nothing was counted' );
 
         if ( ! owa_test_db_available() ) {
@@ -182,11 +182,11 @@ final class FunnelBuilderTest extends TestCase
     /** A funnel says what its own filter is, in words. */
     public function testASavedFilterReadsAsWords(): void
     {
-        $words = \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [
+        $words = \OWA\Module\Base\Classes\CustomReports::filtersInWords( [ 'dimensionFilters' => [
             [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ],
             [ 'dimension' => 'sessionCampaign', 'operator' => 'notEmpty' ],
             [ 'dimension' => 'pagePath', 'operator' => '!=', 'value' => '/x' ],
-        ] );
+        ] ] );
 
         $this->assertSame( [
             'Page Path contains /blog/',
@@ -195,8 +195,10 @@ final class FunnelBuilderTest extends TestCase
         ], $words );
 
         $this->assertStringEndsWith( ' has a value', $words[1] );
-        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [] ) );
-        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( null ) );
+        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::filtersInWords( [] ) );
+        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::filtersInWords( null ) );
+        $this->assertSame( [ 'pageViews greater than 5' ], \OWA\Module\Base\Classes\CustomReports::filtersInWords(
+            [ 'metricFilters' => [ [ 'metric' => 'pageViews', 'operator' => '>', 'value' => '5' ] ] ] ), 'a metric filter' );
     }
 
     /** Every operator reads as its pill does, translated, and a value reads as it was typed. */
@@ -207,19 +209,19 @@ final class FunnelBuilderTest extends TestCase
             'Page Path matches ^/a',
             'Page Path is /a,b',
             'Page Path at least 5%',
-        ], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [
+        ], \OWA\Module\Base\Classes\CustomReports::filtersInWords( [ 'dimensionFilters' => [
             [ 'dimension' => 'pagePath', 'operator' => '!@', 'value' => '/blog/' ],
             [ 'dimension' => 'pagePath', 'operator' => '=~', 'value' => '^/a' ],
             [ 'dimension' => 'pagePath', 'value' => '/a,b' ],
             [ 'dimension' => 'pagePath', 'operator' => '>=', 'value' => '5%' ],
-        ] ) );
+        ] ] ) );
 
         \OWA\Core\Strings::useTranslations( [ 'does not contain' => 'ne contient pas' ] );
 
         try {
             $this->assertSame( [ 'Page Path ne contient pas /x' ],
-                \OWA\Module\Base\Classes\CustomReports::constraintsInWords( [
-                    [ 'dimension' => 'pagePath', 'operator' => '!@', 'value' => '/x' ] ] ) );
+                \OWA\Module\Base\Classes\CustomReports::filtersInWords( [ 'dimensionFilters' => [
+                    [ 'dimension' => 'pagePath', 'operator' => '!@', 'value' => '/x' ] ] ] ) );
         } finally {
             \OWA\Core\Strings::useTranslations( null );
         }

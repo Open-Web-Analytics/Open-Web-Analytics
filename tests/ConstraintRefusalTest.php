@@ -207,8 +207,7 @@ final class ConstraintRefusalTest extends TestCase
 
         $errors = $this->errorsOf($rsm);
 
-        $this->assertCount(1, $errors);
-        $this->assertStringContainsString('not a request for everything', $errors[0]);
+        $this->assertSame(['dimensionFilters: The filter on sessionMedium has no value.'], $errors);
     }
 
     /**

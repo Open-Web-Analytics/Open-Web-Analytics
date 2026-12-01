@@ -126,11 +126,15 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
         $funnel     = isset( $definition['steps'] ) ? (array) $definition['steps'] : [];
 
         // Before anything builds the segment, which reads it.
-        $saved = $definition['constraints'] ?? [];
+        $saved = [
+            'dimensionFilters' => (array) ( $definition['dimensionFilters'] ?? [] ),
+            'metricFilters'    => (array) ( $definition['metricFilters'] ?? [] ),
+        ];
 
-        $this->savedConstraints = is_array( $saved )
-            ? \OWA\Module\Base\Classes\ConstraintParts::toText( $saved )
-            : trim( (string) $saved );
+        $this->savedConstraints = implode( ',', array_filter( [
+            \OWA\Module\Base\Classes\ConstraintParts::toText( $saved['dimensionFilters'] ),
+            \OWA\Module\Base\Classes\ConstraintParts::toText( $saved['metricFilters'] ),
+        ], static fn ( $text ) => $text !== '' ) );
         $this->set( 'funnel_saved_constraints', $saved );
 
         $scope = $this->scope();

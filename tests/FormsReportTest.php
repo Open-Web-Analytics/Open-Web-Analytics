@@ -176,9 +176,9 @@ final class FormsReportTest extends TestCase
      * regular expression has to survive that string and its parse back, and a
      * hand-built copy could not show it does.
      */
-    private function constraints( array $report ): string
+    private function filters( array $report ): array
     {
-        return \OWA\Module\Base\Classes\ConstraintParts::toText( $report['settings']['constraints'] );
+        return $report['settings']['dimensionFilters'];
     }
 
     /** The named widget's query, run with the report's own constraints. */
@@ -197,15 +197,15 @@ final class FormsReportTest extends TestCase
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( $query['metrics'] ?? $report['metrics'] );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $query['dimensions'] ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( $this->constraints( $report ) ) );
+        $rsm->setMetrics( $query['metrics'] ?? $report['metrics'] );
+        $rsm->setDimensions( $query['dimensions'] );
+        $rsm->setFilters( $this->filters( $report ) );
         $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
         $rsm->setSiteId( self::SITE );
         $rsm->setLimit( 100 );
 
         if ( ! empty( $query['sort'] ) ) {
-            $rsm->setSorts( $rsm->sortStringToArray( $query['sort'] ) );
+            $rsm->setSort( $query['sort'] );
         }
 
         $rs = $rsm->getResults();
@@ -269,9 +269,9 @@ final class FormsReportTest extends TestCase
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( 'eventCount' );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( 'eventName' ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( $this->constraints( $report ) ) );
+        $rsm->setMetrics( [ 'eventCount' ] );
+        $rsm->setDimensions( [ 'eventName' ] );
+        $rsm->setFilters( $this->filters( $report ) );
         $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
         $rsm->setSiteId( self::SITE );
         $rsm->setLimit( 100 );

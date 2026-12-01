@@ -196,8 +196,8 @@ class ReportSegment {
 
         $rsm = new ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( 'sessions' );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $dimension ) );
+        $rsm->setMetrics( [ 'sessions' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setPropertyId( $this->propertyId );
         $rsm->setTimePeriod( $this->period, $this->startDate, $this->endDate );
         $rsm->setConstraints( $rsm->constraintsStringToArray( $this->constraints ) );
