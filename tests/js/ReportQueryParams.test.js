@@ -1,11 +1,10 @@
 /**
- * What the reporting code reads from a result set's URL, and the URL it asks
- * for next.
+ * What the reporting code reads from a result set's query, and the query it
+ * asks for next.
  *
- * A result set's `self` is OWA.reportQuery.url() of its query: each list or
- * object as its JSON, URL-encoded once. A value is read decoded once. A
- * requery is checked by the parameters PHP reads from it, in order, with each
- * JSON one decoded, since that is what the server acts on.
+ * A result set answers with the query that made it (resultSet.query), an
+ * object, and a control asks for a changed copy of it, posted as JSON
+ * (OWA.reportQuery.getJSON()). No URL carries a query.
  */
 
 jest.mock( 'jquery', () => {
@@ -24,8 +23,6 @@ require( '../../modules/Base/src/reporting/owa.kpibox.js' );
 require( '../../modules/Base/src/reporting/owa.areachart.js' );
 require( '../../modules/Base/src/reporting/owa.resultSetExplorer.js' );
 
-const API = 'https://owa.test/owa/index.php?owa_do=base.reportQueryAjax';
-
 const FILTERS = [
     { dimension: 'medium', value: 'referral' },
     { dimension: 'pageUrl', operator: '=@', value: 'a+b c' },
@@ -43,90 +40,55 @@ const QUERY = {
     resultsPerPage: 25,
 };
 
-let SELF;
-
 beforeEach( () => {
-    OWA.setSetting( 'report_query_url', API );
     OWA.setSetting( 'metric_names', [ 'visits', 'pageViews' ] );
     OWA.setSetting( 'constraint_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' } );
-    SELF = OWA.reportQuery.url( QUERY );
 } );
 
-/** The parameters PHP's $_GET holds for a URL, in order, a JSON one decoded. */
-function php( url ) {
-    const query = url.split( '#' )[0].split( '?' ).slice( 1 ).join( '?' );
-    const dec   = ( s ) => decodeURIComponent( s.replace( /\+/g, '%20' ) );
-    const out   = [];
-
-    query.split( '&' ).forEach( ( pair ) => {
-        if ( pair === '' ) {
-            return;
-        }
-        const at    = pair.indexOf( '=' );
-        const name  = dec( at === -1 ? pair : pair.slice( 0, at ) );
-        const value = at === -1 ? '' : dec( pair.slice( at + 1 ) );
-
-        out.push( [ name, OWA.reportQuery.JSON_FIELDS.indexOf( name ) !== -1 ? JSON.parse( value ) : value ] );
-    } );
-
-    return out;
-}
-
-/** SELF's parameters with these set (in place, or appended) and those removed. */
+/** QUERY with these set and those removed. */
 function params( set, remove = [] ) {
-    const out = php( SELF ).filter( ( [ k ] ) => remove.indexOf( k ) === -1 );
+    const out = Object.assign( {}, QUERY, set );
 
-    Object.keys( set ).forEach( ( k ) => {
-        const at = out.findIndex( ( [ name ] ) => name === k );
-        if ( at === -1 ) {
-            out.push( [ k, set[k] ] );
-        } else {
-            out[at][1] = set[k];
-        }
-    } );
+    remove.forEach( ( k ) => delete out[k] );
 
     return out;
 }
 
 afterEach( () => jest.restoreAllMocks() );
 
-describe( 'a value read from a result set\'s URL', () => {
+describe( 'a value read from a result set\'s query', () => {
 
     test( 'the filters are read as the query gave them, + % , and all', () => {
-        expect( OWA.dataGrid.prototype.constraints( { self: SELF } ) ).toEqual( [
+        expect( OWA.dataGrid.prototype.constraints( { query: QUERY } ) ).toEqual( [
             { name: 'medium', operator: '==', value: 'referral' },
             { name: 'pageUrl', operator: '=@', value: 'a+b c' },
             { name: 'city', operator: '==', value: 'Zürich' },
             { name: 'pageTitle', operator: '==', value: '50% off, now|x:y' },
         ] );
-        expect( OWA.dataGrid.emptyText( { self: SELF }, null ) ).toBe( 'No data matches these filters.' );
+        expect( OWA.dataGrid.emptyText( { query: QUERY }, null ) ).toBe( 'No data matches these filters.' );
     } );
 
-    test( 'a URL without filters has none', () => {
-        const self = OWA.reportQuery.url( { dimensions: [ 'date' ] } );
+    test( 'a query without filters has none', () => {
+        const query = { dimensions: [ 'date' ] };
 
-        expect( OWA.dataGrid.prototype.constraints( { self: self } ) ).toEqual( [] );
-        expect( OWA.dataGrid.emptyText( { self: self }, null ) ).toBe( 'No data for this period.' );
+        expect( OWA.dataGrid.prototype.constraints( { query: query } ) ).toEqual( [] );
+        expect( OWA.dataGrid.emptyText( { query: query }, null ) ).toBe( 'No data for this period.' );
     } );
 
     test( 'a widget\'s own filters are not the reader\'s', () => {
-        expect( OWA.dataGrid.emptyText( { self: SELF }, { dimensionFilters: FILTERS } ) ).toBe( 'No data for this period.' );
-        expect( OWA.dataGrid.emptyText( { self: SELF }, { dimensionFilters: FILTERS.slice( 1 ) } ) ).toBe( 'No data matches these filters.' );
+        expect( OWA.dataGrid.emptyText( { query: QUERY }, { dimensionFilters: FILTERS } ) ).toBe( 'No data for this period.' );
+        expect( OWA.dataGrid.emptyText( { query: QUERY }, { dimensionFilters: FILTERS.slice( 1 ) } ) ).toBe( 'No data matches these filters.' );
     } );
 
-    test( 'a grid\'s dimensions', () => {
-        expect( OWA.dataGrid.prototype.getDimensions( { self: SELF } ) ).toEqual( [ 'date', 'medium' ] );
-        expect( OWA.dataGrid.prototype.getDimensions( { self: OWA.reportQuery.url( { metrics: [ 'visits' ] } ) } ) ).toEqual( [] );
-    } );
-
-    test( 'a relative URL is read the same', () => {
-        expect( OWA.dataGrid.prototype.getDimensions( { self: '/owa/index.php?dimensions=' + encodeURIComponent( '["date","medium"]' ) } ) )
-            .toEqual( [ 'date', 'medium' ] );
+    test( 'a grid\'s dimensions; computed rows have no query and none', () => {
+        expect( OWA.dataGrid.prototype.getDimensions( { query: QUERY } ) ).toEqual( [ 'date', 'medium' ] );
+        expect( OWA.dataGrid.prototype.getDimensions( { query: { metrics: [ 'visits' ] } } ) ).toEqual( [] );
+        expect( OWA.dataGrid.prototype.getDimensions( { resultsRows: [] } ) ).toEqual( [] );
     } );
 
     test( 'a card names its first metric and its first dimension', () => {
         const that = { options: {}, labelOf: ( rs, name ) => '[' + name + ']' };
-        const rs   = { self: SELF, aggregates: { visits: { value: 5, formatted_value: '5', data_type: 'integer' } } };
+        const rs   = { query: QUERY, aggregates: { visits: { value: 5, formatted_value: '5', data_type: 'integer' } } };
 
         const $summary = OWA.dataGrid.prototype.cardSummary.call( that, rs );
 
@@ -134,8 +96,8 @@ describe( 'a value read from a result set\'s URL', () => {
     } );
 
     test( 'the metric boxes read the metrics', () => {
-        expect( OWA.kpiBox.prototype.queryMetrics( { self: SELF } ) ).toEqual( [ 'visits', 'pageViews' ] );
-        expect( OWA.kpiBox.prototype.queryMetrics( { self: OWA.reportQuery.url( { dimensions: [ 'date' ] } ) } ) ).toEqual( [] );
+        expect( OWA.kpiBox.prototype.queryMetrics( { query: QUERY } ) ).toEqual( [ 'visits', 'pageViews' ] );
+        expect( OWA.kpiBox.prototype.queryMetrics( { query: { dimensions: [ 'date' ] } } ) ).toEqual( [] );
     } );
 
     test( 'the trend linked to a grid reads the grid\'s dimensions', () => {
@@ -143,8 +105,7 @@ describe( 'a value read from a result set\'s URL', () => {
             'browserType+1': { value: 'Chrome', formatted_value: 'Chrome' },
             'osType%25': { value: 'Mac', formatted_value: 'Mac' },
         };
-        const self = OWA.reportQuery.url( { dimensions: [ 'browserType+1', 'osType%25' ] } );
-        const g = { resultSet: { self: self, resultsRows: [ row ] }, setResultSet( rs ) { this.resultSet = rs; } };
+        const g = { resultSet: { query: { dimensions: [ 'browserType+1', 'osType%25' ] }, resultsRows: [ row ] }, setResultSet( rs ) { this.resultSet = rs; } };
         const trendExplorer = { areaChart: { plotRows: jest.fn() } };
 
         OWA.linkTrendToGrid( trendExplorer, g );
@@ -153,7 +114,7 @@ describe( 'a value read from a result set\'s URL', () => {
     } );
 } );
 
-describe( 'the URL a grid asks for next', () => {
+describe( 'the query a grid asks for next', () => {
 
     let explorer;
     let requested;
@@ -161,30 +122,31 @@ describe( 'the URL a grid asks for next', () => {
     beforeEach( () => {
         document.body.innerHTML = '<div id="grid"></div>';
         explorer = new OWA.resultSetExplorer( 'grid' );
-        explorer.resultSet = { self: SELF };
+        explorer.resultSet = { query: QUERY };
         requested = null;
-        jest.spyOn( explorer, 'getNewResultSet' ).mockImplementation( ( u ) => { requested = u; } );
+        jest.spyOn( explorer, 'getNewResultSet' ).mockImplementation( ( q ) => { requested = q; } );
     } );
 
     test( 'a sort keeps the rest of the query and drops the page', () => {
         explorer.changeSort( 'pageViews', 'desc' );
-        expect( requested.split( '?' )[0] ).toBe( API.split( '?' )[0] );
-        expect( php( requested ) ).toEqual( params( { sort: [ { name: 'pageViews', descending: true } ] }, [ 'page' ] ) );
+        expect( requested ).toEqual( params( { sort: [ { name: 'pageViews', descending: true } ] }, [ 'page' ] ) );
 
         explorer.changeSort( 'date', 'asc' );
-        expect( php( requested ) ).toEqual( params( { sort: [ { name: 'date' } ] }, [ 'page' ] ) );
+        expect( requested ).toEqual( params( { sort: [ { name: 'date' } ] }, [ 'page' ] ) );
+        expect( QUERY.page ).toBe( 3 );
     } );
 
     test( 'a swapped dimension replaces it; a new one is added', () => {
         explorer.changeDimension( 'medium', 'source' );
-        expect( php( requested ) ).toEqual( params( { dimensions: [ 'date', 'source' ] }, [ 'page' ] ) );
+        expect( requested ).toEqual( params( { dimensions: [ 'date', 'source' ] }, [ 'page' ] ) );
 
         explorer.changeDimension( '', 'browserType' );
-        expect( php( requested ) ).toEqual( params( { dimensions: [ 'date', 'medium', 'browserType' ] }, [ 'page' ] ) );
+        expect( requested ).toEqual( params( { dimensions: [ 'date', 'medium', 'browserType' ] }, [ 'page' ] ) );
+        expect( QUERY.dimensions ).toEqual( [ 'date', 'medium' ] );
     } );
 
-    test( 'a swapped dimension on a URL with no dimensions asks for nothing, and does not throw', () => {
-        explorer.resultSet = { self: OWA.reportQuery.url( { metrics: [ 'visits' ] } ) };
+    test( 'a swapped dimension on a query with no dimensions asks for nothing, and does not throw', () => {
+        explorer.resultSet = { query: { metrics: [ 'visits' ] } };
 
         expect( () => explorer.changeDimension( 'medium', 'source' ) ).not.toThrow();
         expect( requested ).toBeNull();
@@ -192,7 +154,7 @@ describe( 'the URL a grid asks for next', () => {
 
     test( 'a dimension list', () => {
         explorer.setDimensionList( [ 'pageUrl', 'browserType' ] );
-        expect( php( requested ) ).toEqual( params( { dimensions: [ 'pageUrl', 'browserType' ] }, [ 'page' ] ) );
+        expect( requested ).toEqual( params( { dimensions: [ 'pageUrl', 'browserType' ] }, [ 'page' ] ) );
     } );
 
     test( 'filters reach the server as they were given, + & = # ; and all', () => {
@@ -200,7 +162,7 @@ describe( 'the URL a grid asks for next', () => {
             { name: 'visits', operator: '>', value: '2' } ];
 
         explorer.changeConstraints( list );
-        expect( php( requested ) ).toEqual( params( {
+        expect( requested ).toEqual( params( {
             dimensionFilters: [ { dimension: 'pageUrl', operator: '=@', value: 'a+b c' }, { dimension: 'n', value: '1;2&3=4#5*~!\'(),x' } ],
             metricFilters: [ { metric: 'visits', operator: '>', value: '2' } ],
         }, [ 'page' ] ) );
@@ -208,36 +170,31 @@ describe( 'the URL a grid asks for next', () => {
 
     test( 'a page, and a page size', () => {
         explorer.changePage( 4 );
-        expect( php( requested ) ).toEqual( params( { page: '4' } ) );
+        expect( requested ).toEqual( params( { page: 4 } ) );
 
         explorer.changePage( 2, 50 );
-        expect( php( requested ) ).toEqual( params( { page: '2', resultsPerPage: '50' } ) );
-    } );
-
-    test( 'a relative URL is asked for on the page\'s own origin', () => {
-        explorer.resultSet = { self: '/owa/index.php?dimensions=' + encodeURIComponent( '["date"]' ) + '&page=2' };
-
-        explorer.changeSort( 'visits', 'desc' );
-
-        expect( requested.split( '?' )[0] ).toBe( window.location.origin + '/owa/index.php' );
-        expect( php( requested ) ).toEqual( [ [ 'dimensions', [ 'date' ] ], [ 'sort', [ { name: 'visits', descending: true } ] ] ] );
+        expect( requested ).toEqual( params( { page: 2, resultsPerPage: 50 } ) );
     } );
 } );
 
-describe( 'the URL a trend asks for next', () => {
+describe( 'the query a trend asks for next', () => {
 
     function chart() {
         const c = new OWA.areaChart();
         c.xDimension = 'date';
-        c.explorer = { resultSet: { self: SELF }, getNewResultSet: jest.fn() };
+        c.explorer = {
+            resultSet: { query: QUERY },
+            getNewResultSet: jest.fn(),
+            queryWith: OWA.resultSetExplorer.prototype.queryWith,
+        };
         return c;
     }
 
     function capture() {
         const asked = [];
         const answers = [];
-        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( u, d, done ) => {
-            asked.push( u );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( q, done ) => {
+            asked.push( q );
             answers.push( done );
             return $.Deferred().promise();
         } );
@@ -247,10 +204,10 @@ describe( 'the URL a trend asks for next', () => {
     test( 'a broken-out trend\'s total is the query by its axis alone', () => {
         const { asked } = capture();
 
-        expect( chart().totalsOf( { self: SELF }, 'date', 'visits' ) ).toBeNull();
+        expect( chart().totalsOf( { query: QUERY }, 'date', 'visits' ) ).toBeNull();
 
         expect( asked ).toHaveLength( 1 );
-        expect( php( asked[0] ) ).toEqual( params( { dimensions: [ 'date' ] }, [ 'page', 'sort', 'resultsPerPage' ] ) );
+        expect( asked[0] ).toEqual( params( { dimensions: [ 'date' ] }, [ 'page', 'sort', 'resultsPerPage' ] ) );
     } );
 
     test( 'the grid\'s rows, page by page', () => {
@@ -266,17 +223,17 @@ describe( 'the URL a trend asks for next', () => {
             const rows = {
                 dimensions: [ 'date', 'browserType' ],
                 rowValues: { browserType: [ 'Chrome', 'Safari +1 %2B' ] },
-                resultsPerPage: '1',
+                resultsPerPage: 1,
                 sort: [ { name: 'date' }, { name: 'browserType' } ],
             };
 
             expect( asked ).toHaveLength( 1 );
-            expect( php( asked[0] ) ).toEqual( params( rows, [ 'page' ] ) );
+            expect( asked[0] ).toEqual( params( rows, [ 'page' ] ) );
 
             answers[0]( { resultsRows: [ { date: { value: '20261101' }, browserType: { value: 'Chrome' } } ] } );
 
             expect( asked ).toHaveLength( 2 );
-            expect( php( asked[1] ) ).toEqual( params( rows, [ 'page' ] ).concat( [ [ 'page', '2' ] ] ) );
+            expect( asked[1] ).toEqual( params( Object.assign( {}, rows, { page: 2 } ) ) );
         } finally {
             OWA.setSetting( 'max_results_per_page', was );
         }
@@ -288,7 +245,7 @@ describe( 'the URL a trend asks for next', () => {
 
         c.changeGranularity( 'month' );
 
-        expect( php( c.explorer.getNewResultSet.mock.calls[0][0] ) )
+        expect( c.explorer.getNewResultSet.mock.calls[0][0] )
             .toEqual( params( { dimensions: [ 'month', 'medium' ], sort: [ { name: 'month' } ] }, [ 'page' ] ) );
     } );
 
@@ -298,7 +255,7 @@ describe( 'the URL a trend asks for next', () => {
 
         expect( c.changeBreakdown( 'browserType' ) ).toBe( true );
 
-        expect( php( c.explorer.getNewResultSet.mock.calls[0][0] ) )
-            .toEqual( params( { dimensions: [ 'date', 'browserType' ], resultsPerPage: '1000' }, [ 'page' ] ) );
+        expect( c.explorer.getNewResultSet.mock.calls[0][0] )
+            .toEqual( params( { dimensions: [ 'date', 'browserType' ], resultsPerPage: 1000 }, [ 'page' ] ) );
     } );
 } );

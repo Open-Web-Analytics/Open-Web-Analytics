@@ -254,7 +254,7 @@ final class TrendRowLimitTest extends TestCase
      */
     public function testTwoFiltersOnOneDimensionBothApply(): void
     {
-        $rs = $this->breakdown('20260610', '20260610', 0, 'pagePath=@/p1,pagePath!@/p12');
+        $rs = $this->breakdown('20260610', '20260610', 0, [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/p1'], ['dimension' => 'pagePath', 'operator' => '!@', 'value' => '/p12']]);
 
         $paths = array_map(fn ($r) => $r['pagePath']['value'], $rs->getResultsRows());
         sort($paths);
@@ -262,7 +262,7 @@ final class TrendRowLimitTest extends TestCase
         $this->assertSame(['/p10', '/p11', '/p13', '/p14', '/p15', '/p16', '/p17', '/p18', '/p19'], $paths);
     }
 
-    private function breakdown(string $start, string $end, int $perPage = 0, string $constraints = '')
+    private function breakdown(string $start, string $end, int $perPage = 0, array $filters = [])
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
@@ -270,9 +270,7 @@ final class TrendRowLimitTest extends TestCase
         $rsm->setDimensions(['pagePath']);
         $rsm->setTimePeriod('date_range', $start, $end);
 
-        if ($constraints) {
-            owa_test_set_filters($rsm, $constraints);
-        }
+        owa_test_set_filters($rsm, $filters);
 
         $rsm->setSiteId(self::SITE);
 

@@ -139,16 +139,15 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
         $this->set( 'funnel_scope', $scope );
 
         /*
-         * The filter control: what it may offer, and what is currently applied.
-         * The constraint itself lives on the URL like the scope does -- it is a
-         * way of looking at the report, not a property of the site.
+         * The filter control: what it may offer, and what is applied. The
+         * page applies none; a filter is sent to the rows action
+         * (VisualizationFunnelRows), which answers the rows again.
          */
         $filter = $this->filterOptions();
 
         $this->set( 'funnel_filter_dimensions', $filter['dimensions'] );
         $this->set( 'funnel_filter_metrics',    $filter['metrics'] );
-        $this->set( 'funnel_filters',           \OWA\Module\Base\Classes\ReportSegment::requestFilters(
-            fn ( $name ) => $this->getParam( $name ) ) );
+        $this->set( 'funnel_filters',           $this->readerFilters() );
         // What the counts are counting, so the template does not have to say
         // "visitors" when it is counting visits.
         $this->set( 'funnel_scope_label', $scope === 'session' ? 'sessions' : 'users' );
@@ -889,12 +888,22 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
                 $startDate,
                 $endDate,
                 // The funnel's own filter AND the reader's: both narrow it.
-                self::bothFilters( $this->savedFilters,
-                    \OWA\Module\Base\Classes\ReportSegment::requestFilters( fn ( $name ) => $this->getParam( $name ) ) )
+                self::bothFilters( $this->savedFilters, $this->readerFilters() )
             );
         }
 
         return $this->segment;
+    }
+
+    /**
+     * The reader's filters. The page takes none from its URL; the rows
+     * action takes them from its JSON body.
+     *
+     * @return array{dimensionFilters: mixed, metricFilters: mixed}
+     */
+    protected function readerFilters() {
+
+        return [ 'dimensionFilters' => [], 'metricFilters' => [] ];
     }
 
     /**

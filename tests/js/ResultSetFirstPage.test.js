@@ -19,7 +19,7 @@ require('../../modules/Base/src/reporting/owa.resultSetExplorer.js');
  */
 describe('the page a requery asks for', () => {
 
-    const self = 'https://owa.test/api/index.php?do=reports&dimensions=%5B%22pagePath%22%5D&page=3&resultsPerPage=25';
+    const query = { dimensions: ['pagePath'], page: 3, resultsPerPage: 25 };
     let explorer;
     let requested;
 
@@ -27,8 +27,8 @@ describe('the page a requery asks for', () => {
         document.body.innerHTML = '<div id="grid"></div>';
         OWA.setSetting('baseUrl', 'https://owa.test/');
         explorer = new OWA.resultSetExplorer('grid');
-        explorer.resultSet = { self: self };
-        jest.spyOn(explorer, 'getNewResultSet').mockImplementation((u) => { requested = new URL(u).searchParams; });
+        explorer.resultSet = { query: query };
+        jest.spyOn(explorer, 'getNewResultSet').mockImplementation((q) => { requested = q; });
     });
 
     afterEach(() => {
@@ -37,26 +37,26 @@ describe('the page a requery asks for', () => {
 
     test('a new filter drops the page', () => {
         explorer.changeConstraints([{ name: 'pagePath', operator: '=~', value: 'blog' }]);
-        expect(JSON.parse(requested.get('dimensionFilters'))).toEqual([{ dimension: 'pagePath', operator: '=~', value: 'blog' }]);
-        expect(requested.has('page')).toBe(false);
-        expect(requested.get('resultsPerPage')).toBe('25');
+        expect(requested.dimensionFilters).toEqual([{ dimension: 'pagePath', operator: '=~', value: 'blog' }]);
+        expect(requested).not.toHaveProperty('page');
+        expect(requested.resultsPerPage).toBe(25);
     });
 
     test('a new dimension list drops the page', () => {
         explorer.setDimensionList(['pagePath', 'browserType']);
-        expect(JSON.parse( requested.get( 'dimensions' ) ) ).toEqual( ['pagePath', 'browserType'] );
-        expect(requested.has('page')).toBe(false);
+        expect(requested.dimensions).toEqual(['pagePath', 'browserType']);
+        expect(requested).not.toHaveProperty('page');
     });
 
     test('a swapped dimension drops the page', () => {
         explorer.changeDimension('', 'browserType');
-        expect(JSON.parse( requested.get( 'dimensions' ) ) ).toEqual( ['pagePath', 'browserType'] );
-        expect(requested.has('page')).toBe(false);
+        expect(requested.dimensions).toEqual(['pagePath', 'browserType']);
+        expect(requested).not.toHaveProperty('page');
     });
 
     test('a page change keeps the filter and sets the page', () => {
         explorer.changePage(4);
-        expect(requested.get('page')).toBe('4');
-        expect(JSON.parse( requested.get( 'dimensions' ) ) ).toEqual( ['pagePath'] );
+        expect(requested.page).toBe(4);
+        expect(requested.dimensions).toEqual(['pagePath']);
     });
 });

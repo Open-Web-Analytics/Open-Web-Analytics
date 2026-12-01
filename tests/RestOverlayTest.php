@@ -19,7 +19,7 @@ final class RestOverlayTest extends RestControllerTestCase
     use RestHttpTrait;
 
     // The filters as the link carries them: their JSON.
-    private const FILTERS = '[{"dimension":"pagePath","value":"/a"}]';
+    private const PAGE = '/a';
 
     /** @var list<string> users whose application passwords to delete */
     private $users = [];
@@ -68,10 +68,10 @@ final class RestOverlayTest extends RestControllerTestCase
         }
 
         $user  = $this->makeUser('admin', 'overlay');
-        $scope = ['siteId' => $site['site_id'], 'metrics' => '["eventCount"]', 'dimensions' => '["clickX"]', 'period' => 'today'];
-        $query = ['do' => 'clicks', 'module' => 'base', 'version' => 'overlay', 'dimensionFilters' => self::FILTERS] + $scope;
+        $scope = ['siteId' => $site['site_id'], 'pagePath' => self::PAGE, 'period' => 'today'];
+        $query = ['do' => 'clicks', 'module' => 'base', 'version' => 'overlay'] + $scope;
 
-        $query['overlayToken'] = OverlayToken::mint($user['user_id'], $action, 'dimensionFilters', self::FILTERS,
+        $query['overlayToken'] = OverlayToken::mint($user['user_id'], $action, 'pagePath', self::PAGE,
             OverlayToken::DEFAULT_TTL, $scope);
 
         return [$query, $site, $user];

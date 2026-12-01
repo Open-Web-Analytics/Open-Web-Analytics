@@ -28,14 +28,14 @@ const ACTION = 'https://owa.test/index.php?owa_do=base.reportQueryAjax';
 const json = (hook, data) => `<script type="application/json" data-ui="${hook}">${JSON.stringify(data)}</script>`;
 
 const trend = {
-    name: 'trend', container: 'trend', query: { metrics: 'visits', dimensions: 'date', period: 'last_seven_days', constraints: 'pagePath==/a' },
+    name: 'trend', container: 'trend', query: { metrics: ['visits'], dimensions: ['date'], period: 'last_seven_days', dimensionFilters: [{ dimension: 'pagePath', value: '/a' }] },
     options: { sparkline: { metric: 'sessions' }, areaChart: { showTitle: false }, metricBoxes: { width: '150px' } },
     queue: [['makeAreaChart', [{ x: 'date', y: 'visits' }], 'trend'], ['makeMetricBoxes', 'trend-metrics']],
     load: true,
 };
 
 const grid = {
-    name: 'dim', container: 'dim', query: { metrics: 'visits', dimensions: 'pagePath' },
+    name: 'dim', container: 'dim', query: { metrics: ['visits'], dimensions: ['pagePath'] },
     options: { grid: { excludeColumns: ['pageUrl'] } },
     queue: [['refreshGrid']],
     load: true,
@@ -58,9 +58,9 @@ beforeEach(() => {
 afterEach(() => {
     jest.restoreAllMocks();
     delete OWA.items.report;
-    for (const k of ['trend', 'trendurl', 'trendBreakdown', 'trendBreakdownurl', 'dim', 'dimurl', 'dimlink',
-        'site_usage_trend', 'site_usage_trendurl', 'site_usage_dim', 'site_usage_dimurl', 'owaSet_site_usage',
-        'w1', 'w1url', 'after', 'afterurl', 'topurl']) {
+    for (const k of ['trend', 'trendquery', 'trendBreakdown', 'trendBreakdownquery', 'dim', 'dimquery', 'dimlink',
+        'site_usage_trend', 'site_usage_trendquery', 'site_usage_dim', 'site_usage_dimquery', 'owaSet_site_usage',
+        'w1', 'w1query', 'after', 'afterquery', 'topquery']) {
         delete window[k];
     }
     delete window.reportError;
@@ -69,7 +69,7 @@ afterEach(() => {
 
 describe('a widget', () => {
 
-    test('is an explorer published under its name, with its query\'s URL beside it', () => {
+    test('is an explorer published under its name, with its query beside it', () => {
         page(`<div id="trend"></div>${json('report-widget:config', trend)}`);
 
         const made = render(document);
@@ -77,10 +77,8 @@ describe('a widget', () => {
         expect(window.trend).toBeInstanceOf(OWA.resultSetExplorer);
         expect(window.trend).toBe(made.trend);
         expect(window.trend.dom_id).toBe('trend');
-        const url = ACTION + '&metrics=visits&dimensions=date&period=last_seven_days&constraints=pagePath%3D%3D%2Fa';
-
-        expect(window.trendurl).toBe(url);
-        expect(window.trend.loadUrl).toBe(url);
+        expect(window.trendquery).toEqual(trend.query);
+        expect(window.trend.loadQuery).toEqual(trend.query);
     });
 
     test('is given each option and queues each command, in order, without replacing the rest of its options', () => {
@@ -107,14 +105,14 @@ describe('a widget', () => {
         jest.spyOn(OWA, 'linkTrendToBreakdownGrid').mockImplementation(() => {});
         page(json('report-widget:config', {
             ...trend,
-            breakdown: { name: 'trendBreakdown', container: 'trend-breakdown', query: { metrics: 'visits', dimensions: 'browserType' }, queue: [['refreshGrid']] },
+            breakdown: { name: 'trendBreakdown', container: 'trend-breakdown', query: { metrics: ['visits'], dimensions: ['browserType'] }, queue: [['refreshGrid']] },
         }));
 
         render(document);
 
         expect(window.trendBreakdown).toBeInstanceOf(OWA.resultSetExplorer);
         expect(window.trendBreakdown.dom_id).toBe('trend-breakdown');
-        expect(window.trendBreakdownurl).toBe(ACTION + '&metrics=visits&dimensions=browserType');
+        expect(window.trendBreakdownquery).toEqual({ metrics: ['visits'], dimensions: ['browserType'] });
         expect(window.trendBreakdown.asyncQueue).toEqual([['refreshGrid']]);
         expect(OWA.linkTrendToBreakdownGrid).toHaveBeenCalledWith(window.trend, window.trendBreakdown);
         expect(loads).toEqual(['trend', 'trend-breakdown']);

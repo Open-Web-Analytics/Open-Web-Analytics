@@ -32,6 +32,14 @@ namespace OWA\Module\Base\Classes;
 class ReportSegment {
 
     /**
+     * The request parameters that scope a report drawn by its rows action
+     * (Controller\Traits\ReportRows): the Property or Profile and the dates.
+     */
+    const SCOPE = [ 'propertyId', 'siteId', 'period', 'startDate', 'endDate',
+        'startTime', 'endTime', 'compare', 'compareStartDate', 'compareEndDate' ];
+
+
+    /**
      * How many subjects a segment may select before it refuses.
      *
      * The ids travel back into the report's own query as an IN list, so this
@@ -94,23 +102,23 @@ class ReportSegment {
     }
 
     /**
-     * A page's filters as its URL carries them: the JSON of dimensionFilters
-     * and metricFilters (Template::paramValue()), decoded as Core\Params
-     * decodes a report query's. What does not decode is kept, for the query
-     * to refuse.
+     * The reader's filters as a rows action's JSON body gives them:
+     * dimensionFilters and metricFilters, each a list of parts. Anything else
+     * is kept as it came, for the query to refuse (ResultSetManager::
+     * setFilters()). A report page reads none: its rows are fetched again,
+     * filtered, by its rows action.
      *
      * @param  callable(string): mixed $param a request parameter by name
      * @return array{dimensionFilters: mixed, metricFilters: mixed}
      */
-    public static function requestFilters( callable $param ) {
+    public static function filtersFrom( callable $param ) {
 
         $out = [];
 
         foreach ( [ 'dimensionFilters', 'metricFilters' ] as $field ) {
 
             $value         = $param( $field );
-            $out[ $field ] = $value === null || $value === '' || $value === false
-                ? [] : \OWA\Core\Params::listValue( ResultSetManager::FILTER_PARAMS[ $field ], $value );
+            $out[ $field ] = $value === null || $value === '' || $value === false ? [] : $value;
         }
 
         return $out;

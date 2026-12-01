@@ -69,10 +69,10 @@ async function findBreakdownReport(page) {
 
 /** The trend's own query, as the explorer last fetched it. */
 const trendQuery = (page) => page.evaluate(() => ({
-    dimensions: JSON.parse(new URL(window.trend.resultSet.self).searchParams.get('dimensions') || '[]'),
-    filters: JSON.parse(new URL(window.trend.resultSet.self).searchParams.get('dimensionFilters') || '[]'),
+    dimensions: window.trend.resultSet.query.dimensions || [],
+    filters: window.trend.resultSet.query.dimensionFilters || [],
     // What the chart believes it is broken out by, which is a separate thing
-    // from the URL: they disagreeing is exactly the bug worth catching.
+    // from the query: they disagreeing is exactly the bug worth catching.
     series: window.trend.areaChart.options.series[0].series || '',
 }));
 
@@ -141,14 +141,14 @@ test.describe('a broken-out trend and its companion grid', () => {
          * mean summing rows in the browser.
          */
         const gridUrl = await page.evaluate(
-            () => JSON.parse(new URL(window.trendBreakdown.resultSet.self).searchParams.get('dimensions')));
+            () => window.trendBreakdown.resultSet.query.dimensions);
 
         expect(gridUrl).toEqual(['pagePath']);
         expect((await trendQuery(page)).dimensions).toEqual(['date', 'pagePath']);
 
         // Ordered by what the chart draws, so the top rows are the top lines.
         const sort = await page.evaluate(
-            () => JSON.parse(new URL(window.trendBreakdown.resultSet.self).searchParams.get('sort')));
+            () => window.trendBreakdown.resultSet.query.sort);
 
         expect(sort).toEqual([{ name: 'pageViews', descending: true }]);
 

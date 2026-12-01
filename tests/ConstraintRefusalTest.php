@@ -78,22 +78,25 @@ final class ConstraintRefusalTest extends TestCase
     /** A Yes/No dimension takes the words its cells show; anything else is refused, not compared with the flag. */
     public function testABooleanDimensionTakesYesOrNo(): void
     {
-        foreach (['isOutbound==Yes', 'isOutbound!=no', 'isOutbound==1'] as $clause) {
-            $rsm = $this->rsm();
-            owa_test_set_filters($rsm, $clause);
+        foreach ([['value' => 'Yes'], ['operator' => '!=', 'value' => 'no'], ['value' => '1']] as $test) {
+            $part = ['dimension' => 'isOutbound'] + $test;
+            $rsm  = $this->rsm();
+            owa_test_set_filters($rsm, [$part]);
 
-            $this->assertContains('isOutbound', $this->appliedNames($rsm), $clause);
-            $this->assertFalse($rsm->hasRequestErrors(), $clause);
+            $this->assertContains('isOutbound', $this->appliedNames($rsm), json_encode($part));
+            $this->assertFalse($rsm->hasRequestErrors(), json_encode($part));
         }
 
-        foreach (['isOutbound==Maybe' => 'is Yes or No; "Maybe" is neither', 'isOutbound=@Ye' => 'can only be filtered with is or is not',
-                  'isOutbound==(not set)' => 'is Yes or No, so it cannot be (not set)'] as $clause => $why) {
-            $rsm = $this->rsm();
-            owa_test_set_filters($rsm, $clause);
+        foreach ([[['value' => 'Maybe'], 'is Yes or No; "Maybe" is neither'],
+                  [['operator' => '=@', 'value' => 'Ye'], 'can only be filtered with is or is not'],
+                  [['operator' => 'empty'], 'is Yes or No, so it cannot be (not set)']] as [$test, $why]) {
+            $part = ['dimension' => 'isOutbound'] + $test;
+            $rsm  = $this->rsm();
+            owa_test_set_filters($rsm, [$part]);
 
-            $this->assertTrue($rsm->hasRequestErrors(), $clause);
-            $this->assertNotContains('isOutbound', $this->appliedNames($rsm), $clause);
-            $this->assertStringContainsString($why, implode(' ', $this->errorsOf($rsm)), $clause);
+            $this->assertTrue($rsm->hasRequestErrors(), json_encode($part));
+            $this->assertNotContains('isOutbound', $this->appliedNames($rsm), json_encode($part));
+            $this->assertStringContainsString($why, implode(' ', $this->errorsOf($rsm)), json_encode($part));
         }
     }
 

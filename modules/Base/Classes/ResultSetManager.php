@@ -226,8 +226,8 @@ class ResultSetManager extends \OWA\Core\Base {
     ];
 
     /**
-     * $value as QUERY_PARAMS takes $field -- a list, or the JSON text of one
-     * from a URL -- or null when it is refused, each reason a request error.
+     * $value as QUERY_PARAMS takes $field, a list, or null when it is
+     * refused, each reason a request error.
      *
      * @param  string $field
      * @param  mixed  $value
@@ -243,7 +243,7 @@ class ResultSetManager extends \OWA\Core\Base {
             $this->addRequestError( $problem );
         }
 
-        return $problems ? null : (array) \OWA\Core\Params::listValue( $declared[ $field ], $value );
+        return $problems ? null : (array) $value;
     }
 
     /**

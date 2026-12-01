@@ -453,7 +453,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
 <?php
     /*
      * The widget, as owa.reportWidgets.js builds it: an explorer published as
-     * `$owa_id` with its query's URL as `$owa_id`url, the options it is given
+     * `$owa_id` with its query as `$owa_id`query, the options it is given
      * and the commands it runs on its rows. In a multi-set report the tab loads it.
      */
     $owa_desc = [

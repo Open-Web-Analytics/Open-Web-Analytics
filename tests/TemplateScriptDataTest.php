@@ -383,7 +383,12 @@ final class TemplateScriptDataTest extends TestCase
         $this->assertStringContainsString( 'id="funnel-steps-grid"', $this->funnelWithSteps(), 'the grid draws into an element the funnel does not have' );
         $this->assertSame( 'funnelSteps', $config['item'] );
         $this->assertSame( $table, $config['table'] );
-        $this->assertSame( [ 'ids' => 'funnel', 'item' => 'funnelConstraints', 'firstPage' => false ] + $filter, $config['filter'] );
+        $this->assertSame( [ 'ids' => 'funnel', 'item' => 'funnelConstraints' ] + $filter, $config['filter'] );
+        // The rows action it asks again, with the funnel's own parameters; the filters go in the body.
+        $this->assertStringContainsString( 'base.funnelRowsAjax', $config['rows']['url'] );
+        $this->assertNotSame( '', $config['rows']['nonce'] );
+        $this->assertSame( [ 'reportId' => 'custom-7', 'funnelScope' => 'visitor' ], $config['rows']['params'] );
+        $this->assertStringContainsString( 'data-rows-part="body"', $html );
         $this->assertSame( [ 'funnel-scope-visitor', 'funnel-scope-session' ], array_column( $config['reloadOn'], 'input' ) );
 
         foreach ( $config['reloadOn'] as $on ) {
@@ -396,6 +401,7 @@ final class TemplateScriptDataTest extends TestCase
     {
         $this->requireDb();
 
+        // The page reads no filters from its URL.
         $data = (array) ( new \OWA\Module\Domstream\Controller\ReportDomstreams(
             [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days', 'dimensionFilters' => '[{"dimension":"medium","value":"email"}]' ] ) )->doAction();
         $view = \OWA\Core\CoreAPI::viewFactory( $data['view'], $data );
@@ -405,14 +411,23 @@ final class TemplateScriptDataTest extends TestCase
 
         $this->assertSame( 'domstreams', $config['item'] );
         $this->assertSame( 'domstreamConstraints', $config['filter']['item'] );
-        $this->assertTrue( $config['filter']['firstPage'] );
         $this->assertSame( [ 'play' => 'overlayLink' ], $config['gridOptions']['columnFormatters'] );
 
         $this->assertSame( (array) $data['domstreams_filter_dimensions'], $config['filter']['dimensions'] );
         $this->assertSame( (array) $data['domstreams_filter_metrics'], $config['filter']['metrics'] );
-        $this->assertSame( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ], 'metricFilters' => [] ],
-            $config['filter']['filters'] );
+        $this->assertSame( [ 'dimensionFilters' => [], 'metricFilters' => [] ], $config['filter']['filters'] );
         $this->assertSame( (array) $data['domstreams'], $config['table'] );
+
+        // The rows action it asks again, with the report's scope; the filters go in the body.
+        $this->assertStringContainsString( 'domstream.recordingsRowsAjax', $config['rows']['url'] );
+        $this->assertSame( (string) self::$siteId, (string) ( $config['rows']['params']['siteId'] ?? '' ) );
+
+        // Given the filters, as the rows action gives them, the recordings are of them.
+        $rows = (array) ( new \OWA\Module\Domstream\Controller\ReportDomstreamsRows(
+            [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days', 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ] ] ) )->doAction();
+
+        $this->assertSame( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ], 'metricFilters' => [] ],
+            $rows['domstreams_filters'] );
     }
 
     public function testTheRealtimeReportIsHandedItsApiAndMap(): void

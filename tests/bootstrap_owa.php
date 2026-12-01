@@ -355,35 +355,15 @@ function owa_test_controller( string $class, array $params ): object {
 }
 
 /**
- * A test's filters written short, `pagePath==/a,pageViews>1`, as the parts a
- * query takes: dimensionFilters, and metricFilters for a metric's name. Test
- * shorthand only -- OWA reads no filter text -- through the reader Update109
- * keeps for the text it converts.
+ * Filter a query by these parts, each a dimension's or a metric's: a part
+ * naming a `metric` goes to metricFilters, any other to dimensionFilters.
  *
- * @param  string $text
- * @return array{dimensionFilters: list<array<string, mixed>>, metricFilters: list<array<string, mixed>>}
+ * @param list<array<string, mixed>> $parts
  */
-function owa_test_filters(string $text): array
+function owa_test_set_filters(\OWA\Module\Base\Classes\ResultSetManager $rsm, array $parts): void
 {
-    $metrics = \OWA\Core\CoreAPI::getAllMetrics();
-    $out     = ['dimensionFilters' => [], 'metricFilters' => []];
+    $metric = static fn ($part) => is_array($part) && array_key_exists('metric', $part);
 
-    foreach ((array) \OWA\Module\Base\Update\Update109::partsOf($text) as $part) {
-
-        if (array_key_exists($part['dimension'], $metrics)) {
-            $out['metricFilters'][] = ['metric' => $part['dimension']] + array_diff_key($part, ['dimension' => true]);
-        } else {
-            $out['dimensionFilters'][] = $part;
-        }
-    }
-
-    return $out;
-}
-
-/** Filter a query by owa_test_filters()'s shorthand. */
-function owa_test_set_filters(\OWA\Module\Base\Classes\ResultSetManager $rsm, string $text): void
-{
-    $filters = owa_test_filters($text);
-
-    $rsm->setFilters($filters['dimensionFilters'], $filters['metricFilters']);
+    $rsm->setFilters(array_values(array_filter($parts, static fn ($part) => ! $metric($part))),
+        array_values(array_filter($parts, $metric)));
 }

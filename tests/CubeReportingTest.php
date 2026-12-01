@@ -788,14 +788,14 @@ final class CubeReportingTest extends TestCase
      */
     public function testAReportCanBeFilteredByAConditionalMetric(): void
     {
-        $rows = function (string $constraint): array {
+        $rows = function (array $filters): array {
 
             $rsm = $this->manager('pageViews', 'pagePath');
-            owa_test_set_filters($rsm, $constraint);
+            owa_test_set_filters($rsm, $filters);
 
             $rs = $rsm->getResults();
 
-            $this->assertSame([], (array) $rs->errors, $constraint . ' did not resolve');
+            $this->assertSame([], (array) $rs->errors, json_encode($filters) . ' did not resolve');
 
             $out = [];
 
@@ -817,16 +817,16 @@ final class CubeReportingTest extends TestCase
         };
 
         // The fixture: /one has two page views, /two has two, /buy has none.
-        $this->assertSame(['/one' => 2, '/two' => 2], $rows('pageViews>1'));
+        $this->assertSame(['/one' => 2, '/two' => 2], $rows([['metric' => 'pageViews', 'operator' => '>', 'value' => '1']]));
 
         // A threshold nothing clears returns nothing -- which is the answer the
         // broken clause also gave, so the assertion above is what distinguishes
         // them and this one only guards the boundary.
-        $this->assertSame([], $rows('pageViews>2'));
+        $this->assertSame([], $rows([['metric' => 'pageViews', 'operator' => '>', 'value' => '2']]));
 
         // And the filter is on the metric, not on the rows it counts: /buy has
         // events but no page views, so it is absent above and present here.
-        $this->assertArrayHasKey('/buy', $rows('eventCount>1'));
+        $this->assertArrayHasKey('/buy', $rows([['metric' => 'eventCount', 'operator' => '>', 'value' => '1']]));
     }
 
     /**
@@ -837,14 +837,14 @@ final class CubeReportingTest extends TestCase
      */
     public function testTheTotalsOfAMetricFilteredGridAreOfTheGroupsItKeeps(): void
     {
-        $totals = function (string $constraint, string $dimensions = 'pagePath'): array {
+        $totals = function (array $filters, string $dimensions = 'pagePath'): array {
 
             $rsm = $this->manager('eventCount,totalUsers,sessions,eventsPerSession', $dimensions);
-            owa_test_set_filters($rsm, $constraint);
+            owa_test_set_filters($rsm, $filters);
 
             $rs = $rsm->getResults();
 
-            $this->assertSame([], (array) $rs->errors, $constraint);
+            $this->assertSame([], (array) $rs->errors, json_encode($filters));
 
             $out = [];
 
@@ -856,16 +856,16 @@ final class CubeReportingTest extends TestCase
         };
 
         $this->assertSame(['eventCount' => 6.0, 'totalUsers' => 2.0, 'sessions' => 2.0, 'eventsPerSession' => 3.0],
-            $totals('eventCount>2'), 'the first visitor is in both groups and counted once');
+            $totals([['metric' => 'eventCount', 'operator' => '>', 'value' => '2']]), 'the first visitor is in both groups and counted once');
 
         $this->assertSame(['eventCount' => 2.0, 'totalUsers' => 1.0, 'sessions' => 1.0, 'eventsPerSession' => 2.0],
-            $totals('eventCount<3'), 'a total below the grand total\'s');
+            $totals([['metric' => 'eventCount', 'operator' => '<', 'value' => '3']]), 'a total below the grand total\'s');
 
         // Beside a dimension filter, and by two dimensions.
         $this->assertSame(['eventCount' => 3.0, 'totalUsers' => 2.0, 'sessions' => 2.0, 'eventsPerSession' => 1.5],
-            $totals('eventCount>2,pagePath==/two'));
+            $totals([['metric' => 'eventCount', 'operator' => '>', 'value' => '2'], ['dimension' => 'pagePath', 'value' => '/two']]));
         $this->assertSame(['eventCount' => 6.0, 'totalUsers' => 2.0, 'sessions' => 2.0, 'eventsPerSession' => 3.0],
-            $totals('eventCount>1', 'pagePath,eventName'), 'the session_start and the click go');
+            $totals([['metric' => 'eventCount', 'operator' => '>', 'value' => '1']], 'pagePath,eventName'), 'the session_start and the click go');
     }
 
     /**
@@ -880,13 +880,11 @@ final class CubeReportingTest extends TestCase
      */
     public function testMetricsSharingAConditionReadOnlyItsRows(): void
     {
-        $rows = function (string $metrics, string $constraint = ''): array {
+        $rows = function (string $metrics, array $filters = []): array {
 
             $rsm = $this->manager($metrics, 'pagePath');
 
-            if ($constraint !== '') {
-                owa_test_set_filters($rsm, $constraint);
-            }
+            owa_test_set_filters($rsm, $filters);
 
             $rs = $rsm->getResults();
 
@@ -908,7 +906,7 @@ final class CubeReportingTest extends TestCase
         // Not shared: every path, /buy at 0 page views.
         $this->assertArrayHasKey('/buy', $rows('pageViews,eventCount')[0]);
         $this->assertArrayHasKey('/buy', $rows('pageViewsPerSession')[0]);
-        $this->assertArrayHasKey('/buy', $rows('pageViews', 'eventCount>0')[0]);
+        $this->assertArrayHasKey('/buy', $rows('pageViews', [['metric' => 'eventCount', 'operator' => '>', 'value' => '0']])[0]);
 
         $rsm = $this->manager('pageViews', 'pagePath');
         $rsm->getResults();

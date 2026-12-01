@@ -129,8 +129,8 @@ final class OverlayLauncherTest extends TestCase
     }
 
     /**
-     * A path holding a comma and an escape reaches the data request whole, in
-     * the filters' JSON on the link, and the query counts its click.
+     * A path holding a comma and an escape reaches the data request whole, as
+     * the link's pagePath, and the route's query counts its click.
      */
     public function testAPathWithACommaReachesTheDataRequestWhole(): void
     {
@@ -141,16 +141,14 @@ final class OverlayLauncherTest extends TestCase
         $params = json_decode(base64_decode(rawurldecode(substr($url, strpos($url, '#owa_overlay.') + 13))), true);
         parse_str((string) parse_url($params['api_url'], PHP_URL_QUERY), $q);
 
-        $filters = json_decode($q['dimensionFilters'] ?? '', true);
-
-        $this->assertSame([['dimension' => 'pagePath', 'value' => '/a,b%26c'],
-            ['dimension' => 'eventName', 'value' => 'click']], $filters);
+        $this->assertSame('/a,b%26c', $q['pagePath'] ?? null);
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
         $rsm->setMetrics( [ 'eventCount' ] );
         $rsm->setPropertyId((string) self::PROPERTY);
         $rsm->setTimePeriod('last_thirty_days');
-        $rsm->setFilters($filters);
+        // The filters OverlayClicks builds from it.
+        $rsm->setFilters([['dimension' => 'pagePath', 'value' => $q['pagePath']], ['dimension' => 'eventName', 'value' => 'click']]);
 
         $rs = $rsm->getResults();
 
@@ -181,9 +179,14 @@ final class OverlayLauncherTest extends TestCase
         $this->assertSame(['base', 'overlay', 'clicks'], [$q['module'] ?? null, $q['version'] ?? null, $q['do'] ?? null]);
         $this->assertSame([], \OWA\Module\Base\Controller\OverlayClicks::restParamProblems($q));
 
-        $this->assertSame('[{"dimension":"pagePathPlusQuery","value":"/pricing"},{"dimension":"eventName","value":"click"}]',
-            $q['dimensionFilters'] ?? null);
-        $this->assertSame('["elementAnchor","anchorX","anchorY","clickX","clickY","viewportWidth"]', $q['dimensions'] ?? null,
+        // The page; the route builds the query of its clicks.
+        $this->assertSame('/pricing', $q['pagePathPlusQuery'] ?? null);
+        $this->assertArrayNotHasKey('pagePath', $q);
+        foreach (['metrics', 'dimensions', 'sort', 'dimensionFilters'] as $part) {
+            $this->assertArrayNotHasKey($part, $q, "the link carries no $part");
+        }
+        $this->assertSame(['elementAnchor', 'anchorX', 'anchorY', 'clickX', 'clickY', 'viewportWidth'],
+            \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
             'the overlay draws a click on its element, and needs the window width for one with no anchor');
         $this->assertSame((string) self::PROPERTY, $q['propertyId'] ?? null);
         // The report's last_thirty_days, as the days it covers at the click:
@@ -193,11 +196,6 @@ final class OverlayLauncherTest extends TestCase
         $this->assertSame('date_range', $q['period'] ?? null);
         $this->assertSame((string) $tp->startDate->get('yyyymmdd'), $q['startDate'] ?? null);
         $this->assertSame((string) $tp->endDate->get('yyyymmdd'), $q['endDate'] ?? null);
-
-        // Ordered by the click's position, which a rebuild between two pages
-        // cannot change.
-        $this->assertSame(\OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
-            array_column(json_decode($q['sort'] ?? '', true), 'name'));
 
         $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'clicks',
             static fn($name) => (string) ($q[$name] ?? '')), 'the token does not accept its own data request');
@@ -222,8 +220,8 @@ final class OverlayLauncherTest extends TestCase
         $params = json_decode(base64_decode(rawurldecode(substr($url, strpos($url, '#owa_overlay.') + 13))), true);
         parse_str((string) parse_url($params['api_url'], PHP_URL_QUERY), $q);
 
-        $this->assertSame('[{"dimension":"pagePath","value":"/pricing"},{"dimension":"eventName","value":"click"}]',
-            $q['dimensionFilters'] ?? null);
+        $this->assertSame('/pricing', $q['pagePath'] ?? null);
+        $this->assertArrayNotHasKey('pagePathPlusQuery', $q);
         $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'clicks',
             static fn($name) => (string) ($q[$name] ?? '')), 'the token does not accept its own data request');
 
@@ -232,7 +230,7 @@ final class OverlayLauncherTest extends TestCase
         $this->assertSame('', $this->launchPath('pricing'));
     }
 
-    /** A page holding a comma opens, its path whole in the filters; a relative path does not. */
+    /** A page holding a comma opens, its path whole on the link; a relative path does not. */
     public function testAPageWithACommaOpensAndARelativePathDoesNot(): void
     {
         $url = $this->launchPage('/pricing?a=1,2');
@@ -242,7 +240,7 @@ final class OverlayLauncherTest extends TestCase
         $params = json_decode(base64_decode(rawurldecode(substr($url, strpos($url, '#owa_overlay.') + 13))), true);
         parse_str((string) parse_url($params['api_url'], PHP_URL_QUERY), $q);
 
-        $this->assertSame('/pricing?a=1,2', json_decode($q['dimensionFilters'] ?? '', true)[0]['value'] ?? null);
+        $this->assertSame('/pricing?a=1,2', $q['pagePathPlusQuery'] ?? null);
         $this->assertSame('', $this->launchPage('pricing'));
     }
 

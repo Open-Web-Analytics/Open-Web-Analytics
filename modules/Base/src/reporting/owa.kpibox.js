@@ -125,8 +125,8 @@ OWA.kpiBox.prototype = {
      *
      * `resultSet.aggregates` is keyed by the server and arrives in whatever
      * order the reduction produced, which is not the request's. The request IS
-     * recoverable, though: resultSet.self is the URL that produced this data and
-     * carries `metrics` verbatim. So the order is read from the answer's own
+     * recoverable, though: resultSet.query is the query that produced this data
+     * and carries `metrics` verbatim. So the order is read from the answer's own
      * question rather than passed down separately, and cannot drift from it.
      *
      * Anything the result set carries that the query did not name goes last
@@ -187,20 +187,13 @@ OWA.kpiBox.prototype = {
     /**
      * The metric names this result set was asked for, in order.
      *
-     * Empty when there is no URL to read -- a result set handed in directly by
+     * Empty when there is no query to read -- a result set handed in directly by
      * loadFromArray() has none -- in which case the caller keeps the server's
      * order, which is the only order there is.
      */
     queryMetrics : function ( resultSet ) {
 
-        if ( ! resultSet || ! resultSet.self ) {
-
-            return [];
-        }
-
-        var metrics = OWA.reportQuery.param( resultSet.self, 'metrics', [] );
-
-        return Array.isArray( metrics ) ? metrics : [];
+        return resultSet ? OWA.reportQuery.list( resultSet.query, 'metrics' ) : [];
     },
 
     generate : function(resultSet, dom_id, options) {

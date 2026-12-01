@@ -169,13 +169,11 @@ final class ReportDefinitionFormatTest extends TestCase
 
     /**
      * A page path holding + & # and % reaches a per-page report through its
-     * link, and its query through the widgets' API links, as the same value:
-     * encoded once by each link, decoded once by each request.
+     * link, encoded once and decoded once, and its widgets' query as the same
+     * value: the query is posted as JSON, never put on a URL.
      */
     public function testAPagePathSurvivesALinkIntoAPerPageReport(): void
     {
-        $declared = \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['dimensionFilters'];
-
         $document = json_decode( (string) file_get_contents(
             \OWA\Core\Env::root() . '/modules/Base/reports/document.json' ), true );
 
@@ -191,22 +189,18 @@ final class ReportDefinitionFormatTest extends TestCase
 
             $this->assertNotSame( [], $filters, 'Page Detail\'s trend is filtered on the page' );
 
-            parse_str( self::carried( [ 'do' => 'base.reportQueryAjax', 'dimensionFilters' => $filters ] ), $api );
-
             $this->assertSame( [ [ 'dimension' => 'pagePath', 'value' => $path ] ],
-                \OWA\Core\Params::listValue( $declared, $api['dimensionFilters'] ?? '' ), "$path: the query link" );
+                json_decode( (string) json_encode( $filters ), true ), "$path: the query's JSON body" );
         }
     }
 
     /**
-     * A request value survives the trip on a link: built here, carried as
-     * the filters' JSON (PHP decodes the query string once), and decoded as
-     * the query decodes it. A comma, a % or an escape it holds is its own.
+     * A request value reaches the query's filters as it was given, and
+     * survives the query's JSON body. A comma, a % or an escape it holds is
+     * its own.
      */
     public function testARequestValueReachesTheQueryAsItWasGiven(): void
     {
-        $declared = \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['dimensionFilters'];
-
         foreach ( [ 'spring%26summer', '/a,b', '/x%2Cy', 'p#frag', '50%', '/50%25off', 'a b&c=d' ] as $value ) {
 
             $d = $this->declared(
@@ -220,14 +214,12 @@ final class ReportDefinitionFormatTest extends TestCase
                 [ 'pagePath' => $value ]
             );
 
-            parse_str( self::carried( [ 'dimensionFilters' => $d['filters']['dimensionFilters'] ] ), $request );
-
             $this->assertSame(
                 [
                     [ 'dimension' => 'pagePath', 'value' => $value ],
                     [ 'dimension' => 'eventName', 'value' => 'click' ],
                 ],
-                \OWA\Core\Params::listValue( $declared, $request['dimensionFilters'] ), $value );
+                json_decode( (string) json_encode( $d['filters']['dimensionFilters'] ), true ), $value );
         }
     }
 

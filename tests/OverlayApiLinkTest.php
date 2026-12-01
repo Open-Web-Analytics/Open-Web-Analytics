@@ -48,19 +48,16 @@ final class OverlayApiLinkTest extends TestCase
     private function heatmapLink(\OWA\Core\Template $t): string
     {
         /*
-         * The real heatmap query: clicks grouped by coordinate, constrained on
-         * the page AND to clicks. The token pins `dimensionFilters`, because
-         * that is the parameter carrying which page the link is for -- there
-         * is no clicks report and no document_id.
+         * The heatmap's link: the page, by its path. The token pins
+         * `pagePath`, because that is the parameter carrying which page the
+         * link is for; the route builds the query of its clicks.
          */
         return $t->makeOverlayApiLink([
-            'metrics'          => ['eventCount'],
-            'dimensions'       => ['clickX', 'clickY'],
-            'dimensionFilters' => [['dimension' => 'pagePath', 'value' => '/pricing'], ['dimension' => 'eventName', 'value' => 'click']],
-            'module'           => 'base',
-            'version'          => 'overlay',
-            'do'               => 'clicks',
-        ], 'dimensionFilters');
+            'pagePath' => '/pricing',
+            'module'   => 'base',
+            'version'  => 'overlay',
+            'do'       => 'clicks',
+        ], 'pagePath');
     }
 
     public function testTheHeatmapLinkCarriesTheSiteBeingReportedOn(): void
@@ -96,8 +93,7 @@ final class OverlayApiLinkTest extends TestCase
     {
         $link = $this->heatmapLink($this->reportTemplate());
 
-        $this->assertStringContainsString('metrics=' . rawurlencode('["eventCount"]'), $link);
-        $this->assertStringContainsString('dimensionFilters=', $link);
+        $this->assertStringContainsString('pagePath=' . rawurlencode('/pricing'), $link);
         $this->assertStringContainsString('do=clicks', $link);
         $this->assertStringContainsString('overlayToken=', $link);
     }
@@ -119,8 +115,7 @@ final class OverlayApiLinkTest extends TestCase
         // once. This read a hand-written value instead -- the encoded one the
         // token was minted over -- so it passed while every real request,
         // which arrives decoded, was refused.
-        $this->assertSame('[{"dimension":"pagePath","value":"/pricing"},{"dimension":"eventName","value":"click"}]',
-            $q['dimensionFilters'] ?? null);
+        $this->assertSame('/pricing', $q['pagePath'] ?? null);
 
         $permitted = \OWA\Core\OverlayToken::permits(
             $token,
@@ -130,8 +125,9 @@ final class OverlayApiLinkTest extends TestCase
 
         $this->assertTrue($permitted, 'the minted token does not permit its own link');
 
-        // The same link pointed at another Property, or asking for more, is not.
-        foreach (['propertyId' => '999', 'siteId' => 'another-site', 'metrics' => '["eventCount","revenue"]'] as $key => $value) {
+        // The same link pointed at another Property or page, or naming the page the other way, is not.
+        foreach (['propertyId' => '999', 'siteId' => 'another-site', 'pagePath' => '/admin',
+                  'pagePathPlusQuery' => '/admin?a=1'] as $key => $value) {
 
             $edited = array_merge($q, [$key => $value]);
 

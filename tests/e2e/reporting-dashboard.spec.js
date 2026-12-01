@@ -301,7 +301,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             .filter((m) => m !== charted);
 
         const target = others[0];
-        const urlBefore = await page.evaluate(() => window.siteTrend.resultSet.self);
+        const queryBefore = await page.evaluate(() => JSON.stringify(window.siteTrend.resultSet.query));
 
         await page.locator(`#siteTrend-metrics .owa_metricInfobox[data-metric="${target}"]`).click();
 
@@ -320,7 +320,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             .toHaveClass(/owa_metricInfoboxCharted/);
 
         // ...and nothing was fetched to do it.
-        expect(await page.evaluate(() => window.siteTrend.resultSet.self)).toBe(urlBefore);
+        expect(await page.evaluate(() => JSON.stringify(window.siteTrend.resultSet.query))).toBe(queryBefore);
     });
 
     /**
@@ -437,9 +437,9 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
      * pagesPerVisit, visitDuration and drew uniqueVisitors, pageViews,
      * visitDuration, bounceRate, pagesPerVisit.
      *
-     * The order is recovered from resultSet.self -- the URL that produced this
-     * data carries `metrics` verbatim -- so it comes from the answer's own
-     * question and cannot drift from it.
+     * The order is recovered from resultSet.query -- the query that produced
+     * this data carries `metrics` verbatim -- so it comes from the answer's
+     * own question and cannot drift from it.
      */
     test('the metric boxes read in the order the query asked for', async ({ page }) => {
 
@@ -481,7 +481,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             }
 
             return {
-                asked: JSON.parse(new URL(rs.self).searchParams.get('metrics')),
+                asked: rs.query.metrics,
                 drawn: [...box.querySelectorAll('.owa_metricInfobox')]
                     .map((b) => b.getAttribute('data-metric')),
                 served,
@@ -690,7 +690,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             const chart = window.siteTrend.areaChart;
             const xs = chart.dataseries[0].data.map((p) => p[0]);
             return {
-                url: decodeURIComponent(window.siteTrend.resultSet.self),
+                query: window.siteTrend.resultSet.query,
                 x: chart.xDimension,
                 hours: xs.map((t) => new Date(t).getUTCHours()),
                 now: String(window.siteTrend.resultSet.timePeriod.currentHour),
@@ -704,8 +704,8 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
         });
 
         expect(drawn.x).toBe('dateHour');
-        expect(drawn.url).toContain('dimensions=dateHour');
-        expect(drawn.url).toContain('sort=dateHour');
+        expect(drawn.query.dimensions).toContain('dateHour');
+        expect(drawn.query.sort.map((s) => s.name)).toContain('dateHour');
 
         // Midnight to the hour it is now, one point each.
         const nowHour = Number(drawn.now.substring(8, 10));

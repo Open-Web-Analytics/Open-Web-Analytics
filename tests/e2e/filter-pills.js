@@ -79,6 +79,26 @@ async function reloadedBy(page, act) {
     return new URL(request.url()).searchParams;
 }
 
+/**
+ * The report a page's filter pills ask for again: run `act`, and wait for the
+ * POST it makes to the report's rows action (owa.rowsReport.js) and for the
+ * report to be drawn from the answer. Returns that request's JSON body -- the
+ * filters travel there, not on a URL.
+ */
+async function requeriedBy(page, act) {
+    const drawn = Number(await page.evaluate(() => document.body.getAttribute('data-rows-drawn') || 0));
+
+    const [request] = await Promise.all([
+        page.waitForRequest((r) => r.method() === 'POST' && /RowsAjax/.test(r.url())),
+        act(),
+    ]);
+
+    await page.waitForFunction((before) => Number(document.body.getAttribute('data-rows-drawn') || 0) > before,
+        drawn, { timeout: 20_000 });
+
+    return request.postDataJSON();
+}
+
 module.exports = {
     filterPills,
     filterForm,
@@ -87,4 +107,5 @@ module.exports = {
     fillFilter,
     offeredDimensions,
     reloadedBy,
+    requeriedBy,
 };

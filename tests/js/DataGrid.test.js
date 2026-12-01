@@ -28,12 +28,9 @@ beforeEach(() => {
     OWA.setSetting('constraint_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' });
 });
 
-const API = 'https://owa.test/index.php?owa_do=base.reportQueryAjax';
-
-// A query's URL as OWA.reportQuery.url() writes it: a list as its JSON.
+// A query as a result set answers with it (resultSet.query): an object.
 function url(params) {
-    return API + Object.keys(params).map((k) => '&' + k + '=' + encodeURIComponent(
-        typeof params[k] === 'object' ? JSON.stringify(params[k]) : params[k])).join('');
+    return Object.assign({}, params);
 }
 
 function cell(name, type, value, formatted, extra) {
@@ -55,7 +52,7 @@ function resultSet(overrides = {}) {
 
     return Object.assign({
         // The filters ({name, operator, value} each) as the query's dimensionFilters and metricFilters.
-        self: OWA.reportQuery.withFilters(url({ dimensions: dims, metrics: ['sessions', 'bounceRate'], page: overrides.page || 1 }),
+        query: OWA.reportQuery.withFilters(url({ dimensions: dims, metrics: ['sessions', 'bounceRate'], page: overrides.page || 1 }),
             overrides.filters || []),
         resultsRows: rows,
         resultsReturned: rows.length,
@@ -454,7 +451,7 @@ describe('a heading\'s description', () => {
     test('the arrow points the way the sort goes: down unsorted, the direction when sorted', () => {
         const { $root } = draw(resultSet({ rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), sessions: cell('sessions', 'metric', 1), pageViews: cell('pageViews', 'metric', 2) },
-        ], rs: { self: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1 }), sortOrder: 'asc' } }));
+        ], rs: { query: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1 }), sortOrder: 'asc' } }));
 
         expect(arrow($root, 'sessions').find('.fa-arrow-up').length).toBe(1);
         expect(arrow($root, 'pageViews').find('.fa-arrow-down').length).toBe(1);
@@ -546,7 +543,7 @@ describe('a heading\'s description', () => {
     test('one is open at a time', () => {
         const { $root } = draw(resultSet({ rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), sessions: cell('sessions', 'metric', 1), pageViews: cell('pageViews', 'metric', 2) },
-        ], rs: { self: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1 }) } }));
+        ], rs: { query: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1 }) } }));
 
         name($root, 'sessions').trigger('click');
         name($root, 'pageViews').trigger('click');
@@ -1006,15 +1003,14 @@ describe('a card\'s explorer', () => {
 
         const asked = [];
 
-        jest.spyOn(OWA.reportQuery, 'getJSON').mockImplementation((u, d, done) => {
+        jest.spyOn(OWA.reportQuery, 'getJSON').mockImplementation((u, done) => {
             asked.push(u);
-            const q = new URL(u).searchParams;
-            const per = parseInt(q.get('resultsPerPage'), 10);
+            const per = parseInt(u.resultsPerPage, 10);
             const total = 23;
             const shown = Math.min(per, total);
             done({
                 guid: 'g' + asked.length,
-                self: u,
+                query: u,
                 resultsRows: Array.from({ length: shown }, (_, i) => ({
                     browserType: cell('browserType', 'dimension', 'Browser ' + i),
                     sessions: cell('sessions', 'metric', 100 - i),
@@ -1036,13 +1032,13 @@ describe('a card\'s explorer', () => {
 
         $('#card [data-ui="grid-show-more"]').trigger('click');
 
-        const q = new URL(asked[1]).searchParams;
+        const q = asked[1];
 
-        expect(q.get('page')).toBe('1');
-        expect(q.get('resultsPerPage')).toBe('20');
-        expect(JSON.parse(q.get('sort'))).toEqual([{ name: 'sessions', descending: true }]);
-        expect(JSON.parse(q.get('dimensionFilters'))).toEqual([{ dimension: 'medium', value: 'referral' }]);
-        expect(q.get('period')).toBe('last_seven_days');
+        expect(String(q.page)).toBe('1');
+        expect(String(q.resultsPerPage)).toBe('20');
+        expect(q.sort).toEqual([{ name: 'sessions', descending: true }]);
+        expect(q.dimensionFilters).toEqual([{ dimension: 'medium', value: 'referral' }]);
+        expect(q.period).toBe('last_seven_days');
         expect($('#card tr.owa_gridRow').length).toBe(20);
         expect($('#card [data-ui="grid-show-more"]').attr('aria-label')).toBe('Show 3 more rows');
     });

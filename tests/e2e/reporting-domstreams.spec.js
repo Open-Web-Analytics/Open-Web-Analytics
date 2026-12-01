@@ -17,21 +17,29 @@
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login } = require('./fixtures');
 const {
-    filterForm, pillButton, openFilterForm, fillFilter, offeredDimensions, reloadedBy,
+    filterForm, pillButton, openFilterForm, fillFilter, offeredDimensions, requeriedBy,
 } = require('./filter-pills');
 
 const DS = FIXTURE.domstreams;
 
-/** The report, optionally with a segment (dimension filter parts) applied and more on the URL. */
+/**
+ * The report, with more on the URL, and optionally a segment (dimension
+ * filter parts) applied as the pills apply one: the rows asked for again,
+ * the filters in the request's JSON body. No URL carries a filter.
+ */
 async function openDomstreams(page, filters, extra = '') {
     await page.goto(
         `?owa_do=base.report&owa_reportId=domstreams`
         + `&owa_siteId=${FIXTURE.siteId}`
         + `&owa_period=last_thirty_days`
-        + (filters && filters.length ? `&owa_dimensionFilters=${encodeURIComponent(JSON.stringify(filters))}` : '')
         + extra,
         { waitUntil: 'networkidle' }
     );
+
+    if (filters && filters.length) {
+        await requeriedBy(page, () => page.evaluate(
+            (parts) => window.OWA.items.domstreamConstraints.apply(parts), filters));
+    }
 }
 
 /** The grid's data rows, once it has drawn. */
@@ -198,8 +206,8 @@ test.describe('reporting: domstreams', () => {
         });
 
         /**
-         * A filter added in the pills reloads the list with it as the segment,
-         * from its first page; its X takes it off again.
+         * A filter added in the pills asks for the list again with it as the
+         * segment, from its first page; its X takes it off again.
          */
         test('a filter added with the pills narrows the list, and its X removes it', async ({ page }) => {
             // A page past the last: the new filter starts the list again.
@@ -209,33 +217,34 @@ test.describe('reporting: domstreams', () => {
             await openFilterForm(page);
             await fillFilter(page, { dimension: 'sessionMedium', condition: 'is', value: DS.a.medium });
 
-            const added = await reloadedBy(page,
+            const added = await requeriedBy(page,
                 () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
 
-            expect(JSON.parse(added.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', value: DS.a.medium }]);
-            expect(added.has('page')).toBe(false);
+            expect(added.dimensionFilters).toEqual([{ dimension: 'sessionMedium', value: DS.a.medium }]);
+            expect(added.page).toBeUndefined();
+            expect(new URL(page.url()).searchParams.has('owa_dimensionFilters')).toBe(false);
 
             await expect(rows(page)).toHaveCount(1);
             await expect(rowFor(page, DS.a.page)).toHaveCount(1);
 
-            const removed = await reloadedBy(page,
+            const removed = await requeriedBy(page,
                 () => pillButton(page, 'Remove', `Medium is ${DS.a.medium}`).click());
 
-            expect(removed.has('owa_dimensionFilters')).toBe(false);
+            expect(removed.dimensionFilters).toEqual([]);
             await expect(rows(page)).toHaveCount(DS.recordings);
         });
 
-        /** A pill from the URL is changed in place, and the list follows it. */
+        /** A pill is changed in place, and the list follows it. */
         test('a pill changed in place selects the other recording', async ({ page }) => {
             await openDomstreams(page, [{ dimension: 'sessionMedium', value: DS.a.medium }]);
 
             await pillButton(page, 'Change', `Medium is ${DS.a.medium}`).click();
             await fillFilter(page, { condition: 'is not' });
 
-            const changed = await reloadedBy(page,
+            const changed = await requeriedBy(page,
                 () => filterForm(page).getByRole('button', { name: 'Update filter' }).click());
 
-            expect(JSON.parse(changed.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', operator: '!=', value: DS.a.medium }]);
+            expect(changed.dimensionFilters).toEqual([{ dimension: 'sessionMedium', operator: '!=', value: DS.a.medium }]);
             await expect(rowFor(page, DS.a.page)).toHaveCount(0);
             await expect(rowFor(page, DS.b.page)).toHaveCount(1);
         });

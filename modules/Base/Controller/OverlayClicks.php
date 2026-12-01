@@ -5,8 +5,9 @@ namespace OWA\Module\Base\Controller;
  * GET base/overlay/clicks: the heatmap overlay's clicks (OverlayLauncher), a
  * report query (Classes\ReportQueryRunner) signed in by the overlay's token
  * (Controller\Rest\Overlay). The token binds the query
- * (Core\OverlayToken::SCOPE), its dimensionFilters the resource. Reports are
- * otherwise asked of base.reportQueryAjax and POST base/v2/reports.
+ * (Core\OverlayToken::SCOPE), its pagePath or pagePathPlusQuery the
+ * resource. The query is the heatmap's, of that page; no other is asked here.
+ * Reports are otherwise asked of base.reportQueryAjax and POST base/v2/reports.
  *
  * view_reports, and access to the Property the request names. A siteId
  * filters to that Profile.
@@ -41,11 +42,16 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
                 'type'        => 'profile',
                 'description' => 'One of the Property\'s Profiles, to report on it alone. Names the Property when propertyId is not given.',
             ],
-            // As a report query takes them (ResultSetManager::QUERY_PARAMS); the link carries their JSON.
-            'metrics'          => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['metrics'] + [ 'required' => true ],
-            'dimensions'       => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['dimensions'],
-            'dimensionFilters' => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['dimensionFilters'],
-            'sort'             => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['sort'],
+            'pagePath' => [
+                'type'        => 'string',
+                'value'       => '<path>',
+                'description' => 'The page, by its path: the clicks of every query string of it. Or pagePathPlusQuery.',
+            ],
+            'pagePathPlusQuery' => [
+                'type'        => 'string',
+                'value'       => '<path and query string>',
+                'description' => 'The page, by its path and query string. Or pagePath.',
+            ],
             'period' => [
                 'type'        => 'select',
                 'options'     => ( new \OWA\Module\Base\Classes\TimePeriod() )->getValidPeriods(),
@@ -139,6 +145,11 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             return $this->answer( 422, \OWA\Core\CoreAPI::t( 'Name the Property with propertyId, or a Profile with siteId.' ) );
         }
 
+        if ( (string) $this->param( 'pagePath' ) === '' && (string) $this->param( 'pagePathPlusQuery' ) === '' ) {
+
+            return $this->answer( 422, \OWA\Core\CoreAPI::t( 'Name the page with pagePath or pagePathPlusQuery.' ) );
+        }
+
         $response = $this->runner()->run();
 
         return $this->answer( \OWA\Module\Base\Classes\ReportQueryRunner::statusOf( $response ),
@@ -159,8 +170,21 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             $values[ $name ] = $this->param( $name );
         }
 
+        // The heatmap's query, of the one page the token was minted for: its
+        // clicks, by position, ordered by position alone -- a group's count
+        // can change between pages when the cube is rebuilt, its position
+        // cannot.
+        $values['metrics']        = [ 'eventCount' ];
+        $values['dimensions']     = OverlayLauncher::HEATMAP_DIMENSIONS;
+        $values['sort']           = array_map( static fn ( $name ) => [ 'name' => $name ], OverlayLauncher::HEATMAP_DIMENSIONS );
+        $values['resultsPerPage'] = $values['resultsPerPage'] ?? 1000;
+
+        $page = (string) $this->param( 'pagePath' ) !== ''
+            ? [ 'dimension' => 'pagePath', 'value' => (string) $this->param( 'pagePath' ) ]
+            : [ 'dimension' => 'pagePathPlusQuery', 'value' => (string) $this->param( 'pagePathPlusQuery' ) ];
+
         $runner = new \OWA\Module\Base\Classes\ReportQueryRunner( $values );
-        $runner->setFilters( $this->param( 'dimensionFilters' ) ?? [] );
+        $runner->setFilters( [ $page, [ 'dimension' => 'eventName', 'value' => 'click' ] ] );
 
         return $runner;
     }

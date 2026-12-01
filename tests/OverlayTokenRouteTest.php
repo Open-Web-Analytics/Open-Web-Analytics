@@ -16,7 +16,7 @@ require_once __DIR__ . '/RestControllerTestCase.php';
  */
 final class OverlayTokenRouteTest extends RestControllerTestCase
 {
-    private const PARAMS = ['overlayToken', 'rest_params', 'do', 'dimensionFilters', 'siteId', 'propertyId', 'metrics', 'dimensions'];
+    private const PARAMS = ['overlayToken', 'rest_params', 'do', 'pagePath', 'pagePathPlusQuery', 'siteId', 'propertyId'];
 
     protected function tearDown(): void
     {
@@ -53,9 +53,9 @@ final class OverlayTokenRouteTest extends RestControllerTestCase
     public function testATokenSignsInOnlyOnItsRouteAndOnlyWhereARouteNamesIt(): void
     {
         $user  = $this->makeUser('admin', 'overlay');
-        $token = OverlayToken::mint($user['user_id'], 'clicks', 'dimensionFilters', '[{"dimension":"pagePath","value":"/a"}]');
+        $token = OverlayToken::mint($user['user_id'], 'clicks', 'pagePath', '/a');
         $auth  = Auth::get_instance();
-        $base  = ['overlayToken' => $token, 'dimensionFilters' => '[{"dimension":"pagePath","value":"/a"}]'];
+        $base  = ['overlayToken' => $token, 'pagePath' => '/a'];
 
         // Its own route, on a controller that names the token.
         $this->request($base + ['rest_params' => 'base/overlay/clicks']);

@@ -49,6 +49,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
         $this->set( 'domstreams_filter_dimensions', $filter['dimensions'] );
         $this->set( 'domstreams_filter_metrics',    $filter['metrics'] );
         $this->set( 'domstreams_filters',           $this->segment()->getFilters() );
+        $this->set( 'domstreams_page_path',         $page_path );
 
         $subjects = $this->segment()->subjects( self::SCOPE );
 
@@ -72,7 +73,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
             'template' => 'report_domstreams.php',
             'vars'     => [ 'domstreams', 'domstreams_pagination', 'domstreams_total',
                             'domstreams_filter_dimensions', 'domstreams_filter_metrics',
-                            'domstreams_filters', 'domstreams_segment_error' ] ] );
+                            'domstreams_filters', 'domstreams_segment_error', 'domstreams_page_path' ] ] );
     }
 
     /**
@@ -80,7 +81,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
      *
      * @return \OWA\Module\Base\Classes\ReportSegment
      */
-    private function segment() {
+    protected function segment() {
 
         if ( ! $this->segment ) {
 
@@ -89,11 +90,22 @@ class ReportDomstreams extends \OWA\Core\ReportController {
                 $this->getParam( 'period' ),
                 $this->getParam( 'startDate' ),
                 $this->getParam( 'endDate' ),
-                \OWA\Module\Base\Classes\ReportSegment::requestFilters( fn ( $name ) => $this->getParam( $name ) )
+                $this->readerFilters()
             );
         }
 
         return $this->segment;
+    }
+
+    /**
+     * The reader's filters. The page takes none from its URL; the rows
+     * action (ReportDomstreamsRows) takes them from its JSON body.
+     *
+     * @return array{dimensionFilters: mixed, metricFilters: mixed}
+     */
+    protected function readerFilters() {
+
+        return [ 'dimensionFilters' => [], 'metricFilters' => [] ];
     }
 
     /**

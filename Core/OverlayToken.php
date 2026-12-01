@@ -41,14 +41,15 @@ class OverlayToken {
 
     /**
      * Request parameters a token is also bound to, beside its action and
-     * resource: the Profile and Property, what it may ask of them, and the
-     * dates it may ask about. A key absent when the token was minted must be
-     * absent from the request.
+     * resource: the Profile and Property, the page it may ask about (both
+     * ways of naming one, so a token for one cannot be used with the other),
+     * and the dates. A key absent when the token was minted must be absent
+     * from the request.
      *
      * It sits in the URL fragment on the tracked site, where any other script on
      * that page can read it, so it answers only the query it was minted for.
      */
-    const SCOPE = [ 'siteId', 'propertyId', 'metrics', 'dimensions',
+    const SCOPE = [ 'siteId', 'propertyId', 'pagePath', 'pagePathPlusQuery',
         'period', 'startDate', 'endDate', 'startTime', 'endTime',
         'compare', 'compareStartDate', 'compareEndDate' ];
 
@@ -192,8 +193,13 @@ class OverlayToken {
         }
 
         // Each scoped parameter as the token was made for, absent included: a
-        // token minted without a propertyId does not accept one.
+        // token minted without a propertyId does not accept one. The resource
+        // is checked above.
         foreach ( self::SCOPE as $key ) {
+
+            if ( $key === (string) $claims['resource_key'] ) {
+                continue;
+            }
 
             $bound = (string) ( ( (array) $claims['scope'] )[ $key ] ?? '' );
 

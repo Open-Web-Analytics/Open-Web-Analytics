@@ -136,12 +136,10 @@ export function previewSteps( steps ) {
     return bad ? null : kept;
 }
 
-/** The preview's URL: the page's preview link with the steps and the filter's parts. */
-export function previewUrl( base, steps, filter ) {
+/** The preview's JSON body: the steps and the filter's parts. No URL carries them. */
+export function previewBody( steps, filter ) {
 
-    return base
-        + '&' + 'steps' + '=' + encodeURIComponent( JSON.stringify( steps ) )
-        + '&' + 'dimensionFilters' + '=' + encodeURIComponent( JSON.stringify( filter || [] ) );
+    return { steps: steps, dimensionFilters: filter || [] };
 }
 
 /**
@@ -283,14 +281,15 @@ export function start( config ) {
             return;
         }
 
-        var url = previewUrl( PREVIEW_URL, steps, filters.getParts() );
+        var body  = previewBody( steps, filters.getParts() );
+        var asked = JSON.stringify( body );
 
         // Nothing it counts has changed.
-        if ( url === previewAsked ) {
+        if ( asked === previewAsked ) {
             return;
         }
 
-        previewAsked = url;
+        previewAsked = asked;
 
         if ( previewRequest ) {
             previewRequest.abort();
@@ -298,7 +297,9 @@ export function start( config ) {
 
         jQuery( '#owa_funnelPreview' ).addClass( 'is-loading' );
 
-        previewRequest = jQuery.getJSON( url )
+        previewRequest = jQuery.ajax( {
+            url: PREVIEW_URL, method: 'POST', contentType: 'application/json', dataType: 'json', data: asked
+        } )
             .done( function ( answer ) {
 
                 if ( answer && answer.error ) {

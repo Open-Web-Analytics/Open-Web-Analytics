@@ -16,56 +16,45 @@ OWA.resultSet = function( attributes ) {
 
         this[attribute] = attributes[attribute];
     }
-
-    // base.reportQueryAjax answers with its query; the widgets keep it as a URL (OWA.reportQuery).
-    if ( this.query && ! this.self ) {
-
-        this.self = OWA.reportQuery.url( this.query );
-
-        if ( this.more ) {
-            this.next = OWA.reportQuery.url( Object.assign( {}, this.query, { page: ( parseInt( this.query.page, 10 ) || 1 ) + 1 } ) );
-        }
-
-        if ( ( parseInt( this.query.page, 10 ) || 1 ) >= 2 ) {
-            this.previous = OWA.reportQuery.url( Object.assign( {}, this.query, { page: parseInt( this.query.page, 10 ) - 1 } ) );
-        }
-    }
 };
 
 /**
- * A report query (base.reportQueryAjax) as the widgets hold it: a URL, the
- * query's parameters on the action's own (report_query_url). A list or an
- * object -- metrics, dimensions, sort, segment, dimensionFilters,
- * metricFilters, rowValues -- is its JSON there, as Core\Params reads it.
- * That is the state the grid's controls change. Fetched, the URL becomes the
- * action's JSON body (body()) with the page's nonce (report_query_nonce).
+ * A report query (base.reportQueryAjax) as the widgets hold it: an object,
+ * the query's parameters by name -- metrics, dimensions, sort, segment,
+ * dimensionFilters and metricFilters as lists, rowValues as an object. A
+ * result set answers with the query that made it (resultSet.query), and the
+ * grid's controls change a copy of that and post it. No URL carries one:
+ * the query is the action's JSON body (body()), with the page's nonce
+ * (report_query_nonce).
  */
 OWA.reportQuery = {
 
-    /** The query's parameters that are JSON on its URL. */
-    JSON_FIELDS : [ 'metrics', 'dimensions', 'sort', 'segment', 'dimensionFilters', 'metricFilters', 'rowValues' ],
+    /**
+     * A copy of a query with these parameters changed; a parameter set to
+     * null, undefined, '' or [] is left out.
+     */
+    with : function ( query, changes ) {
 
-    /** The URL of a query: its parameters, a list or an object as its JSON. */
-    url : function ( query ) {
+        var out = Object.assign( {}, query || {}, changes || {} );
 
-        var url = OWA.reportQuery.action();
+        Object.keys( out ).forEach( function ( key ) {
 
-        Object.keys( query || {} ).forEach( function ( key ) {
+            var value = out[ key ];
 
-            var value = query[ key ];
-
-            if ( value === null || value === undefined || value === '' ) {
-                return;
+            if ( value === null || value === undefined || value === '' || ( Array.isArray( value ) && ! value.length ) ) {
+                delete out[ key ];
             }
-
-            if ( Array.isArray( value ) && ! value.length ) {
-                return;
-            }
-
-            url.searchParams.set( key, typeof value === 'object' ? JSON.stringify( value ) : String( value ) );
         } );
 
-        return url.href;
+        return out;
+    },
+
+    /** A list parameter of a query: [] when it is absent or not a list. */
+    list : function ( query, key ) {
+
+        var value = query ? query[ key ] : null;
+
+        return Array.isArray( value ) ? value : [];
     },
 
     /** A filter part as a constraint {name, operator, value}: an empty test as its clause tail. */
@@ -106,32 +95,14 @@ OWA.reportQuery = {
         return part;
     },
 
-    /** A JSON parameter of a query's URL, decoded; fallback when it is absent or not JSON. */
-    param : function ( href, key, fallback ) {
-
-        var value = new URL( href, window.location.href ).searchParams.get( key );
-
-        if ( value === null || value === '' ) {
-            return fallback;
-        }
-
-        try {
-            return JSON.parse( value );
-        } catch ( e ) {
-            return fallback;
-        }
-    },
-
     /** A query's filters, dimension filters then metric filters, each as a constraint {name, operator, value}. */
-    filters : function ( href ) {
+    filters : function ( query ) {
 
         var out = [];
 
         [ 'dimension', 'metric' ].forEach( function ( kind ) {
 
-            var parts = OWA.reportQuery.param( href, kind + 'Filters', [] );
-
-            ( Array.isArray( parts ) ? parts : [] ).forEach( function ( part ) {
+            OWA.reportQuery.list( query, kind + 'Filters' ).forEach( function ( part ) {
                 out.push( OWA.reportQuery.clause( part, kind ) );
             } );
         } );
@@ -139,10 +110,9 @@ OWA.reportQuery = {
         return out;
     },
 
-    /** A query's URL with these constraints as its filters, each by whether its name is a metric's (metric_names). */
-    withFilters : function ( href, list ) {
+    /** A copy of a query with these constraints as its filters, each by whether its name is a metric's (metric_names). */
+    withFilters : function ( query, list ) {
 
-        var url     = new URL( href, window.location.href );
         var metrics = OWA.getSetting( 'metric_names' ) || [];
         var kinds   = { dimension: [], metric: [] };
 
@@ -153,16 +123,7 @@ OWA.reportQuery = {
             kinds[ kind ].push( OWA.reportQuery.part( c, kind ) );
         } );
 
-        [ 'dimension', 'metric' ].forEach( function ( kind ) {
-
-            if ( kinds[ kind ].length ) {
-                url.searchParams.set( kind + 'Filters', JSON.stringify( kinds[ kind ] ) );
-            } else {
-                url.searchParams.delete( kind + 'Filters' );
-            }
-        } );
-
-        return url.href;
+        return OWA.reportQuery.with( query, { dimensionFilters: kinds.dimension, metricFilters: kinds.metric } );
     },
 
     /** The action's URL (report_query_url). */
@@ -171,35 +132,10 @@ OWA.reportQuery = {
         return new URL( OWA.getSetting( 'report_query_url' ) || '', window.location.href );
     },
 
-    /**
-     * The JSON body of a query's URL: every parameter but the action's own
-     * and a nonce, a JSON one decoded.
-     */
-    body : function ( href ) {
+    /** The JSON body of a query: its parameters, empty ones left out, and the page's nonce. */
+    body : function ( query ) {
 
-        var params = new URL( href, window.location.href ).searchParams;
-        var own    = OWA.reportQuery.action().searchParams;
-        var body   = {};
-
-        params.forEach( function ( value, key ) {
-
-            if ( own.has( key ) || key === 'nonce' || value === '' ) {
-                return;
-            }
-
-            if ( OWA.reportQuery.JSON_FIELDS.indexOf( key ) !== -1 ) {
-
-                try {
-                    body[ key ] = JSON.parse( value );
-                } catch ( e ) {
-                    body[ key ] = value;
-                }
-
-                return;
-            }
-
-            body[ key ] = value;
-        } );
+        var body = OWA.reportQuery.with( query, {} );
 
         body.nonce = OWA.getSetting( 'report_query_nonce' ) || '';
 
@@ -207,17 +143,17 @@ OWA.reportQuery = {
     },
 
     /**
-     * POSTs a query's URL to its action as JSON (body()). As jQuery.getJSON():
+     * POSTs a query to its action as JSON (body()). As jQuery.getJSON():
      * done gets the answer, and the request's .fail() runs on any other status.
      */
-    getJSON : function ( href, data, done ) {
+    getJSON : function ( query, done ) {
 
         return jQuery.ajax( {
             url:         OWA.reportQuery.action().href,
             method:      'POST',
             contentType: 'application/json',
             dataType:    'json',
-            data:        JSON.stringify( OWA.reportQuery.body( href ) ),
+            data:        JSON.stringify( OWA.reportQuery.body( query ) ),
             success:     done
         } );
     }
@@ -373,7 +309,7 @@ OWA.resultSetExplorer = function(dom_id, options) {
     };
 
     this.viewObjects = {};
-    this.loadUrl = '';
+    this.loadQuery = null;
     this.dataExportApiParams = {};
     this.isLoaded = false;
 };
@@ -389,22 +325,25 @@ OWA.resultSetExplorer.prototype = {
         pie: 'makeShareChart'
     },
 
-    setDataLoadUrl : function(url) {
+    /** The query the first load() asks for. */
+    setDataLoadQuery : function ( query ) {
 
-        this.loadUrl = url;
+        this.loadQuery = query;
+    },
+
+    /** A copy of the query behind the rows shown, with these parameters changed (OWA.reportQuery.with()). */
+    queryWith : function ( changes ) {
+
+        return OWA.reportQuery.with( this.resultSet.query, changes );
     },
 
     changeSort : function(column, order) {
 
-        var url = new URL( this.resultSet.self, window.location.href );
-
-        // set sort order
-        url.searchParams.set( 'sort', JSON.stringify( [ order === 'desc' ? { name: column, descending: true } : { name: column } ] ) );
-        // remove page param
-        url.searchParams.delete('page');
-        // fetch new results
-        this.getNewResultSet( url.href );
-
+        // A new sort starts on the first page.
+        this.getNewResultSet( this.queryWith( {
+            sort: [ order === 'desc' ? { name: column, descending: true } : { name: column } ],
+            page: null
+        } ) );
     },
 
     /**
@@ -413,13 +352,11 @@ OWA.resultSetExplorer.prototype = {
      */
     changeDimension : function(oldname, newname) {
 
-        // get current list of dimensions from url
-        var url  = new URL( this.resultSet.self, window.location.href );
-        var dims = OWA.reportQuery.param( url.href, 'dimensions', [] );
+        var dims = OWA.reportQuery.list( this.resultSet.query, 'dimensions' ).slice();
 
         var new_dims = [];
 
-        if ( Array.isArray( dims ) && dims.length ) {
+        if ( dims.length ) {
 
             if ( dims.includes( oldname ) ) {
 
@@ -441,10 +378,8 @@ OWA.resultSetExplorer.prototype = {
                 new_dims.push( newname );
             }
 
-            url.searchParams.set( 'dimensions', JSON.stringify( new_dims ) );
             // A new grouping starts on the first page.
-            url.searchParams.delete('page');
-            this.getNewResultSet( url.href );
+            this.getNewResultSet( this.queryWith( { dimensions: new_dims, page: null } ) );
         }
     },
 
@@ -452,7 +387,7 @@ OWA.resultSetExplorer.prototype = {
      * Group the grid by exactly these dimensions.
      *
      * The list-based sibling of changeDimension(), which swaps ONE name for
-     * another: changeDimension reads `dimensions` off the result set's own URL,
+     * another: changeDimension reads `dimensions` off the result set's query,
      * replaces an entry if it finds the old name and APPENDS if it does not.
      *
      * changeDimension stays, because secondary_dimension_change is a public
@@ -462,26 +397,15 @@ OWA.resultSetExplorer.prototype = {
      */
     setDimensionList : function ( dims ) {
 
-        var url = new URL( this.resultSet.self, window.location.href );
-
-        url.searchParams.set( 'dimensions', JSON.stringify( dims ) );
         // A new grouping starts on the first page.
-        url.searchParams.delete( 'page' );
-
-        this.getNewResultSet( url.href );
+        this.getNewResultSet( this.queryWith( { dimensions: dims, page: null } ) );
     },
 
     /** Filter by these constraints ({name, operator, value} each), as the grid's filters edit them. */
     changeConstraints : function ( list ) {
 
-        var url = new URL( OWA.reportQuery.withFilters( this.resultSet.self, list ), window.location.href );
-
         // A new filter starts on the first page.
-        url.searchParams.delete('page');
-
-        // fetch new results
-        this.getNewResultSet( url.href );
-
+        this.getNewResultSet( OWA.reportQuery.with( OWA.reportQuery.withFilters( this.resultSet.query, list ), { page: null } ) );
     },
 
     /**
@@ -492,15 +416,13 @@ OWA.resultSetExplorer.prototype = {
      */
     changePage : function ( page, resultsPerPage ) {
 
-        var url = new URL( this.resultSet.self, window.location.href );
-
-        url.searchParams.set( 'page', page );
+        var changes = { page: page };
 
         if ( resultsPerPage ) {
-            url.searchParams.set( 'resultsPerPage', resultsPerPage );
+            changes.resultsPerPage = resultsPerPage;
         }
 
-        this.getNewResultSet( url.href );
+        this.getNewResultSet( this.queryWith( changes ) );
     },
 
     getOption : function(name) {
@@ -518,10 +440,9 @@ OWA.resultSetExplorer.prototype = {
 
     },
 
-    load : function(url) {
+    load : function( query ) {
         this.showLoader();
-        url = url || this.loadUrl;
-        this.getResultSet(url);
+        this.getResultSet( query || this.loadQuery );
     },
 
     /**
@@ -550,11 +471,11 @@ OWA.resultSetExplorer.prototype = {
 
         // subscribe to grid page events
         jQuery( "#" + dom_id ).on( 'page_forward', function(event) {
-            that.getNewResultSet(that.resultSet.next);
+            that.changePage( ( parseInt( that.resultSet.page, 10 ) || 1 ) + 1 );
         });
 
         jQuery( "#" + dom_id ).on( 'page_back', function(event) {
-            that.getNewResultSet(that.resultSet.previous);
+            that.changePage( Math.max( 1, ( parseInt( that.resultSet.page, 10 ) || 1 ) - 1 ) );
         });
 
         // subscribe to grid secondary dimension change event
@@ -651,19 +572,19 @@ OWA.resultSetExplorer.prototype = {
     },
 
     // fetch the result set from the server
-    getResultSet : function(url) {
+    getResultSet : function( query ) {
 
         var that = this;
-        OWA.reportQuery.getJSON(url, '', function (data) {that.hideLoader(); that.loader(data); })
+        OWA.reportQuery.getJSON( query, function (data) {that.hideLoader(); that.loader(data); })
             .fail( function () { that.hideLoader(); that.showLoadError(); } );
     },
 
-    getNewResultSet : function( url ) {
+    getNewResultSet : function( query ) {
 
-        url = url || this.resultSet.self;
+        query = query || this.resultSet.query;
 
         var that = this;
-        OWA.reportQuery.getJSON(url, '', function (data) {that.clearLoadError(); that.setResultSet(data);})
+        OWA.reportQuery.getJSON( query, function (data) {that.clearLoadError(); that.setResultSet(data);})
             .fail( function () {
 
                 that.showLoadError();
@@ -1518,7 +1439,7 @@ OWA.dataGrid.emptyText = function ( rs, own ) {
         mine[ key( c ) ] = true;
     } );
 
-    var asked = rs && rs.self ? OWA.reportQuery.filters( rs.self ) : [];
+    var asked = rs && rs.query ? OWA.reportQuery.filters( rs.query ) : [];
 
     var readers = asked.filter( function ( c ) {
         return ! mine[ key( c ) ];
@@ -1830,8 +1751,7 @@ OWA.dataGrid.prototype = {
     cardSummary : function ( rs ) {
 
         var list    = function ( name ) {
-            var value = rs.self ? OWA.reportQuery.param( rs.self, name, [] ) : [];
-            return Array.isArray( value ) ? value : [];
+            return OWA.reportQuery.list( rs.query, name );
         };
         var metric  = String( list( 'metrics' )[0] || '' );
         var dims    = list( 'dimensions' );
@@ -1926,13 +1846,13 @@ OWA.dataGrid.prototype = {
     dimensionsEditable : function ( rs ) {
 
         return this.options.showExplorerControls !== false
-            && !! rs.self
+            && !! rs.query
             && this.dimensionLists( rs ).shown.length <= OWA.dataGrid.MAX_DIMENSIONS;
     },
 
     constraints : function ( rs ) {
 
-        return rs.self ? OWA.reportQuery.filters( rs.self ) : [];
+        return OWA.reportQuery.filters( rs.query );
     },
 
     /** {name: {label, description, metric_type}} for every metric the result set relates. */
@@ -1987,7 +1907,7 @@ OWA.dataGrid.prototype = {
     controls : function ( rs ) {
 
         var that     = this;
-        var explore  = this.options.showExplorerControls !== false && !! rs.self;
+        var explore  = this.options.showExplorerControls !== false && !! rs.query;
         var pages    = parseInt( rs.total_pages, 10 ) || 1;
         var page     = parseInt( rs.page, 10 ) || 1;
 
@@ -2080,13 +2000,13 @@ OWA.dataGrid.prototype = {
         var $prev = jQuery( '<button type="button" class="owa_gridIconButton owa_gridPrev">'
             + '<i class="fas fa-chevron-left" aria-hidden="true"></i></button>' )
             .attr( 'aria-label', OWA.l( 'Previous page' ) )
-            .prop( 'disabled', ! rs.previous )
+            .prop( 'disabled', ! rs.query || page < 2 )
             .on( 'click', function () { that.emit( 'page_back' ); } );
 
         var $next = jQuery( '<button type="button" class="owa_gridIconButton owa_gridNext">'
             + '<i class="fas fa-chevron-right" aria-hidden="true"></i></button>' )
             .attr( 'aria-label', OWA.l( 'Next page' ) )
-            .prop( 'disabled', ! rs.next )
+            .prop( 'disabled', ! rs.query || ! rs.more )
             .on( 'click', function () { that.emit( 'page_forward' ); } );
 
         var num  = OWA.util.formatNumber;
@@ -3023,14 +2943,8 @@ OWA.dataGrid.prototype = {
 
     getDimensions : function ( resultSet ) {
 
-        // A grid of computed rows (the goal funnel's steps) has no URL.
-        if ( ! resultSet.self ) {
-            return [];
-        }
-
-        var dims = OWA.reportQuery.param( resultSet.self, 'dimensions', [] );
-
-        return Array.isArray( dims ) ? dims : [];
+        // A grid of computed rows (the goal funnel's steps) has no query.
+        return OWA.reportQuery.list( resultSet.query, 'dimensions' );
     }
 
 };
@@ -3144,7 +3058,7 @@ OWA.linkTrendToGrid = function ( trend, grid, count ) {
 
         var rs = grid.resultSet;
 
-        if ( ! rs || ! rs.self ) {
+        if ( ! rs || ! rs.query ) {
 
             return;
         }
@@ -3155,9 +3069,7 @@ OWA.linkTrendToGrid = function ( trend, grid, count ) {
 
         sortedBy = rs.sortColumn;
 
-        var dims = OWA.reportQuery.param( rs.self, 'dimensions', [] );
-
-        dims = Array.isArray( dims ) ? dims : [];
+        var dims = OWA.reportQuery.list( rs.query, 'dimensions' );
 
         var rows = [];
 

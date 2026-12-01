@@ -351,22 +351,20 @@ final class RestParamsTest extends TestCase
     public function testTheHeatmapsClicksTakeTheirParameters(): void
     {
         $class = \OWA\Module\Base\Controller\OverlayClicks::class;
-        $views = '["pageViews"]';
 
-        // On a link: each list is its JSON (Template::paramValue()).
-        $this->assertSame([], $class::restParamProblems(['metrics' => $views, 'period' => 'last_seven_days',
-            'resultsPerPage' => '1000', 'page' => '2', 'sort' => '[{"name":"pageViews","descending":true}]',
-            'dimensionFilters' => '[{"dimension":"pagePath","value":"/a"}]']));
+        // The page, by its path or by its path and query string: scalars on the link.
+        $this->assertSame([], $class::restParamProblems(['pagePath' => '/a', 'period' => 'last_seven_days',
+            'resultsPerPage' => '1000', 'page' => '2']));
+        $this->assertSame([], $class::restParamProblems(['pagePathPlusQuery' => '/a?b=1,2']));
 
-        // The v1 route's format and report_name are not parameters, nor is filter text.
-        $this->assertSame(['format', 'report_name', 'constraints'], array_keys($class::restParamProblems(['metrics' => $views,
-            'format' => 'json', 'report_name' => 'clickstream', 'constraints' => 'pagePath==/a'])));
-        $this->assertSame(['metrics' => 'metrics=pageViews: Not a list of metric names.'],
-            $class::restParamProblems(['metrics' => 'pageViews']));
+        // The route asks one query: no query part, segment, rowValues, filter text or v1 format.
+        $this->assertSame(['metrics', 'dimensions', 'sort', 'dimensionFilters', 'metricFilters', 'segment', 'rowValues',
+            'constraints', 'format', 'report_name'],
+            array_keys($class::restParamProblems(['pagePath' => '/a', 'metrics' => '["pageViews"]', 'dimensions' => '["pagePath"]',
+                'sort' => '[]', 'dimensionFilters' => '[]', 'metricFilters' => '[]', 'segment' => '[]', 'rowValues' => '{}',
+                'constraints' => 'pagePath==/a', 'format' => 'json', 'report_name' => 'clickstream'])));
 
-        $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['metrics' => $views, 'resultsPerPage' => '5000', 'page' => '0'])));
-        $this->assertSame(['segment', 'rowValues'], array_keys($class::restParamProblems(['metrics' => $views, 'segment' => '[]', 'rowValues' => '{}'])));
-        $this->assertSame(['metrics'], array_keys($class::restParamProblems([])));
+        $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['pagePath' => '/a', 'resultsPerPage' => '5000', 'page' => '0'])));
     }
 
     /** The player's link carries the report's period, which a recording does not read. */

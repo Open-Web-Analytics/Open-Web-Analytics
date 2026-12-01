@@ -1172,7 +1172,6 @@ OWA.areaChart.prototype = {
 
         var x    = this.xDimension || 'date';
         var dims = this.plot.dims;
-        var url  = new URL( this.explorer.resultSet.self, window.location.href );
         var restrict = {};
 
         dims.forEach( function ( d ) { restrict[ d ] = []; } );
@@ -1195,35 +1194,31 @@ OWA.areaChart.prototype = {
          */
         var perPage = parseInt( OWA.getSetting( 'max_results_per_page' ), 10 ) || 1000;
 
-        url.searchParams.set( 'dimensions', JSON.stringify( [ x ].concat( dims ) ) );
-        url.searchParams.set( 'rowValues', JSON.stringify( restrict ) );
-        url.searchParams.set( 'resultsPerPage', perPage );
-        url.searchParams.set( 'sort', JSON.stringify( [ x ].concat( dims ).map( function ( name ) { return { name: name }; } ) ) );
-        url.searchParams.delete( 'page' );
+        var query = OWA.reportQuery.with( this.explorer.resultSet.query, {
+            dimensions:     [ x ].concat( dims ),
+            rowValues:      restrict,
+            resultsPerPage: perPage,
+            sort:           [ x ].concat( dims ).map( function ( name ) { return { name: name }; } ),
+            page:           null
+        } );
 
-        var source = url.href;
+        var source = JSON.stringify( query );
 
-        if ( this.rowsUrl === source ) {
+        if ( this.rowsAsked === source ) {
 
             return;   // already asked
         }
 
-        this.rowsUrl = source;
+        this.rowsAsked = source;
 
         var that   = this;
         var merged = null;
 
         var load = function ( page ) {
 
-            var at = new URL( source );
+            OWA.reportQuery.getJSON( OWA.reportQuery.with( query, { page: page > 1 ? page : null } ), function ( data ) {
 
-            if ( page > 1 ) {
-                at.searchParams.set( 'page', page );
-            }
-
-            OWA.reportQuery.getJSON( at.href, '', function ( data ) {
-
-                if ( that.rowsUrl !== source ) {
+                if ( that.rowsAsked !== source ) {
 
                     return;   // a later question has been asked since
                 }
@@ -1252,7 +1247,7 @@ OWA.areaChart.prototype = {
 
             } ).fail( function () {
 
-                if ( that.rowsUrl !== source ) {
+                if ( that.rowsAsked !== source ) {
 
                     return;
                 }
@@ -1292,21 +1287,15 @@ OWA.areaChart.prototype = {
      */
     totalsOf : function ( resultSet, x_name, y_name ) {
 
-        if ( ! resultSet || ! resultSet.self ) {
+        if ( ! resultSet || ! resultSet.query ) {
 
             return null;
         }
 
-        var url = new URL( resultSet.self, window.location.href );
+        var query  = OWA.reportQuery.with( resultSet.query, { dimensions: [ x_name ], page: null, sort: null, resultsPerPage: null } );
+        var source = JSON.stringify( query );
 
-        url.searchParams.set( 'dimensions', JSON.stringify( [ x_name ] ) );
-        url.searchParams.delete( 'page' );
-        url.searchParams.delete( 'sort' );
-        url.searchParams.delete( 'resultsPerPage' );
-
-        var source = url.href;
-
-        if ( this.totalsUrl === source && this.totalsResultSet ) {
+        if ( this.totalsAsked === source && this.totalsResultSet ) {
 
             var that = this;
             var out  = {};
@@ -1323,27 +1312,29 @@ OWA.areaChart.prototype = {
             return out;
         }
 
-        this.fetchTotals( source );
+        this.fetchTotals( query );
 
         return null;
     },
 
     /** Ask for a broken-out trend's total (totalsOf()), and draw again with it. */
-    fetchTotals : function ( source ) {
+    fetchTotals : function ( query ) {
 
-        if ( this.totalsUrl === source ) {
+        var source = JSON.stringify( query );
+
+        if ( this.totalsAsked === source ) {
 
             return;   // already asked
         }
 
-        this.totalsUrl       = source;
+        this.totalsAsked     = source;
         this.totalsResultSet = null;
 
         var that = this;
 
-        OWA.reportQuery.getJSON( source, '', function ( data ) {
+        OWA.reportQuery.getJSON( query, function ( data ) {
 
-            if ( that.totalsUrl !== source ) {
+            if ( that.totalsAsked !== source ) {
 
                 return;   // a later question has been asked since
             }
@@ -2010,11 +2001,7 @@ OWA.areaChart.prototype = {
             return;
         }
 
-        var url  = new URL( this.explorer.resultSet.self, window.location.href );
-        var key  = 'dimensions';
-        var dims = OWA.reportQuery.param( url.href, key, [] );
-
-        dims = Array.isArray( dims ) ? dims : [];
+        var dims = OWA.reportQuery.list( this.explorer.resultSet.query, 'dimensions' );
 
         var was = this.xDimension;
 
@@ -2024,12 +2011,9 @@ OWA.areaChart.prototype = {
 
         } ).filter( Boolean );
 
-        url.searchParams.set( key, JSON.stringify( swapped ) );
-        url.searchParams.set( 'sort', JSON.stringify( [ { name: dimension } ] ) );
-
         // A different grain is a different number of points, so the page the
         // reader was on no longer means anything.
-        url.searchParams.delete( 'page' );
+        var query = this.explorer.queryWith( { dimensions: swapped, sort: [ { name: dimension } ], page: null } );
 
         this.xDimension = dimension;
 
@@ -2040,7 +2024,7 @@ OWA.areaChart.prototype = {
             this.options.series[0].x = dimension;
         }
 
-        this.explorer.getNewResultSet( url.href );
+        this.explorer.getNewResultSet( query );
     },
 
     /**
@@ -2086,25 +2070,18 @@ OWA.areaChart.prototype = {
             return false;
         }
 
-        var url  = new URL( this.explorer.resultSet.self, window.location.href );
-        var key  = 'dimensions';
-
-        var dims = OWA.reportQuery.param( url.href, key, [] );
-
-        dims = Array.isArray( dims ) ? dims : [];
+        var dims = OWA.reportQuery.list( this.explorer.resultSet.query, 'dimensions' );
 
         /*
          * The x dimension is whatever the chart is CURRENTLY over, not the
-         * first name in the URL. A reader who switched to months and then
+         * first name in the query. A reader who switched to months and then
          * changed the breakdown would otherwise be put back onto days.
          */
         var x = this.xDimension || dims[0] || 'date';
 
-        url.searchParams.set( key, JSON.stringify( dimension ? [ x, dimension ] : [ x ] ) );
-
         // A different breakdown is a different number of rows, so the page the
         // reader was on no longer means anything.
-        url.searchParams.delete( 'page' );
+        var changes = { dimensions: dimension ? [ x, dimension ] : [ x ], page: null };
 
         /*
          * A broken-out trend is one row per (x, value) pair, and the chart sums
@@ -2114,14 +2091,14 @@ OWA.areaChart.prototype = {
          */
         if ( dimension ) {
 
-            url.searchParams.set( 'resultsPerPage', 1000 );
+            changes.resultsPerPage = 1000;
         }
 
         // What generate() reads on the way back in: the refetch arrives as a
         // new_result_set event carrying no spec of its own.
         spec.series = dimension || null;
 
-        this.explorer.getNewResultSet( url.href );
+        this.explorer.getNewResultSet( this.explorer.queryWith( changes ) );
 
         return true;
     },

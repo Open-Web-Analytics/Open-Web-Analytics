@@ -5,7 +5,7 @@ namespace OWA\Core;
  * OWA Wrapper for template class
  * 
  *
- * @phpstan-type LinkParams array<string, scalar|null|array<mixed>>
+ * @phpstan-type LinkParams array<string, scalar|null>
  * @phpstan-type CallerParams array{module?: string, link_state?: array<string, mixed>, keep_state?: bool|list<string>, view?: string, subview?: string}
  * @phpstan-type RailItem array{label: string, href: string, current: bool, heading?: string, icon?: string}
  * @phpstan-type RailSection array{id: string, label: string, icon: string, href: string, current: bool, items: list<RailItem>, foot: bool}
@@ -385,31 +385,11 @@ class Template extends TemplateEngine {
 
         foreach ( $params as $n => $v ) {
 
-            if ( is_array( $v ) ) {
-
-                $v = self::paramValue( $v );
-            }
-
             $encoded[ rawurlencode( (string) $n ) ] = is_scalar( $v ) && (string) $v !== '%s'
                 ? rawurlencode( (string) $v ) : $v;
         }
 
         return $encoded;
-    }
-
-    /**
-     * A parameter's value as a link carries it: a list or an object -- a
-     * report query's metrics, sort or filters -- as its JSON, which
-     * Core\Params decodes (Params::listValue()); anything else as text.
-     *
-     * @param  mixed $value
-     * @return string
-     */
-    public static function paramValue( $value ) {
-
-        return is_array( $value )
-            ? (string) json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE )
-            : (string) $value;
     }
 
     /**
@@ -430,7 +410,7 @@ class Template extends TemplateEngine {
      * A report widget's query, as OWA.reportQuery holds it: the widget's
      * parameters over the link state $add_state asks for, as makeLink()
      * merges them, without the route (do, module, version, format). Lists
-     * and filters stay lists: OWA.reportQuery puts their JSON on the URL.
+     * and filters stay lists: OWA.reportQuery posts the query as JSON.
      *
      * @param  array<string, mixed> $params
      * @param  bool|list<string>    $add_state true for all of the link state, or its keys to add
@@ -450,6 +430,28 @@ class Template extends TemplateEngine {
         unset( $query['do'], $query['module'], $query['version'], $query['format'], $query['nonce'] );
 
         return array_filter( $query, static fn ( $v ) => $v !== null && $v !== '' && $v !== false );
+    }
+
+    /**
+     * A report's rows action (Module\Base\Controller\Traits\ReportRows), as
+     * owa.rowsReport.js posts to it: its URL, its nonce, and the report's
+     * scope from the link state (Classes\ReportSegment::SCOPE) with $params,
+     * which the request's JSON body carries with the reader's filters.
+     *
+     * @param  string               $action <module>.<name>Ajax
+     * @param  array<string, mixed> $params the report's own parameters
+     * @return array{url: string, nonce: string, params: array<string, mixed>}
+     */
+    public function rowsRequest( $action, array $params = [] ) {
+
+        $scope = array_intersect_key( $this->getAllStateParams(),
+            array_flip( \OWA\Module\Base\Classes\ReportSegment::SCOPE ) );
+
+        return [
+            'url'    => $this->makeAjaxLink( $action ),
+            'nonce'  => $this->ajaxNonce( $action ),
+            'params' => array_filter( $scope + $params, static fn ( $v ) => $v !== null && $v !== '' && $v !== false ),
+        ];
     }
 
     /**
@@ -610,9 +612,9 @@ class Template extends TemplateEngine {
      * most need it right, by fetching from a host that never answers.
      *
      * **The token holds the resource as the API will READ it back**: the
-     * value as a link carries it (paramValue()), which makeLink() encodes
-     * once and PHP decodes once. The heatmap's `dimensionFilters` are their
-     * JSON on the link, and the request arrives with that JSON.
+     * value as given, which makeLink() encodes once and PHP decodes once. The
+     * heatmap passes `pagePath` as /pricing, and the request arrives as
+     * /pricing.
      *
      * @param    LinkParams $params      the API request params
      * @param    string    $resourceKey    which param names the resource
@@ -627,17 +629,16 @@ class Template extends TemplateEngine {
         $state = $this->getAllStateParams();
         $scope = [];
 
-        // Each as the link carries it (paramValue()), which is what the request reads back.
         foreach ( \OWA\Core\OverlayToken::SCOPE as $key ) {
 
-            $scope[ $key ] = self::paramValue( $params[ $key ] ?? $state[ $key ] ?? '' );
+            $scope[ $key ] = (string) ( $params[ $key ] ?? $state[ $key ] ?? '' );
         }
 
         $params['overlayToken'] = \OWA\Core\OverlayToken::mint(
             $cu->getUserData('user_id'),
             $params['do'],
             $resourceKey,
-            self::paramValue( $params[ $resourceKey ] ),
+            (string) $params[ $resourceKey ],
             \OWA\Core\OverlayToken::DEFAULT_TTL,
             $scope
         );

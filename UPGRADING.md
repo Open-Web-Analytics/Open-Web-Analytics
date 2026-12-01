@@ -287,7 +287,8 @@ For module and template authors:
 - A funnel definition may hold `dimensionFilters`: filter parts, as a widget does.
 - `OWA.filterPills` (with the `filter_pills.php` markup) is the Filter button,
   pills and form both builders use.
-- `base.visualizationPreview` answers the counts for steps sent to it, as JSON.
+- `base.visualizationPreview` answers the counts for steps posted to it as a
+  JSON body (`steps`, `dimensionFilters`).
 
 ### A report query is lists, and filters are `dimensionFilters` and `metricFilters`
 
@@ -323,10 +324,21 @@ For module authors:
 - `ResultSetManager` takes lists: `setMetrics()`, `setDimensions()`,
   `setSort()`, `setSegment()` and `setFilters( $dimensionFilters,
   $metricFilters )`.
-- A link or a form carries the same JSON, URL-encoded, in the named parameter:
-  `dimensionFilters=[{"dimension":"pagePath","value":"/a"}]`. There is no
-  filter text: `constraints` is not a parameter of any report, query or
-  overlay route, and a segment has no `dynamic::` form.
+- No URL carries a query. `metrics`, `dimensions`, `sort`, `segment`,
+  `dimensionFilters` and `metricFilters` are taken from a JSON body only: text
+  in their place, as a query string gives, is refused. There is no filter text:
+  `constraints` is not a parameter of any report, query or overlay route, and
+  a segment has no `dynamic::` form.
+- A report page reads no filters from its URL. The funnel and Recordings
+  reports draw again under the reader's filters through `base.funnelRowsAjax`
+  and `domstream.recordingsRowsAjax`, which take the filters in a JSON body.
+  A link to either report with `dimensionFilters` on it opens it unfiltered.
+- The heatmap overlay's data route, `GET base/overlay/clicks`, takes the page
+  as `pagePath` or `pagePathPlusQuery` and asks the heatmap's query itself;
+  it takes no `metrics`, `dimensions`, `sort` or filters.
+- The report widgets keep each query as an object and post it to
+  `base.reportQueryAjax`: a widget's query is published as `<name>query`,
+  where it was `<name>url`.
 - Removed, with what replaces each:
 
   | Removed | Use |
@@ -339,7 +351,12 @@ For module authors:
   | `ConstraintParts::toText()`, `fromText()`, `clause()` | parts, as above |
   | `setSegment( 'dynamic::...' )` | `setSegment( [ parts ] )` |
   | `ReportSegment::getConstraints()` | `getFilters()` |
-  | A result set's `self`, `next`, `previous` and `base_url` | its `query`, sent again with another `page` |
+  | A result set's `self`, `next`, `previous` and `base_url` | its `query`, posted again with another `page` |
+  | `OWA.reportQuery.url()`, `param()`, `body( href )` | the query object; `OWA.reportQuery.with()`, `list()`, `body( query )` |
+  | `OWA.reportQuery.getJSON( href, data, done )` | `getJSON( query, done )` |
+  | An explorer's `setDataLoadUrl()`, `loadUrl` and `load( url )` | `setDataLoadQuery()`, `loadQuery` and `load( query )` |
+  | `Template::paramValue()`; a list or object as a link parameter | none: a link's parameters are text |
+  | `Params::listValue()` | none: a list is taken from a JSON body as it is |
   | `OWA.dataGrid.parseConstraints()`, `formatConstraints()`, `parseClause()`, `constraintValue()`, `readConstraintValue()`, `operators()` | `OWA.reportQuery.filters()`, `withFilters()` |
   | `OWA.filterPills.parse()`, `stringify()`, `split()`, and a pill set's `set()` and `get()` | `setParts()`, `getParts()`, `partsOf()`, `byKind()` |
 

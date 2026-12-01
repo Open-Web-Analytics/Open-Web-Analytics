@@ -35,6 +35,7 @@ return [
     'base.visualizationEdit'            => 'OWA\\Module\\Base\\Controller\\VisualizationEdit',
     'base.visualizationFunnel'          => 'OWA\\Module\\Base\\Controller\\VisualizationFunnel',
     'base.visualizationPreview'         => 'OWA\\Module\\Base\\Controller\\VisualizationPreview',
+    'base.funnelRowsAjax'               => 'OWA\\Module\\Base\\Controller\\FunnelRowsAjax',
     'base.goalEventDefinitions'         => 'OWA\\Module\\Base\\Controller\\GoalEventDefinitions',
     'base.goalEventDefinitionEdit'      => 'OWA\\Module\\Base\\Controller\\GoalEventDefinitionEdit',
     'base.goalEventDefinitionSave'      => 'OWA\\Module\\Base\\Controller\\GoalEventDefinitionSave',
