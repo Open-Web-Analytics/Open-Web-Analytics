@@ -78,6 +78,9 @@
         "base.visualizationPreview": {
             "class_name": "OWA\\Module\\Base\\Controller\\VisualizationPreview"
         },
+        "base.funnelRowsAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\FunnelRowsAjax"
+        },
         "base.goalEventDefinitions": {
             "class_name": "OWA\\Module\\Base\\Controller\\GoalEventDefinitions"
         },
