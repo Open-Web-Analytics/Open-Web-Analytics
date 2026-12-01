@@ -1238,7 +1238,7 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
         await pickField(page, page.locator('.owa_gridDimAdd').first(), 'date');
         await expect(page.locator('tr.owa_gridRow')).toHaveCount(7, { timeout: 15_000 });
 
-        let request = page.waitForRequest((r) => isReportQuery(r) && queryOf(r).resultsPerPage === '10');
+        let request = page.waitForRequest((r) => isReportQuery(r) && String(queryOf(r).resultsPerPage) === '10');
         await page.locator('.owa_gridPageSize').selectOption('10');
         await request;
 

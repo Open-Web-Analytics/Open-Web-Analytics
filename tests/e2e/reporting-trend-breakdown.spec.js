@@ -229,7 +229,7 @@ test.describe('a broken-out trend and its companion grid', () => {
 
         const after = await trendQuery(page);
 
-        expect(after.dimensions).toBe(before.dimensions);
+        expect(after.dimensions).toEqual(before.dimensions);
         expect(after.series).toBe(before.series);
 
         expect(page.__owaErrors).toEqual([]);

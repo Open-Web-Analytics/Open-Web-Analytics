@@ -560,10 +560,10 @@ test.describe('custom reports', () => {
             await expect(dialogSave(page)).toBeDisabled();
             await expect(page.locator('#dlgError')).toContainText('Add the filter you started');
 
-            // A comma would split the stored list, so it is not accepted.
+            // A value may hold a comma: a filter is stored as its parts.
             await fillFilter(page, { value: 'a,b' });
-            await expect(page.locator('#dlgFilterAdd')).toBeDisabled();
-            await expect(page.locator('#dlgError')).toContainText('comma');
+            await expect(page.locator('#dlgFilterAdd')).toBeEnabled();
+            await expect(page.locator('#dlgError')).not.toContainText('comma');
 
             // Filling it in lets the filter be added, as a pill, and the
             // widget applied; the filter reaches the definition.

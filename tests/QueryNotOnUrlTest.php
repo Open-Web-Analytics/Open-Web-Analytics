@@ -7,6 +7,7 @@ use OWA\Module\Base\Classes\ResultSetManager;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/tools/wiki/lib/rest.php';
+require_once __DIR__ . '/tools/wiki/lib/modules.php';
 
 /**
  * No URL carries a report query. A query's parts -- the parameter types of
@@ -31,11 +32,19 @@ final class QueryNotOnUrlTest extends TestCase
         $out = [];
 
         foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->getMap('actions') as $action => $map) {
-            $out["action $action"] = ['class' => (string) $map['class_name'], 'method' => ''];
+            $out["action $action"] = ['class' => (string) (is_array($map) ? ($map['class_name'] ?? '') : $map), 'method' => ''];
         }
 
-        foreach (owa_wiki_rest_routes() as $label => $route) {
-            $out["route $label"] = ['class' => $route['class'], 'method' => $route['method']];
+        // Read from the route map, as the router reads it: a test module's
+        // route may name a class that is not loaded.
+        foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->restApiRoutes as $module => $versions) {
+            foreach ((array) $versions as $version => $routes) {
+                foreach ((array) $routes as $route => $methods) {
+                    foreach ((array) $methods as $method => $r) {
+                        $out["route $method $module/$version/$route"] = ['class' => (string) ($r['class_name'] ?? ''), 'method' => (string) $method];
+                    }
+                }
+            }
         }
 
         return $out;
