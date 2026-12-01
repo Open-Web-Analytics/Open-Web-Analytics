@@ -137,6 +137,47 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      */
     const JOB_LEASE = 600;
 
+    /**
+     * Why a partition was not built, each counted on its own, so the summary
+     * names the reasons that occurred: a first build's empty years do not
+     * read as partitions built before.
+     */
+    const SKIPPED = [
+        'skipped_empty'     => '%d with no data',
+        'skipped_unchanged' => '%d unchanged since their last build',
+        'skipped_not_due'   => '%d for today, not due yet',
+        'skipped_kept'      => '%d holding days raw no longer has',
+    ];
+
+    /** @return array<string, int> every SKIPPED reason at zero */
+    private static function noneSkipped(): array {
+
+        return array_fill_keys( array_keys( self::SKIPPED ), 0 );
+    }
+
+    /**
+     * The run's last line: what was built, then what was skipped and why.
+     *
+     * @param array<string, int> $skipped a count per SKIPPED reason
+     */
+    public static function summary( int $built, int $cubes, bool $dry_run, array $skipped ): string {
+
+        $line = sprintf( '%d partition%s across %d cube%s%s.',
+            $built, $built === 1 ? '' : 's', $cubes, $cubes === 1 ? '' : 's', $dry_run ? ' (dry run)' : ' rebuilt' );
+
+        $why = [];
+
+        foreach ( self::SKIPPED as $key => $text ) {
+
+            if ( ! empty( $skipped[ $key ] ) ) {
+
+                $why[] = sprintf( $text, $skipped[ $key ] );
+            }
+        }
+
+        return $why ? $line . ' Skipped: ' . implode( ', ', $why ) . '.' : $line;
+    }
+
     public function __construct( $params ) {
 
         // Rewrites a partition of a fact table, as the partition commands do.
@@ -176,7 +217,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
         $failed  = 0;
         $built   = 0;
         $locked  = 0;
-        $skipped = 0;
+        $skipped = self::noneSkipped();
         $stopped = [];
 
         /*
@@ -192,7 +233,10 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             $failed += $outcome['failed'];
             $built  += $outcome['built'];
             $locked += $outcome['locked'];
-            $skipped += $outcome['skipped'] ?? 0;
+            foreach ( $skipped as $key => $n ) {
+
+                $skipped[ $key ] = $n + (int) ( $outcome[ $key ] ?? 0 );
+            }
 
             if ( ! empty( $outcome['stopped'] ) ) {
 
@@ -230,8 +274,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         $cubes = count( $properties ) - $locked;
 
-        \OWA\Core\CoreAPI::notice( sprintf( '%d partition%s across %d cube%s%s; %d unchanged since their last build, skipped.',
-            $built, $built === 1 ? '' : 's', $cubes, $cubes === 1 ? '' : 's', $dry_run ? ' (dry run)' : ' rebuilt', $skipped ) );
+        \OWA\Core\CoreAPI::notice( self::summary( $built, $cubes, (bool) $dry_run, $skipped ) );
 
         if ( $failed ) {
 
@@ -333,7 +376,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      * @param DayRange $range
      * @param bool     $dry_run
      * @param bool     $routine  no dates were named: catch up if the cube is behind
-     * @return Outcome built, failed, locked, skipped, stopped
+     * @return Outcome built, failed, locked, stopped, and a count per SKIPPED reason
      */
     protected function rebuildProperty( $property_id, array $range, $dry_run, $routine = false ) {
 
@@ -372,7 +415,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 'Another build of %s is already running; skipped. A build is convergent, '
               . 'so the run in progress produces what this one would.', $table ) );
 
-            return [ 'built' => 0, 'failed' => 0, 'locked' => 1, 'skipped' => 0, 'stopped' => '' ];
+            return [ 'built' => 0, 'failed' => 0, 'locked' => 1, 'stopped' => '' ] + self::noneSkipped();
         }
 
         try {
@@ -394,13 +437,13 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      * @param bool     $dry_run
      * @param \OWA\Module\Base\Classes\JobLease $lock
      * @param bool     $routine  no dates were named: catch up if the cube is behind
-     * @return Outcome built, failed, locked, skipped, stopped
+     * @return Outcome built, failed, locked, stopped, and a count per SKIPPED reason
      */
     protected function buildUnderLock( $property_id, $table, array $range, $dry_run, $lock, $routine = false ) {
 
-        $none    = [ 'built' => 0, 'failed' => 0, 'locked' => 0, 'skipped' => 0, 'stopped' => '' ];
-        $bad     = [ 'built' => 0, 'failed' => 1, 'locked' => 0, 'skipped' => 0,
-                          'stopped' => sprintf( '%s could not be prepared', $table ) ];
+        $none    = [ 'built' => 0, 'failed' => 0, 'locked' => 0, 'stopped' => '' ] + self::noneSkipped();
+        $bad     = [ 'built' => 0, 'failed' => 1, 'locked' => 0,
+                          'stopped' => sprintf( '%s could not be prepared', $table ) ] + self::noneSkipped();
         $db      = \OWA\Core\CoreAPI::dbSingleton();
         $created = false;
 
@@ -609,7 +652,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                     '%s %s: kept as built. It holds days before %d, which raw no longer has, so a rebuild would lose them.',
                     $table, $span['name'], $raw_from ) );
 
-                $outcome['skipped']++;
+                $outcome['skipped_kept']++;
 
                 continue;
             }
@@ -622,7 +665,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              */
             if ( ! $dry_run && $builder->builtAt( $span ) === null && ! $builder->hasRaw( $span ) ) {
 
-                $outcome['skipped']++;
+                $outcome['skipped_empty']++;
 
                 continue;
             }
@@ -642,7 +685,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                     \OWA\Core\CoreAPI::notice( sprintf( '%s %s: next build due at %s.', $table, $span['name'],
                         \OWA\Module\Base\Classes\JobStatus::readable( intdiv( (int) $due, 1000000 ) ) ) );
 
-                    $outcome['skipped']++;
+                    $outcome['skipped_not_due']++;
 
                     continue;
                 }
@@ -665,7 +708,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                  && ( $builder->isSettled( $span, $builder->builtAt( $span ) )
                       || ! $builder->isSettled( $span, (int) round( microtime( true ) * 1000000 ) ) ) ) {
 
-                $outcome['skipped']++;
+                $outcome['skipped_unchanged']++;
 
                 continue;
             }
