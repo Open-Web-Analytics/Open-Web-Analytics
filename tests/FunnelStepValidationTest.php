@@ -33,7 +33,7 @@ final class FunnelStepValidationTest extends TestCase
          * stored on it. Not digits, so nothing reads custom dimensions for it
          * from a database the no-database job does not have.
          */
-        $p = [ 'name' => 'Probe', 'propertyId' => 'funnel-step-validation', 'constraints' => $constraints,
+        $p = [ 'name' => 'Probe', 'propertyId' => 'funnel-step-validation', 'dimensionFilters' => $constraints,
             'stepName' => [], 'stepEvent' => [],
             'stepCustomEvent' => [], 'stepMatch' => [], 'stepConditionProperty' => [],
             'stepConditionOperator' => [], 'stepConditionValue' => [] ];
@@ -192,7 +192,7 @@ final class FunnelStepValidationTest extends TestCase
         $this->assertFalse( $this->refuses( $basket, '[]' ) );
         $this->assertTrue( $this->refuses( $basket, '[{"dimension":"notADimension","value":"x"}]' ) );
         $this->assertTrue( $this->refuses( $basket, '[{"dimension":"pagePath","value":""}]' ) );
-        $this->assertSame( [ 'constraints' => 'The funnel: Not a list of filters.' ],
+        $this->assertSame( [ 'dimensionFilters' => 'The funnel: Not a list of filters.' ],
             $this->errors( $basket, 'pagePath=@/blog/' ), 'text' );
     }
 

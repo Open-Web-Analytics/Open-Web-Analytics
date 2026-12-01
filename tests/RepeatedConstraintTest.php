@@ -18,7 +18,7 @@ final class RepeatedConstraintTest extends TestCase
     private function constraints( string $string ): array
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-        $rsm->setConstraints( $rsm->constraintsStringToArray( $string ) );
+        owa_test_set_filters($rsm, $string);
 
         return [ $rsm, array_values( (array) $rsm->getConstraints() ) ];
     }

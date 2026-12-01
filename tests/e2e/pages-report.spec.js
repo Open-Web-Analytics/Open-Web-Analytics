@@ -99,8 +99,8 @@ test.describe('pages report', () => {
         expect(location).toMatch(/^https:\/\/owa-e2e\.example\.test\/pricing#owa_overlay\./);
 
         const overlay = JSON.parse(Buffer.from(decodeURIComponent(location.split('#owa_overlay.')[1]), 'base64').toString());
-        const constraints = new URL(overlay.api_url).searchParams.get('constraints');
-        expect(constraints).toBe('pagePath==/pricing,eventName==click');
+        const filters = JSON.parse(new URL(overlay.api_url).searchParams.get('dimensionFilters'));
+        expect(filters).toEqual([{ dimension: 'pagePath', value: '/pricing' }, { dimension: 'eventName', value: 'click' }]);
     });
 });
 

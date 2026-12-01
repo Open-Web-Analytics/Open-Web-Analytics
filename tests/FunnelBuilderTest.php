@@ -29,22 +29,27 @@ final class FunnelBuilderTest extends TestCase
      */
     public function testTheSavedFilterAndTheReadersAreBothApplied(): void
     {
-        $segment = function ( string $saved, string $reader ) {
+        $blog    = [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ];
+        $organic = [ 'dimension' => 'sessionMedium', 'value' => 'organic' ];
+        $big     = [ 'metric' => 'pageViews', 'operator' => '>', 'value' => '2' ];
 
-            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel(
-                [ 'constraints' => $reader, 'period' => 'last_thirty_days' ] );
+        $segment = function ( array $saved, array $reader ) {
+
+            // The reader's, on the URL as their JSON.
+            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( array_map( 'json_encode', $reader )
+                + [ 'period' => 'last_thirty_days' ] );
 
             $this->setPrivate( $funnel, \OWA\Module\Base\Controller\VisualizationFunnel::class,
-                'savedConstraints', $saved );
+                'savedFilters', $saved + [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
 
-            return $this->call( $funnel, 'segment' )->getConstraints();
+            return $this->call( $funnel, 'segment' )->getFilters();
         };
 
-        $this->assertSame( 'pagePath=@/blog/,sessionMedium==organic',
-            $segment( 'pagePath=@/blog/', 'sessionMedium==organic' ) );
-        $this->assertSame( 'pagePath=@/blog/', $segment( 'pagePath=@/blog/', '' ) );
-        $this->assertSame( 'sessionMedium==organic', $segment( '', 'sessionMedium==organic' ) );
-        $this->assertSame( '', $segment( '', '' ) );
+        $this->assertSame( [ 'dimensionFilters' => [ $blog, $organic ], 'metricFilters' => [ $big ] ],
+            $segment( [ 'dimensionFilters' => [ $blog ] ], [ 'dimensionFilters' => [ $organic ], 'metricFilters' => [ $big ] ] ) );
+        $this->assertSame( [ 'dimensionFilters' => [ $blog ], 'metricFilters' => [] ], $segment( [ 'dimensionFilters' => [ $blog ] ], [] ) );
+        $this->assertSame( [ 'dimensionFilters' => [ $organic ], 'metricFilters' => [] ], $segment( [], [ 'dimensionFilters' => [ $organic ] ] ) );
+        $this->assertSame( [ 'dimensionFilters' => [], 'metricFilters' => [] ], $segment( [], [] ) );
     }
 
     /**
@@ -55,7 +60,7 @@ final class FunnelBuilderTest extends TestCase
      */
     public function testWithNoPeriodTheSegmentUsesTheReportsOwn(): void
     {
-        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'constraints' => 'pagePath=@/' ] );
+        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'dimensionFilters' => '[{"dimension":"pagePath","operator":"=@","value":"/"}]' ] );
 
         // What pre() does on a request with no period: the default one.
         $funnel->period = \OWA\Core\CoreAPI::makeTimePeriod( null, [] );
@@ -91,7 +96,7 @@ final class FunnelBuilderTest extends TestCase
 
         $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [
             'steps'        => json_encode( $sent ),
-            'funnelFilter' => '[{"dimension":"pagePath","operator":"=@","value":"/blog/"}]',
+            'dimensionFilters' => '[{"dimension":"pagePath","operator":"=@","value":"/blog/"}]',
         ] );
 
         $visualization = $this->call( $preview, 'visualization' );
@@ -153,14 +158,13 @@ final class FunnelBuilderTest extends TestCase
 
     /**
      * The preview's filter is parts, as a save stores it; text is refused
-     * before anything is counted. Counted, the parts narrow the segment as
-     * text.
+     * before anything is counted. Counted, the parts narrow the segment.
      */
-    public function testThePreviewFilterIsPartsAndReachesTheSegmentAsText(): void
+    public function testThePreviewFilterIsPartsAndReachesTheSegment(): void
     {
         $steps = json_encode( [ self::page( '/blog/' ) ] );
 
-        $text = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'funnelFilter' => 'pagePath=@/blog/' ] );
+        $text = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'dimensionFilters' => 'pagePath=@/blog/' ] );
         $text->action();
 
         $this->assertSame( 'The funnel: Not a list of filters.', $text->data['ajax_error'] ?? null );
@@ -170,13 +174,15 @@ final class FunnelBuilderTest extends TestCase
             $this->markTestSkipped( 'counting the preview reads the cube' );
         }
 
+        $filters = [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/a,b' ], [ 'dimension' => 'sessionMedium', 'operator' => 'notEmpty' ] ];
+
         $parts = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'period' => 'last_thirty_days',
-            'funnelFilter' => '[{"dimension":"pagePath","operator":"=@","value":"/a,b"},{"dimension":"sessionMedium","operator":"notEmpty"}]' ] );
+            'dimensionFilters' => json_encode( $filters ) ] );
         $parts->action();
 
-        $saved = new ReflectionProperty( \OWA\Module\Base\Controller\VisualizationFunnel::class, 'savedConstraints' );
+        $saved = new ReflectionProperty( \OWA\Module\Base\Controller\VisualizationFunnel::class, 'savedFilters' );
 
-        $this->assertSame( 'pagePath=@/a%2Cb,sessionMedium!=(not set)', $saved->getValue( $parts ) );
+        $this->assertSame( [ 'dimensionFilters' => $filters, 'metricFilters' => [] ], $saved->getValue( $parts ) );
     }
 
     /** A funnel says what its own filter is, in words. */

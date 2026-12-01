@@ -59,9 +59,9 @@ describe('the reporting bundle keeps the wire namespace out of its own URLs', ()
         });
 
         test('the param names are bare', () => {
-            expect(src).toContain("url.searchParams.set('sort', ");
-            expect(src).toContain("url.searchParams.set('constraints', ");
-            expect(src).toContain("url.searchParams.get('dimensions')");
+            expect(src).toContain("url.searchParams.set( 'sort', ");
+            expect(src).toContain("url.searchParams.set( kind + 'Filters', ");
+            expect(src).toContain("OWA.reportQuery.param( url.href, 'dimensions', [] )");
             expect(src).not.toContain('appNs');
         });
     });

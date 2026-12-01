@@ -5,7 +5,7 @@ namespace OWA\Module\Base\Controller;
  * GET base/overlay/clicks: the heatmap overlay's clicks (OverlayLauncher), a
  * report query (Classes\ReportQueryRunner) signed in by the overlay's token
  * (Controller\Rest\Overlay). The token binds the query
- * (Core\OverlayToken::SCOPE), its constraints the resource. Reports are
+ * (Core\OverlayToken::SCOPE), its dimensionFilters the resource. Reports are
  * otherwise asked of base.reportQueryAjax and POST base/v2/reports.
  *
  * view_reports, and access to the Property the request names. A siteId
@@ -30,7 +30,6 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
      */
     public static function params() {
 
-        $text = [ 'type' => 'string', 'value' => '<text>' ];
         $time = [ 'type' => 'integer', 'min' => 0, 'value' => '<unix time>' ];
 
         return [
@@ -42,17 +41,11 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
                 'type'        => 'profile',
                 'description' => 'One of the Property\'s Profiles, to report on it alone. Names the Property when propertyId is not given.',
             ],
-            'metrics' => [
-                'type'        => 'string',
-                'value'       => '<metric>[,<metric>...]',
-                'required'    => true,
-                'description' => 'The metrics, separated by commas.',
-            ],
-            'dimensions' => [
-                'type'        => 'string',
-                'value'       => '<dimension>[,<dimension>...]',
-                'description' => 'The dimensions to break the metrics down by, separated by commas.',
-            ],
+            // As a report query takes them (ResultSetManager::QUERY_PARAMS); the link carries their JSON.
+            'metrics'          => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['metrics'] + [ 'required' => true ],
+            'dimensions'       => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['dimensions'],
+            'dimensionFilters' => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['dimensionFilters'],
+            'sort'             => \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS['sort'],
             'period' => [
                 'type'        => 'select',
                 'options'     => ( new \OWA\Module\Base\Classes\TimePeriod() )->getValidPeriods(),
@@ -72,14 +65,6 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             ],
             'endTime' => $time + [
                 'description' => 'The end of a time range in Unix time, with startTime.',
-            ],
-            'constraints' => $text + [
-                'value'       => '<name><operator><value>[,...]',
-                'description' => 'Conditions on dimensions and metrics, separated by commas (Classes\\ConstraintParts).',
-            ],
-            'sort' => $text + [
-                'value'       => '<name>[-][,...]',
-                'description' => 'The sort order: names separated by commas, each followed by - for descending.',
             ],
             'page' => [
                 'type'        => 'integer',
@@ -174,13 +159,9 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             $values[ $name ] = $this->param( $name );
         }
 
-        // The link carries them as text; the query takes lists.
-        foreach ( [ 'metrics', 'dimensions', 'sort' ] as $name ) {
+        $runner = new \OWA\Module\Base\Classes\ReportQueryRunner( $values );
+        $runner->setFilters( $this->param( 'dimensionFilters' ) ?? [] );
 
-            $values[ $name ] = (string) $values[ $name ] !== ''
-                ? \OWA\Module\Base\Classes\QueryParts::fromText( $name, (string) $values[ $name ] ) : null;
-        }
-
-        return new \OWA\Module\Base\Classes\ReportQueryRunner( $values, (string) $this->param( 'constraints' ) );
+        return $runner;
     }
 }

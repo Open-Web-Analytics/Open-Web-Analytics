@@ -21,7 +21,7 @@ require( '../../modules/Base/src/reporting/owa.resultSetExplorer.js' );
 
 const day = ( ymd ) => Date.UTC( +ymd.substr( 0, 4 ), +ymd.substr( 4, 2 ) - 1, +ymd.substr( 6, 2 ) );
 
-const SELF = 'https://owa.test/api/index.php?metrics=totalUsers&dimensions=date,medium&page=2&sort=date&resultsPerPage=1000';
+const SELF = 'https://owa.test/api/index.php?metrics=%5B%22totalUsers%22%5D&dimensions=%5B%22date%22%2C%22medium%22%5D&page=2&sort=%5B%7B%22name%22%3A%22date%22%7D%5D&resultsPerPage=1000';
 
 /** By day and medium: one visitor came by two media on the 2nd. */
 function byMedium( metricType ) {
@@ -58,7 +58,7 @@ describe( 'a broken-out trend\'s Total', () => {
 
         expect( asked ).toHaveLength( 1 );
         const url = new URL( asked[0] );
-        expect( url.searchParams.get( 'dimensions' ) ).toBe( 'date' );
+        expect( JSON.parse( url.searchParams.get( 'dimensions' ) ) ).toEqual( ['date'] );
         expect( url.searchParams.has( 'page' ) ).toBe( false );
         expect( url.searchParams.has( 'sort' ) ).toBe( false );
         expect( url.searchParams.has( 'resultsPerPage' ) ).toBe( false );

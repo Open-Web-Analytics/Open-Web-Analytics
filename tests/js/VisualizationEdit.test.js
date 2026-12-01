@@ -81,8 +81,8 @@ describe('the preview', () => {
         expect(previewUrl('/index.php?owa_do=base.visualizationPreview', [page('/a')], filter))
             .toBe('/index.php?owa_do=base.visualizationPreview&steps='
                 + encodeURIComponent(JSON.stringify([page('/a')]))
-                + '&funnelFilter=' + encodeURIComponent(JSON.stringify(filter)));
-        expect(previewUrl('/x?a=1', [], undefined)).toBe('/x?a=1&steps=%5B%5D&funnelFilter=%5B%5D');
+                + '&dimensionFilters=' + encodeURIComponent(JSON.stringify(filter)));
+        expect(previewUrl('/x?a=1', [], undefined)).toBe('/x?a=1&steps=%5B%5D&dimensionFilters=%5B%5D');
     });
 
     test('the form holds the filter as the JSON of its parts; none, or JSON it cannot read, is none', () => {

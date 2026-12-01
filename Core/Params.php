@@ -33,8 +33,10 @@ namespace OWA\Core;
  * class, as ResultSetManager's setters check them (QUERY_PARAMS): `names`, a
  * list of metric or dimension names, and `sorts`, a list of { name,
  * descending } (Classes\QueryParts); `filters`, a list of filter parts of
- * one kind (Classes\ConstraintParts::problems()). None is read from a query
- * string.
+ * one kind (Classes\ConstraintParts::problems()). On a URL or in a form, a
+ * list is the same JSON, URL-encoded (Template::makeLink()), and is decoded
+ * here (listValue()) before it is checked. `object` and `objects` are not
+ * read from a query string.
  *
  * Each type is checked with Core\Validation classes (validators()). A
  * parameter given with no value, `name=` or `--name` for a type that is not
@@ -417,6 +419,27 @@ class Params {
     }
 
     /**
+     * A report query part as given: a list from a JSON body as it is, and
+     * from a URL or a form the JSON text of one, decoded. Anything else is
+     * returned as it came, for listProblems() to refuse.
+     *
+     * @param  array<string, mixed> $d
+     * @param  mixed                $value
+     * @return mixed
+     */
+    public static function listValue( array $d, $value ) {
+
+        if ( ! is_string( $value ) || ! in_array( $d['type'], [ 'filters', 'names', 'sorts' ], true ) ) {
+
+            return $value;
+        }
+
+        $decoded = json_decode( $value, true, 16 );
+
+        return is_array( $decoded ) ? $decoded : $value;
+    }
+
+    /**
      * Why a value is not the list a report query part takes: its class's
      * messages, empty when it is. A required list may not be empty.
      *
@@ -425,6 +448,8 @@ class Params {
      * @return list<string>
      */
     protected static function listProblems( array $d, $value ) {
+
+        $value = self::listValue( $d, $value );
 
         if ( ! empty( $d['required'] ) && $value === [] ) {
 
@@ -555,7 +580,7 @@ class Params {
 
         if ( $type === 'filters' || $type === 'names' || $type === 'sorts' ) {
 
-            return self::listProblems( $d, $value ) ? null : $value;
+            return self::listProblems( $d, $value ) ? null : self::listValue( $d, $value );
         }
 
         if ( ! is_scalar( $value ) || $value === '' || is_bool( $value ) ) {

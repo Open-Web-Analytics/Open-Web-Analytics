@@ -709,8 +709,8 @@ final class CustomDimensionBuildTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimension));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setTimePeriod('date_range', (string) $this->yyyymmdd, (string) $this->yyyymmdd);
 
         if ($bySite) {
@@ -720,7 +720,7 @@ final class CustomDimensionBuildTest extends TestCase
         }
 
         if ($constraints !== '') {
-            $rsm->setConstraints($rsm->constraintsStringToArray($constraints));
+            owa_test_set_filters($rsm, $constraints);
         }
 
         return $rsm->getResults();

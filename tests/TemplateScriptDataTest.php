@@ -365,7 +365,8 @@ final class TemplateScriptDataTest extends TestCase
     public function testTheFunnelIsHandedItsStepsAndFilter(): void
     {
         $table  = [ 'resultsRows' => [ [ 'step' => [ 'value' => 'Basket' ] ] ] ];
-        $filter = [ 'dimensions' => [ [ 'name' => 'medium' ] ], 'metrics' => [], 'constraints' => 'medium==</script>' ];
+        $filter = [ 'dimensions' => [ [ 'name' => 'medium' ] ], 'metrics' => [],
+            'filters' => [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => '</script>' ] ], 'metricFilters' => [] ] ];
 
         $t = new \OWA\Core\Template( 'base' );
 
@@ -388,7 +389,7 @@ final class TemplateScriptDataTest extends TestCase
         foreach ( $config['reloadOn'] as $on ) {
             $this->assertStringContainsString( 'id="' . $on['input'] . '"', $html );
         }
-        $this->assertStringNotContainsString( 'medium==</script>', $html );
+        $this->assertStringNotContainsString( '</script>"', $html );
     }
 
     public function testTheRecordingsAreHandedTheirSegmentChoices(): void
@@ -396,7 +397,7 @@ final class TemplateScriptDataTest extends TestCase
         $this->requireDb();
 
         $data = (array) ( new \OWA\Module\Domstream\Controller\ReportDomstreams(
-            [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days', 'constraints' => 'medium==email' ] ) )->doAction();
+            [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days', 'dimensionFilters' => '[{"dimension":"medium","value":"email"}]' ] ) )->doAction();
         $view = \OWA\Core\CoreAPI::viewFactory( $data['view'], $data );
         $view->setData( $data );
 
@@ -409,7 +410,8 @@ final class TemplateScriptDataTest extends TestCase
 
         $this->assertSame( (array) $data['domstreams_filter_dimensions'], $config['filter']['dimensions'] );
         $this->assertSame( (array) $data['domstreams_filter_metrics'], $config['filter']['metrics'] );
-        $this->assertSame( (string) $data['domstreams_constraints'], $config['filter']['constraints'] );
+        $this->assertSame( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ], 'metricFilters' => [] ],
+            $config['filter']['filters'] );
         $this->assertSame( (array) $data['domstreams'], $config['table'] );
     }
 

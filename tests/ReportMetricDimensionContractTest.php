@@ -73,8 +73,9 @@ final class ReportMetricDimensionContractTest extends TestCase
             // A JSON definition's query is lists: a scope per widget, as text.
             if (substr($file, -5) === '.json') {
                 $definition = json_decode($src, true);
-                $text = static fn ($field, $list) => is_array($list)
-                    ? \OWA\Module\Base\Classes\QueryParts::toText($field, $list) : null;
+                $text = static fn ($field, $list) => is_array($list) ? implode(',', array_map(
+                    static fn ($item) => is_array($item) ? $item['name'] . (empty($item['descending']) ? '' : '-') : $item,
+                    $list)) : null;
 
                 $out[] = [$label, $text('metrics', $definition['metrics'] ?? null), null, null, null];
 

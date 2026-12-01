@@ -198,11 +198,9 @@ OWA.kpiBox.prototype = {
             return [];
         }
 
-        var raw = new URL( resultSet.self, window.location.href ).searchParams.get( 'metrics' ) || '';
+        var metrics = OWA.reportQuery.param( resultSet.self, 'metrics', [] );
 
-        return raw.split( ',' )
-            .map( function ( name ) { return name.trim(); } )
-            .filter( Boolean );
+        return Array.isArray( metrics ) ? metrics : [];
     },
 
     generate : function(resultSet, dom_id, options) {

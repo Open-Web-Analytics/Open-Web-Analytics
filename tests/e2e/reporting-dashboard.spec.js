@@ -481,7 +481,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             }
 
             return {
-                asked: new URL(rs.self).searchParams.get('metrics').split(','),
+                asked: JSON.parse(new URL(rs.self).searchParams.get('metrics')),
                 drawn: [...box.querySelectorAll('.owa_metricInfobox')]
                     .map((b) => b.getAttribute('data-metric')),
                 served,

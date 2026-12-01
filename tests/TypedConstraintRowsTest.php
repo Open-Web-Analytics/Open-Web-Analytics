@@ -136,11 +136,11 @@ final class TypedConstraintRowsTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('pagePath'));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ 'pagePath' ] );
         $rsm->setTimePeriod('date_range', '20261001', '20261130');
         $rsm->setSiteId(self::SITE);
-        $rsm->setConstraints($rsm->parseConstraintsString($constraints));
+        owa_test_set_filters($rsm, $constraints);
         $rsm->setLimit(100);
 
         $rs = $rsm->getResults();
@@ -197,8 +197,8 @@ final class TypedConstraintRowsTest extends TestCase
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('newVsReturning'));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ 'newVsReturning' ] );
         $rsm->setTimePeriod('date_range', '20261001', '20261130');
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(100);

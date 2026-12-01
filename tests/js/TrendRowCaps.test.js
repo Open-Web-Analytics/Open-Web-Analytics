@@ -80,7 +80,7 @@ describe( 'the grid\'s rows, more than a page of them', () => {
         } );
 
         const chart = new OWA.areaChart();
-        chart.explorer = { resultSet: { self: 'https://owa.test/api/index.php?metrics=visits&dimensions=date&sort=visits-' } };
+        chart.explorer = { resultSet: { self: 'https://owa.test/api/index.php?metrics=%5B%22visits%22%5D&dimensions=%5B%22date%22%5D&sort=%5B%7B%22name%22%3A%22visits%22%2C%22descending%22%3Atrue%7D%5D' } };
         chart.xDimension = 'date';
         chart.redraw = jest.fn();
 
@@ -92,7 +92,7 @@ describe( 'the grid\'s rows, more than a page of them', () => {
         }
 
         expect( asked ).toHaveLength( 2 );
-        expect( new URL( asked[0] ).searchParams.get( 'sort' ) ).toBe( 'date,browserType' );
+        expect( JSON.parse( new URL( asked[0] ).searchParams.get( 'sort' ) ) ).toEqual( [ { name: 'date' }, { name: 'browserType' } ] );
         expect( new URL( asked[0] ).searchParams.get( 'resultsPerPage' ) ).toBe( '2' );
         expect( new URL( asked[1] ).searchParams.get( 'page' ) ).toBe( '2' );
 

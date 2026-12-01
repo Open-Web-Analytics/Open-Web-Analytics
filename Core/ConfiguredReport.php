@@ -450,6 +450,13 @@ class ConfiguredReport extends \OWA\Core\ReportController {
                         return sprintf( 'metric set "%s" needs a "label" and "metrics"; '
                                       . 'a set with neither renders as an empty tab', $key );
                     }
+
+                    $error = self::listsError( [ 'metrics' => $set['metrics'] ], sprintf( 'metric set "%s": ', $key ) );
+
+                    if ( $error !== '' ) {
+
+                        return $error;
+                    }
                 }
             }
 
@@ -550,18 +557,34 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     }
 
     /**
-     * A report's or a widget's filters as text, dimension filters first.
+     * A report's or a widget's filters as a query takes them: each part that
+     * reads a parameter (fromParam) given that parameter's value.
      *
      * @param  array<mixed>          $holder the settings, or a widget
      * @param  array<string, string> $values parameter name => value, for a part's fromParam
-     * @return string
+     * @return array{dimensionFilters: list<array<mixed>>, metricFilters: list<array<mixed>>}
      */
-    private static function filtersText( array $holder, array $values ) {
+    private static function resolvedFilters( array $holder, array $values ) {
 
-        return implode( ',', array_filter( [
-            \OWA\Module\Base\Classes\ConstraintParts::toText( (array) ( $holder['dimensionFilters'] ?? [] ), $values ),
-            \OWA\Module\Base\Classes\ConstraintParts::toText( (array) ( $holder['metricFilters'] ?? [] ), $values ),
-        ], static fn ( $text ) => $text !== '' ) );
+        $out = [];
+
+        foreach ( [ 'dimensionFilters', 'metricFilters' ] as $field ) {
+
+            $out[ $field ] = array_map( static function ( $part ) use ( $values ) {
+
+                $part = (array) $part;
+
+                if ( array_key_exists( 'fromParam', $part ) ) {
+
+                    $part['value'] = (string) ( $values[ (string) $part['fromParam'] ] ?? '' );
+                    unset( $part['fromParam'] );
+                }
+
+                return $part;
+            }, array_values( (array) ( $holder[ $field ] ?? [] ) ) );
+        }
+
+        return $out;
     }
 
     /**
@@ -594,20 +617,23 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             return $query;
         }
 
-        $dims = array_map( 'trim', explode( ',', (string) ( $query['dimensions'] ?? '' ) ) );
+        $dims = array_values( (array) ( $query['dimensions'] ?? [] ) );
 
-        if ( $dims[0] !== 'date' ) {
+        if ( ( $dims[0] ?? '' ) !== 'date' ) {
 
             return $query;
         }
 
         $dims[0] = 'dateHour';
 
-        $query['dimensions'] = implode( ',', $dims );
+        $query['dimensions'] = $dims;
 
-        if ( isset( $query['sort'] ) && preg_match( '/^date(-?)$/', trim( (string) $query['sort'] ), $m ) ) {
+        foreach ( (array) ( $query['sort'] ?? [] ) as $i => $sort ) {
 
-            $query['sort'] = 'dateHour' . $m[1];
+            if ( ( $sort['name'] ?? '' ) === 'date' ) {
+
+                $query['sort'][ $i ]['name'] = 'dateHour';
+            }
         }
 
         return $query;
@@ -787,7 +813,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
              * each for (Core\MetricSets). custom_report_id is set only for a
              * user-authored report, deprecated on almost none.
              */
-            'vars'     => [ 'widgets', 'deprecated', 'constraints', 'metrics', 'metricSets', 'custom_report_id' ],
+            'vars'     => [ 'widgets', 'deprecated', 'filters', 'metrics', 'metricSets', 'custom_report_id' ],
         ] );
 
         /*
@@ -820,9 +846,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          */
         if ( isset( $d['metrics'] ) ) {
 
-            // As text, as the widgets' queries carry it (resolveWidgetConstraints()).
-            $this->set( 'metrics', \OWA\Module\Base\Classes\QueryParts::toText( 'metrics', array_map(
-                static fn ( $name ) => self::interpolate( $name, $values ), (array) $d['metrics'] ) ) );
+            $this->set( 'metrics', array_map( static fn ( $name ) => self::interpolate( $name, $values ), (array) $d['metrics'] ) );
         }
 
         /*
@@ -830,7 +854,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          * because a widget's own constraint is ADDED to this one and so has to
          * exist before the widgets are.
          */
-        $constraints = self::filtersText( (array) ( $d['settings'] ?? [] ), $values );
+        $filters = self::resolvedFilters( (array) ( $d['settings'] ?? [] ), $values );
 
         if ( isset( $d['deprecated'] ) ) {
 
@@ -843,7 +867,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
                 (array) $d['widgets'], (string) $this->getParam( 'reportId' ) );
 
             $this->set( 'widgets', array_values( self::interpolateDeep(
-                self::resolveWidgetConstraints( $widgets, $constraints, $values ),
+                self::resolveWidgetConstraints( $widgets, $filters, $values ),
                 $values ) ) );
         }
 
@@ -867,11 +891,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             $this->set( $key, self::interpolateDeep( $value, $values ) );
         }
 
-        if ( $constraints !== '' ) {
-
-            // The report's filters as text, as the widgets' queries carry them.
-            $this->set( 'constraints', $constraints );
-        }
+        // The report's filters, which every widget's query carries.
+        $this->set( 'filters', array_filter( $filters ) );
     }
 
     /**
@@ -1100,24 +1121,22 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     }
 
     /**
-     * Fold each widget's own filters into its query, and its query's lists
-     * into the text its link carries.
+     * Fold each widget's own filters into its query.
      *
      * ADDED to the report's rather than replacing it: a widget that narrows to
      * one medium still wants every other row the report was already limited
      * to, and a widget author should not have to restate the report's
-     * constraint to add one of their own.
+     * filters to add one of their own.
      *
-     * Joined here rather than in the template: parts become text in one place
-     * (Classes\ConstraintParts::toText()), and the template receives a widget
-     * whose query is already complete.
+     * Joined here rather than in the template, so the template receives a
+     * widget whose query is already complete.
      *
-     * @param  array<mixed>          $widgets
-     * @param  string                $reportConstraints the report's, as text
-     * @param  array<string, string> $values            parameter name => value
+     * @param  array<mixed>                       $widgets
+     * @param  array<string, list<array<mixed>>>  $reportFilters the report's, resolved
+     * @param  array<string, string>              $values        parameter name => value
      * @return list<array<mixed>>
      */
-    private static function resolveWidgetConstraints( array $widgets, $reportConstraints, array $values ) {
+    private static function resolveWidgetConstraints( array $widgets, array $reportFilters, array $values ) {
 
         $out = [];
 
@@ -1125,34 +1144,26 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             $widget = (array) $widget;
 
-            // The query's lists as text, as its link carries them.
-            foreach ( [ 'metrics', 'dimensions', 'sort' ] as $field ) {
-
-                if ( isset( $widget['query'][ $field ] ) && is_array( $widget['query'][ $field ] ) ) {
-
-                    $widget['query'][ $field ] = \OWA\Module\Base\Classes\QueryParts::toText( $field, $widget['query'][ $field ] );
-                }
-            }
-
             if ( isset( $widget['dimensionFilters'] ) || isset( $widget['metricFilters'] ) ) {
 
-                $own = self::filtersText( $widget, $values );
-
+                $own   = self::resolvedFilters( $widget, $values );
                 $query = (array) ( isset( $widget['query'] ) ? $widget['query'] : [] );
 
-                /*
-                 * Empty parts are dropped rather than joined, so a report with
-                 * no constraint of its own does not hand the widget a string
-                 * with a leading comma -- an empty first clause.
-                 */
-                $query['constraints'] = implode( ',',
-                    array_filter( [ $reportConstraints, $own ], static fn ( $part ) => (string) $part !== '' ) );
+                foreach ( $own as $field => $parts ) {
+
+                    $both = array_merge( (array) ( $reportFilters[ $field ] ?? [] ), $parts );
+
+                    if ( $both ) {
+
+                        $query[ $field ] = $both;
+                    }
+                }
 
                 $widget['query'] = $query;
 
                 // Kept apart so an empty widget does not blame the reader's
                 // filters for its own (OWA.dataGrid.emptyText).
-                $widget['ownConstraints'] = $own;
+                $widget['ownFilters'] = array_filter( $own );
 
                 unset( $widget['dimensionFilters'], $widget['metricFilters'] );
             }

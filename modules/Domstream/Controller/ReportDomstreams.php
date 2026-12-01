@@ -48,7 +48,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
         $filter = $this->segment()->options();
         $this->set( 'domstreams_filter_dimensions', $filter['dimensions'] );
         $this->set( 'domstreams_filter_metrics',    $filter['metrics'] );
-        $this->set( 'domstreams_constraints',       $this->segment()->getConstraints() );
+        $this->set( 'domstreams_filters',           $this->segment()->getFilters() );
 
         $subjects = $this->segment()->subjects( self::SCOPE );
 
@@ -72,7 +72,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
             'template' => 'report_domstreams.php',
             'vars'     => [ 'domstreams', 'domstreams_pagination', 'domstreams_total',
                             'domstreams_filter_dimensions', 'domstreams_filter_metrics',
-                            'domstreams_constraints', 'domstreams_segment_error' ] ] );
+                            'domstreams_filters', 'domstreams_segment_error' ] ] );
     }
 
     /**
@@ -89,7 +89,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
                 $this->getParam( 'period' ),
                 $this->getParam( 'startDate' ),
                 $this->getParam( 'endDate' ),
-                (string) $this->getParam( 'constraints' )
+                \OWA\Module\Base\Classes\ReportSegment::requestFilters( fn ( $name ) => $this->getParam( $name ) )
             );
         }
 

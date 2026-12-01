@@ -166,8 +166,8 @@ class VisualizationEdit extends \OWA\Core\ReportController {
          * when a save was refused, else as stored. What it may filter on is
          * what a widget's filter may.
          */
-        $this->set( 'constraints', $this->getParam( 'name' ) !== null
-            ? (string) $this->getParam( 'constraints' )
+        $this->set( 'dimensionFilters', $this->getParam( 'name' ) !== null
+            ? (string) $this->getParam( 'dimensionFilters' )
             : (string) json_encode( $definition['dimensionFilters'] ?? [] ) );
         $this->set( 'dimensionChoices', CustomReportEdit::dimensionChoices( $propertyId ) );
     }
@@ -374,7 +374,7 @@ class VisualizationEdit extends \OWA\Core\ReportController {
             'vars'     => [ 'visualization', 'visualizationId', 'steps', 'visualizationType',
                             'visualizationTypeLabel', 'visualizationTypeHint', 'visualizationTypeIcon',
                             'eventNames', 'customEventNames', 'conditionVocabulary', 'blankStep', 'maxSteps',
-                            'propertyId', 'constraints', 'dimensionChoices' ] ] );
+                            'propertyId', 'dimensionFilters', 'dimensionChoices' ] ] );
         $this->setView( 'base.report' );
         $this->set( 'title', $this->get( 'visualizationId' ) ? \OWA\Core\CoreAPI::t( 'Funnel' ) : \OWA\Core\CoreAPI::t( 'New funnel' ) );
 

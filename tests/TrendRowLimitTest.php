@@ -169,11 +169,11 @@ final class TrendRowLimitTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
+        $rsm->setMetrics( [ 'pageViews' ] );
         $rsm->setDimensions([$dimension]);
         $rsm->setTimePeriod('date_range', $start, $end);
         $rsm->setSiteId(self::SITE);
-        $rsm->setSorts($rsm->sortStringToArray($dimension));
+        $rsm->setSort( [ [ 'name' => $dimension ] ] );
 
         $rs = $rsm->getResults();
 
@@ -266,12 +266,12 @@ final class TrendRowLimitTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
+        $rsm->setMetrics( [ 'pageViews' ] );
         $rsm->setDimensions(['pagePath']);
         $rsm->setTimePeriod('date_range', $start, $end);
 
         if ($constraints) {
-            $rsm->setConstraints($rsm->constraintsStringToArray($constraints));
+            owa_test_set_filters($rsm, $constraints);
         }
 
         $rsm->setSiteId(self::SITE);

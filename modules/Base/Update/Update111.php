@@ -122,7 +122,7 @@ class Update111 extends \OWA\Core\Update {
 
                 if ( isset( $query[ $field ] ) && is_string( $query[ $field ] ) ) {
 
-                    $query[ $field ] = \OWA\Module\Base\Classes\QueryParts::fromText( $field, $query[ $field ] );
+                    $query[ $field ] = self::listOf( $field, $query[ $field ] );
                 }
             }
 
@@ -133,7 +133,7 @@ class Update111 extends \OWA\Core\Update {
 
         if ( isset( $out['metrics'] ) && is_string( $out['metrics'] ) ) {
 
-            $out['metrics'] = \OWA\Module\Base\Classes\QueryParts::fromText( 'metrics', $out['metrics'] );
+            $out['metrics'] = self::listOf( 'metrics', $out['metrics'] );
         }
 
         return $unread ? null : $out;
@@ -175,7 +175,7 @@ class Update111 extends \OWA\Core\Update {
 
                 if ( isset( $query[ $field ] ) && is_array( $query[ $field ] ) ) {
 
-                    $query[ $field ] = \OWA\Module\Base\Classes\QueryParts::toText( $field, $query[ $field ] );
+                    $query[ $field ] = self::textOf( $field, $query[ $field ] );
                 }
             }
 
@@ -186,7 +186,7 @@ class Update111 extends \OWA\Core\Update {
 
         if ( isset( $out['metrics'] ) && is_array( $out['metrics'] ) ) {
 
-            $out['metrics'] = \OWA\Module\Base\Classes\QueryParts::toText( 'metrics', $out['metrics'] );
+            $out['metrics'] = self::textOf( 'metrics', $out['metrics'] );
         }
 
         return $out;
@@ -505,5 +505,53 @@ class Update111 extends \OWA\Core\Update {
             'now'    => \OWA\Module\Base\Classes\ReportOverrides::hashOf( $shipped ),
             'before' => \OWA\Module\Base\Classes\ReportOverrides::hashOf( self::toOld( $shipped ) ),
         ];
+    }
+
+    /**
+     * A query field's text, as a definition stored it before this update,
+     * as its list: names split at commas; a sort name followed by `-` is
+     * descending.
+     *
+     * @param  string $field metrics, dimensions or sort
+     * @param  string $text
+     * @return list<mixed>
+     */
+    private static function listOf( $field, $text ) {
+
+        $items = array_values( array_filter( array_map( 'trim', explode( ',', (string) $text ) ), static fn ( $i ) => $i !== '' ) );
+
+        if ( $field !== 'sort' ) {
+
+            return $items;
+        }
+
+        return array_map( static function ( $item ) {
+
+            return substr( $item, -1 ) === '-' && strlen( $item ) > 1
+                ? [ 'name' => substr( $item, 0, -1 ), 'descending' => true ]
+                : [ 'name' => $item ];
+        }, $items );
+    }
+
+    /**
+     * A query field's list as the text a definition stored before this update.
+     *
+     * @param  string       $field metrics, dimensions or sort
+     * @param  array<mixed> $list
+     * @return string
+     */
+    private static function textOf( $field, array $list ) {
+
+        if ( $field !== 'sort' ) {
+
+            return implode( ',', $list );
+        }
+
+        return implode( ',', array_map( static function ( $sort ) {
+
+            $sort = (array) $sort;
+
+            return $sort['name'] . ( ! empty( $sort['descending'] ) ? '-' : '' );
+        }, $list ) );
     }
 }

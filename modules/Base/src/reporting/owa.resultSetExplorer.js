@@ -34,47 +34,36 @@ OWA.resultSet = function( attributes ) {
 
 /**
  * A report query (base.reportQueryAjax) as the widgets hold it: a URL, the
- * query's parameters on the action's own (report_query_url), its filters
- * as the constraints string. That is the state the grid's controls change.
- * Fetched, the URL becomes the action's JSON body (body()): the constraints
- * string as dimensionFilters and metricFilters, rowValues as an object, and
- * the page's nonce (report_query_nonce).
+ * query's parameters on the action's own (report_query_url). A list or an
+ * object -- metrics, dimensions, sort, segment, dimensionFilters,
+ * metricFilters, rowValues -- is its JSON there, as Core\Params reads it.
+ * That is the state the grid's controls change. Fetched, the URL becomes the
+ * action's JSON body (body()) with the page's nonce (report_query_nonce).
  */
 OWA.reportQuery = {
 
-    /** The URL of a query: its parameters, its filters (parts) as the constraints string. */
+    /** The query's parameters that are JSON on its URL. */
+    JSON_FIELDS : [ 'metrics', 'dimensions', 'sort', 'segment', 'dimensionFilters', 'metricFilters', 'rowValues' ],
+
+    /** The URL of a query: its parameters, a list or an object as its JSON. */
     url : function ( query ) {
 
-        var url     = OWA.reportQuery.action();
-        var clauses = [];
+        var url = OWA.reportQuery.action();
 
         Object.keys( query || {} ).forEach( function ( key ) {
 
             var value = query[ key ];
 
-            if ( key === 'dimensionFilters' || key === 'metricFilters' ) {
-
-                ( Array.isArray( value ) ? value : [] ).forEach( function ( part ) {
-                    clauses.push( OWA.reportQuery.clause( part, key === 'metricFilters' ? 'metric' : 'dimension' ) );
-                } );
-
-                return;
-            }
-
             if ( value === null || value === undefined || value === '' ) {
                 return;
             }
 
-            if ( OWA.reportQuery.LISTS.indexOf( key ) !== -1 && Array.isArray( value ) ) {
-                value = OWA.reportQuery.listText( key, value );
+            if ( Array.isArray( value ) && ! value.length ) {
+                return;
             }
 
             url.searchParams.set( key, typeof value === 'object' ? JSON.stringify( value ) : String( value ) );
         } );
-
-        if ( clauses.length && ! url.searchParams.get( 'constraints' ) ) {
-            url.searchParams.set( 'constraints', OWA.dataGrid.formatConstraints( clauses ) );
-        }
 
         return url.href;
     },
@@ -117,51 +106,63 @@ OWA.reportQuery = {
         return part;
     },
 
-    /** The query fields that are lists (ResultSetManager::QUERY_PARAMS), and text on a URL. */
-    LISTS : [ 'metrics', 'dimensions', 'sort', 'segment' ],
+    /** A JSON parameter of a query's URL, decoded; fallback when it is absent or not JSON. */
+    param : function ( href, key, fallback ) {
 
-    /** A list field as a URL carries it (QueryParts::toText()). */
-    listText : function ( key, list ) {
+        var value = new URL( href, window.location.href ).searchParams.get( key );
 
-        if ( key === 'sort' ) {
-            return list.map( function ( s ) {
-                return typeof s === 'string' ? s : s.name + ( s.descending ? '-' : '' );
-            } ).join( ',' );
+        if ( value === null || value === '' ) {
+            return fallback;
         }
 
-        if ( key === 'segment' ) {
-            return OWA.dataGrid.formatConstraints( list.map( function ( part ) {
-                return OWA.reportQuery.clause( part, 'dimension' );
-            } ) );
+        try {
+            return JSON.parse( value );
+        } catch ( e ) {
+            return fallback;
         }
-
-        return list.join( ',' );
     },
 
-    /** A list field from a URL's text, as the action takes it (QueryParts::fromText()). */
-    listFrom : function ( key, text ) {
+    /** A query's filters, dimension filters then metric filters, each as a constraint {name, operator, value}. */
+    filters : function ( href ) {
 
-        if ( key === 'segment' ) {
-            return OWA.dataGrid.parseConstraints( String( text ).replace( /^dynamic::/, '' ) ).map( function ( c ) {
-                return OWA.reportQuery.part( c, 'dimension' );
+        var out = [];
+
+        [ 'dimension', 'metric' ].forEach( function ( kind ) {
+
+            var parts = OWA.reportQuery.param( href, kind + 'Filters', [] );
+
+            ( Array.isArray( parts ) ? parts : [] ).forEach( function ( part ) {
+                out.push( OWA.reportQuery.clause( part, kind ) );
             } );
-        }
-
-        var items = String( text ).split( ',' ).map( function ( i ) {
-            return i.trim();
-        } ).filter( function ( i ) {
-            return i !== '';
         } );
 
-        if ( key !== 'sort' ) {
-            return items;
-        }
+        return out;
+    },
 
-        return items.map( function ( item ) {
-            return item.length > 1 && item.slice( -1 ) === '-'
-                ? { name: item.slice( 0, -1 ), descending: true }
-                : { name: item };
+    /** A query's URL with these constraints as its filters, each by whether its name is a metric's (metric_names). */
+    withFilters : function ( href, list ) {
+
+        var url     = new URL( href, window.location.href );
+        var metrics = OWA.getSetting( 'metric_names' ) || [];
+        var kinds   = { dimension: [], metric: [] };
+
+        ( list || [] ).forEach( function ( c ) {
+
+            var kind = metrics.indexOf( c.name ) !== -1 ? 'metric' : 'dimension';
+
+            kinds[ kind ].push( OWA.reportQuery.part( c, kind ) );
         } );
+
+        [ 'dimension', 'metric' ].forEach( function ( kind ) {
+
+            if ( kinds[ kind ].length ) {
+                url.searchParams.set( kind + 'Filters', JSON.stringify( kinds[ kind ] ) );
+            } else {
+                url.searchParams.delete( kind + 'Filters' );
+            }
+        } );
+
+        return url.href;
     },
 
     /** The action's URL (report_query_url). */
@@ -172,16 +173,13 @@ OWA.reportQuery = {
 
     /**
      * The JSON body of a query's URL: every parameter but the action's own
-     * and a nonce; the constraints string split into dimensionFilters and
-     * metricFilters, by whether the name is a metric's (metric_names);
-     * rowValues parsed.
+     * and a nonce, a JSON one decoded.
      */
     body : function ( href ) {
 
-        var params  = new URL( href, window.location.href ).searchParams;
-        var own     = OWA.reportQuery.action().searchParams;
-        var metrics = OWA.getSetting( 'metric_names' ) || [];
-        var body    = {};
+        var params = new URL( href, window.location.href ).searchParams;
+        var own    = OWA.reportQuery.action().searchParams;
+        var body   = {};
 
         params.forEach( function ( value, key ) {
 
@@ -189,20 +187,7 @@ OWA.reportQuery = {
                 return;
             }
 
-            if ( key === 'constraints' ) {
-
-                OWA.dataGrid.parseConstraints( value ).forEach( function ( c ) {
-
-                    var kind  = metrics.indexOf( c.name ) !== -1 ? 'metric' : 'dimension';
-                    var field = kind + 'Filters';
-
-                    ( body[ field ] = body[ field ] || [] ).push( OWA.reportQuery.part( c, kind ) );
-                } );
-
-                return;
-            }
-
-            if ( key === 'rowValues' ) {
+            if ( OWA.reportQuery.JSON_FIELDS.indexOf( key ) !== -1 ) {
 
                 try {
                     body[ key ] = JSON.parse( value );
@@ -210,11 +195,6 @@ OWA.reportQuery = {
                     body[ key ] = value;
                 }
 
-                return;
-            }
-
-            if ( OWA.reportQuery.LISTS.indexOf( key ) !== -1 ) {
-                body[ key ] = OWA.reportQuery.listFrom( key, value );
                 return;
             }
 
@@ -332,8 +312,8 @@ OWA.resultSetExplorer = function(dom_id, options) {
             // Raw dimension value -> row label, set by a report definition.
             valueLabels: null,
             numSlices: 5,
-            // The widget's own constraints; see OWA.dataGrid.emptyText.
-            ownConstraints: ''
+            // The widget's own filters; see OWA.dataGrid.emptyText.
+            ownFilters: null
         },
         sparkline: {
             metric: ''
@@ -417,13 +397,9 @@ OWA.resultSetExplorer.prototype = {
     changeSort : function(column, order) {
 
         var url = new URL( this.resultSet.self, window.location.href );
-        var sortorder = '';
-        if (order === 'desc') {
-            sortorder = '-';
-        }
 
         // set sort order
-        url.searchParams.set('sort', column + sortorder);
+        url.searchParams.set( 'sort', JSON.stringify( [ order === 'desc' ? { name: column, descending: true } : { name: column } ] ) );
         // remove page param
         url.searchParams.delete('page');
         // fetch new results
@@ -438,15 +414,12 @@ OWA.resultSetExplorer.prototype = {
     changeDimension : function(oldname, newname) {
 
         // get current list of dimensions from url
-        var url = new URL( this.resultSet.self, window.location.href );
-        // get() has already decoded the value once, which is all the server encoded.
-        var dims = url.searchParams.get('dimensions') || '';
+        var url  = new URL( this.resultSet.self, window.location.href );
+        var dims = OWA.reportQuery.param( url.href, 'dimensions', [] );
 
         var new_dims = [];
 
-        if (dims) {
-
-            dims = dims.split(',');
+        if ( Array.isArray( dims ) && dims.length ) {
 
             if ( dims.includes( oldname ) ) {
 
@@ -468,9 +441,7 @@ OWA.resultSetExplorer.prototype = {
                 new_dims.push( newname );
             }
 
-            new_dims = new_dims.join(',');
-
-            url.searchParams.set('dimensions', new_dims);
+            url.searchParams.set( 'dimensions', JSON.stringify( new_dims ) );
             // A new grouping starts on the first page.
             url.searchParams.delete('page');
             this.getNewResultSet( url.href );
@@ -493,19 +464,18 @@ OWA.resultSetExplorer.prototype = {
 
         var url = new URL( this.resultSet.self, window.location.href );
 
-        url.searchParams.set( 'dimensions', dims.join( ',' ) );
+        url.searchParams.set( 'dimensions', JSON.stringify( dims ) );
         // A new grouping starts on the first page.
         url.searchParams.delete( 'page' );
 
         this.getNewResultSet( url.href );
     },
 
-    changeConstraints : function (constraints) {
+    /** Filter by these constraints ({name, operator, value} each), as the grid's filters edit them. */
+    changeConstraints : function ( list ) {
 
-        var url = new URL( this.resultSet.self, window.location.href );
+        var url = new URL( OWA.reportQuery.withFilters( this.resultSet.self, list ), window.location.href );
 
-        // set constraints
-        url.searchParams.set('constraints', constraints);
         // A new filter starts on the first page.
         url.searchParams.delete('page');
 
@@ -1137,7 +1107,7 @@ OWA.resultSetExplorer.prototype = {
  *   show_more             (resultsPerPage)
  *   dimension_list_change (dims)
  *   sort_column_change    (column, 'asc'|'desc')
- *   constraint_change     (the constraints string)
+ *   constraint_change     (the filters: {name, operator, value} each)
  *
  * The rows are built from the result set and nothing else, so a refetch
  * redraws the whole grid rather than patching it.
@@ -1155,7 +1125,8 @@ OWA.dataGrid = function(target_dom_id, options) {
         excludeColumns: [],
         columnFormatters: {},
         showExplorerControls: true,
-        ownConstraints: ''
+        // The widget's own filters (dimensionFilters, metricFilters); see OWA.dataGrid.emptyText.
+        ownFilters: null
     }, options || {} );
     this.init = false;
     this.resultSet = null;
@@ -1221,23 +1192,9 @@ OWA.dataGrid.scrollCue = function ( frame ) {
 };
 
 /*
- * The filter conditions, as the server parses them: the keys of
- * ResultSetManager::CONSTRAINT_OPERATORS, which config_dom.php puts in
- * OWA.config. The first operator in this order found in a clause is the one it
- * means, so a value may contain any operator that comes later.
- *
- * Read when a clause is parsed, not when this file loads: the bundle is on the
- * page before OWA.config is filled in.
- */
-OWA.dataGrid.operators = function () {
-
-    return OWA.getSetting( 'constraint_operators' ) || [];
-};
-
-/*
  * "(not set)" is the label for an empty value, and the server reads
- * `==(not set)` and `!=(not set)` as "is empty" and "has a value". Each key is
- * the whole tail of a clause.
+ * `==(not set)` and `!=(not set)` as "is empty" and "has a value" (a part's
+ * empty and notEmpty, OWA.reportQuery.clause()).
  *
  * The labels in this table, OPERATOR_PHRASES and CONDITIONS are catalogued
  * from here (Strings::LABEL_TABLES) and shown through OWA.translate().
@@ -1522,114 +1479,54 @@ OWA.dataGrid.valueInput = function ( field, id ) {
 };
 
 /**
- * One clause of a constraints string as {name, operator, value}, or null when
- * it has no operator after its first character.
- *
- * Split where the server splits it: at the first operator, in the server's
- * order, found in the clause. An empty test keeps "(not set)" in its
- * operator, so writing the clause back gives the same string. The report
- * grid's chips and the filter pills both read clauses with this.
- *
- * @param  string clause e.g. "pagePath=@/blog/"
- * @return object|null
+ * A widget's own filters -- { dimensionFilters, metricFilters }, as its
+ * definition gave them -- as constraints {name, operator, value}.
  */
-OWA.dataGrid.parseClause = function ( clause ) {
+OWA.dataGrid.ownList = function ( own ) {
 
-    var operators = OWA.dataGrid.operators();
+    var out = [];
 
-    clause = String( clause );
+    [ 'dimension', 'metric' ].forEach( function ( kind ) {
 
-    for ( var i = 0; i < operators.length; i++ ) {
+        var parts = own && Array.isArray( own[ kind + 'Filters' ] ) ? own[ kind + 'Filters' ] : [];
 
-        var op = operators[ i ];
-        var at = clause.indexOf( op );
+        parts.forEach( function ( part ) {
+            out.push( OWA.reportQuery.clause( part, kind ) );
+        } );
+    } );
 
-        if ( at > 0 ) {
-
-            var value = clause.slice( at + op.length );
-
-            if ( OWA.dataGrid.EMPTY_TESTS.hasOwnProperty( op + value ) ) {
-                op    = op + value;
-                value = '';
-            }
-
-            return { name: clause.slice( 0, at ), operator: op, value: OWA.dataGrid.readConstraintValue( value ) };
-        }
-    }
-
-    return null;
-};
-
-/**
- * A constraints string as a list of {name, operator, value}, a clause each
- * (parseClause()); a clause with no operator is left out.
- *
- * @param  string str  e.g. "pagePath=@/blog/,pageViews>50"
- * @return array
- */
-OWA.dataGrid.parseConstraints = function ( str ) {
-
-    return String( str || '' ).split( ',' )
-        .map( function ( clause ) { return OWA.dataGrid.parseClause( clause ); } )
-        .filter( Boolean );
+    return out;
 };
 
 /**
  * What an empty widget says.
  *
  * "No data matches these filters" only when the READER filtered: a filter
- * of the report's, or one added from the grid. A widget's own constraints
- * are part of what it measures -- Top Referrers is sessions whose medium is
+ * of the report's, or one added from the grid. A widget's own filters are
+ * part of what it measures -- Top Referrers is sessions whose medium is
  * referral -- and a reader who set no filter was told one had emptied it.
  *
- * @param rs  the result set, whose `self` URL carries every constraint
- * @param own the widget's own constraints string, as its definition gave them
+ * @param rs  the result set, whose `self` URL carries every filter
+ * @param own the widget's own filters, { dimensionFilters, metricFilters }
  */
 OWA.dataGrid.emptyText = function ( rs, own ) {
 
+    var key  = function ( c ) { return JSON.stringify( [ c.name, c.operator, c.value ] ); };
     var mine = {};
 
-    OWA.dataGrid.parseConstraints( own ).forEach( function ( c ) {
-        mine[ OWA.dataGrid.formatConstraints( [ c ] ) ] = true;
+    OWA.dataGrid.ownList( own ).forEach( function ( c ) {
+        mine[ key( c ) ] = true;
     } );
 
-    var asked = rs && rs.self
-        ? OWA.dataGrid.parseConstraints( new URL( rs.self, window.location.href ).searchParams.get( 'constraints' ) )
-        : [];
+    var asked = rs && rs.self ? OWA.reportQuery.filters( rs.self ) : [];
 
     var readers = asked.filter( function ( c ) {
-        return ! mine[ OWA.dataGrid.formatConstraints( [ c ] ) ];
+        return ! mine[ key( c ) ];
     } );
 
     return readers.length
         ? OWA.l( 'No data matches these filters.' )
         : OWA.l( 'No data for this period.' );
-};
-
-/** The list parseConstraints() returns, as a constraints string. */
-OWA.dataGrid.formatConstraints = function ( list ) {
-
-    return ( list || [] ).map( function ( c ) {
-        return c.name + c.operator + OWA.dataGrid.constraintValue( c.value || '' );
-    } ).join( ',' );
-};
-
-/**
- * A value as a constraints string holds it: each % as %25 and each comma as
- * %2C, so a comma in a value does not end its clause
- * (ResultSetManager::constraintValue()).
- */
-OWA.dataGrid.constraintValue = function ( value ) {
-
-    return String( value ).replace( /%/g, '%25' ).replace( /,/g, '%2C' );
-};
-
-/** A constraint's value with constraintValue()'s escapes read back; any other % is its own. */
-OWA.dataGrid.readConstraintValue = function ( value ) {
-
-    return String( value ).replace( /%(25|2C)/gi, function ( m, hex ) {
-        return hex === '25' ? '%' : ',';
-    } );
 };
 
 /**
@@ -1895,7 +1792,7 @@ OWA.dataGrid.prototype = {
         if ( ! rows.length ) {
 
             $grid.append( jQuery( '<p class="owa_gridEmpty" data-ui="grid-empty"></p>' )
-                .text( OWA.dataGrid.emptyText( rs, this.options.ownConstraints ) ) );
+                .text( OWA.dataGrid.emptyText( rs, this.options.ownFilters ) ) );
 
             return;
         }
@@ -1932,12 +1829,12 @@ OWA.dataGrid.prototype = {
      */
     cardSummary : function ( rs ) {
 
-        var query   = rs.self ? new URL( rs.self, window.location.href ).searchParams : null;
-        var param   = function ( name ) {
-            return query ? String( query.get( name ) || '' ) : '';
+        var list    = function ( name ) {
+            var value = rs.self ? OWA.reportQuery.param( rs.self, name, [] ) : [];
+            return Array.isArray( value ) ? value : [];
         };
-        var metric  = jQuery.trim( param( 'metrics' ).split( ',' )[0] || '' );
-        var dims    = param( 'dimensions' ).split( ',' ).map( jQuery.trim ).filter( Boolean );
+        var metric  = String( list( 'metrics' )[0] || '' );
+        var dims    = list( 'dimensions' );
         var agg     = metric && rs.aggregates ? rs.aggregates[ metric ] : null;
         var that    = this;
         var labelOf = function ( name ) { return that.labelOf( rs, name ); };
@@ -1951,7 +1848,7 @@ OWA.dataGrid.prototype = {
                 labelOf( metric ), labelOf( dims[0] ) )
             : labelOf( metric );
 
-        var filters = OWA.dataGrid.parseConstraints( this.options.ownConstraints || '' ).map( function ( c ) {
+        var filters = OWA.dataGrid.ownList( this.options.ownFilters ).map( function ( c ) {
             return OWA.dataGrid.filterWords( c, labelOf, function ( name ) { return that.fieldOf( rs, name ); } );
         } );
 
@@ -2035,12 +1932,7 @@ OWA.dataGrid.prototype = {
 
     constraints : function ( rs ) {
 
-        if ( ! rs.self ) {
-            return [];
-        }
-
-        return OWA.dataGrid.parseConstraints(
-            new URL( rs.self, window.location.href ).searchParams.get( 'constraints' ) );
+        return rs.self ? OWA.reportQuery.filters( rs.self ) : [];
     },
 
     /** {name: {label, description, metric_type}} for every metric the result set relates. */
@@ -2239,7 +2131,7 @@ OWA.dataGrid.prototype = {
                 var list = that.constraints( rs );
 
                 list.splice( index, 1 );
-                that.emit( 'constraint_change', [ OWA.dataGrid.formatConstraints( list ) ] );
+                that.emit( 'constraint_change', [ list ] );
             } );
 
         return jQuery( '<span class="owa_gridChip"></span>' ).append( $text ).append( $remove );
@@ -3051,16 +2943,13 @@ OWA.dataGrid.prototype = {
 
             var empty = OWA.dataGrid.EMPTY_TESTS.hasOwnProperty( operator() );
             var v     = value ? value.get() : '';
-            var comma = v.indexOf( ',' ) !== -1;
 
             $valueLabel.toggle( ! empty );
             $valueHolder.toggle( ! empty );
 
-            $hint.text( comma
-                ? OWA.l( 'A value cannot contain a comma.' )
-                : OWA.l( 'Rows must match every filter.' ) );
+            $hint.text( OWA.l( 'Rows must match every filter.' ) );
 
-            $apply.prop( 'disabled', ! chooser.get() || ( ! empty && ( v === '' || comma ) ) );
+            $apply.prop( 'disabled', ! chooser.get() || ( ! empty && v === '' ) );
         };
 
         var conditions = function () {
@@ -3120,7 +3009,7 @@ OWA.dataGrid.prototype = {
                 value: OWA.dataGrid.EMPTY_TESTS.hasOwnProperty( op ) ? '' : value.get()
             } );
 
-            that.emit( 'constraint_change', [ OWA.dataGrid.formatConstraints( list ) ] );
+            that.emit( 'constraint_change', [ list ] );
         } );
 
         conditions();
@@ -3139,9 +3028,9 @@ OWA.dataGrid.prototype = {
             return [];
         }
 
-        var self = new URL( resultSet.self, window.location.href );
+        var dims = OWA.reportQuery.param( resultSet.self, 'dimensions', [] );
 
-        return String( self.searchParams.get('dimensions') || '' ).split(',');
+        return Array.isArray( dims ) ? dims : [];
     }
 
 };
@@ -3266,10 +3155,9 @@ OWA.linkTrendToGrid = function ( trend, grid, count ) {
 
         sortedBy = rs.sortColumn;
 
-        var dims = ( new URL( rs.self, window.location.href ).searchParams.get( 'dimensions' ) || '' )
-            .split( ',' )
-            .map( function ( d ) { return d.trim(); } )
-            .filter( Boolean );
+        var dims = OWA.reportQuery.param( rs.self, 'dimensions', [] );
+
+        dims = Array.isArray( dims ) ? dims : [];
 
         var rows = [];
 

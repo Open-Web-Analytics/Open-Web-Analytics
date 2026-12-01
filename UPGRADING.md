@@ -284,10 +284,64 @@ error, and without one it counted all time.
 
 For module and template authors:
 
-- A funnel definition may hold `constraints`: filter parts, as a widget does.
+- A funnel definition may hold `dimensionFilters`: filter parts, as a widget does.
 - `OWA.filterPills` (with the `filter_pills.php` markup) is the Filter button,
   pills and form both builders use.
 - `base.visualizationPreview` answers the counts for steps sent to it, as JSON.
+
+### A report query is lists, and filters are `dimensionFilters` and `metricFilters`
+
+A query is written the same way in a report definition, in a REST or Ajax
+request, and to the PHP API: `metrics` and `dimensions` are lists of names,
+`sort` a list of `{ "name", "descending" }`, and filters are two lists of parts,
+`dimensionFilters` and `metricFilters`. A segment is a list of dimension filter
+parts. The same declarations (`ResultSetManager::QUERY_PARAMS`) check all of
+them, so a query refused in one place is refused in every other, in the same
+words.
+
+```json
+"metrics":          [ "sessions", "pageViews" ],
+"dimensions":       [ "pagePath" ],
+"sort":             [ { "name": "sessions", "descending": true } ],
+"dimensionFilters": [ { "dimension": "sessionMedium", "value": "referral" } ],
+"metricFilters":    [ { "metric": "pageViews", "operator": ">=", "value": 10 } ]
+```
+
+The update rewrites saved custom reports, funnels and users' versions of
+shipped reports this way.
+
+For module authors:
+
+- A report definition shipped by a module writes its query as above. A
+  definition with `constraints`, or with `metrics`, `dimensions` or `sort` as
+  comma-separated text, is refused when the report is opened, with a message
+  that names the key.
+- `POST base/v2/reports` and `base.reportQueryAjax` take `metrics`,
+  `dimensions`, `sort` and `segment` as JSON lists. A filter whose shape is
+  refused is a 400; a dimension filter naming a metric, or a metric filter
+  naming anything else, is a 422.
+- `ResultSetManager` takes lists: `setMetrics()`, `setDimensions()`,
+  `setSort()`, `setSegment()` and `setFilters( $dimensionFilters,
+  $metricFilters )`.
+- A link or a form carries the same JSON, URL-encoded, in the named parameter:
+  `dimensionFilters=[{"dimension":"pagePath","value":"/a"}]`. There is no
+  filter text: `constraints` is not a parameter of any report, query or
+  overlay route, and a segment has no `dynamic::` form.
+- Removed, with what replaces each:
+
+  | Removed | Use |
+  |---|---|
+  | `ResultSetManager::constraintsStringToArray()`, `parseConstraintsString()`, `setConstraints()` | `setFilters( $dimensionFilters, $metricFilters )` |
+  | `ResultSetManager::metricsStringToArray()` | `setMetrics( [ ... ] )` |
+  | `ResultSetManager::dimensionsStringToArray()` | `setDimensions( [ ... ] )` |
+  | `ResultSetManager::sortStringToArray()` | `setSort( [ [ 'name' => ..., 'descending' => true ] ] )` |
+  | `ResultSetManager::constraintValue()`, `readConstraintValue()` | none: a value is the part's own |
+  | `ConstraintParts::toText()`, `fromText()`, `clause()` | parts, as above |
+  | `setSegment( 'dynamic::...' )` | `setSegment( [ parts ] )` |
+  | `ReportSegment::getConstraints()` | `getFilters()` |
+  | A result set's `self`, `next`, `previous` and `base_url` | its `query`, sent again with another `page` |
+  | `OWA.dataGrid.parseConstraints()`, `formatConstraints()`, `parseClause()`, `constraintValue()`, `readConstraintValue()`, `operators()` | `OWA.reportQuery.filters()`, `withFilters()` |
+  | `OWA.filterPills.parse()`, `stringify()`, `split()`, and a pill set's `set()` and `get()` | `setParts()`, `getParts()`, `partsOf()`, `byKind()` |
 
 ### Settings screens have no breadcrumb, and Events is under Visitors
 

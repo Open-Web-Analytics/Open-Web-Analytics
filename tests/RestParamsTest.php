@@ -351,16 +351,21 @@ final class RestParamsTest extends TestCase
     public function testTheHeatmapsClicksTakeTheirParameters(): void
     {
         $class = \OWA\Module\Base\Controller\OverlayClicks::class;
+        $views = '["pageViews"]';
 
-        $this->assertSame([], $class::restParamProblems(['metrics' => 'pageViews', 'period' => 'last_seven_days',
-            'resultsPerPage' => '1000', 'page' => '2', 'sort' => 'pageViews-', 'constraints' => 'pagePath==/a']));
+        // On a link: each list is its JSON (Template::paramValue()).
+        $this->assertSame([], $class::restParamProblems(['metrics' => $views, 'period' => 'last_seven_days',
+            'resultsPerPage' => '1000', 'page' => '2', 'sort' => '[{"name":"pageViews","descending":true}]',
+            'dimensionFilters' => '[{"dimension":"pagePath","value":"/a"}]']));
 
-        // The v1 route's format and report_name are not parameters.
-        $this->assertSame(['format', 'report_name'], array_keys($class::restParamProblems(['metrics' => 'pageViews',
-            'format' => 'json', 'report_name' => 'clickstream'])));
+        // The v1 route's format and report_name are not parameters, nor is filter text.
+        $this->assertSame(['format', 'report_name', 'constraints'], array_keys($class::restParamProblems(['metrics' => $views,
+            'format' => 'json', 'report_name' => 'clickstream', 'constraints' => 'pagePath==/a'])));
+        $this->assertSame(['metrics' => 'metrics=pageViews: Not a list of metric names.'],
+            $class::restParamProblems(['metrics' => 'pageViews']));
 
-        $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'resultsPerPage' => '5000', 'page' => '0'])));
-        $this->assertSame(['segment', 'rowValues'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'segment' => 'pagePath==/a', 'rowValues' => '{}'])));
+        $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['metrics' => $views, 'resultsPerPage' => '5000', 'page' => '0'])));
+        $this->assertSame(['segment', 'rowValues'], array_keys($class::restParamProblems(['metrics' => $views, 'segment' => '[]', 'rowValues' => '{}'])));
         $this->assertSame(['metrics'], array_keys($class::restParamProblems([])));
     }
 

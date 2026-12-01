@@ -19,7 +19,7 @@ require('../../modules/Base/src/reporting/owa.resultSetExplorer.js');
  */
 describe('the page a requery asks for', () => {
 
-    const self = 'https://owa.test/api/index.php?do=reports&dimensions=pagePath&page=3&resultsPerPage=25';
+    const self = 'https://owa.test/api/index.php?do=reports&dimensions=%5B%22pagePath%22%5D&page=3&resultsPerPage=25';
     let explorer;
     let requested;
 
@@ -36,27 +36,27 @@ describe('the page a requery asks for', () => {
     });
 
     test('a new filter drops the page', () => {
-        explorer.changeConstraints('pagePath=~blog');
-        expect(requested.get('constraints')).toBe('pagePath=~blog');
+        explorer.changeConstraints([{ name: 'pagePath', operator: '=~', value: 'blog' }]);
+        expect(JSON.parse(requested.get('dimensionFilters'))).toEqual([{ dimension: 'pagePath', operator: '=~', value: 'blog' }]);
         expect(requested.has('page')).toBe(false);
         expect(requested.get('resultsPerPage')).toBe('25');
     });
 
     test('a new dimension list drops the page', () => {
         explorer.setDimensionList(['pagePath', 'browserType']);
-        expect(requested.get('dimensions')).toBe('pagePath,browserType');
+        expect(JSON.parse( requested.get( 'dimensions' ) ) ).toEqual( ['pagePath', 'browserType'] );
         expect(requested.has('page')).toBe(false);
     });
 
     test('a swapped dimension drops the page', () => {
         explorer.changeDimension('', 'browserType');
-        expect(requested.get('dimensions')).toBe('pagePath,browserType');
+        expect(JSON.parse( requested.get( 'dimensions' ) ) ).toEqual( ['pagePath', 'browserType'] );
         expect(requested.has('page')).toBe(false);
     });
 
     test('a page change keeps the filter and sets the page', () => {
         explorer.changePage(4);
         expect(requested.get('page')).toBe('4');
-        expect(requested.get('dimensions')).toBe('pagePath');
+        expect(JSON.parse( requested.get( 'dimensions' ) ) ).toEqual( ['pagePath'] );
     });
 });

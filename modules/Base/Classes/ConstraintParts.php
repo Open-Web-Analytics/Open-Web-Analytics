@@ -2,8 +2,7 @@
 namespace OWA\Module\Base\Classes;
 
 /**
- * A filter's two forms, the one place each is turned into the other, and the
- * one check of a filter's parts (problems()).
+ * A filter's parts, and the one check of them (problems()).
  *
  * PARTS are a filter as REST takes it and as every definition stores it -- a
  * shipped report's JSON, a custom report, a user's version of a shipped
@@ -20,13 +19,6 @@ namespace OWA\Module\Base\Classes;
  * left out, or, for a dimension, one of EMPTY_TESTS, which take no value.
  * `fromParam` takes the value from a request parameter the definition
  * declares; only a shipped definition declares one.
- *
- * TEXT is how a filter travels on a URL -- a report link, the report table's
- * filter pills, a segment, the `constraints` of the heatmap overlay's link --
- * and what ResultSetManager::constraintsStringToArray() reads: `name<op>value`
- * clauses joined by commas, each value escaped by
- * ResultSetManager::constraintValue(). It names no kind; a name is a metric's
- * or a dimension's.
  */
 final class ConstraintParts {
 
@@ -150,133 +142,5 @@ final class ConstraintParts {
     public static function nameOf( array $part ) {
 
         return (string) ( $part['dimension'] ?? $part['metric'] ?? '' );
-    }
-
-    /**
-     * Parts as text.
-     *
-     * Every value is escaped (ResultSetManager::constraintValue()), so a comma
-     * or % in it stays its own. A part's fromParam value is read from
-     * $values. The text is not URL-encoded here: the link that carries it is
-     * (Template::makeLink()).
-     *
-     * @param  array<mixed>          $parts
-     * @param  array<string, string> $values parameter name => value, for a part's fromParam
-     * @return string
-     */
-    public static function toText( array $parts, array $values = [] ) {
-
-        $out = [];
-
-        foreach ( $parts as $part ) {
-
-            $part     = (array) $part;
-            $operator = isset( $part['operator'] ) ? (string) $part['operator'] : '==';
-
-            if ( isset( self::EMPTY_TESTS[ $operator ] ) ) {
-
-                $out[] = self::nameOf( $part ) . self::EMPTY_TESTS[ $operator ];
-                continue;
-            }
-
-            if ( array_key_exists( 'fromParam', $part ) ) {
-
-                $name  = (string) $part['fromParam'];
-                $value = isset( $values[ $name ] ) ? $values[ $name ] : '';
-
-            } else {
-
-                $value = isset( $part['value'] ) ? $part['value'] : '';
-            }
-
-            $out[] = self::nameOf( $part ) . $operator . ResultSetManager::constraintValue( (string) $value );
-        }
-
-        return implode( ',', $out );
-    }
-
-    /**
-     * Text as parts, or null when a clause has no operator after a name.
-     *
-     * Split as ResultSetManager reads it (clause()). `name==(not set)` is the
-     * part `empty`, `name!=(not set)` the part `notEmpty`. `==` is left out,
-     * as an author leaves it out. An empty clause -- between two commas, or
-     * after the last -- is no part.
-     *
-     * @param  string $text
-     * @return list<array{dimension: string, operator?: string, value?: string}>|null
-     */
-    public static function fromText( $text ) {
-
-        $parts = [];
-
-        foreach ( explode( ',', (string) $text ) as $clause ) {
-
-            if ( trim( $clause ) === '' ) {
-
-                continue;
-            }
-
-            $c = self::clause( $clause );
-
-            if ( $c === null ) {
-
-                return null;
-            }
-
-            $part = [ 'dimension' => trim( $c['name'] ) ];
-            $test = array_search( $c['operator'] . trim( $c['value'] ), self::EMPTY_TESTS, true );
-
-            if ( $test !== false ) {
-
-                $part['operator'] = $test;
-
-            } else {
-
-                if ( $c['operator'] !== '==' ) {
-
-                    $part['operator'] = $c['operator'];
-                }
-
-                $part['value'] = $c['value'];
-            }
-
-            $parts[] = $part;
-        }
-
-        return $parts;
-    }
-
-    /**
-     * One clause of the text as name, operator and value, or null when no
-     * operator follows a name.
-     *
-     * At the first operator, in the order of ResultSetManager::
-     * CONSTRAINT_OPERATORS, found after the clause's first character; the
-     * value may hold one too. The value has constraintValue()'s escapes read
-     * back. The name and the value are as written.
-     *
-     * @param  string $clause
-     * @return array{name: string, operator: string, value: string}|null
-     */
-    public static function clause( $clause ) {
-
-        $clause = (string) $clause;
-
-        foreach ( array_keys( ResultSetManager::CONSTRAINT_OPERATORS ) as $operator ) {
-
-            if ( strpos( $clause, $operator ) ) {
-
-                list( $name, $value ) = explode( $operator, $clause, 2 );
-
-                return [
-                    'name'     => $name,
-                    'operator' => $operator,
-                    'value'    => ResultSetManager::readConstraintValue( $value ),
-                ];
-            }
-        }
-
-        return null;
     }
 }

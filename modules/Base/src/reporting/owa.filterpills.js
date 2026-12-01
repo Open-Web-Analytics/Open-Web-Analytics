@@ -13,13 +13,10 @@ import './owa.fieldchooser.js';
  * filters of the funnel and recordings reports, over the markup in
  * filter_pills.php.
  *
- * Two forms of what they hold. A definition STORES a filter as parts
- * ({dimension, operator, value}; ConstraintParts on the server): fromParts()
- * and toParts(), through setParts() and getParts(); partsOf() and byKind()
- * between them and a definition's dimensionFilters and metricFilters. A URL carries it as the
- * constraints string -- `name==value`, comma separated: parse() and
- * stringify(), through set() and get(). Those are the only places either is
- * read or written, so neither syntax is something an author has to know.
+ * They hold filter parts ({dimension, operator, value}; ConstraintParts on
+ * the server): fromParts() and toParts(), through setParts() and getParts();
+ * partsOf() and byKind() between them and the dimensionFilters and
+ * metricFilters a definition, a query or a URL carries.
  *
  *   ids         the element ids: pills, add, form, dimension, operator,
  *               value, addFilter, cancel
@@ -150,34 +147,6 @@ OWA.filterPills.choices = function ( dimensions, metrics ) {
 };
 
 /**
- * One stored clause as { name, op, value }: OWA.dataGrid.parseClause(), the
- * report grid's reader, with the name and value trimmed. A clause with no
- * operator is a name with nothing to match yet.
- */
-OWA.filterPills.split = function ( clause ) {
-
-    var c = OWA.dataGrid.parseClause( clause );
-
-    if ( ! c ) {
-        return { name: jQuery.trim( clause ), op: '==', value: '' };
-    }
-
-    return { name: jQuery.trim( c.name ), op: c.operator, value: jQuery.trim( c.value ) };
-};
-
-OWA.filterPills.parse = function ( str ) {
-
-    return String( str || '' ).split( ',' )
-        .filter( function ( c ) { return jQuery.trim( c ) !== ''; } )
-        .map( OWA.filterPills.split );
-};
-
-OWA.filterPills.stringify = function ( filters ) {
-
-    return OWA.dataGrid.formatConstraints( filters.map( OWA.filterPills.clause ) );
-};
-
-/**
  * A part's empty tests ({empty, notEmpty}) and the pill operator each is
  * (`==(not set)`, `!=(not set)`): the server's, which config_dom.php puts in
  * OWA.config. Read when called, not when this file loads.
@@ -187,16 +156,8 @@ OWA.filterPills.partTests = function () {
     return OWA.getSetting( 'constraint_empty_tests' ) || {};
 };
 
-/**
- * Stored parts as pills. `==` when a part names no operator; an empty test
- * has no value. A string, from a definition stored before filters were
- * parts, is read as the constraints string.
- */
+/** Stored parts as pills. `==` when a part names no operator; an empty test has no value. */
 OWA.filterPills.fromParts = function ( parts ) {
-
-    if ( typeof parts === 'string' ) {
-        return OWA.filterPills.parse( parts );
-    }
 
     var tests = OWA.filterPills.partTests();
 
@@ -368,18 +329,6 @@ OWA.filterPills.prototype = {
         } );
     },
 
-    /** Show these filters, from a constraints string, with the form shut. */
-    set : function ( str ) {
-
-        this.filters = OWA.filterPills.parse( str );
-        this.close();
-        this.render();
-    },
-
-    get : function () {
-        return OWA.filterPills.stringify( this.filters );
-    },
-
     /** Show these filters, from stored parts, with the form shut. */
     setParts : function ( parts ) {
 
@@ -490,11 +439,6 @@ OWA.filterPills.prototype = {
             return null;
         }
 
-        // A comma would split the stored list into two clauses.
-        if ( f.value.indexOf( ',' ) !== -1 ) {
-            return null;
-        }
-
         return f;
     },
 
@@ -509,17 +453,12 @@ OWA.filterPills.prototype = {
 
     /**
      * Why the thing holding these cannot be applied or saved because of a
-     * filter: one half written, or a value with a comma, which the stored
-     * list cannot hold. '' when there is nothing open.
+     * filter: one half written. '' when there is nothing open.
      */
     problem : function () {
 
         if ( ! this.isOpen() ) {
             return '';
-        }
-
-        if ( this.value && this.value.get().indexOf( ',' ) !== -1 ) {
-            return OWA.l( 'A filter value cannot contain a comma.' );
         }
 
         return this.editing === null

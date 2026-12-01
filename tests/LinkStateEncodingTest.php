@@ -68,8 +68,7 @@ final class LinkStateEncodingTest extends TestCase
     }
 
     /**
-     * Links are built with link_template: the screens' and the REST result
-     * set's self and next links alike.
+     * Links are built with link_template.
      *
      * @covers-setting base.link_template
      */
@@ -78,12 +77,10 @@ final class LinkStateEncodingTest extends TestCase
 
         $was = [];
 
-        foreach ( [ 'link_template', 'rest_api_url' ] as $key ) {
+        foreach ( [ 'link_template' ] as $key ) {
 
             $was[ $key ] = \OWA\Core\CoreAPI::getSetting( 'base', $key );
         }
-
-        \OWA\Core\CoreAPI::setSetting( 'base', 'rest_api_url', 'https://owa.example.test/api/' );
 
         try {
             foreach ( [ '%s?%s' => '?', '%s/r/?%s' => '/r/?' ] as $template => $join ) {
@@ -93,13 +90,6 @@ final class LinkStateEncodingTest extends TestCase
                 $this->assertSame( 'https://owa.example.test/index.php' . $join . 'do=base.report',
                     ( new \OWA\Core\Template() )->makeLink( [ 'do' => 'base.report' ], false, 'https://owa.example.test/index.php' ) );
 
-                $set = new \OWA\Module\Base\Classes\PaginatedResultSet();
-                $set->more = true;
-                $set->setResultSetUrls( [] );
-
-                $this->assertStringStartsWith( 'https://owa.example.test/api/' . $join . 'do=reports&', (string) $set->self );
-                $this->assertStringStartsWith( 'https://owa.example.test/api/' . $join, (string) $set->next );
-                $this->assertStringContainsString( 'page=2', (string) $set->next );
             }
         } finally {
             foreach ( $was as $key => $value ) {

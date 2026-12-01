@@ -209,7 +209,7 @@ final class CurrencyConversionDbTest extends TestCase
         \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', 'currencyISO3', $currency);
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-        $rsm->metrics = $rsm->metricsStringToArray('transactions,transactionRevenue');
+        $rsm->setMetrics( [ 'transactions', 'transactionRevenue' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -220,8 +220,8 @@ final class CurrencyConversionDbTest extends TestCase
         $this->assertSame(count(self::PURCHASES), (int) $rs->aggregates['transactions']['value']);
 
         $by = new \OWA\Module\Base\Classes\ResultSetManager;
-        $by->metrics = $by->metricsStringToArray('transactionRevenue');
-        $by->setDimensions($by->dimensionsStringToArray('currencyCode'));
+        $by->setMetrics( [ 'transactionRevenue' ] );
+        $by->setDimensions( [ 'currencyCode' ] );
         $by->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $by->setSiteId(self::SITE);
         $by->setLimit(25);

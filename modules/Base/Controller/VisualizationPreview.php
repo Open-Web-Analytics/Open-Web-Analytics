@@ -13,7 +13,7 @@ namespace OWA\Module\Base\Controller;
  *
  *   steps          JSON: [{name, event, match, conditions: [{property, operator, value}]}],
  *                  the event already the one named, for "another event of yours"
- *   funnelFilter   the funnel's own filter: the JSON of its parts, as the
+ *   dimensionFilters the funnel's own filter: the JSON of its parts, as the
  *                  builder saves it (VisualizationSave::filterFromForm())
  *
  * Answers {data: {scope, steps: [{name, reached}]}} or {error}.
@@ -39,7 +39,7 @@ class VisualizationPreview extends VisualizationFunnel {
             'name'       => '',
             'definition' => [
                 'steps'       => VisualizationSave::stepsFromForm( array_values( array_filter( $posted, 'is_array' ) ) ),
-                'dimensionFilters' => VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ) ?? [],
+                'dimensionFilters' => VisualizationSave::filterFromForm( $this->getParam( 'dimensionFilters' ) ) ?? [],
             ],
         ];
     }
@@ -58,7 +58,7 @@ class VisualizationPreview extends VisualizationFunnel {
         }
 
         $problem = \OWA\Module\Base\Classes\CustomReports::filtersProblem(
-            [ 'dimensionFilters' => VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ) ],
+            [ 'dimensionFilters' => VisualizationSave::filterFromForm( $this->getParam( 'dimensionFilters' ) ) ],
             \OWA\Core\CoreAPI::t( 'The funnel' ), (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {

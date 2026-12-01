@@ -67,7 +67,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
     test.skip(!SELFHOST,
         'Provisions a site, clicks and a recording; runs only under the self-host e2e runner.');
 
-    /** @type {{site_id:string, page_path:string, constraints:string, recording_id:string, heatmap_token:string, heatmap_metrics:string, heatmap_dimensions:string, player_token:string, clicks:number, anchored_clicks:number, anchor:string, domstream_module_activated:boolean}} */
+    /** @type {{site_id:string, page_path:string, filters:string, recording_id:string, heatmap_token:string, heatmap_metrics:string, heatmap_dimensions:string, player_token:string, clicks:number, anchored_clicks:number, anchor:string, domstream_module_activated:boolean}} */
     let fx;
 
     test.beforeAll(() => {
@@ -145,7 +145,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
                 + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
                 + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
-                + '&owa_constraints=' + encodeURIComponent(fx.constraints)
+                + '&owa_dimensionFilters=' + encodeURIComponent(fx.filters)
                 + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
             extra: '&pagePath=' + encodeURIComponent(fx.page_path),
         });
@@ -253,7 +253,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
                     + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
                     + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                     + '&owa_siteId=' + encodeURIComponent(fx.site_id)
-                    + '&owa_constraints=' + encodeURIComponent(fx.constraints)
+                    + '&owa_dimensionFilters=' + encodeURIComponent(fx.filters)
                     + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
             });
 
@@ -371,7 +371,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
                 + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
                 + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
-                + '&owa_constraints=' + encodeURIComponent('pagePath==/some-other-page')
+                + '&owa_dimensionFilters=' + encodeURIComponent(JSON.stringify([{ dimension: 'pagePath', value: '/some-other-page' }]))
                 + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
         });
 

@@ -35,12 +35,11 @@ const pills = (p) => `<div id="${p}Filters"></div><button id="${p}AddFilter"></b
     <input id="${p}FilterValue"><button id="${p}FilterAdd"></button><button id="${p}FilterCancel"></button></div>`;
 
 const rows = { resultsRows: [{ step: { value: 'Basket', result_type: 'dimension', name: 'step' } }] };
-const filter = { dimensions: [], metrics: [], constraints: 'medium==email' };
+const filter = { dimensions: [], metrics: [], filters: { dimensionFilters: [ { dimension: 'medium', value: 'email' } ] } };
 
 let went;
 
 beforeEach(() => {
-    OWA.setSetting('constraint_operators', ['==', '!=', '>=', '<=', '>', '<', '=~', '!~', '=@', '!@']);
     $.fn.chosen = function () { return this; };
     went = [];
     jest.spyOn(navigate, 'to').mockImplementation((u) => went.push(u));
@@ -60,8 +59,10 @@ afterEach(() => {
 describe('a reload keeps the rest of the URL', () => {
 
     test('sets the parameters it is given', () => {
-        expect(reloadUrl('https://owa.test/index.php?owa_period=last_7_days&page=3', { owa_constraints: 'a==b' }))
-            .toBe('https://owa.test/index.php?owa_period=last_7_days&page=3&owa_constraints=a%3D%3Db');
+        expect(reloadUrl('https://owa.test/index.php?owa_period=last_7_days&page=3', { owa_dimensionFilters: [ { dimension: 'a', value: 'b' } ] }))
+            .toBe('https://owa.test/index.php?owa_period=last_7_days&page=3&owa_dimensionFilters=' + encodeURIComponent('[{"dimension":"a","value":"b"}]'));
+        expect(reloadUrl('https://owa.test/index.php?owa_metricFilters=x', { owa_metricFilters: [] }))
+            .toBe('https://owa.test/index.php');
     });
 
     test('and goes back to the first page when asked', () => {
@@ -92,14 +93,14 @@ describe('a report of computed rows (the funnel)', () => {
         expect(OWA.resultSetExplorer.prototype.refreshGrid).toHaveBeenCalledTimes(1);
     });
 
-    test('draws no grid without rows, and starts its filter on the constraints it was handed, as OWA.items[filter.item]', () => {
+    test('draws no grid without rows, and starts its filter on the filters it was handed, as OWA.items[filter.item]', () => {
         document.body.innerHTML = pills('funnel');
 
         startRowsReport(funnel({ table: null }));
 
         expect(OWA.items.funnelSteps).toBeUndefined();
         expect(OWA.items.funnelConstraints).toBeInstanceOf(OWA.filterPills);
-        expect(OWA.items.funnelConstraints.get()).toBe('medium==email');
+        expect(OWA.items.funnelConstraints.getParts()).toEqual([ { dimension: 'medium', value: 'email' } ]);
     });
 
     test('a reloadOn input reloads with its parameters, keeping the page', () => {
@@ -128,7 +129,7 @@ describe('a report of computed rows (a module\'s list)', () => {
         startRowsReport(list());
 
         expect(OWA.items.listGrid.options.grid.columnFormatters).toEqual({ play: 'overlayLink' });
-        expect(OWA.items.listConstraints.get()).toBe('medium==email');
+        expect(OWA.items.listConstraints.getParts()).toEqual([ { dimension: 'medium', value: 'email' } ]);
         delete OWA.items.listGrid;
         delete OWA.items.listConstraints;
     });
@@ -146,8 +147,8 @@ describe('a report of computed rows (a module\'s list)', () => {
     });
 
     test('a filter that goes back to the first page drops it', () => {
-        expect(reloadUrl('https://owa.test/index.php?page=3', { owa_constraints: 'a==b' }, true))
-            .toBe('https://owa.test/index.php?owa_constraints=a%3D%3Db');
+        expect(reloadUrl('https://owa.test/index.php?page=3', { owa_dimensionFilters: [ { dimension: 'a', value: 'b' } ] }, true))
+            .toBe('https://owa.test/index.php?owa_dimensionFilters=' + encodeURIComponent('[{"dimension":"a","value":"b"}]'));
     });
 });
 

@@ -25,7 +25,7 @@ namespace OWA\Module\Base\Classes;
  * join the result-set manager already knows how to build. Hand-rolling the
  * segment SQL would mean reimplementing that, and it would drift.
  *
- * It also means a segment accepts exactly the constraints every other report
+ * It also means a segment accepts exactly the filters every other report
  * does: validated against the registry, resolved through the same joins, and
  * refused the same way when a name does not exist.
  */
@@ -68,8 +68,8 @@ class ReportSegment {
     private $startDate;
     /** @var string|null yyyymmdd */
     private $endDate;
-    /** @var string */
-    private $constraints;
+    /** @var array{dimensionFilters: mixed, metricFilters: mixed} the filters that select the subjects, as parts */
+    private $filters;
 
     /** @var string|null Why the segment selected nobody, when that was a refusal rather than a result. */
     private $error = null;
@@ -79,15 +79,41 @@ class ReportSegment {
      * @param string|null $period      a period name
      * @param string|null $startDate   yyyymmdd
      * @param string|null $endDate     yyyymmdd
-     * @param string      $constraints the constraint string, as it travels on the URL
+     * @param array<mixed> $filters    dimensionFilters and metricFilters, as parts (ResultSetManager::setFilters())
      */
-    public function __construct( $propertyId, $period, $startDate, $endDate, $constraints = '' ) {
+    public function __construct( $propertyId, $period, $startDate, $endDate, array $filters = [] ) {
 
         $this->propertyId  = (string) $propertyId;
         $this->period      = $period;
         $this->startDate   = $startDate;
         $this->endDate     = $endDate;
-        $this->constraints = (string) $constraints;
+        $this->filters     = [
+            'dimensionFilters' => $filters['dimensionFilters'] ?? [],
+            'metricFilters'    => $filters['metricFilters'] ?? [],
+        ];
+    }
+
+    /**
+     * A page's filters as its URL carries them: the JSON of dimensionFilters
+     * and metricFilters (Template::paramValue()), decoded as Core\Params
+     * decodes a report query's. What does not decode is kept, for the query
+     * to refuse.
+     *
+     * @param  callable(string): mixed $param a request parameter by name
+     * @return array{dimensionFilters: mixed, metricFilters: mixed}
+     */
+    public static function requestFilters( callable $param ) {
+
+        $out = [];
+
+        foreach ( [ 'dimensionFilters', 'metricFilters' ] as $field ) {
+
+            $value         = $param( $field );
+            $out[ $field ] = $value === null || $value === '' || $value === false
+                ? [] : \OWA\Core\Params::listValue( ResultSetManager::FILTER_PARAMS[ $field ], $value );
+        }
+
+        return $out;
     }
 
     /**
@@ -97,17 +123,17 @@ class ReportSegment {
      */
     public function isApplied() {
 
-        return $this->constraints !== '';
+        return $this->filters['dimensionFilters'] !== [] || $this->filters['metricFilters'] !== [];
     }
 
     /**
-     * The constraint string, as it travels on the URL.
+     * The filters that select the subjects: dimensionFilters and metricFilters.
      *
-     * @return string
+     * @return array{dimensionFilters: mixed, metricFilters: mixed}
      */
-    public function getConstraints() {
+    public function getFilters() {
 
-        return $this->constraints;
+        return $this->filters;
     }
 
     /**
@@ -200,7 +226,7 @@ class ReportSegment {
         $rsm->setDimensions( [ $dimension ] );
         $rsm->setPropertyId( $this->propertyId );
         $rsm->setTimePeriod( $this->period, $this->startDate, $this->endDate );
-        $rsm->setConstraints( $rsm->constraintsStringToArray( $this->constraints ) );
+        $rsm->setFilters( $this->filters['dimensionFilters'], $this->filters['metricFilters'] );
         // One more than the cap, and no more: a page's limit reads ten pages
         // ahead (ResultSetManager), 100,010 subjects into PHP to tell 10,001.
         $rsm->setRowWindow( 0, self::LIMIT + 1 );

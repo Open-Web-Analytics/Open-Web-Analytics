@@ -102,12 +102,12 @@ class VisualizationSave extends \OWA\Core\AdminController {
          * is refused here rather than every time the funnel is opened.
          */
         $problem = \OWA\Module\Base\Classes\CustomReports::filtersProblem(
-            [ 'dimensionFilters' => self::filterFromForm( $this->getParam( 'constraints' ) ) ],
+            [ 'dimensionFilters' => self::filterFromForm( $this->getParam( 'dimensionFilters' ) ) ],
             \OWA\Core\CoreAPI::t( 'The funnel' ), (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {
 
-            $this->addValidationError( 'constraints', $problem );
+            $this->addValidationError( 'dimensionFilters', $problem );
         }
     }
 
@@ -299,7 +299,7 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
         $definition = [ 'steps' => $steps ];
 
-        $constraints = self::filterFromForm( $this->getParam( 'constraints' ) );
+        $constraints = self::filterFromForm( $this->getParam( 'dimensionFilters' ) );
 
         if ( is_array( $constraints ) && $constraints ) {
 
@@ -376,7 +376,7 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
         // Shared and the filter come back as they were posted, like the steps.
         $this->set( 'isShared', $this->getParam( 'isShared' ) ? 1 : 0 );
-        $this->set( 'constraints', (string) $this->getParam( 'constraints' ) );
+        $this->set( 'dimensionFilters', (string) $this->getParam( 'dimensionFilters' ) );
 
         /*
          * The steps as ONE encoded param.

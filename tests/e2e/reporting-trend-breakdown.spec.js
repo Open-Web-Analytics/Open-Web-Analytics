@@ -69,8 +69,8 @@ async function findBreakdownReport(page) {
 
 /** The trend's own query, as the explorer last fetched it. */
 const trendQuery = (page) => page.evaluate(() => ({
-    dimensions: new URL(window.trend.resultSet.self).searchParams.get('dimensions'),
-    constraints: new URL(window.trend.resultSet.self).searchParams.get('constraints'),
+    dimensions: JSON.parse(new URL(window.trend.resultSet.self).searchParams.get('dimensions') || '[]'),
+    filters: JSON.parse(new URL(window.trend.resultSet.self).searchParams.get('dimensionFilters') || '[]'),
     // What the chart believes it is broken out by, which is a separate thing
     // from the URL: they disagreeing is exactly the bug worth catching.
     series: window.trend.areaChart.options.series[0].series || '',
@@ -141,16 +141,16 @@ test.describe('a broken-out trend and its companion grid', () => {
          * mean summing rows in the browser.
          */
         const gridUrl = await page.evaluate(
-            () => new URL(window.trendBreakdown.resultSet.self).searchParams.get('dimensions'));
+            () => JSON.parse(new URL(window.trendBreakdown.resultSet.self).searchParams.get('dimensions')));
 
-        expect(gridUrl).toBe('pagePath');
-        expect((await trendQuery(page)).dimensions).toBe('date,pagePath');
+        expect(gridUrl).toEqual(['pagePath']);
+        expect((await trendQuery(page)).dimensions).toEqual(['date', 'pagePath']);
 
         // Ordered by what the chart draws, so the top rows are the top lines.
         const sort = await page.evaluate(
-            () => new URL(window.trendBreakdown.resultSet.self).searchParams.get('sort'));
+            () => JSON.parse(new URL(window.trendBreakdown.resultSet.self).searchParams.get('sort')));
 
-        expect(sort).toBe('pageViews-');
+        expect(sort).toEqual([{ name: 'pageViews', descending: true }]);
 
         expect(page.__owaErrors).toEqual([]);
     });
@@ -187,7 +187,7 @@ test.describe('a broken-out trend and its companion grid', () => {
 
         // ...and so did the trend, which is the whole point.
         await expect.poll(async () => (await trendQuery(page)).dimensions, { timeout: 15_000 })
-            .toBe('date,sessionMedium');
+            .toEqual(['date', 'sessionMedium']);
 
         expect((await trendQuery(page)).series).toBe('sessionMedium');
 
@@ -276,16 +276,16 @@ test.describe('a broken-out trend and its companion grid', () => {
 
         await expect(breakdownRows(page)).toHaveCount(1, { timeout: 15_000 });
 
-        await expect.poll(async () => (await trendQuery(page)).constraints, { timeout: 15_000 })
-            .toBe('pagePath=@docs');
+        await expect.poll(async () => (await trendQuery(page)).filters, { timeout: 15_000 })
+            .toEqual([{ dimension: 'pagePath', operator: '=@', value: 'docs' }]);
 
         // Matches none of them: the grid empties and the trend goes with it.
         await setFilter('nosuchpage');
 
         await expect(breakdownRows(page)).toHaveCount(0, { timeout: 15_000 });
 
-        await expect.poll(async () => (await trendQuery(page)).constraints, { timeout: 15_000 })
-            .toBe('pagePath=@nosuchpage');
+        await expect.poll(async () => (await trendQuery(page)).filters, { timeout: 15_000 })
+            .toEqual([{ dimension: 'pagePath', operator: '=@', value: 'nosuchpage' }]);
 
         expect(page.__owaErrors).toEqual([]);
     });

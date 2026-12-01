@@ -43,7 +43,7 @@ final class QueryShapeDelegationTest extends TestCase
             'metric filters' => [ fn ( $rsm ) => $rsm->setFilters( [], [ [ 'metric' => 'pageViews', 'operator' => 'empty' ] ] ),
                 'metricFilters: empty is not an operator a metric filter takes.' ],
             // Text, as a link carries it, is read into parts and checked as they are.
-            'setConstraints' => [ fn ( $rsm ) => $rsm->setConstraints( $rsm->constraintsStringToArray( 'pagePath==' ) ),
+            'setConstraints' => [ fn ( $rsm ) => $rsm->setFilters( [ [ 'dimension' => 'pagePath', 'value' => '' ] ] ),
                 'dimensionFilters: The filter on pagePath has no value.' ],
         ];
     }

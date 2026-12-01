@@ -10,7 +10,8 @@ import { OWA } from './owa.format.js';
  *     { "grid": "funnel-steps-grid", "item": "funnelSteps", "table": { "resultsRows": [ ... ] },
  *       "gridOptions": { "columnFormatters": { ... } },
  *       "filter": { "ids": "funnel", "item": "funnelConstraints", "firstPage": false,
- *                   "dimensions": [ ... ], "metrics": [ ... ], "constraints": "..." },
+ *                   "dimensions": [ ... ], "metrics": [ ... ],
+ *                   "filters": { "dimensionFilters": [ ... ], "metricFilters": [ ... ] } },
  *       "reloadOn": [ { "input": "funnel-scope-visitor", "params": { "owa_funnelScope": "visitor" } } ],
  *       "sizedWindow": { "link": "a.owa_overlayLink", "name": "..." } }
  *   </script>
@@ -28,7 +29,8 @@ export const ROWS_REPORT_SELECTOR = '[data-ui="rows-report:config"]';
 
 /**
  * The page's URL with these parameters set, every other one -- period,
- * site, segment -- kept.
+ * site, segment -- kept. A list is its JSON, as a link carries it
+ * (Template::paramValue()); an empty one is left off.
  *
  * @param  {string}  href
  * @param  {Object}  params     name => value
@@ -41,7 +43,20 @@ export function reloadUrl( href, params, firstPage ) {
 
     Object.keys( params ).forEach( function ( k ) {
 
-        url.searchParams.set( k, params[ k ] );
+        var v = params[ k ];
+
+        if ( Array.isArray( v ) ) {
+
+            if ( v.length ) {
+                url.searchParams.set( k, JSON.stringify( v ) );
+            } else {
+                url.searchParams.delete( k );
+            }
+
+            return;
+        }
+
+        url.searchParams.set( k, v );
     } );
 
     if ( firstPage ) {
@@ -89,9 +104,9 @@ export function rowsGrid( domId, table, gridOptions ) {
 }
 
 /**
- * Filter pills that reload the page with the constraints when they change.
+ * Filter pills that reload the page with the filters when they change.
  *
- * @param  {Object} filter  { ids, dimensions, metrics, constraints, firstPage }
+ * @param  {Object} filter  { ids, dimensions, metrics, filters, firstPage }
  * @return {Object}         the OWA.filterPills
  */
 export function filterPills( filter ) {
@@ -109,15 +124,21 @@ export function filterPills( filter ) {
 
     var pills = new OWA.filterPills( ids, OWA.filterPills.choices( filter.dimensions, filter.metrics ), function () {
 
-        var constraints = pills.get();
+        var now = JSON.stringify( pills.getParts() );
 
-        if ( constraints !== applied ) {
-            navigate.to( reloadUrl( window.location.href, { 'owa_constraints': constraints }, filter.firstPage ) );
+        if ( now !== applied ) {
+
+            var kinds = OWA.filterPills.byKind( pills.getParts() );
+
+            navigate.to( reloadUrl( window.location.href, {
+                'owa_dimensionFilters': kinds.dimensionFilters,
+                'owa_metricFilters':    kinds.metricFilters,
+            }, filter.firstPage ) );
         }
     } );
 
-    pills.set( filter.constraints || '' );
-    applied = pills.get();
+    pills.setParts( OWA.filterPills.partsOf( filter.filters ) );
+    applied = JSON.stringify( pills.getParts() );
 
     return pills;
 }

@@ -64,7 +64,7 @@ async function offeredDimensions(page) {
 
 /**
  * Do `act` and wait for the page it loads. A report screen applies its filter
- * by reloading with the constraints string on the URL.
+ * by reloading with the filters' JSON on the URL.
  *
  * @returns the request's URL parameters
  */

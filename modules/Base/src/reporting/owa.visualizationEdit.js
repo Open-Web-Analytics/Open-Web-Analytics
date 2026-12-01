@@ -141,7 +141,7 @@ export function previewUrl( base, steps, filter ) {
 
     return base
         + '&' + 'steps' + '=' + encodeURIComponent( JSON.stringify( steps ) )
-        + '&' + 'funnelFilter' + '=' + encodeURIComponent( JSON.stringify( filter || [] ) );
+        + '&' + 'dimensionFilters' + '=' + encodeURIComponent( JSON.stringify( filter || [] ) );
 }
 
 /**

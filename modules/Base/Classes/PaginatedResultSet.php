@@ -94,57 +94,13 @@ class PaginatedResultSet {
     public $total_pages;
 
     /**
-     * The API URL that produces the results
-     *
-     * @var string|null
-     */
-    public $self;
-
-    /**
-     * The API URL that produces the next page of results
-     *
-     * @var string|null
-     */
-    public $next;
-
-    /**
-     * The API URL that produces the previous page of results
-     *
-     * @var string|null
-     */
-    public $previous;
-
-    /**
      * The query that produced these results, as base.reportQueryAjax and
-     * POST base/v2/reports take it, with this page and page size: in place
-     * of self, next and previous on those (echoQuery()). Null otherwise.
+     * POST base/v2/reports take it, with this page and page size
+     * (setResultSetUrls()). Null before generate().
      *
      * @var array<string, mixed>|null
      */
     public $query = null;
-
-    /** @var array<string, list<array<string, string>>>|null the filters `query` echoes; null for links */
-    private $echo_filters = null;
-
-    /**
-     * The result set carries its query (`query`) in place of the links, with
-     * the filters as the request gave them.
-     *
-     * @param  array<string, list<array<string, string>>> $filters field => parts
-     * @return void
-     */
-    public function echoQuery( array $filters ) {
-
-        $this->echo_filters = $filters;
-    }
-
-    /**
-     * The base API URL that is used to construct client side pagination links.
-     * Does not contain any 'page' params.
-     *
-     * @var string|null
-     */
-    public $base_url;
 
     /**
      * The list of related dimensions that can be added to the result set
@@ -419,127 +375,30 @@ class PaginatedResultSet {
     }
     
     /**
-     * Constructs REST API request urls for the result set
-     * (base, self, next and previous, etc.)
+     * The query that produced these results (`query`), as base.reportQueryAjax
+     * and POST base/v2/reports take it, with this page and page size. A
+     * reader asks for another page by sending it again with another `page`.
      *
      * @param  array<string, mixed> $query_params
      * @return void
      */
     public function setResultSetUrls( $query_params ) {
 
-        if ( $this->echo_filters !== null ) {
-
-            $this->setQueryParams( $query_params );
-
-            unset( $query_params['constraints'] );
-
-            $this->query = $query_params + array_filter( $this->echo_filters );
-
-            if ( $this->page ) {
-
-                $this->query['page'] = (int) $this->page;
-            }
-
-            if ( $this->resultsPerPage ) {
-
-                $this->query['resultsPerPage'] = (int) $this->resultsPerPage;
-            }
-
-            return;
-        }
-
-        $urls = [];
-        $api_url = \OWA\Core\CoreAPI::getSetting('base', 'rest_api_url');
-        
-        $this->base_url = $api_url;
-        
-        // add query params
-        $query_params['do']         = 'reports';
-        $query_params['module']     = 'base';
-        $query_params['version']    = 'v1';
-        
-        // add current page if any
-        if ( $this->page ) {
-            
-            $query_params['page'] = $this->page;
-        }
-        
-        // add limit
-        if ($this->resultsPerPage) {
-            $query_params['resultsPerPage'] = $this->resultsPerPage;
-        }
-
-        // build url for this result set
-        $link_template = \OWA\Core\CoreAPI::getSetting('base', 'link_template');
-        
-        $q = $this->buildQueryString($query_params);
-        
-        $urls['self'] = sprintf($link_template, $api_url, $q);
-        
-            
-        $this->self = $urls['self'];
-
-        // build url for next page of result set
-        if ( $this->more ) {
-            
-            $next_query_params = $query_params;
-            
-            if ($this->page) {
-                
-                $next_query_params['page'] = $query_params['page'] + 1;
-                
-            } else {
-                
-                $next_query_params['page'] = 2;
-            }
-    
-            $nq = $this->buildQueryString($next_query_params);
-            
-            $urls['next'] = sprintf($link_template, $api_url, $nq);
-            
-            
-            $this->next = $urls['next'];
-        }
-        
-        // build previous url if page is greater than 2
-        if ( $this->page >=2 ) {
-            
-            $previous_query_params = $query_params;
-            
-            $previous_query_params['page'] = $query_params['page'] - 1;
-            
-            $pq = $this->buildQueryString($previous_query_params);
-            
-            $urls['previous'] = sprintf($link_template, $api_url, $pq);
-            
-            
-            $this->previous = $urls['previous'];
-        }
-        
-        // add query params array to result set
         $this->setQueryParams( $query_params );
-    }
-    
-    /**
-     * @param  array<string, mixed> $params
-     * @param  string $seperator
-     * @return string
-     */
-    public function buildQueryString($params, $seperator = '&') {
 
-        $new = [];
-        // OWA's own API URLs carry no prefix. CoreAPI::NS is on cookies and
-        // tracker params.
-        foreach ($params as $k => $v) {
-            
-            if ($v) {
-                $new[$k] = $v;
-            }
+        $this->query = (array) $query_params;
+
+        if ( $this->page ) {
+
+            $this->query['page'] = (int) $this->page;
         }
 
-        return http_build_query($new,'', $seperator);
+        if ( $this->resultsPerPage ) {
+
+            $this->query['resultsPerPage'] = (int) $this->resultsPerPage;
+        }
     }
-    
+
     /**
      * @param  array<string, string|null> $labels
      * @return void

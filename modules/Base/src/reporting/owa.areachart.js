@@ -1195,10 +1195,10 @@ OWA.areaChart.prototype = {
          */
         var perPage = parseInt( OWA.getSetting( 'max_results_per_page' ), 10 ) || 1000;
 
-        url.searchParams.set( 'dimensions', [ x ].concat( dims ).join( ',' ) );
+        url.searchParams.set( 'dimensions', JSON.stringify( [ x ].concat( dims ) ) );
         url.searchParams.set( 'rowValues', JSON.stringify( restrict ) );
         url.searchParams.set( 'resultsPerPage', perPage );
-        url.searchParams.set( 'sort', [ x ].concat( dims ).join( ',' ) );
+        url.searchParams.set( 'sort', JSON.stringify( [ x ].concat( dims ).map( function ( name ) { return { name: name }; } ) ) );
         url.searchParams.delete( 'page' );
 
         var source = url.href;
@@ -1299,7 +1299,7 @@ OWA.areaChart.prototype = {
 
         var url = new URL( resultSet.self, window.location.href );
 
-        url.searchParams.set( 'dimensions', x_name );
+        url.searchParams.set( 'dimensions', JSON.stringify( [ x_name ] ) );
         url.searchParams.delete( 'page' );
         url.searchParams.delete( 'sort' );
         url.searchParams.delete( 'resultsPerPage' );
@@ -2012,7 +2012,9 @@ OWA.areaChart.prototype = {
 
         var url  = new URL( this.explorer.resultSet.self, window.location.href );
         var key  = 'dimensions';
-        var dims = ( url.searchParams.get( key ) || '' ).split( ',' );
+        var dims = OWA.reportQuery.param( url.href, key, [] );
+
+        dims = Array.isArray( dims ) ? dims : [];
 
         var was = this.xDimension;
 
@@ -2022,8 +2024,8 @@ OWA.areaChart.prototype = {
 
         } ).filter( Boolean );
 
-        url.searchParams.set( key, swapped.join( ',' ) );
-        url.searchParams.set( 'sort', dimension );
+        url.searchParams.set( key, JSON.stringify( swapped ) );
+        url.searchParams.set( 'sort', JSON.stringify( [ { name: dimension } ] ) );
 
         // A different grain is a different number of points, so the page the
         // reader was on no longer means anything.
@@ -2087,10 +2089,9 @@ OWA.areaChart.prototype = {
         var url  = new URL( this.explorer.resultSet.self, window.location.href );
         var key  = 'dimensions';
 
-        var dims = ( url.searchParams.get( key ) || '' )
-            .split( ',' )
-            .map( function ( n ) { return n.trim(); } )
-            .filter( Boolean );
+        var dims = OWA.reportQuery.param( url.href, key, [] );
+
+        dims = Array.isArray( dims ) ? dims : [];
 
         /*
          * The x dimension is whatever the chart is CURRENTLY over, not the
@@ -2099,7 +2100,7 @@ OWA.areaChart.prototype = {
          */
         var x = this.xDimension || dims[0] || 'date';
 
-        url.searchParams.set( key, dimension ? x + ',' + dimension : x );
+        url.searchParams.set( key, JSON.stringify( dimension ? [ x, dimension ] : [ x ] ) );
 
         // A different breakdown is a different number of rows, so the page the
         // reader was on no longer means anything.

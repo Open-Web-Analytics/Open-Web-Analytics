@@ -226,23 +226,24 @@ class ResultSetManager extends \OWA\Core\Base {
     ];
 
     /**
-     * Why $value is not what QUERY_PARAMS takes as $field, each as a request
-     * error; whether it is taken.
+     * $value as QUERY_PARAMS takes $field -- a list, or the JSON text of one
+     * from a URL -- or null when it is refused, each reason a request error.
      *
      * @param  string $field
      * @param  mixed  $value
-     * @return bool
+     * @return array<mixed>|null
      */
     private function takes( $field, $value ) {
 
-        $problems = \OWA\Core\Params::problems( [ $field => self::QUERY_PARAMS[ $field ] ], [ $field => $value ] );
+        $declared = [ $field => self::QUERY_PARAMS[ $field ] ];
+        $problems = \OWA\Core\Params::problems( $declared, [ $field => $value ] );
 
         foreach ( $problems as $problem ) {
 
             $this->addRequestError( $problem );
         }
 
-        return ! $problems;
+        return $problems ? null : (array) \OWA\Core\Params::listValue( $declared[ $field ], $value );
     }
 
     /**
@@ -253,10 +254,12 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function setMetrics( $metrics ) {
 
-        if ( $this->takes( 'metrics', $metrics ) ) {
+        $metrics = $this->takes( 'metrics', $metrics );
+
+        if ( $metrics !== null ) {
 
             $this->metrics = array_values( $metrics );
-            $this->query_params['metrics'] = QueryParts::toText( 'metrics', $metrics );
+            $this->query_params['metrics'] = $this->metrics;
         }
     }
 
@@ -270,12 +273,14 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function setSort( $sort ) {
 
-        if ( ! $this->takes( 'sort', $sort ) ) {
+        $sort = $this->takes( 'sort', $sort );
+
+        if ( $sort === null ) {
 
             return;
         }
 
-        $this->query_params['sort'] = QueryParts::toText( 'sort', $sort );
+        $this->query_params['sort'] = $sort;
 
         $sorts = [];
 
@@ -309,63 +314,7 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function setFilters( $dimensionFilters, $metricFilters = [] ) {
 
-        if ( $this->filter( $dimensionFilters, $metricFilters ) && ! isset( $this->query_params['constraints'] ) ) {
-
-            // The result set's links carry them as text (PaginatedResultSet).
-            $text = implode( ',', array_filter( [
-                ConstraintParts::toText( (array) $dimensionFilters ),
-                ConstraintParts::toText( (array) $metricFilters ),
-            ], static fn ( $t ) => $t !== '' ) );
-
-            if ( $text !== '' ) {
-
-                $this->query_params['constraints'] = $text;
-            }
-        }
-    }
-
-    /**
-     * Filter the query by constraints as constraintsStringToArray() reads
-     * them from text: each a name, an operator and a value.
-     *
-     * Each becomes a part of its name's kind -- a metric's or a dimension's --
-     * and is checked and applied as setFilters() does.
-     *
-     * @param  list<array{name: string, value: mixed, operator: string}>|null $array as parseConstraintsString() makes them
-     * @return void
-     */
-    public function setConstraints($array) {
-
-        if ( ! is_array( $array ) ) {
-
-            return;
-        }
-
-        $parts = [ 'dimension' => [], 'metric' => [] ];
-
-        foreach ( $array as $constraint ) {
-
-            $constraint = (array) $constraint;
-            $name       = (string) ( $constraint['name'] ?? '' );
-            $kind       = $this->isMetric( $name ) ? 'metric' : 'dimension';
-            $part       = [ $kind => $name ];
-            $test       = self::emptyTestFor( $constraint );
-
-            if ( $test !== '' ) {
-
-                $part['operator'] = $test === 'empty' ? 'empty' : 'notEmpty';
-
-            } else {
-
-                $operator         = (string) ( $constraint['operator'] ?? '' );
-                $part['operator'] = in_array( $operator, [ '', '=' ], true ) ? '==' : $operator;
-                $part['value']    = $constraint['value'] ?? null;
-            }
-
-            $parts[ $kind ][] = $part;
-        }
-
-        $this->filter( $parts['dimension'], $parts['metric'] );
+        $this->filter( $dimensionFilters, $metricFilters );
     }
 
     /**
@@ -373,31 +322,36 @@ class ResultSetManager extends \OWA\Core\Base {
      *
      * The shape is Core\Params' check of FILTER_PARAMS; the names, types and
      * patterns are checked here. Nothing is applied when the shape is refused.
+     * The result set's query echoes them (PaginatedResultSet).
      *
      * @param  mixed $dimensionFilters
      * @param  mixed $metricFilters
-     * @return bool whether the shape was taken
+     * @return void
      */
     private function filter( $dimensionFilters, $metricFilters ) {
 
-        $given = array_filter( [ 'dimensionFilters' => $dimensionFilters, 'metricFilters' => $metricFilters ],
-            static fn ( $parts ) => $parts !== null && $parts !== [] );
+        $lists = [];
 
-        $problems = \OWA\Core\Params::problems( self::FILTER_PARAMS, $given );
+        foreach ( [ 'dimensionFilters' => $dimensionFilters, 'metricFilters' => $metricFilters ] as $field => $parts ) {
 
-        foreach ( $problems as $problem ) {
+            if ( $parts === null || $parts === [] || $parts === '' ) {
 
-            $this->addRequestError( $problem );
-        }
+                continue;
+            }
 
-        if ( $problems ) {
+            $parts = $this->takes( $field, $parts );
 
-            return false;
+            if ( $parts === null ) {
+
+                return;
+            }
+
+            $lists[ $field ] = $parts;
         }
 
         $constraints = [];
 
-        foreach ( [ 'dimension' => (array) $dimensionFilters, 'metric' => (array) $metricFilters ] as $kind => $parts ) {
+        foreach ( [ 'dimension' => $lists['dimensionFilters'] ?? [], 'metric' => $lists['metricFilters'] ?? [] ] as $kind => $parts ) {
 
             foreach ( $parts as $part ) {
 
@@ -419,9 +373,12 @@ class ResultSetManager extends \OWA\Core\Base {
             }
         }
 
-        $this->keepConstraints( $constraints );
+        foreach ( $lists as $field => $parts ) {
 
-        return true;
+            $this->query_params[ $field ] = array_merge( (array) ( $this->query_params[ $field ] ?? [] ), $parts );
+        }
+
+        $this->keepConstraints( $constraints );
     }
 
     /**
@@ -925,7 +882,7 @@ class ResultSetManager extends \OWA\Core\Base {
      * Whose dimensions the names in this query are, before it is told which
      * Property and Profile it reads.
      *
-     * For a caller that validates names (setConstraints(), setSegment()) before
+     * For a caller that validates names (keepConstraints(), setSegment()) before
      * it sets the Property and the siteId filter, as ReportQueryRunner does. The
      * siteId filter is applied last on purpose: setSiteId() then replaces any
      * siteId constraint the request itself carried. Setting the siteId first
@@ -977,90 +934,6 @@ class ResultSetManager extends \OWA\Core\Base {
 
             return $this->params['siteId'];
         }
-    }
-
-    /**
-     * @param  string|null $string
-     * @return list<array{name: string, value: string, operator: string}>|void nothing for an empty string
-     */
-    public function constraintsStringToArray($string) {
-
-        if ($string) {
-            // add string to query params array for use in URLs.
-            $this->query_params['constraints'] = $string;
-
-            return $this->parseConstraintsString($string);
-        }
-    }
-    
-    /**
-     * Transforms a comma separated string of constraints into array
-     * The string format is used in REST API calls.
-     *
-     * @param  string|null $string
-     * @return list<array{name: string, value: string, operator: string}>
-     */
-    public function parseConstraintsString($string) {
-
-        $constraints = explode(',', (string) $string);
-        $constraint_array = [];
-
-        foreach($constraints as $constraint) {
-
-            // Nothing between two commas, or after the last, says nothing.
-            if ( trim( $constraint ) === '' ) {
-
-                continue;
-            }
-
-            // At the first operator: the value may hold one too. As written,
-            // less the escapes constraintValue() adds: stored values are the
-            // text that was sent, so a filter on "Tom &amp; Jerry" means those
-            // characters.
-            $clause = ConstraintParts::clause( $constraint );
-
-            if ( $clause !== null ) {
-
-                $constraint_array[] = [ 'name' => $clause['name'], 'value' => $clause['value'], 'operator' => $clause['operator'] ];
-
-            } else {
-
-                // Refused, not dropped: dropped, the query ran without it.
-                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
-                    '"%s" is not a constraint: it needs a name, an operator and a value.' ), $constraint ) );
-            }
-        }
-
-        return $constraint_array;
-    }
-
-    /**
-     * A value as a constraints string holds it: each % as %25 and each comma
-     * as %2C, so a comma in a value does not end its clause. A link carries
-     * the string urlencoded as well: PHP's decoding of the query string
-     * removes that, and parseConstraintsString() these.
-     *
-     * @param  string $value
-     * @return string
-     */
-    public static function constraintValue( $value ) {
-
-        return str_replace( [ '%', ',' ], [ '%25', '%2C' ], (string) $value );
-    }
-
-    /**
-     * A constraint's value with constraintValue()'s escapes read back. Any
-     * other % is the value's own.
-     *
-     * @param  string $value
-     * @return string
-     */
-    public static function readConstraintValue( $value ) {
-
-        return (string) preg_replace_callback( '/%(25|2C)/i', static function ( $m ) {
-
-            return $m[1] === '25' ? '%' : ',';
-        }, (string) $value );
     }
 
     /**
@@ -1382,7 +1255,7 @@ class ResultSetManager extends \OWA\Core\Base {
                 }
             }
 
-            // A Yes/No dimension, filtered in the words its cells show; a request's is checked in setConstraints().
+            // A Yes/No dimension, filtered in the words its cells show; a request's is checked in keepConstraints().
             if ( ! $unary && $data_type === 'boolean' ) {
 
                 $flag = self::booleanConstraint( $constraint['operator'], $constraint['value'] );
@@ -1562,44 +1435,19 @@ class ResultSetManager extends \OWA\Core\Base {
      * The segment: the sessions or visitors the query counts, as dimension
      * filters (a list of parts, as setFilters() takes them).
      *
-     * Text, as a link carries it -- `dynamic::` and filter text -- is read
-     * into parts first. A saved segment (`id::`) is not implemented, and is
-     * refused: with no conditions read, the query would run over everybody.
-     *
      * @param  mixed $segment
      * @return void
      */
     public function setSegment($segment) {
 
-        if ( is_string( $segment ) ) {
+        $segment = $this->takes( 'segment', $segment );
 
-            if ( substr( $segment, 0, 4 ) === 'id::' ) {
-
-                $this->query_params['segment'] = $segment;
-                $this->addRequestError( \OWA\Core\CoreAPI::t( 'A saved segment (id::) is not supported. Send its conditions as dimension filters.' ) );
-
-                return;
-            }
-
-            $parts = QueryParts::fromText( 'segment', $segment );
-
-            if ( $parts === null ) {
-
-                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
-                    '"%s" is not a constraint: it needs a name, an operator and a value.' ), $segment ) );
-
-                return;
-            }
-
-            $segment = $parts;
-        }
-
-        if ( ! $this->takes( 'segment', $segment ) ) {
+        if ( $segment === null ) {
 
             return;
         }
 
-        $this->query_params['segment'] = QueryParts::toText( 'segment', $segment );
+        $this->query_params['segment'] = $segment;
 
         $dimensions = [];
 
@@ -1876,7 +1724,7 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * @param  array<Sort>|null $array as sortStringToArray() makes them
+     * @param  array<Sort>|null $array [ name, ASC|DESC ] each, as setSort() makes them
      * @return void
      */
     public function setSorts($array) {
@@ -1960,51 +1808,6 @@ class ResultSetManager extends \OWA\Core\Base {
                 $this->db->orderBy($sort_col, $sort[1]);
             }
          }
-    }
-
-    /**
-     * @param  string|null $string
-     * @return array<string, Sort>|void nothing for an empty string
-     */
-    public function sortStringToArray($string) {
-
-        if ($string) {
-
-            // add string to query params array for use in URLs.
-            $this->query_params['sort'] = $string;
-
-            $sorts = explode(',', $string);
-
-            $sort_array = [];
-
-            foreach ($sorts as $sort) {
-
-                if (strpos($sort, '-')) {
-                    $column = substr($sort, 0, -1);
-                    $order = 'DESC';
-                } else {
-                    $column = $sort;
-                    $order = 'ASC';
-                }
-
-                $check = $this->isSortValid($column);
-
-                if ($check) {
-
-                    $col_name = $column;
-
-                    if ($col_name) {
-                        $sort_array[$sort][0] = $col_name;
-                        $sort_array[$sort][1] = $order;
-
-                    } else {
-                        $this->addError("$column is not a valid column to sort on");
-                    }
-                }
-            }
-
-            return $sort_array;
-        }
     }
 
     /**
@@ -2664,41 +2467,20 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function setDimensions($array) {
 
-        if ( $array === null || $array === [] || ! $this->takes( 'dimensions', $array ) ) {
+        $array = $array === null || $array === [] ? null : $this->takes( 'dimensions', $array );
+
+        if ( $array === null ) {
 
             return;
         }
 
-        $this->query_params['dimensions'] = QueryParts::toText( 'dimensions', $array );
+        $this->query_params['dimensions'] = $array;
 
         foreach ( $array as $name ) {
 
             $this->setDimension( $name );
         }
     }
-
-    /**
-     * @param  string $string comma-separated
-     * @return list<string>
-     */
-    public function dimensionsStringToArray($string) {
-
-        // add string to query params array for use in URLs.
-        $this->query_params['dimensions'] = $string;
-        return explode(',', $string);
-    }
-
-    /**
-     * @param  string $string comma-separated
-     * @return list<string>
-     */
-    public function metricsStringToArray($string) {
-
-        // add string to query params array for use in URLs.
-        $this->query_params['metrics'] = $string;
-        return explode(',', $string);
-    }
-
 
     /**
      * Applies dimensional sql to dao object

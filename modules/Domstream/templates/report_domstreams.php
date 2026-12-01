@@ -100,7 +100,7 @@ $owa_rows              = isset( $owa_table['resultsRows'] ) ? $owa_table['result
         'firstPage'   => true,
         'dimensions'  => $owa_filter_dimensions,
         'metrics'     => $owa_filter_metrics,
-        'constraints' => (string) $view->get('domstreams_constraints'),
+        'filters'     => $view->get('domstreams_filters'),
     ],
     'sizedWindow' => [ 'link' => 'a.owa_overlayLink', 'name' => 'OWA Recording' ],
 ] ); ?></script>

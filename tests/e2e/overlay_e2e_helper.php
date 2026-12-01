@@ -87,8 +87,8 @@ const OVERLAY_CLICK_POINTS = [
  * NULL,NULL. The overlay token is minted over this exact string, so the constant
  * is what keeps the mint and the request in step.
  */
-const OVERLAY_CONSTRAINTS = 'pagePath==' . OVERLAY_PAGE_PATH . ',eventName==click';
-const OVERLAY_HEATMAP_METRICS = 'eventCount';
+const OVERLAY_FILTERS = [ [ 'dimension' => 'pagePath', 'value' => OVERLAY_PAGE_PATH ], [ 'dimension' => 'eventName', 'value' => 'click' ] ];
+const OVERLAY_HEATMAP_METRICS = [ 'eventCount' ];
 
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
@@ -221,9 +221,10 @@ function provision(): array
         // Scoped tokens: one action, one resource, minutes. Minted here because
         // only the server can sign them.
         'page_path'      => OVERLAY_PAGE_PATH,
-        'constraints'    => OVERLAY_CONSTRAINTS,
+        // As the link carries them: JSON (Template::paramValue()).
+        'filters'        => \OWA\Core\Template::paramValue( OVERLAY_FILTERS ),
         /*
-         * Bound to `constraints` rather than to a bespoke document_id, because
+         * Bound to `dimensionFilters` rather than to a bespoke document_id, because
          * that is the parameter the dimensional query actually carries the page
          * in. The token machinery is generic -- resource_key names whichever
          * request parameter is being pinned -- so this is the same guarantee,
@@ -233,14 +234,14 @@ function provision(): array
          * A token is also bound to the Profile, metrics and dimensions of the
          * query, so the heatmap's is minted for the query the launcher builds.
          */
-        'heatmap_metrics'    => OVERLAY_HEATMAP_METRICS,
-        'heatmap_dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
+        'heatmap_metrics'    => \OWA\Core\Template::paramValue( OVERLAY_HEATMAP_METRICS ),
+        'heatmap_dimensions' => \OWA\Core\Template::paramValue( \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS ),
         'heatmap_token'  => \OWA\Core\OverlayToken::mint(
-            $user_id, 'clicks', 'constraints', OVERLAY_CONSTRAINTS, 600,
+            $user_id, 'clicks', 'dimensionFilters', \OWA\Core\Template::paramValue( OVERLAY_FILTERS ), 600,
             [
                 'siteId'     => $site_id,
-                'metrics'    => OVERLAY_HEATMAP_METRICS,
-                'dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
+                'metrics'    => \OWA\Core\Template::paramValue( OVERLAY_HEATMAP_METRICS ),
+                'dimensions' => \OWA\Core\Template::paramValue( \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS ),
             ]
         ),
         'player_token'   => \OWA\Core\OverlayToken::mint(

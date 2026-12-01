@@ -134,15 +134,16 @@ final class ReportPagingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('eventCount');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('pagePath'));
+        $rsm->setMetrics( [ 'eventCount' ] );
+        $rsm->setDimensions( [ 'pagePath' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(self::PER);
         $rsm->setPage($page);
 
         if ($sort !== '') {
-            $rsm->setSorts($rsm->sortStringToArray($sort));
+            $rsm->setSort(array_map(static fn ($s) => substr($s, -1) === '-'
+                ? ['name' => substr($s, 0, -1), 'descending' => true] : ['name' => $s], explode(',', $sort)));
         }
 
         $rs = $rsm->getResults();

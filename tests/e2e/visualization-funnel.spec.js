@@ -292,7 +292,7 @@ test.describe('visualization: funnel', () => {
         const added = await reloadedBy(page,
             () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
 
-        expect(added.get('owa_constraints')).toBe('sessionMedium==organic');
+        expect(JSON.parse(added.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', value: 'organic' }]);
         expect(added.get('owa_funnelScope')).toBe('session');
 
         const organic = await stepCounts(page);
@@ -302,7 +302,7 @@ test.describe('visualization: funnel', () => {
 
         const removed = await reloadedBy(page, () => pillButton(page, 'Remove', 'Medium is organic').click());
 
-        expect(removed.get('owa_constraints')).toBe('');
+        expect(removed.has('owa_dimensionFilters')).toBe(false);
         expect(await stepCounts(page)).toEqual(all);
         await expect(pillButton(page, 'Remove', '')).toHaveCount(0);
     });
@@ -313,8 +313,8 @@ test.describe('visualization: funnel', () => {
      * sessions by their totals.
      */
     test('a pill is changed in place, and a second condition narrows it further', async ({ page }) => {
-        await openFunnel(page, '&owa_funnelScope=session&owa_constraints='
-            + encodeURIComponent('sessionMedium==organic'));
+        await openFunnel(page, '&owa_funnelScope=session&owa_dimensionFilters='
+            + encodeURIComponent(JSON.stringify([{ dimension: 'sessionMedium', value: 'organic' }])));
 
         await pillButton(page, 'Change', 'Medium is organic').click();
 
@@ -328,7 +328,7 @@ test.describe('visualization: funnel', () => {
 
         const changed = await reloadedBy(page, () => form.getByRole('button', { name: 'Update filter' }).click());
 
-        expect(changed.get('owa_constraints')).toBe('sessionMedium!=organic');
+        expect(JSON.parse(changed.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', operator: '!=', value: 'organic' }]);
 
         const notOrganic = await stepCounts(page);
 
@@ -339,7 +339,8 @@ test.describe('visualization: funnel', () => {
 
         const both = await reloadedBy(page, () => form.getByRole('button', { name: 'Add filter' }).click());
 
-        expect(both.get('owa_constraints')).toBe('sessionMedium!=organic,pageViews>2');
+        expect(JSON.parse(both.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', operator: '!=', value: 'organic' }]);
+        expect(JSON.parse(both.get('owa_metricFilters'))).toEqual([{ metric: 'pageViews', operator: '>', value: '2' }]);
 
         // The fixture's direct visit that walks the whole funnel has three page views.
         const longer = await stepCounts(page);
@@ -359,8 +360,7 @@ test.describe('visualization: funnel', () => {
         const all = await stepCounts(page);
         const counts = {};
 
-        for (const [condition, constraint] of [['has a value', 'sessionMedium!=(not set)'],
-                                               ['is not set', 'sessionMedium==(not set)']]) {
+        for (const [condition, operator] of [['has a value', 'notEmpty'], ['is not set', 'empty']]) {
             await openFunnelAs(page, 'session');
             await openFilterForm(page);
             await fillFilter(page, { dimension: 'sessionMedium', condition });
@@ -370,7 +370,7 @@ test.describe('visualization: funnel', () => {
             const params = await reloadedBy(page,
                 () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
 
-            expect(params.get('owa_constraints')).toBe(constraint);
+            expect(JSON.parse(params.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', operator }]);
             counts[condition] = (await stepCounts(page))[0];
         }
 
@@ -451,7 +451,7 @@ test.describe('visualization: funnel', () => {
      */
     test('a segment that matches nobody empties the funnel', async ({ page }) => {
         await openFunnel(page,
-            '&owa_constraints=' + encodeURIComponent('sessionMedium==no-such-medium'));
+            '&owa_dimensionFilters=' + encodeURIComponent(JSON.stringify([{ dimension: 'sessionMedium', value: 'no-such-medium' }])));
 
         const counts = (await page.locator('.funnelStepCount').allTextContents())
             .map((c) => parseInt(c.trim(), 10));
@@ -466,7 +466,7 @@ test.describe('visualization: funnel', () => {
             `?owa_do=base.report&owa_reportId=${encodeURIComponent(id)}`
             + `&owa_siteId=${FIXTURE.siteId}`
             + `&owa_period=last_thirty_days`
-            + `&owa_constraints=` + encodeURIComponent('bogusDimension==x'),
+            + `&owa_dimensionFilters=` + encodeURIComponent(JSON.stringify([{ dimension: 'bogusDimension', value: 'x' }])),
             { waitUntil: 'networkidle' }
         );
 

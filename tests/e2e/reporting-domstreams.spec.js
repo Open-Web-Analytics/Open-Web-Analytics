@@ -22,13 +22,13 @@ const {
 
 const DS = FIXTURE.domstreams;
 
-/** The report, optionally with a segment applied and more on the URL. */
-async function openDomstreams(page, constraints, extra = '') {
+/** The report, optionally with a segment (dimension filter parts) applied and more on the URL. */
+async function openDomstreams(page, filters, extra = '') {
     await page.goto(
         `?owa_do=base.report&owa_reportId=domstreams`
         + `&owa_siteId=${FIXTURE.siteId}`
         + `&owa_period=last_thirty_days`
-        + (constraints ? `&owa_constraints=${encodeURIComponent(constraints)}` : '')
+        + (filters && filters.length ? `&owa_dimensionFilters=${encodeURIComponent(JSON.stringify(filters))}` : '')
         + extra,
         { waitUntil: 'networkidle' }
     );
@@ -144,7 +144,7 @@ test.describe('reporting: domstreams', () => {
     test.describe('the segment filter', () => {
 
         test('narrows the list to the visits it selects', async ({ page }) => {
-            await openDomstreams(page, `sessionMedium==${DS.a.medium}`);
+            await openDomstreams(page, [{ dimension: 'sessionMedium', value: DS.a.medium }]);
             await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
             await expect(rows(page)).toHaveCount(1);
@@ -157,7 +157,7 @@ test.describe('reporting: domstreams', () => {
          * filter that always returned the first row would pass the test above.
          */
         test('a different segment selects a different recording', async ({ page }) => {
-            await openDomstreams(page, `sessionMedium==${DS.b.medium}`);
+            await openDomstreams(page, [{ dimension: 'sessionMedium', value: DS.b.medium }]);
             await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
             await expect(rows(page)).toHaveCount(1);
@@ -169,7 +169,7 @@ test.describe('reporting: domstreams', () => {
          * as "nothing was recorded", which is a different claim.
          */
         test('says so when the constraint names nothing real', async ({ page }) => {
-            await openDomstreams(page, 'notADimension==x');
+            await openDomstreams(page, [{ dimension: 'notADimension', value: 'x' }]);
 
             await expect(page.locator('.notice')).toContainText('notADimension');
             await expect(rows(page)).toHaveCount(0);
@@ -203,7 +203,7 @@ test.describe('reporting: domstreams', () => {
          */
         test('a filter added with the pills narrows the list, and its X removes it', async ({ page }) => {
             // A page past the last: the new filter starts the list again.
-            await openDomstreams(page, '', '&page=2');
+            await openDomstreams(page, [], '&page=2');
             await expect(rows(page)).toHaveCount(0);
 
             await openFilterForm(page);
@@ -212,7 +212,7 @@ test.describe('reporting: domstreams', () => {
             const added = await reloadedBy(page,
                 () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
 
-            expect(added.get('owa_constraints')).toBe(`sessionMedium==${DS.a.medium}`);
+            expect(JSON.parse(added.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', value: DS.a.medium }]);
             expect(added.has('page')).toBe(false);
 
             await expect(rows(page)).toHaveCount(1);
@@ -221,13 +221,13 @@ test.describe('reporting: domstreams', () => {
             const removed = await reloadedBy(page,
                 () => pillButton(page, 'Remove', `Medium is ${DS.a.medium}`).click());
 
-            expect(removed.get('owa_constraints')).toBe('');
+            expect(removed.has('owa_dimensionFilters')).toBe(false);
             await expect(rows(page)).toHaveCount(DS.recordings);
         });
 
         /** A pill from the URL is changed in place, and the list follows it. */
         test('a pill changed in place selects the other recording', async ({ page }) => {
-            await openDomstreams(page, `sessionMedium==${DS.a.medium}`);
+            await openDomstreams(page, [{ dimension: 'sessionMedium', value: DS.a.medium }]);
 
             await pillButton(page, 'Change', `Medium is ${DS.a.medium}`).click();
             await fillFilter(page, { condition: 'is not' });
@@ -235,7 +235,7 @@ test.describe('reporting: domstreams', () => {
             const changed = await reloadedBy(page,
                 () => filterForm(page).getByRole('button', { name: 'Update filter' }).click());
 
-            expect(changed.get('owa_constraints')).toBe(`sessionMedium!=${DS.a.medium}`);
+            expect(JSON.parse(changed.get('owa_dimensionFilters'))).toEqual([{ dimension: 'sessionMedium', operator: '!=', value: DS.a.medium }]);
             await expect(rowFor(page, DS.a.page)).toHaveCount(0);
             await expect(rowFor(page, DS.b.page)).toHaveCount(1);
         });

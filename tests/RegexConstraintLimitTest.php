@@ -128,7 +128,7 @@ final class RegexConstraintLimitTest extends TestCase
     public function testARefusedPatternIsARequestErrorNotAnUnfilteredQuery(): void
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-        $rsm->setConstraints([['name' => 'pagePath', 'operator' => '=~', 'value' => '(a+)+$']]);
+        $rsm->setFilters([['dimension' => 'pagePath', 'operator' => '=~', 'value' => '(a+)+$']]);
 
         $errors = new \ReflectionProperty($rsm, 'request_errors');
 
@@ -139,7 +139,7 @@ final class RegexConstraintLimitTest extends TestCase
     public function testASegmentsRefusedPatternIsARequestErrorToo(): void
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-        $rsm->setSegment('dynamic::pagePath=~(a+)+$');
+        $rsm->setSegment( [ [ 'dimension' => 'pagePath', 'operator' => '=~', 'value' => '(a+)+$' ] ] );
 
         $errors = (array) (new \ReflectionProperty($rsm, 'request_errors'))->getValue($rsm);
 
@@ -148,7 +148,7 @@ final class RegexConstraintLimitTest extends TestCase
         $this->assertSame([], $rsm->getSegment()['dimensions'], 'and the condition is not kept');
 
         $ok = new \OWA\Module\Base\Classes\ResultSetManager();
-        $ok->setSegment('dynamic::pagePath=~^/blog/');
+        $ok->setSegment( [ [ 'dimension' => 'pagePath', 'operator' => '=~', 'value' => '^/blog/' ] ] );
         $this->assertSame([], (array) (new \ReflectionProperty($ok, 'request_errors'))->getValue($ok));
         $this->assertArrayHasKey('pagePath', $ok->getSegment()['dimensions']);
     }

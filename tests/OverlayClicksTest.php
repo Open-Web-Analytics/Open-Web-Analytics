@@ -15,7 +15,8 @@ final class OverlayClicksTest extends RestControllerTestCase
 {
     use RestHttpTrait;
 
-    private const CONSTRAINTS = 'pagePath==/a';
+    // The filters as the link carries them: their JSON.
+    private const FILTERS = '[{"dimension":"pagePath","value":"/a"}]';
 
     /** @var string[] Properties whose cubes this test created */
     private array $cubes = [];
@@ -49,11 +50,11 @@ final class OverlayClicksTest extends RestControllerTestCase
     private function ask(array $scope, array $extra = []): array
     {
         $user  = $this->makeUser('admin', 'overlay');
-        $token = OverlayToken::mint($user['user_id'], 'clicks', 'constraints', self::CONSTRAINTS,
+        $token = OverlayToken::mint($user['user_id'], 'clicks', 'dimensionFilters', self::FILTERS,
             OverlayToken::DEFAULT_TTL, $scope);
 
         return $this->http('GET', ['do' => 'clicks', 'module' => 'base', 'version' => 'overlay',
-            'constraints' => self::CONSTRAINTS, 'overlayToken' => $token] + $scope + $extra);
+            'dimensionFilters' => self::FILTERS, 'overlayToken' => $token] + $scope + $extra);
     }
 
     /** A Profile whose Property has a cube. */
@@ -72,7 +73,7 @@ final class OverlayClicksTest extends RestControllerTestCase
     /** The heatmap's token answers the query on its link, and every page of it: the token does not bind the page. */
     public function testTheTokenAnswersItsQueryAndEachPage(): void
     {
-        $scope = ['metrics' => 'eventCount', 'dimensions' => 'clickX', 'siteId' => $this->profile(), 'period' => 'today'];
+        $scope = ['metrics' => '["eventCount"]', 'dimensions' => '["clickX"]', 'siteId' => $this->profile(), 'period' => 'today'];
 
         foreach ([[], ['page' => '2']] as $page) {
             $r = $this->ask($scope, $page);
@@ -86,10 +87,10 @@ final class OverlayClicksTest extends RestControllerTestCase
     /** A segment or rowValues, which the token does not bind, is not a parameter (400). */
     public function testNoSegmentOrRowValues(): void
     {
-        $scope = ['metrics' => 'eventCount', 'dimensions' => 'clickX', 'siteId' => $this->profile(), 'period' => 'today'];
+        $scope = ['metrics' => '["eventCount"]', 'dimensions' => '["clickX"]', 'siteId' => $this->profile(), 'period' => 'today'];
 
         foreach ([
-            'segment'   => ['segment' => 'pagePath==/b'],
+            'segment'   => ['segment' => '[{"dimension":"pagePath","value":"/b"}]'],
             'rowValues' => ['rowValues' => json_encode(['clickX' => ['10']])],
         ] as $what => $extra) {
             $r = $this->ask($scope, $extra);
@@ -103,7 +104,7 @@ final class OverlayClicksTest extends RestControllerTestCase
     /** A query of no Property is refused, whatever the token was minted for. */
     public function testAQueryNamingNoPropertyIs422(): void
     {
-        $r = $this->ask(['metrics' => 'eventCount', 'period' => 'today']);
+        $r = $this->ask(['metrics' => '["eventCount"]', 'period' => 'today']);
 
         $this->assertSame(422, $r['status'], $r['raw']);
         $this->assertSame('Name the Property with propertyId, or a Profile with siteId.', $r['json']['error']);
