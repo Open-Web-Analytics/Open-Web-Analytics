@@ -1323,7 +1323,7 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
         await page.route(/reportQueryAjax/, (route) => {
             const body = isReportQuery(route.request()) ? queryOf(route.request()) : {};
 
-            if (body.dimensions === 'pagePath' && body.resultsPerPage === '10') {
+            if (JSON.stringify(body.dimensions) === '["pagePath"]' && String(body.resultsPerPage) === '10') {
                 return route.continue({ postData: JSON.stringify(Object.assign(body, { resultsPerPage: '1' })) });
             }
 

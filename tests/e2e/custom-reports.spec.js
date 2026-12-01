@@ -344,8 +344,8 @@ test.describe('custom reports', () => {
 
             expect(widget.type).toBe('grid-card');
             expect(widget.colspan).toBe(6);
-            expect(widget.query.metrics).toBe('pageViews');
-            expect(widget.query.dimensions).toBe('pagePath');
+            expect(widget.query.metrics).toEqual(['pageViews']);
+            expect(widget.query.dimensions).toEqual(['pagePath']);
         });
 
         /**
@@ -761,7 +761,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].query.sort).toBe('pagePath');
+            expect(JSON.parse(definition).widgets[0].query.sort).toEqual([{ name: 'pagePath' }]);
         });
 
         /** A trend is always by date, so it has no sort to choose. */
@@ -875,7 +875,7 @@ test.describe('custom reports', () => {
                     const built = JSON.parse(
                         document.getElementById('customReportDefinition').value);
 
-                    built.widgets[1].query.sort = 'notARealMetric-';
+                    built.widgets[1].query.sort = [{ name: 'notARealMetric', descending: true }];
 
                     document.getElementById('customReportDefinition').value =
                         JSON.stringify(built);
@@ -2251,7 +2251,7 @@ test.describe('custom reports', () => {
                 return JSON.parse(document.querySelector('#customReportDefinition').value);
             });
 
-            expect(stored.widgets[0].query.dimensions).toBe('date,sessionMedium');
+            expect(stored.widgets[0].query.dimensions).toEqual(['date', 'sessionMedium']);
             expect(stored.widgets[0].chartMetric).toBe('sessions');
 
             await page.click('#customReportSubmit');

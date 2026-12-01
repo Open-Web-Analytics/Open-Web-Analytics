@@ -324,7 +324,7 @@ final class DimensionRegistryTest extends TestCase
         $this->assertSame(self::A, (string) ($data['propertyId'] ?? ''));
         $this->assertContains('cd_plan', self::names((array) ($data['dimension_choices'] ?? [])),
             'offered, so the widget keeps it selected');
-        $this->assertSame('cd_plan',
+        $this->assertSame(['cd_plan'],
             $data['custom_report_definition']['widgets'][0]['query']['dimensions'] ?? null);
     }
 
