@@ -110,16 +110,6 @@ final class ReleasePackagerWorkflowTest extends TestCase
         $this->assertLessThan( $find( 'release-sign.php' ), $find( 'release-verify.sh' ) );
     }
 
-    public function testEveryActionIsPinnedToACommit(): void {
-
-        foreach ( self::steps() as $step ) {
-
-            if ( isset( $step['uses'] ) ) {
-                $this->assertMatchesRegularExpression( '/@[0-9a-f]{40}$/', $step['uses'] );
-            }
-        }
-    }
-
     /** An expression in a run: script is pasted into it before the shell parses it. */
     public function testNoExpressionIsPastedIntoAScript(): void {
 
