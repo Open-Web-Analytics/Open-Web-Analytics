@@ -633,10 +633,10 @@ final class ReportDefinitionFormatTest extends TestCase
             $byVar[ $entry['var'] ] = $entry['query']['metrics'] ?? '';
         }
 
-        $this->assertSame( 'sessions,pageViews', $byVar['trendurl'] ?? null,
+        $this->assertSame( [ 'sessions', 'pageViews' ], $byVar['trendurl'] ?? null,
             'a widget that overrides nothing must query the report metrics' );
 
-        $this->assertSame( 'transactionRevenue', $byVar['dimurl'] ?? null,
+        $this->assertSame( [ 'transactionRevenue' ], $byVar['dimurl'] ?? null,
             "a widget's own metrics must win over the report's, or an author cannot "
             . 'pin one widget while the rest follow the metric set' );
     }
@@ -1111,7 +1111,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->assertNotEmpty( $metrics );
 
         foreach ( $metrics as $m ) {
-            $this->assertSame( 'sessions,totalUsers', $m,
+            $this->assertSame( [ 'sessions', 'totalUsers' ], $m,
                 'a metric set replaced a trend card\'s own metrics' );
         }
     }
@@ -1137,7 +1137,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
         foreach ( \OWA\Tests\ReportRenderHarness::queriesIn( $html ) as $q ) {
             /* Absent and empty are the same answer here: it asked for no metrics. */
-            $this->assertSame( '', (string) ( $q['query']['metrics'] ?? '' ) );
+            $this->assertSame( [], (array) ( $q['query']['metrics'] ?? [] ) );
         }
     }
 
@@ -1265,8 +1265,8 @@ final class ReportDefinitionFormatTest extends TestCase
 
             $query = $this->queryFor( $html, 'cardurl' );
 
-            $this->assertSame( $x, $query['dimensions'], $period );
-            $this->assertSame( $x, $query['sort'], $period );
+            $this->assertSame( [ $x ], $query['dimensions'], $period );
+            $this->assertSame( [ [ 'name' => $x ] ], $query['sort'], $period );
 
             $this->assertSame( [ 'makeAreaChart', [ [ 'x' => $x, 'y' => 'sessions' ] ], 'card-chart' ],
                 $this->widgetNamed( $html, 'card' )['queue'][0] ?? null,
@@ -1508,7 +1508,7 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         $this->requireDbAsAdmin();
 
-        foreach ( [ 'exit-pages' => 'pageViews,exits,exitRate', 'entry-pages' => 'sessions,bounceRate,engagementRate' ] as $report => $metrics ) {
+        foreach ( [ 'exit-pages' => [ 'pageViews', 'exits', 'exitRate' ], 'entry-pages' => [ 'sessions', 'bounceRate', 'engagementRate' ] ] as $report => $metrics ) {
 
             $html    = $this->renderedWith( self::shippedById()[ $report ], self::threeSets() );
             $queries = \OWA\Tests\ReportRenderHarness::queriesIn( $html );
@@ -1645,9 +1645,9 @@ final class ReportDefinitionFormatTest extends TestCase
     private static function threeSets(): array
     {
         return [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions', 'chartMetric' => 'sessions' ],
-            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => 'transactions', 'chartMetric' => 'transactions' ],
-            'goals'      => [ 'label' => 'Goals', 'metrics' => 'goalValueAll', 'chartMetric' => 'sessions' ],
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ], 'chartMetric' => 'sessions' ],
+            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => [ 'transactions' ], 'chartMetric' => 'transactions' ],
+            'goals'      => [ 'label' => 'Goals', 'metrics' => [ 'goalValueAll' ], 'chartMetric' => 'sessions' ],
         ];
     }
 
@@ -1709,7 +1709,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $queries = \OWA\Tests\ReportRenderHarness::queriesIn( $html );
 
         $this->assertCount( 1, $queries, 'a report that measures one way renders one widget' );
-        $this->assertSame( 'pageViews,sessions', $queries[0]['query']['metrics'],
+        $this->assertSame( [ 'pageViews', 'sessions' ], $queries[0]['query']['metrics'],
             "the site's sets must not override what the report declared" );
     }
 
@@ -2108,7 +2108,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->assertStringContainsString( 'owa_shareBody', $html );
         $this->assertStringNotContainsString( 'makePieChart', $html );
 
-        $this->assertSame( 'medium', $this->queryFor( $html, 'mediumurl' )['dimensions'] ?? null,
+        $this->assertSame( [ 'medium' ], $this->queryFor( $html, 'mediumurl' )['dimensions'] ?? null,
             'the charted dimension must be the queried one' );
     }
 

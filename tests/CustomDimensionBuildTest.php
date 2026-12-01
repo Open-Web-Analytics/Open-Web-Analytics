@@ -773,7 +773,7 @@ final class CustomDimensionBuildTest extends TestCase
         $this->seed(['tier' => 'gold']);
         $this->rebuild();
 
-        $rs = $this->report('cd_tier', '', true);
+        $rs = $this->report('cd_tier', [], true);
 
         $this->assertSame([], (array) $rs->errors);
         $this->assertSame('gold', (string) $rs->getResultsRows()[0]['cd_tier']['value']);

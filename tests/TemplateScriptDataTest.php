@@ -420,7 +420,9 @@ final class TemplateScriptDataTest extends TestCase
 
         // The rows action it asks again, with the report's scope; the filters go in the body.
         $this->assertStringContainsString( 'domstream.recordingsRowsAjax', $config['rows']['url'] );
-        $this->assertSame( (string) self::$siteId, (string) ( $config['rows']['params']['siteId'] ?? '' ) );
+        $this->assertIsArray( $config['rows']['params'] );
+        $this->assertSame( [], array_diff( array_keys( $config['rows']['params'] ), \OWA\Module\Base\Classes\ReportSegment::SCOPE ),
+            'the scope from the link state, and no filter' );
 
         // Given the filters, as the rows action gives them, the recordings are of them.
         $rows = (array) ( new \OWA\Module\Domstream\Controller\ReportDomstreamsRows(

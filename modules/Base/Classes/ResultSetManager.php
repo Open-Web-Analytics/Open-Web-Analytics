@@ -280,7 +280,9 @@ class ResultSetManager extends \OWA\Core\Base {
             return;
         }
 
-        $this->query_params['sort'] = $sort;
+        // As the query is answered with it: descending only where it is.
+        $this->query_params['sort'] = array_map( static fn ( $item ) => [ 'name' => (string) $item['name'] ]
+            + ( self::descending( $item ) ? [ 'descending' => true ] : [] ), array_values( $sort ) );
 
         $sorts = [];
 
@@ -288,11 +290,23 @@ class ResultSetManager extends \OWA\Core\Base {
 
             if ( $this->isSortValid( $item['name'] ) ) {
 
-                $sorts[] = [ $item['name'], ! empty( $item['descending'] ) ? 'DESC' : 'ASC' ];
+                $sorts[] = [ $item['name'], self::descending( $item ) ? 'DESC' : 'ASC' ];
             }
         }
 
         $this->setSorts( $sorts );
+    }
+
+    /**
+     * Whether a sort item is descending: true, or '1' as a form value gives it
+     * (QueryParts::sortProblems()).
+     *
+     * @param  array<string, mixed> $item
+     * @return bool
+     */
+    private static function descending( array $item ) {
+
+        return in_array( $item['descending'] ?? false, [ true, '1', 1 ], true );
     }
 
     /**

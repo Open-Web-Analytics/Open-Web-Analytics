@@ -97,16 +97,15 @@ final class OverlayTokenTest extends TestCase
     }
 
     /**
-     * A token answers only the query it was made for: the Profile, the
-     * Property, the metrics and the dimensions on its link, as well as the
-     * constraints. It was bound to the constraints alone, so for five minutes
-     * it answered any query with them -- any Property its user could see, any
-     * metrics -- from the URL fragment of a tracked page, readable by every
-     * other script there.
+     * A token answers only for what it was made for: the Profile, the
+     * Property and the page on its link, the page by either of its names, as
+     * well as its resource. Bound to the resource alone, it would answer for
+     * five minutes for any Property its user could see, from the URL fragment
+     * of a tracked page, readable by every other script there.
      */
     public function testScopeIsEnforcedOnTheQuery(): void
     {
-        $scope = ['siteId' => 's-1', 'propertyId' => '111', 'metrics' => 'eventCount', 'dimensions' => 'pagePath'];
+        $scope = ['siteId' => 's-1', 'propertyId' => '111', 'pagePath' => '/a'];
         $token = $this->mint(['scope' => $scope]);
         $asked = ['document_id' => 'doc-12345'] + $scope;
 
@@ -115,8 +114,8 @@ final class OverlayTokenTest extends TestCase
         foreach ([
             'another Property'    => ['propertyId' => '222'],
             'another Profile'     => ['siteId' => 's-2'],
-            'more metrics'        => ['metrics' => 'eventCount,revenue'],
-            'other dimensions'    => ['dimensions' => 'userEmail'],
+            'another page'        => ['pagePath' => '/admin'],
+            'the page the other way' => ['pagePathPlusQuery' => '/admin?a=1'],
             'no Property at all'  => ['propertyId' => ''],
         ] as $what => $change) {
 
@@ -127,10 +126,10 @@ final class OverlayTokenTest extends TestCase
         }
 
         // Minted with no Property, a request naming one is refused.
-        $unbound = $this->mint(['scope' => ['metrics' => 'eventCount']]);
+        $unbound = $this->mint(['scope' => ['pagePath' => '/a']]);
 
         $this->assertFalse(\OWA\Core\OverlayToken::permits(
-            $unbound, 'clicks', $this->request(['document_id' => 'doc-12345', 'metrics' => 'eventCount', 'propertyId' => '111'])
+            $unbound, 'clicks', $this->request(['document_id' => 'doc-12345', 'pagePath' => '/a', 'propertyId' => '111'])
         ));
     }
 
@@ -141,7 +140,7 @@ final class OverlayTokenTest extends TestCase
      */
     public function testScopeIsEnforcedOnThePeriod(): void
     {
-        $scope = ['propertyId' => '111', 'metrics' => 'eventCount', 'period' => 'last_thirty_days'];
+        $scope = ['propertyId' => '111', 'pagePath' => '/a', 'period' => 'last_thirty_days'];
         $token = $this->mint(['scope' => $scope]);
         $asked = ['document_id' => 'doc-12345'] + $scope;
 

@@ -417,7 +417,8 @@ final class DimensionRegistryTest extends TestCase
      */
     public function testASegmentOnAnotherPropertysDimensionIsRefused(): void
     {
-        $segment = new \OWA\Module\Base\Classes\ReportSegment(self::B, 'today', null, null, 'cd_plan==gold');
+        $segment = new \OWA\Module\Base\Classes\ReportSegment(self::B, 'today', null, null,
+            ['dimensionFilters' => [['dimension' => 'cd_plan', 'value' => 'gold']]]);
 
         $this->assertSame([], $segment->subjects('visitor'));
         $this->assertStringContainsString('cd_plan', (string) $segment->getError());

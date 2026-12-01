@@ -35,9 +35,8 @@ final class FunnelBuilderTest extends TestCase
 
         $segment = function ( array $saved, array $reader ) {
 
-            // The reader's, on the URL as their JSON.
-            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( array_map( 'json_encode', $reader )
-                + [ 'period' => 'last_thirty_days' ] );
+            // The reader's, as base.funnelRowsAjax gives them.
+            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnelRows( $reader + [ 'period' => 'last_thirty_days' ] );
 
             $this->setPrivate( $funnel, \OWA\Module\Base\Controller\VisualizationFunnel::class,
                 'savedFilters', $saved + [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
@@ -50,6 +49,14 @@ final class FunnelBuilderTest extends TestCase
         $this->assertSame( [ 'dimensionFilters' => [ $blog ], 'metricFilters' => [] ], $segment( [ 'dimensionFilters' => [ $blog ] ], [] ) );
         $this->assertSame( [ 'dimensionFilters' => [ $organic ], 'metricFilters' => [] ], $segment( [], [ 'dimensionFilters' => [ $organic ] ] ) );
         $this->assertSame( [ 'dimensionFilters' => [], 'metricFilters' => [] ], $segment( [], [] ) );
+
+        // The page reads none from its URL.
+        $page = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'period' => 'last_thirty_days',
+            'dimensionFilters' => json_encode( [ $organic ] ) ] );
+        $this->setPrivate( $page, \OWA\Module\Base\Controller\VisualizationFunnel::class,
+            'savedFilters', [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
+
+        $this->assertSame( [ 'dimensionFilters' => [], 'metricFilters' => [] ], $this->call( $page, 'segment' )->getFilters() );
     }
 
     /**
@@ -60,7 +67,7 @@ final class FunnelBuilderTest extends TestCase
      */
     public function testWithNoPeriodTheSegmentUsesTheReportsOwn(): void
     {
-        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'dimensionFilters' => '[{"dimension":"pagePath","operator":"=@","value":"/"}]' ] );
+        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnelRows( [ 'dimensionFilters' => [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/' ] ] ] );
 
         // What pre() does on a request with no period: the default one.
         $funnel->period = \OWA\Core\CoreAPI::makeTimePeriod( null, [] );
@@ -95,8 +102,8 @@ final class FunnelBuilderTest extends TestCase
         ];
 
         $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [
-            'steps'        => json_encode( $sent ),
-            'dimensionFilters' => '[{"dimension":"pagePath","operator":"=@","value":"/blog/"}]',
+            'steps'            => $sent,
+            'dimensionFilters' => [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ] ],
         ] );
 
         $visualization = $this->call( $preview, 'visualization' );
@@ -116,7 +123,7 @@ final class FunnelBuilderTest extends TestCase
             $visualization['definition']['dimensionFilters'] );
 
         $many = new \OWA\Module\Base\Controller\VisualizationPreview( [
-            'steps' => json_encode( array_fill( 0, 15, self::page( '/x' ) ) ),
+            'steps' => array_fill( 0, 15, self::page( '/x' ) ),
         ] );
 
         $this->assertCount( \OWA\Module\Base\Controller\VisualizationSave::MAX_STEPS,
@@ -137,7 +144,7 @@ final class FunnelBuilderTest extends TestCase
             [ 'property' => 'page_path', 'operator' => 'exact', 'value' => '/x' ] );
 
         $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [
-            'steps' => json_encode( [ [ 'event' => 'page_view', 'match' => 'all', 'conditions' => $conditions ] ] ),
+            'steps' => [ [ 'event' => 'page_view', 'match' => 'all', 'conditions' => $conditions ] ],
         ] );
         $preview->action();
 
@@ -148,11 +155,11 @@ final class FunnelBuilderTest extends TestCase
     /** Anything but a list of steps is no steps, not an error. */
     public function testThePreviewIgnoresStepsThatAreNotAList(): void
     {
-        foreach ( [ '', 'not json', '"a string"', '{"kind":"path"}', '[1,2]' ] as $steps ) {
+        foreach ( [ '', 'text, as a URL would carry it', [ 'kind' => 'path' ], [ 1, 2 ] ] as $steps ) {
 
             $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps ] );
 
-            $this->assertSame( [], $this->call( $preview, 'visualization' )['definition']['steps'], $steps );
+            $this->assertSame( [], $this->call( $preview, 'visualization' )['definition']['steps'], json_encode( $steps ) );
         }
     }
 
@@ -162,7 +169,7 @@ final class FunnelBuilderTest extends TestCase
      */
     public function testThePreviewFilterIsPartsAndReachesTheSegment(): void
     {
-        $steps = json_encode( [ self::page( '/blog/' ) ] );
+        $steps = [ self::page( '/blog/' ) ];
 
         $text = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'dimensionFilters' => 'pagePath=@/blog/' ] );
         $text->action();
@@ -177,7 +184,7 @@ final class FunnelBuilderTest extends TestCase
         $filters = [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/a,b' ], [ 'dimension' => 'sessionMedium', 'operator' => 'notEmpty' ] ];
 
         $parts = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'period' => 'last_thirty_days',
-            'dimensionFilters' => json_encode( $filters ) ] );
+            'dimensionFilters' => $filters ] );
         $parts->action();
 
         $saved = new ReflectionProperty( \OWA\Module\Base\Controller\VisualizationFunnel::class, 'savedFilters' );
