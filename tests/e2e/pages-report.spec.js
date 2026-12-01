@@ -42,6 +42,29 @@ test.describe('pages report', () => {
         expect(ids).not.toContain('heatmap');
     });
 
+    test('the actions menu holds its items: none wider than the menu', async ({ page }) => {
+        await openReportNoTabs(page, { reportId: 'pages' });
+
+        const row = page.locator('.owa_gridTable tbody tr.owa_gridRow', { hasText: '/pricing' }).first();
+        await row.locator('.owa_gridRowActions').click();
+        await expect(page.locator('.owa_gridPop.is-menu')).toBeVisible();
+
+        const fit = await page.locator('.owa_gridPop.is-menu').evaluate((pop) => {
+            const box = pop.getBoundingClientRect();
+            return {
+                sideways: pop.scrollWidth - pop.clientWidth,
+                over: Array.from(pop.querySelectorAll('[role="menuitem"]')).map((a) => {
+                    const r = a.getBoundingClientRect();
+                    return Math.max(0, Math.round(r.right - box.right), Math.round(box.left - r.left));
+                }),
+            };
+        });
+
+        expect(fit.sideways, 'the menu scrolls sideways').toBeLessThanOrEqual(0);
+        expect(fit.over.length).toBeGreaterThan(0);
+        expect(fit.over.every((px) => px === 0), `items past the menu's edge by: ${fit.over.join(', ')}px`).toBe(true);
+    });
+
     test('grouped by the path and its query string, a page offers its own heatmap', async ({ page }) => {
         await openReportNoTabs(page, { reportId: 'pages' });
 
