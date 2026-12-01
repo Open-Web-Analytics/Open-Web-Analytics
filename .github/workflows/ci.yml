@@ -1,7 +1,9 @@
 name: CI
 on:
+  # v1 is the 1.x maintenance branch. A push reads the workflow of the branch
+  # pushed, so this copy names v1; master's names its own branches.
   push:
-    branches: [ master ]
+    branches: [ v1 ]
   pull_request:
 
 # One run per branch. Pushing again while a run is in flight cancels the older
@@ -10,11 +12,11 @@ on:
 # commits that had already been replaced once queued everything else in the
 # repository behind them for over an hour.
 #
-# master is excluded from cancellation: its runs are the record of what the
-# default branch does, so they finish even if another merge lands behind them.
+# v1 is excluded from cancellation: its runs are the record of what the 1.x
+# branch does, so they finish even if another merge lands behind them.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/v1' }}
 
 jobs:
   test:

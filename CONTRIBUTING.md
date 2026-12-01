@@ -2,13 +2,18 @@
 
 I'm really glad you're reading this, because we need volunteer developers to help this project come to fruition.
 
+## Branches
+
+`v1` is the 1.x maintenance branch and takes fixes only. New work goes to
+`master`, the 2.x line.
+
 ## Testing
 
 Most of the "code" on this repository of the project is eithe PHP, JavaScript or CSS, Please Test your contributions before submitting them
 
 ## Submitting changes
 
-Please send a [GitHub Pull Request to Open-Web-Analytics](https://github.com/padams/Open-Web-Analytics/pull/new/master) with a 
+Please send a [GitHub Pull Request to Open-Web-Analytics](https://github.com/Open-Web-Analytics/Open-Web-Analytics/pull/new/v1) with a 
 clear list of what you've done (read more about [pull requests](http://help.github.com/pull-requests/)). 
 When you send a pull request, we will love you forever if you include comments. 
 Please follow our coding conventions (below) and make sure all of your commits are atomic (one feature per commit).
