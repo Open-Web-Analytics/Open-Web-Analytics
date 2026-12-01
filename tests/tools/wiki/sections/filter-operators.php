@@ -2,10 +2,8 @@
 /**
  * The operators a filter is written with, and the empty tests.
  *
- * Read from ResultSetManager::FILTER_OPERATORS, the list a filter
- * string is parsed with, in the order it is tested; and from
- * FilterParts::EMPTY_TESTS, the `(not set)` forms and the operator a
- * report definition's filter part writes each as.
+ * Read from ResultSetManager::FILTER_OPERATORS, the operators a filter
+ * part may name, and FilterParts::EMPTY_TESTS, the two that take no value.
  */
 
 use OWA\Module\Base\Classes\FilterParts;
@@ -21,10 +19,9 @@ return function () {
 
     foreach ( FilterParts::EMPTY_TESTS as $name => $form ) {
 
-        $operator = substr( $form, 0, - strlen( ResultSetManager::NOT_SET_LABEL ) );
-
-        $out .= sprintf( "| `%s` | %s empty. A report definition's filter part writes it as the operator `%s`. |\n",
-            str_replace( '|', '\\|', $form ), ResultSetManager::FILTER_OPERATORS[ $operator ] ?? $operator, $name );
+        $out .= sprintf( "| `%s` | %s, and is written without a `value`; `%s` with the value `%s` is the same test. |\n",
+            $name, $name === 'empty' ? 'has no value' : 'has a value',
+            substr( $form, 0, - strlen( ResultSetManager::NOT_SET_LABEL ) ), ResultSetManager::NOT_SET_LABEL );
     }
 
     return $out;

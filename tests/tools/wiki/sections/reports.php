@@ -100,24 +100,27 @@ return function () {
         $by = $dims ? $list( array_keys( $dims ) ) : 'date';
 
         $filtered = [];
+        $words    = \OWA\Module\Base\Classes\ResultSetManager::FILTER_OPERATORS
+            + [ 'empty' => 'is empty', 'notEmpty' => 'is not empty' ];
 
         $c = (array) ( $d['settings']['dimensionFilters'] ?? [] );
 
         foreach ( $c as $part ) {
 
             $op = $part['operator'] ?? '==';
+            $is = $code( $part['dimension'] ) . ' ' . ( $words[ $op ] ?? $op );
 
             if ( isset( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS[ $op ] ) ) {
 
-                $filtered[] = $code( $part['dimension'] . \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS[ $op ] );
+                $filtered[] = $is;
 
             } elseif ( isset( $part['fromParam'] ) ) {
 
-                $filtered[] = $code( $part['dimension'] . $op ) . ' the ' . $code( $part['fromParam'] ) . ' URL parameter';
+                $filtered[] = $is . ' the ' . $code( $part['fromParam'] ) . ' URL parameter';
 
             } else {
 
-                $filtered[] = $code( $part['dimension'] . $op . ( $part['value'] ?? '' ) );
+                $filtered[] = $is . ' ' . $code( (string) ( $part['value'] ?? '' ) );
             }
         }
 

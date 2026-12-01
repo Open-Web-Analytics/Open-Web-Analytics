@@ -250,14 +250,15 @@ final class WikiDocsReportingTest extends TestCase
 
         $this->assertSame( array_keys( ResultSetManager::FILTER_OPERATORS ),
             ( new ResultSetManager() )->filter_operators,
-            'the operators a filter is parsed with are the ones the page lists' );
+            'the operators a filter part may name are the ones the page lists' );
 
         foreach ( ResultSetManager::FILTER_OPERATORS as $operator => $meaning ) {
             $this->assertStringContainsString( "| `$operator` | $meaning |", $md );
         }
 
         foreach ( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS as $name => $form ) {
-            $this->assertMatchesRegularExpression( '/^\| `' . preg_quote( $form, '/' ) . '` \|.*`' . $name . '`/m', $md );
+            $op = substr( $form, 0, - strlen( ResultSetManager::NOT_SET_LABEL ) );
+            $this->assertMatchesRegularExpression( '/^\| `' . $name . '` \|.*`' . preg_quote( $op, '/' ) . '` with the value `\(not set\)`/m', $md );
         }
     }
 }

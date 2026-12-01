@@ -23,8 +23,8 @@ namespace OWA\Module\Base\Classes;
 final class FilterParts {
 
     /**
-     * The empty tests a part may name, and the clause tail each is as text.
-     * ResultSetManager::emptyTestFor() reads that tail back as the empty
+     * The empty tests a part may name, each as the operator and value it filters with.
+     * ResultSetManager::emptyTestFor() reads that pair back as the empty
      * test; "(not set)" is the label for NULL and '', never a stored value.
      */
     const EMPTY_TESTS = [
