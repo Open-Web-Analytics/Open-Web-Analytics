@@ -625,7 +625,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
     /**
      * The referrers grid.
      *
-     * One row: the grid constrains to medium==referral, and of the four seeded
+     * One row: the grid filters to medium==referral, and of the four seeded
      * visits exactly one is a referral -- the other three are two organic
      * searches and a direct. So the count is the filter working.
      *

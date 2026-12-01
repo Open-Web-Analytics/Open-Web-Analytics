@@ -479,7 +479,7 @@ final class ReportDefinitionFormatTest extends TestCase
      * A missing request parameter must not produce a filter that silently
      * matches everything.
      */
-    public function testAnAbsentParameterStillConstrains(): void
+    public function testAnAbsentParameterStillFilters(): void
     {
         $d = $this->declared(
             $this->base( [

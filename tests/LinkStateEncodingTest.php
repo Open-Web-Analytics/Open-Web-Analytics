@@ -31,10 +31,10 @@ final class LinkStateEncodingTest extends TestCase
     {
         $t = new \OWA\Core\Template();
 
-        $link = html_entity_decode( $t->makeLink( [ 'do' => 'reports', 'constraints' => 'host==a b&c' ] ) );
+        $link = html_entity_decode( $t->makeLink( [ 'do' => 'reports', 'note' => 'a b&c=d' ] ) );
         parse_str( (string) parse_url( $link, PHP_URL_QUERY ), $query );
 
-        $this->assertSame( 'host==a b&c', $query['constraints'] ?? null );
+        $this->assertSame( 'a b&c=d', $query['note'] ?? null );
     }
 
     /** The overlay launcher's page path: + & # and % survive the link. */

@@ -97,7 +97,7 @@ test.describe('every configured report renders in a browser', () => {
     });
 
     /**
-     * The Forms report constrains on a regular expression,
+     * The Forms report filters on a regular expression,
      * eventName=~^form_(start|submit)$, the only shipped report that does. The
      * pattern rides the widgets' queries to base.reportQueryAjax as a
      * dimension filter, so this watches those requests: each must carry the

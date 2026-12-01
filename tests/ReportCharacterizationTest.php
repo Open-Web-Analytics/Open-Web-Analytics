@@ -136,7 +136,7 @@ final class ReportCharacterizationTest extends TestCase
             {
                 // Exactly the shape the real reports produced: a parameter that
                 // was never supplied, handed to a string function.
-                $this->data['constraints'] = 'x==' . urlencode( null );
+                $this->data['label'] = 'x' . urlencode( null );
             }
         };
 
