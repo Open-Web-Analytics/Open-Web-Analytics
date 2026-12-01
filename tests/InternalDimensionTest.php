@@ -37,7 +37,7 @@ final class InternalDimensionTest extends TestCase
 
     public function testEveryDimensionTheHeatmapAsksForStillResolves(): void
     {
-        foreach ( explode( ',', OverlayLauncher::HEATMAP_DIMENSIONS ) as $name ) {
+        foreach ( OverlayLauncher::HEATMAP_DIMENSIONS as $name ) {
             $this->assertTrue( \OWA\Module\Base\Classes\CustomReports::isDimension( $name ), $name );
         }
     }

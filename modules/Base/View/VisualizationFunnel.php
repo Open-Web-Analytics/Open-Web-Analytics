@@ -41,7 +41,7 @@ class VisualizationFunnel extends \OWA\Core\View {
         $this->body->set('funnel_filter', [
             'dimensions'  => $this->get('funnel_filter_dimensions'),
             'metrics'     => $this->get('funnel_filter_metrics'),
-            'constraints' => $this->get('funnel_constraints'),
+            'filters'     => $this->get('funnel_filters'),
         ] );
     }
 }

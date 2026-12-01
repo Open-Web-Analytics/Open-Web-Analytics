@@ -156,7 +156,6 @@ trait ReportQuery {
 
         $runner = $this->reportQueryRunner( $values );
         $runner->setFilters( $dimensionFilters, $metricFilters );
-        $runner->echoQuery( [ 'dimensionFilters' => $dimensionFilters, 'metricFilters' => $metricFilters ] );
 
         $response = $runner->run();
 

@@ -13,20 +13,13 @@ namespace OWA\Module\Base\Classes;
  *   "sort":       [ { "name": "sessions", "descending": true } ],
  *   "segment":    [ { "dimension": "deviceType", "value": "mobile" } ]
  *
- * `descending` is false when it is left out.
- *
- * TEXT is how they travel on a URL: names joined by commas, a sort name
- * followed by `-` for descending, a segment as filter text
- * (ConstraintParts::toText()). fromText() and toText() turn one into the
- * other.
+ * `descending` is false when it is left out. On a URL, each is the same
+ * JSON, URL-encoded.
  */
 final class QueryParts {
 
     /** The keys a sort item may have. */
     const SORT_KEYS = [ 'name', 'descending' ];
-
-    /** The query fields that are lists of names, and of which kind. */
-    const NAMES = [ 'metrics' => 'metric', 'dimensions' => 'dimension' ];
 
     /**
      * Why $names is not a list of $kind names: one message for each item
@@ -106,69 +99,5 @@ final class QueryParts {
         }
 
         return $problems;
-    }
-
-    /**
-     * A field as it travels on a URL, as its list; null when the text is not
-     * one (a segment clause with no operator).
-     *
-     * @param  string $field metrics, dimensions, sort or segment
-     * @param  string $text
-     * @return list<mixed>|null
-     */
-    public static function fromText( $field, $text ) {
-
-        $text = trim( (string) $text );
-
-        if ( $field === 'segment' ) {
-
-            if ( strpos( $text, 'dynamic::' ) === 0 ) {
-
-                $text = substr( $text, 9 );
-            }
-
-            return ConstraintParts::fromText( $text );
-        }
-
-        $items = array_values( array_filter( array_map( 'trim', explode( ',', $text ) ), static fn ( $i ) => $i !== '' ) );
-
-        if ( $field !== 'sort' ) {
-
-            return $items;
-        }
-
-        return array_map( static function ( $item ) {
-
-            return substr( $item, -1 ) === '-' && strlen( $item ) > 1
-                ? [ 'name' => substr( $item, 0, -1 ), 'descending' => true ]
-                : [ 'name' => $item ];
-        }, $items );
-    }
-
-    /**
-     * A field's list as text for a URL.
-     *
-     * @param  string       $field metrics, dimensions, sort or segment
-     * @param  array<mixed> $list
-     * @return string
-     */
-    public static function toText( $field, array $list ) {
-
-        if ( $field === 'segment' ) {
-
-            return ConstraintParts::toText( $list );
-        }
-
-        if ( $field === 'sort' ) {
-
-            return implode( ',', array_map( static function ( $sort ) {
-
-                $sort = (array) $sort;
-
-                return $sort['name'] . ( ! empty( $sort['descending'] ) ? '-' : '' );
-            }, $list ) );
-        }
-
-        return implode( ',', $list );
     }
 }

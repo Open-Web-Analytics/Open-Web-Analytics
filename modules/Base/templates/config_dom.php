@@ -12,9 +12,7 @@ $owa_config = [
     // Read by OWA.getApiEndpoint().
     'rest_api_endpoint'    => (string) \OWA\Core\CoreAPI::getSetting( 'base', 'rest_api_url' ),
     'link_template'        => (string) \OWA\Core\CoreAPI::getSetting( 'base', 'link_template' ),
-    // The operators a constraints string is parsed with, in the server's order (OWA.dataGrid.operators()).
-    'constraint_operators' => array_keys( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS ),
-    // A filter part's empty tests, and the clause tail each is as text (OWA.filterPills.fromParts()).
+    // A filter part's empty tests, and the condition each is in the grid and the pills (OWA.reportQuery.clause()).
     'constraint_empty_tests' => \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS,
     // The most rows one report request returns (OWA.dataGrid.maxRows()).
     'max_results_per_page' => (int) \OWA\Module\Base\Classes\ReportQueryRunner::MAX_RESULTS_PER_PAGE,

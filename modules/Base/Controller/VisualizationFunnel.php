@@ -9,7 +9,11 @@ namespace OWA\Module\Base\Controller;
  * @phpstan-import-type Compiled from \OWA\Module\Base\Classes\EventPredicate
  */
 
-class VisualizationFunnel extends \OWA\Core\ReportController {
+class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Module\Base\Classes\ReaderFilteredReport {
+
+    /** @var array{dimensionFilters: mixed, metricFilters: mixed} the reader's filters (setReaderFilters()) */
+    private $readerFilters = [ 'dimensionFilters' => [], 'metricFilters' => [] ];
+
 
     /**
      * How the funnel is counted: one visitor's whole history, or one visit.
@@ -51,12 +55,12 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
     const ALIAS = 'e';
 
     /**
-     * The funnel's own filter, from its definition, as text. It applies to
-     * every step, under whatever filter the reader adds on the URL.
+     * The funnel's own filter, from its definition. It applies to every
+     * step, under whatever filter the reader adds on the URL.
      *
-     * @var string
+     * @var array{dimensionFilters: list<mixed>, metricFilters: list<mixed>}
      */
-    private $savedConstraints = '';
+    private $savedFilters = [ 'dimensionFilters' => [], 'metricFilters' => [] ];
 
     /**
      * Drawn on its own Property when the request names none, as the report
@@ -131,10 +135,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
             'metricFilters'    => (array) ( $definition['metricFilters'] ?? [] ),
         ];
 
-        $this->savedConstraints = implode( ',', array_filter( [
-            \OWA\Module\Base\Classes\ConstraintParts::toText( $saved['dimensionFilters'] ),
-            \OWA\Module\Base\Classes\ConstraintParts::toText( $saved['metricFilters'] ),
-        ], static fn ( $text ) => $text !== '' ) );
+        $this->savedFilters = $saved;
         $this->set( 'funnel_saved_constraints', $saved );
 
         $scope = $this->scope();
@@ -142,15 +143,15 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
         $this->set( 'funnel_scope', $scope );
 
         /*
-         * The filter control: what it may offer, and what is currently applied.
-         * The constraint itself lives on the URL like the scope does -- it is a
-         * way of looking at the report, not a property of the site.
+         * The filter control: what it may offer, and what is applied. The
+         * page applies none; a filter is sent to the rows action
+         * (base.funnelRowsAjax), which answers the funnel again.
          */
         $filter = $this->filterOptions();
 
         $this->set( 'funnel_filter_dimensions', $filter['dimensions'] );
         $this->set( 'funnel_filter_metrics',    $filter['metrics'] );
-        $this->set( 'funnel_constraints',       (string) $this->getParam( 'constraints' ) );
+        $this->set( 'funnel_filters',           $this->readerFilters() );
         // What the counts are counting, so the template does not have to say
         // "visitors" when it is counting visits.
         $this->set( 'funnel_scope_label', $scope === 'session' ? 'sessions' : 'users' );
@@ -891,12 +892,59 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
                 $startDate,
                 $endDate,
                 // The funnel's own filter AND the reader's: both narrow it.
-                implode( ',', array_filter( [
-                    $this->savedConstraints, trim( (string) $this->getParam( 'constraints' ) ) ], static fn ( $constraints ) => $constraints !== '' ) )
+                self::bothFilters( $this->savedFilters, $this->readerFilters() )
             );
         }
 
         return $this->segment;
+    }
+
+    /**
+     * The reader's filters: none on the page, which takes none from its URL;
+     * those base.funnelRowsAjax gives (setReaderFilters()).
+     *
+     * @return array{dimensionFilters: mixed, metricFilters: mixed}
+     */
+    protected function readerFilters() {
+
+        return $this->readerFilters;
+    }
+
+    /**
+     * The reader's filters, as base.funnelRowsAjax took them from its JSON body
+     * (Controller\Traits\ReportRows): checked there as every query's are.
+     *
+     * @param  array{dimensionFilters: mixed, metricFilters: mixed} $filters
+     * @return void
+     */
+    public function setReaderFilters( array $filters ) {
+
+        $this->readerFilters = $filters;
+    }
+
+    /**
+     * Two sets of filters as one: each list of the second after the first's.
+     * A list that is not one (a reader's that did not decode) is kept as it
+     * came, for the query to refuse.
+     *
+     * @param  array<string, mixed> $a
+     * @param  array<string, mixed> $b
+     * @return array<string, mixed>
+     */
+    private static function bothFilters( array $a, array $b ) {
+
+        $out = [];
+
+        foreach ( [ 'dimensionFilters', 'metricFilters' ] as $field ) {
+
+            $first  = $a[ $field ] ?? [];
+            $second = $b[ $field ] ?? [];
+
+            $out[ $field ] = is_array( $first ) && is_array( $second ) ? array_merge( $first, $second )
+                : ( is_array( $second ) ? $first : $second );
+        }
+
+        return $out;
     }
 
     /**

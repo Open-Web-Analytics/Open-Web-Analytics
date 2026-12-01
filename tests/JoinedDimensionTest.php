@@ -150,8 +150,8 @@ final class JoinedDimensionTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimension));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -363,7 +363,7 @@ final class JoinedDimensionTest extends TestCase
     public function testAJoinedDimensionCanBeConstrained(): void
     {
         $rsm = $this->manager('pagePathPlusQuery');
-        $rsm->setConstraints($rsm->parseConstraintsString('pagePathPlusQuery==/pricing?plan=pro'));
+        $rsm->setFilters( [ [ 'dimension' => 'pagePathPlusQuery', 'value' => '/pricing?plan=pro' ] ] );
 
         $rs = $rsm->getResults();
 
@@ -379,14 +379,14 @@ final class JoinedDimensionTest extends TestCase
     /**
      * ...and SORTED on, which is a separate claim.
      *
-     * setSorts( sortStringToArray( ... ) ) is the path the REST
+     * setSort() is the path the REST
      * controller uses, and the ordering is asserted against values chosen so
      * that grouped order and sorted order differ.
      */
     public function testAJoinedDimensionCanBeSortedOn(): void
     {
         $rsm = $this->manager('pagePathPlusQuery');
-        $rsm->setSorts($rsm->sortStringToArray('pagePathPlusQuery'));
+        $rsm->setSort( [ [ 'name' => 'pagePathPlusQuery' ] ] );
 
         $rs = $rsm->getResults();
 

@@ -14,7 +14,7 @@ final class ReportSegmentOptionsTest extends TestCase
 {
     public function testTheListsComeFromTheRegistryWithoutAPeriod(): void
     {
-        $options = (new ReportSegment(null, null, null, null, ''))->options();
+        $options = (new ReportSegment(null, null, null, null))->options();
         $rsm     = new \OWA\Module\Base\Classes\ResultSetManager();
 
         $this->assertNotEmpty($options['dimensions']);

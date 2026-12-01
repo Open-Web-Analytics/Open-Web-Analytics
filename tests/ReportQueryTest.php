@@ -330,7 +330,7 @@ final class ReportQueryTest extends RestControllerTestCase
         $this->assertSame($filters['dimensionFilters'], $resp['data']['query']['dimensionFilters']);
         $this->assertSame($filters['metricFilters'], $resp['data']['query']['metricFilters']);
         $this->assertArrayNotHasKey('constraints', $resp['data']['query']);
-        $this->assertNull($resp['data']['self'], 'a query, not a link');
+        $this->assertArrayNotHasKey('self', $resp['data'], 'a query, not a link');
     }
 
     /** Page views written straight into a Profile's cube: [ yyyymmdd, path, count ]. */

@@ -26,7 +26,7 @@ return function () {
 
     foreach ( MetricSets::SETS as $key => $set ) {
 
-        $names = array_filter( array_map( 'trim', explode( ',', (string) $set['metrics'] ) ) );
+        $names = (array) $set['metrics'];
 
         $out .= sprintf( "| **%s** | %s | %s |\n",
             $cell( $set['label'] ),

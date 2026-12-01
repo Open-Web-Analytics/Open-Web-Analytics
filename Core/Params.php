@@ -34,7 +34,7 @@ namespace OWA\Core;
  * list of metric or dimension names, and `sorts`, a list of { name,
  * descending } (Classes\QueryParts); `filters`, a list of filter parts of
  * one kind (Classes\ConstraintParts::problems()). None is read from a query
- * string.
+ * string: each takes a JSON body's value.
  *
  * Each type is checked with Core\Validation classes (validators()). A
  * parameter given with no value, `name=` or `--name` for a type that is not

@@ -108,7 +108,7 @@ describe( 'asking for the rows', () => {
     test( 'a failed request keeps the total, says so, is not asked again on a redraw, and a later answer clears it', () => {
         document.body.innerHTML = '<div id="trend"></div>';
         const explorer = new OWA.resultSetExplorer( 'trend' );
-        explorer.resultSet = { self: 'https://owa.test/api/index.php?metrics=visits&dimensions=date' };
+        explorer.resultSet = { query: { metrics: [ 'visits' ], dimensions: [ 'date' ] } };
 
         const chart = new OWA.areaChart();
         chart.explorer = explorer;
@@ -117,7 +117,7 @@ describe( 'asking for the rows', () => {
 
         const answers = [];
         const getJSON = OWA.reportQuery.getJSON;
-        OWA.reportQuery.getJSON = ( url, d, done ) => {
+        OWA.reportQuery.getJSON = ( query, done ) => {
             const def = $.Deferred();
             answers.push( { fail: () => def.reject( { status: 500 }, 'error' ), done: ( data ) => { done( data ); def.resolve(); } } );
             return def.promise();
@@ -150,12 +150,12 @@ describe( 'asking for the rows', () => {
 
     test( 'the trend\'s query, by its axis and the grid\'s dimensions, restricted to the rows', () => {
         const chart = new OWA.areaChart();
-        chart.explorer = { resultSet: { self: 'https://owa.test/api/index.php?metrics=visits&dimensions=date&page=2&sort=date&compare=previous_period' } };
+        chart.explorer = { resultSet: { query: { metrics: [ 'visits' ], dimensions: [ 'date' ], page: 2, sort: [ { name: 'date' } ], compare: 'previous_period' } } };
         chart.xDimension = 'date';
 
         const asked = [];
         const getJSON = OWA.reportQuery.getJSON;
-        OWA.reportQuery.getJSON = ( url ) => { asked.push( url ); return $.Deferred().promise(); };
+        OWA.reportQuery.getJSON = ( query ) => { asked.push( query ); return $.Deferred().promise(); };
 
         try {
             expect( chart.plotRows( [ 'browserType' ], ROWS ) ).toBe( true );
@@ -166,11 +166,10 @@ describe( 'asking for the rows', () => {
         }
 
         expect( asked ).toHaveLength( 1 );
-        const url = new URL( asked[0] );
-        expect( url.searchParams.get( 'dimensions' ) ).toBe( 'date,browserType' );
-        expect( JSON.parse( url.searchParams.get( 'rowValues' ) ) ).toEqual( { browserType: [ 'Chrome', 'Safari' ] } );
-        expect( url.searchParams.get( 'compare' ) ).toBe( 'previous_period' );
-        expect( url.searchParams.has( 'page' ) ).toBe( false );
+        expect( asked[0].dimensions ).toEqual( ['date', 'browserType'] );
+        expect( asked[0].rowValues ).toEqual( { browserType: [ 'Chrome', 'Safari' ] } );
+        expect( asked[0].compare ).toBe( 'previous_period' );
+        expect( asked[0] ).not.toHaveProperty( 'page' );
     } );
 } );
 
@@ -388,7 +387,7 @@ describe( 'OWA.linkTrendToGrid', () => {
     function grid( rows ) {
         return {
             resultSet: {
-                self: 'https://owa.test/api/index.php?metrics=visits&dimensions=browserType%2CosType',
+                query: { metrics: [ 'visits' ], dimensions: [ 'browserType', 'osType' ] },
                 resultsRows: rows.map( ( [ b, o ] ) => ( {
                     browserType: { value: b, formatted_value: b },
                     osType: { value: o, formatted_value: o },
@@ -424,7 +423,7 @@ describe( 'OWA.linkTrendToGrid', () => {
     describe( 'the chart\'s metric and the grid\'s sort are one choice', () => {
 
         const sortedBy = ( column ) => ( {
-            self: 'https://owa.test/api/index.php?metrics=visits,pageViews&dimensions=browserType',
+            query: { metrics: [ 'visits', 'pageViews' ], dimensions: [ 'browserType' ] },
             sortColumn: column, sortOrder: 'desc',
             resultsRows: [ {
                 browserType: { value: 'Chrome', formatted_value: 'Chrome', result_type: 'dimension' },

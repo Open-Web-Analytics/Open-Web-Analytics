@@ -147,8 +147,8 @@ final class ReportAsOfTest extends TestCase
     private function results(string $start, string $end)
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('date'));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ 'date' ] );
         $rsm->setSiteId(self::SITE);
         $rsm->setTimePeriod('date_range', $start, $end);
 

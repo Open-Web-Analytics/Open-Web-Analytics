@@ -132,20 +132,20 @@ final class TypedConstraintRowsTest extends TestCase
     }
 
     /** The page paths a constraint selects, sorted. */
-    private function paths(string $constraints): array
+    private function paths(array $filters): array
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('pagePath'));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ 'pagePath' ] );
         $rsm->setTimePeriod('date_range', '20261001', '20261130');
         $rsm->setSiteId(self::SITE);
-        $rsm->setConstraints($rsm->parseConstraintsString($constraints));
+        owa_test_set_filters($rsm, $filters);
         $rsm->setLimit(100);
 
         $rs = $rsm->getResults();
 
-        $this->assertSame([], (array) $rs->errors, $constraints);
+        $this->assertSame([], (array) $rs->errors, json_encode($filters));
 
         $out = [];
 
@@ -160,15 +160,15 @@ final class TypedConstraintRowsTest extends TestCase
 
     public function testANumbersNotSetIsTheNullRowAndNotTheZero(): void
     {
-        $this->assertSame(['/p1'], $this->paths('priorSessionCount==(not set)'));
-        $this->assertSame(['/p0', '/p2'], $this->paths('priorSessionCount!=(not set)'));
+        $this->assertSame(['/p1'], $this->paths([['dimension' => 'priorSessionCount', 'operator' => 'empty']]));
+        $this->assertSame(['/p0', '/p2'], $this->paths([['dimension' => 'priorSessionCount', 'operator' => 'notEmpty']]));
     }
 
     public function testUnknownSelectsTheUnresolvedRows(): void
     {
-        $this->assertSame(['/p0'], $this->paths('firstSource==(unknown)'));
-        $this->assertSame(['/p1', '/p2'], $this->paths('firstSource!=(unknown)'));
-        $this->assertSame(['/p1'], $this->paths('newVsReturning==(unknown)'));
+        $this->assertSame(['/p0'], $this->paths([['dimension' => 'firstSource', 'value' => '(unknown)']]));
+        $this->assertSame(['/p1', '/p2'], $this->paths([['dimension' => 'firstSource', 'operator' => '!=', 'value' => '(unknown)']]));
+        $this->assertSame(['/p1'], $this->paths([['dimension' => 'newVsReturning', 'value' => '(unknown)']]));
     }
 
     public function testATranslatedWordSelectsItsStoredRows(): void
@@ -176,17 +176,17 @@ final class TypedConstraintRowsTest extends TestCase
         Strings::useLocale('fr_FR');
         Strings::useTranslations(['New' => 'Nouveau', 'Returning' => 'Connu']);
 
-        $this->assertSame(['/p0'], $this->paths('newVsReturning==Nouveau'));
-        $this->assertSame(['/p2'], $this->paths('newVsReturning==Connu'));
-        $this->assertSame(['/p0'], $this->paths('newVsReturning==New'));
+        $this->assertSame(['/p0'], $this->paths([['dimension' => 'newVsReturning', 'value' => 'Nouveau']]));
+        $this->assertSame(['/p2'], $this->paths([['dimension' => 'newVsReturning', 'value' => 'Connu']]));
+        $this->assertSame(['/p0'], $this->paths([['dimension' => 'newVsReturning', 'value' => 'New']]));
     }
 
     public function testATypedDateSelectsSessionsByDay(): void
     {
-        $this->assertSame(['/p0'], $this->paths('sessionStartTime<20261101'));
-        $this->assertSame(['/p1'], $this->paths('sessionStartTime==20261101'));
-        $this->assertSame(['/p2'], $this->paths('sessionStartTime>20261101'));
-        $this->assertSame(['/p0', '/p2'], $this->paths('sessionStartTime!=20261101'));
+        $this->assertSame(['/p0'], $this->paths([['dimension' => 'sessionStartTime', 'operator' => '<', 'value' => '20261101']]));
+        $this->assertSame(['/p1'], $this->paths([['dimension' => 'sessionStartTime', 'value' => '20261101']]));
+        $this->assertSame(['/p2'], $this->paths([['dimension' => 'sessionStartTime', 'operator' => '>', 'value' => '20261101']]));
+        $this->assertSame(['/p0', '/p2'], $this->paths([['dimension' => 'sessionStartTime', 'operator' => '!=', 'value' => '20261101']]));
     }
 
     /** And the stored words are shown in the locale. */
@@ -197,8 +197,8 @@ final class TypedConstraintRowsTest extends TestCase
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('newVsReturning'));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ 'newVsReturning' ] );
         $rsm->setTimePeriod('date_range', '20261001', '20261130');
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(100);

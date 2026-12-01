@@ -69,10 +69,11 @@ test.describe('pages report', () => {
         await openReportNoTabs(page, { reportId: 'pages' });
 
         await page.evaluate(() => {
-            const url = new URL(window.dim.resultSet.self, window.location.href);
-            url.searchParams.set('dimensions', 'pagePathPlusQuery');
-            url.searchParams.set('sort', 'pageViews-');
-            window.dim.getNewResultSet(url.href);
+            window.dim.getNewResultSet(window.dim.queryWith({
+                dimensions: ['pagePathPlusQuery'],
+                sort: [{ name: 'pageViews', descending: true }],
+                page: null,
+            }));
         });
 
         await expect(page.locator('.owa_gridTable thead th', { hasText: 'Page Path + Query String' }).first()).toBeVisible();
@@ -99,8 +100,9 @@ test.describe('pages report', () => {
         expect(location).toMatch(/^https:\/\/owa-e2e\.example\.test\/pricing#owa_overlay\./);
 
         const overlay = JSON.parse(Buffer.from(decodeURIComponent(location.split('#owa_overlay.')[1]), 'base64').toString());
-        const constraints = new URL(overlay.api_url).searchParams.get('constraints');
-        expect(constraints).toBe('pagePath==/pricing,eventName==click');
+        const api = new URL(overlay.api_url).searchParams;
+        expect(api.get('pagePath')).toBe('/pricing');
+        expect(api.get('dimensionFilters')).toBeNull();
     });
 });
 

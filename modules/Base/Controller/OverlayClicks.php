@@ -5,8 +5,9 @@ namespace OWA\Module\Base\Controller;
  * GET base/overlay/clicks: the heatmap overlay's clicks (OverlayLauncher), a
  * report query (Classes\ReportQueryRunner) signed in by the overlay's token
  * (Controller\Rest\Overlay). The token binds the query
- * (Core\OverlayToken::SCOPE), its constraints the resource. Reports are
- * otherwise asked of base.reportQueryAjax and POST base/v2/reports.
+ * (Core\OverlayToken::SCOPE), its pagePath or pagePathPlusQuery the
+ * resource. The query is the heatmap's, of that page; no other is asked here.
+ * Reports are otherwise asked of base.reportQueryAjax and POST base/v2/reports.
  *
  * view_reports, and access to the Property the request names. A siteId
  * filters to that Profile.
@@ -30,7 +31,6 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
      */
     public static function params() {
 
-        $text = [ 'type' => 'string', 'value' => '<text>' ];
         $time = [ 'type' => 'integer', 'min' => 0, 'value' => '<unix time>' ];
 
         return [
@@ -42,16 +42,15 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
                 'type'        => 'profile',
                 'description' => 'One of the Property\'s Profiles, to report on it alone. Names the Property when propertyId is not given.',
             ],
-            'metrics' => [
+            'pagePath' => [
                 'type'        => 'string',
-                'value'       => '<metric>[,<metric>...]',
-                'required'    => true,
-                'description' => 'The metrics, separated by commas.',
+                'value'       => '<path>',
+                'description' => 'The page, by its path: the clicks of every query string of it. Or pagePathPlusQuery.',
             ],
-            'dimensions' => [
+            'pagePathPlusQuery' => [
                 'type'        => 'string',
-                'value'       => '<dimension>[,<dimension>...]',
-                'description' => 'The dimensions to break the metrics down by, separated by commas.',
+                'value'       => '<path and query string>',
+                'description' => 'The page, by its path and query string. Or pagePath.',
             ],
             'period' => [
                 'type'        => 'select',
@@ -72,14 +71,6 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             ],
             'endTime' => $time + [
                 'description' => 'The end of a time range in Unix time, with startTime.',
-            ],
-            'constraints' => $text + [
-                'value'       => '<name><operator><value>[,...]',
-                'description' => 'Conditions on dimensions and metrics, separated by commas (Classes\\ConstraintParts).',
-            ],
-            'sort' => $text + [
-                'value'       => '<name>[-][,...]',
-                'description' => 'The sort order: names separated by commas, each followed by - for descending.',
             ],
             'page' => [
                 'type'        => 'integer',
@@ -154,6 +145,11 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             return $this->answer( 422, \OWA\Core\CoreAPI::t( 'Name the Property with propertyId, or a Profile with siteId.' ) );
         }
 
+        if ( (string) $this->param( 'pagePath' ) === '' && (string) $this->param( 'pagePathPlusQuery' ) === '' ) {
+
+            return $this->answer( 422, \OWA\Core\CoreAPI::t( 'Name the page with pagePath or pagePathPlusQuery.' ) );
+        }
+
         $response = $this->runner()->run();
 
         return $this->answer( \OWA\Module\Base\Classes\ReportQueryRunner::statusOf( $response ),
@@ -174,13 +170,22 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             $values[ $name ] = $this->param( $name );
         }
 
-        // The link carries them as text; the query takes lists.
-        foreach ( [ 'metrics', 'dimensions', 'sort' ] as $name ) {
+        // The heatmap's query, of the one page the token was minted for: its
+        // clicks, by position, ordered by position alone -- a group's count
+        // can change between pages when the cube is rebuilt, its position
+        // cannot.
+        $values['metrics']        = [ 'eventCount' ];
+        $values['dimensions']     = OverlayLauncher::HEATMAP_DIMENSIONS;
+        $values['sort']           = array_map( static fn ( $name ) => [ 'name' => $name ], OverlayLauncher::HEATMAP_DIMENSIONS );
+        $values['resultsPerPage'] = $values['resultsPerPage'] ?? 1000;
 
-            $values[ $name ] = (string) $values[ $name ] !== ''
-                ? \OWA\Module\Base\Classes\QueryParts::fromText( $name, (string) $values[ $name ] ) : null;
-        }
+        $page = (string) $this->param( 'pagePath' ) !== ''
+            ? [ 'dimension' => 'pagePath', 'value' => (string) $this->param( 'pagePath' ) ]
+            : [ 'dimension' => 'pagePathPlusQuery', 'value' => (string) $this->param( 'pagePathPlusQuery' ) ];
 
-        return new \OWA\Module\Base\Classes\ReportQueryRunner( $values, (string) $this->param( 'constraints' ) );
+        $runner = new \OWA\Module\Base\Classes\ReportQueryRunner( $values );
+        $runner->setFilters( [ $page, [ 'dimension' => 'eventName', 'value' => 'click' ] ] );
+
+        return $runner;
     }
 }

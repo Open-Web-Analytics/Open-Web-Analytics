@@ -16,7 +16,7 @@ namespace OWA\Module\Base\Update;
  * Every row of owa_custom_report is read: a report's settings.constraints and
  * each widget's constraints, and a funnel's constraints. A filter already
  * parts is left alone, so up() can run twice. down() writes a filter back as
- * text (ConstraintParts::toText()), which is the string the editor wrote.
+ * text (textOf()), which is the string the editor wrote.
  *
  * WHICH FILTERS WERE PARTS BEFORE. down() turns back into text only what was
  * text before up():
@@ -120,7 +120,7 @@ class Update109 extends \OWA\Core\Update {
                 return $filter;
             }
 
-            $parts  = \OWA\Module\Base\Classes\ConstraintParts::fromText( $filter );
+            $parts  = self::partsOf( $filter );
             $unread = $unread || $parts === null;
 
             return $parts;
@@ -146,7 +146,7 @@ class Update109 extends \OWA\Core\Update {
                 return $filter;
             }
 
-            return is_array( $filter ) ? \OWA\Module\Base\Classes\ConstraintParts::toText( $filter ) : $filter;
+            return is_array( $filter ) ? self::textOf( $filter ) : $filter;
         } );
     }
 
@@ -406,5 +406,163 @@ class Update109 extends \OWA\Core\Update {
             'parts' => \OWA\Module\Base\Classes\ReportOverrides::hashOf( $shipped ),
             'text'  => \OWA\Module\Base\Classes\ReportOverrides::hashOf( $before ),
         ];
+    }
+
+    /*
+     * The filter text this update reads and down() writes: the form a filter
+     * was stored in before it, kept here, where it is still needed.
+     */
+
+    /**
+     * Parts as text.
+     *
+     * Every value is escaped (self::escape()), so a comma
+     * or % in it stays its own. A part's fromParam value is read from
+     * $values. The text is not URL-encoded here: the link that carries it is
+     * (Template::makeLink()).
+     *
+     * @param  array<mixed>          $parts
+     * @param  array<string, string> $values parameter name => value, for a part's fromParam
+     * @return string
+     */
+    public static function textOf( array $parts, array $values = [] ) {
+
+        $out = [];
+
+        foreach ( $parts as $part ) {
+
+            $part     = (array) $part;
+            $operator = isset( $part['operator'] ) ? (string) $part['operator'] : '==';
+
+            if ( isset( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
+
+                $out[] = \OWA\Module\Base\Classes\ConstraintParts::nameOf( $part ) . \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $operator ];
+                continue;
+            }
+
+            if ( array_key_exists( 'fromParam', $part ) ) {
+
+                $name  = (string) $part['fromParam'];
+                $value = isset( $values[ $name ] ) ? $values[ $name ] : '';
+
+            } else {
+
+                $value = isset( $part['value'] ) ? $part['value'] : '';
+            }
+
+            $out[] = \OWA\Module\Base\Classes\ConstraintParts::nameOf( $part ) . $operator . self::escape( (string) $value );
+        }
+
+        return implode( ',', $out );
+    }
+
+    /**
+     * Text as parts, or null when a clause has no operator after a name.
+     *
+     * Split as ResultSetManager reads it (clause()). `name==(not set)` is the
+     * part `empty`, `name!=(not set)` the part `notEmpty`. `==` is left out,
+     * as an author leaves it out. An empty clause -- between two commas, or
+     * after the last -- is no part.
+     *
+     * @param  string $text
+     * @return list<array{dimension: string, operator?: string, value?: string}>|null
+     */
+    public static function partsOf( $text ) {
+
+        $parts = [];
+
+        foreach ( explode( ',', (string) $text ) as $clause ) {
+
+            if ( trim( $clause ) === '' ) {
+
+                continue;
+            }
+
+            $c = self::clause( $clause );
+
+            if ( $c === null ) {
+
+                return null;
+            }
+
+            $part = [ 'dimension' => trim( $c['name'] ) ];
+            $test = array_search( $c['operator'] . trim( $c['value'] ), \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS, true );
+
+            if ( $test !== false ) {
+
+                $part['operator'] = $test;
+
+            } else {
+
+                if ( $c['operator'] !== '==' ) {
+
+                    $part['operator'] = $c['operator'];
+                }
+
+                $part['value'] = $c['value'];
+            }
+
+            $parts[] = $part;
+        }
+
+        return $parts;
+    }
+
+    /**
+     * One clause of the text as name, operator and value, or null when no
+     * operator follows a name.
+     *
+     * At the first operator, in the order of ResultSetManager::
+     * CONSTRAINT_OPERATORS, found after the clause's first character; the
+     * value may hold one too. The value has escape()'s escapes read
+     * back. The name and the value are as written.
+     *
+     * @param  string $clause
+     * @return array{name: string, operator: string, value: string}|null
+     */
+    private static function clause( $clause ) {
+
+        $clause = (string) $clause;
+
+        foreach ( array_keys( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS ) as $operator ) {
+
+            if ( strpos( $clause, $operator ) ) {
+
+                list( $name, $value ) = explode( $operator, $clause, 2 );
+
+                return [
+                    'name'     => $name,
+                    'operator' => $operator,
+                    'value'    => self::unescape( $value ),
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A value as filter text held it: each % as %25 and each comma as %2C.
+     *
+     * @param  string $value
+     * @return string
+     */
+    private static function escape( $value ) {
+
+        return str_replace( [ '%', ',' ], [ '%25', '%2C' ], (string) $value );
+    }
+
+    /**
+     * A value with escape()'s escapes read back; any other % is the value's own.
+     *
+     * @param  string $value
+     * @return string
+     */
+    private static function unescape( $value ) {
+
+        return (string) preg_replace_callback( '/%(25|2C)/i', static function ( $m ) {
+
+            return $m[1] === '25' ? '%' : ',';
+        }, (string) $value );
     }
 }

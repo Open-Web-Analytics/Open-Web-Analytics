@@ -67,7 +67,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
     test.skip(!SELFHOST,
         'Provisions a site, clicks and a recording; runs only under the self-host e2e runner.');
 
-    /** @type {{site_id:string, page_path:string, constraints:string, recording_id:string, heatmap_token:string, heatmap_metrics:string, heatmap_dimensions:string, player_token:string, clicks:number, anchored_clicks:number, anchor:string, domstream_module_activated:boolean}} */
+    /** @type {{site_id:string, page_path:string, recording_id:string, heatmap_token:string, player_token:string, clicks:number, anchored_clicks:number, anchor:string, domstream_module_activated:boolean}} */
     let fx;
 
     test.beforeAll(() => {
@@ -139,13 +139,10 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
     test('the heatmap fetches its click data from another origin', async ({ page }, testInfo) => {
         const { fetches, consoleErrors, apiRoot, pageRoot } = await runOverlay(page, testInfo, {
             action: 'loadHeatmap',
-            // An ordinary dimensional query: clicks grouped by coordinate,
-            // constrained on the page.
+            // The page; the route asks the query of its clicks.
             apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
-                + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
-                + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
-                + '&owa_constraints=' + encodeURIComponent(fx.constraints)
+                + '&owa_pagePath=' + encodeURIComponent(fx.page_path)
                 + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
             extra: '&pagePath=' + encodeURIComponent(fx.page_path),
         });
@@ -250,10 +247,8 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
             const { fetches } = await runOverlay(page, testInfo, {
                 action: 'loadHeatmap',
                 apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
-                    + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
-                    + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                     + '&owa_siteId=' + encodeURIComponent(fx.site_id)
-                    + '&owa_constraints=' + encodeURIComponent(fx.constraints)
+                    + '&owa_pagePath=' + encodeURIComponent(fx.page_path)
                     + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
             });
 
@@ -368,10 +363,8 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         const { fetches } = await runOverlay(page, testInfo, {
             action: 'loadHeatmap',
             apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
-                + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
-                + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
-                + '&owa_constraints=' + encodeURIComponent('pagePath==/some-other-page')
+                + '&owa_pagePath=' + encodeURIComponent('/some-other-page')
                 + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
         });
 

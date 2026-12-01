@@ -22,10 +22,10 @@ import { OWA } from './owa.format.js';
  * names the report whose tabs are built.
  *
  * THE GLOBALS STAY. The page, e2e specs and code outside this repository read
- * each widget's variables by name: the explorer as `<name>`, its query's URL as `<name>url`
- * (OWA.reportQuery.url()), a grid's
+ * each widget's variables by name: the explorer as `<name>`, its query as `<name>query`
+ * (an object, OWA.reportQuery), a grid's
  * column link as `<name>link`, a broken-out trend's grid as `<name>Breakdown`
- * (with `<name>Breakdownurl`), and a metric set's tab as `owaSet_<set>`. They
+ * (with `<name>Breakdownquery`), and a metric set's tab as `owaSet_<set>`. They
  * are published on window under those names.
  *
  * They are created on DOMContentLoaded rather than while the page parses. The
@@ -67,7 +67,7 @@ export function publish( name, value ) {
 
 /**
  * A result-set explorer for a widget, with its options set and its render
- * commands queued, published as `<name>` and its query's URL as `<name>url`.
+ * commands queued, published as `<name>` and its query as `<name>query`.
  *
  * `options` is { group: { key: value } }, each value assigned to
  * explorer.options[group][key]; the queue's entries are pushed as given and run
@@ -79,15 +79,15 @@ export function publish( name, value ) {
 export function explorer( desc ) {
 
     var options = desc.options || {};
-    var url     = OWA.reportQuery.url( desc.query || {} );
+    var query   = OWA.reportQuery.with( desc.query || {}, {} );
 
-    publish( desc.name + 'url', url );
+    publish( desc.name + 'query', query );
 
     var rse = new OWA.resultSetExplorer( desc.container );
 
     publish( desc.name, rse );
 
-    rse.setDataLoadUrl( url );
+    rse.setDataLoadQuery( query );
 
     Object.keys( options ).forEach( function ( group ) {
 

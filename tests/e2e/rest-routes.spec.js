@@ -86,7 +86,7 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
      * parameters answers 400, which still shows that it resolved and ran.
      */
     const QUERIES = {
-        'GET base/overlay/clicks':           'owa_metrics=pageViews&owa_siteId={site}',
+        'GET base/overlay/clicks':           'owa_pagePath=%2F&owa_siteId={site}',
         'GET domstream/overlay/recording':   'owa_siteId={site}&owa_recording_id=1',
     };
 

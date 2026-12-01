@@ -23,7 +23,11 @@ namespace OWA\Module\Domstream\Controller;
  * @phpstan-import-type Cell from \OWA\Module\Base\Classes\PaginatedResultSet
  * @phpstan-import-type ResultRow from \OWA\Module\Base\Classes\PaginatedResultSet
  */
-class ReportDomstreams extends \OWA\Core\ReportController {
+class ReportDomstreams extends \OWA\Core\ReportController implements \OWA\Module\Base\Classes\ReaderFilteredReport {
+
+    /** @var array{dimensionFilters: mixed, metricFilters: mixed} the reader's filters (setReaderFilters()) */
+    private $readerFilters = [ 'dimensionFilters' => [], 'metricFilters' => [] ];
+
 
     const PER_PAGE = 50;
 
@@ -48,7 +52,8 @@ class ReportDomstreams extends \OWA\Core\ReportController {
         $filter = $this->segment()->options();
         $this->set( 'domstreams_filter_dimensions', $filter['dimensions'] );
         $this->set( 'domstreams_filter_metrics',    $filter['metrics'] );
-        $this->set( 'domstreams_constraints',       $this->segment()->getConstraints() );
+        $this->set( 'domstreams_filters',           $this->segment()->getFilters() );
+        $this->set( 'domstreams_page_path',         $page_path );
 
         $subjects = $this->segment()->subjects( self::SCOPE );
 
@@ -72,7 +77,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
             'template' => 'report_domstreams.php',
             'vars'     => [ 'domstreams', 'domstreams_pagination', 'domstreams_total',
                             'domstreams_filter_dimensions', 'domstreams_filter_metrics',
-                            'domstreams_constraints', 'domstreams_segment_error' ] ] );
+                            'domstreams_filters', 'domstreams_segment_error', 'domstreams_page_path' ] ] );
     }
 
     /**
@@ -80,7 +85,7 @@ class ReportDomstreams extends \OWA\Core\ReportController {
      *
      * @return \OWA\Module\Base\Classes\ReportSegment
      */
-    private function segment() {
+    protected function segment() {
 
         if ( ! $this->segment ) {
 
@@ -89,11 +94,34 @@ class ReportDomstreams extends \OWA\Core\ReportController {
                 $this->getParam( 'period' ),
                 $this->getParam( 'startDate' ),
                 $this->getParam( 'endDate' ),
-                (string) $this->getParam( 'constraints' )
+                $this->readerFilters()
             );
         }
 
         return $this->segment;
+    }
+
+    /**
+     * The reader's filters: none on the page, which takes none from its URL;
+     * those domstream.recordingsRowsAjax gives (setReaderFilters()).
+     *
+     * @return array{dimensionFilters: mixed, metricFilters: mixed}
+     */
+    protected function readerFilters() {
+
+        return $this->readerFilters;
+    }
+
+    /**
+     * The reader's filters, as domstream.recordingsRowsAjax took them from its JSON body
+     * (Controller\Traits\ReportRows): checked there as every query's are.
+     *
+     * @param  array{dimensionFilters: mixed, metricFilters: mixed} $filters
+     * @return void
+     */
+    public function setReaderFilters( array $filters ) {
+
+        $this->readerFilters = $filters;
     }
 
     /**

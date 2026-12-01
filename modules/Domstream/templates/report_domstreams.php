@@ -40,13 +40,16 @@ $owa_rows              = isset( $owa_table['resultsRows'] ) ? $owa_table['result
         ?>
     </span>
 
-    <span class="owa_reportControl owa_reportControlRight">
+    <span class="owa_reportControl owa_reportControlRight" data-rows-part="total">
         <?php $view->out( sprintf( \OWA\Core\CoreAPI::tn( '%s recording', '%s recordings', (int) $view->get('domstreams_total') ),
             number_format( (int) $view->get('domstreams_total') ) ) );?>
     </span>
 
     <div style="clear:both;"></div>
 </div>
+
+<?php // What a change in the filters, or another page, draws again (owa.rowsReport.js). ?>
+<div data-rows-part="body">
 
 <?php if ( $view->get('domstreams_segment_error') ): ?>
 <?php
@@ -59,11 +62,11 @@ $owa_rows              = isset( $owa_table['resultsRows'] ) ? $owa_table['result
 <div class="notice" role="status"><?php $view->out( $view->get('domstreams_segment_error') ); ?></div>
 <?php endif; ?>
 
-<?php if ( $owa_rows ):?>
-
 <div class="owa_reportSectionContent">
-    <div id="domstreams-grid"></div>
+    <div id="domstreams-grid" data-ui="domstreams:grid"></div>
 </div>
+
+<?php if ( $owa_rows ):?>
 
 <?php echo $view->makePaginationFromResultSet(
     $view->get('domstreams_pagination'),
@@ -76,6 +79,8 @@ $owa_rows              = isset( $owa_table['resultsRows'] ) ? $owa_table['result
     <?php $view->out( \OWA\Core\CoreAPI::t( 'There are no recordings for this period.' ) ); ?>
 </div>
 <?php endif;?>
+
+</div>
 
 <?php
     /*
@@ -93,14 +98,16 @@ $owa_rows              = isset( $owa_table['resultsRows'] ) ? $owa_table['result
     'grid'        => 'domstreams-grid',
     'item'        => 'domstreams',
     'table'       => $owa_table,
+    // Asked again, filtered or another page, with the filters in the JSON body.
+    'rows'        => $view->rowsRequest( 'domstream.recordingsRowsAjax',
+        array_filter( [ 'pagePath' => (string) $view->get('domstreams_page_path') ] ) ),
     'gridOptions' => [ 'columnFormatters' => [ 'play' => 'overlayLink' ] ],
     'filter'      => [
         'ids'         => 'domstream',
         'item'        => 'domstreamConstraints',
-        'firstPage'   => true,
         'dimensions'  => $owa_filter_dimensions,
         'metrics'     => $owa_filter_metrics,
-        'constraints' => (string) $view->get('domstreams_constraints'),
+        'filters'     => $view->get('domstreams_filters'),
     ],
     'sizedWindow' => [ 'link' => 'a.owa_overlayLink', 'name' => 'OWA Recording' ],
 ] ); ?></script>

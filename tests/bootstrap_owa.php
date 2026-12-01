@@ -353,3 +353,17 @@ function owa_test_controller( string $class, array $params ): object {
         \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', $was );
     }
 }
+
+/**
+ * Filter a query by these parts, each a dimension's or a metric's: a part
+ * naming a `metric` goes to metricFilters, any other to dimensionFilters.
+ *
+ * @param list<array<string, mixed>> $parts
+ */
+function owa_test_set_filters(\OWA\Module\Base\Classes\ResultSetManager $rsm, array $parts): void
+{
+    $metric = static fn ($part) => is_array($part) && array_key_exists('metric', $part);
+
+    $rsm->setFilters(array_values(array_filter($parts, static fn ($part) => ! $metric($part))),
+        array_values(array_filter($parts, $metric)));
+}

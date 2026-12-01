@@ -161,7 +161,7 @@ final class TemplateLatentVarTest extends TestCase
                     // cannot offer a step the save then refuses.
                     'maxSteps' => 10,
                     // The funnel's filter, and what it may filter on.
-                    'constraints' => '', 'dimensionChoices' => [],
+                    'dimensionFilters' => '', 'dimensionChoices' => [],
                 ],
                 ['name="name"', 'name="stepEvent[]"', 'name="stepConditionValue[0][]"', 'id="owa_funnelVocabulary"',
                  'name="visualizationType"'],

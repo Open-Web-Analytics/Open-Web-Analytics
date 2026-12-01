@@ -27,7 +27,7 @@ final class ReportRegistryTest extends TestCase
     /** Report-defining keys: what a report IS, as opposed to request scaffolding. */
     private const DEFINING = [
         'subview', 'view_method', 'metrics', 'dimensions', 'sort', 'resultsPerPage',
-        'constraints', 'trendChartMetric', 'gridTitle',
+        'filters', 'trendChartMetric', 'gridTitle',
         'excludeColumns', 'dimensionLink', 'dimension', 'title', 'titleSuffix',
     ];
 
@@ -263,8 +263,8 @@ final class ReportRegistryTest extends TestCase
             'pagePath' => Harness::SENTINEL,
         ] ) )->doAction();
 
-        $this->assertStringContainsString( Harness::SENTINEL, (string) ( $viaId['constraints'] ?? '' ),
-            'the delegated report built its constraint without the parameter' );
+        $this->assertStringContainsString( Harness::SENTINEL, (string) json_encode( $viaId['filters'] ?? [] ),
+            'the delegated report built its filter without the parameter' );
     }
 
     public function testAnUnknownIdIsRefusedRatherThanDispatched(): void

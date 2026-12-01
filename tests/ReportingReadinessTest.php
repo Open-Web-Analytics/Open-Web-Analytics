@@ -268,8 +268,8 @@ final class ReportingReadinessTest extends TestCase
         $this->assertSame(409, \OWA\Module\Base\Classes\ReportQueryRunner::statusOf($response));
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-        $rsm->metrics = $rsm->metricsStringToArray('sessions,pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('date'));
+        $rsm->setMetrics( [ 'sessions', 'pageViews' ] );
+        $rsm->setDimensions( [ 'date' ] );
         $rsm->setSiteId(self::WAITING_SITE);
         $rsm->setTimePeriod('last_seven_days');
 

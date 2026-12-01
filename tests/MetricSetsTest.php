@@ -34,7 +34,7 @@ final class MetricSetsTest extends TestCase
             $this->assertNotEmpty( $default[ $key ], "the default set has no $key" );
         }
 
-        $this->assertStringContainsString( 'sessions', $default['metrics'] );
+        $this->assertContains( 'sessions', $default['metrics'] );
     }
 
     /**
@@ -69,10 +69,14 @@ final class MetricSetsTest extends TestCase
             $this->assertSame( [ 'label', 'metrics', 'chartMetric' ], array_keys( $set ),
                 "set '$key' is not the shape the renderer expects" );
 
-            foreach ( $set as $field => $value ) {
-                $this->assertIsString( $value, "set '$key' has a non-string $field" );
-                $this->assertNotSame( '', $value, "set '$key' has an empty $field" );
+            foreach ( [ 'label', 'chartMetric' ] as $field ) {
+                $this->assertIsString( $set[ $field ], "set '$key' has a non-string $field" );
+                $this->assertNotSame( '', $set[ $field ], "set '$key' has an empty $field" );
             }
+
+            $this->assertIsList( $set['metrics'], "set '$key' has metrics that are not a list" );
+            $this->assertNotSame( [], $set['metrics'], "set '$key' has no metrics" );
+            $this->assertContainsOnly( 'string', $set['metrics'] );
         }
     }
 

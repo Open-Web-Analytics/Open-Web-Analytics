@@ -215,8 +215,8 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray($metrics);
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimensions));
+        $rsm->setMetrics(explode(',', $metrics));
+        $rsm->setDimensions(explode(',', $dimensions));
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId($siteId);
         $rsm->setLimit(25);
@@ -276,7 +276,7 @@ final class CubeReportingTest extends TestCase
 
             $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-            $rsm->metrics = $rsm->metricsStringToArray($metrics);
+            $rsm->setMetrics(explode(',', $metrics));
             $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
             $rsm->setSiteId(self::SITE);
             $rsm->setLimit(25);
@@ -472,8 +472,8 @@ final class CubeReportingTest extends TestCase
             }
         };
 
-        $rsm->metrics = $rsm->metricsStringToArray('eventCount');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('eventName'));
+        $rsm->setMetrics( [ 'eventCount' ] );
+        $rsm->setDimensions( [ 'eventName' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(1);
@@ -788,14 +788,14 @@ final class CubeReportingTest extends TestCase
      */
     public function testAReportCanBeFilteredByAConditionalMetric(): void
     {
-        $rows = function (string $constraint): array {
+        $rows = function (array $filters): array {
 
             $rsm = $this->manager('pageViews', 'pagePath');
-            $rsm->setConstraints($rsm->parseConstraintsString($constraint));
+            owa_test_set_filters($rsm, $filters);
 
             $rs = $rsm->getResults();
 
-            $this->assertSame([], (array) $rs->errors, $constraint . ' did not resolve');
+            $this->assertSame([], (array) $rs->errors, json_encode($filters) . ' did not resolve');
 
             $out = [];
 
@@ -817,16 +817,16 @@ final class CubeReportingTest extends TestCase
         };
 
         // The fixture: /one has two page views, /two has two, /buy has none.
-        $this->assertSame(['/one' => 2, '/two' => 2], $rows('pageViews>1'));
+        $this->assertSame(['/one' => 2, '/two' => 2], $rows([['metric' => 'pageViews', 'operator' => '>', 'value' => '1']]));
 
         // A threshold nothing clears returns nothing -- which is the answer the
         // broken clause also gave, so the assertion above is what distinguishes
         // them and this one only guards the boundary.
-        $this->assertSame([], $rows('pageViews>2'));
+        $this->assertSame([], $rows([['metric' => 'pageViews', 'operator' => '>', 'value' => '2']]));
 
         // And the filter is on the metric, not on the rows it counts: /buy has
         // events but no page views, so it is absent above and present here.
-        $this->assertArrayHasKey('/buy', $rows('eventCount>1'));
+        $this->assertArrayHasKey('/buy', $rows([['metric' => 'eventCount', 'operator' => '>', 'value' => '1']]));
     }
 
     /**
@@ -837,14 +837,14 @@ final class CubeReportingTest extends TestCase
      */
     public function testTheTotalsOfAMetricFilteredGridAreOfTheGroupsItKeeps(): void
     {
-        $totals = function (string $constraint, string $dimensions = 'pagePath'): array {
+        $totals = function (array $filters, string $dimensions = 'pagePath'): array {
 
             $rsm = $this->manager('eventCount,totalUsers,sessions,eventsPerSession', $dimensions);
-            $rsm->setConstraints($rsm->parseConstraintsString($constraint));
+            owa_test_set_filters($rsm, $filters);
 
             $rs = $rsm->getResults();
 
-            $this->assertSame([], (array) $rs->errors, $constraint);
+            $this->assertSame([], (array) $rs->errors, json_encode($filters));
 
             $out = [];
 
@@ -856,16 +856,16 @@ final class CubeReportingTest extends TestCase
         };
 
         $this->assertSame(['eventCount' => 6.0, 'totalUsers' => 2.0, 'sessions' => 2.0, 'eventsPerSession' => 3.0],
-            $totals('eventCount>2'), 'the first visitor is in both groups and counted once');
+            $totals([['metric' => 'eventCount', 'operator' => '>', 'value' => '2']]), 'the first visitor is in both groups and counted once');
 
         $this->assertSame(['eventCount' => 2.0, 'totalUsers' => 1.0, 'sessions' => 1.0, 'eventsPerSession' => 2.0],
-            $totals('eventCount<3'), 'a total below the grand total\'s');
+            $totals([['metric' => 'eventCount', 'operator' => '<', 'value' => '3']]), 'a total below the grand total\'s');
 
         // Beside a dimension filter, and by two dimensions.
         $this->assertSame(['eventCount' => 3.0, 'totalUsers' => 2.0, 'sessions' => 2.0, 'eventsPerSession' => 1.5],
-            $totals('eventCount>2,pagePath==/two'));
+            $totals([['metric' => 'eventCount', 'operator' => '>', 'value' => '2'], ['dimension' => 'pagePath', 'value' => '/two']]));
         $this->assertSame(['eventCount' => 6.0, 'totalUsers' => 2.0, 'sessions' => 2.0, 'eventsPerSession' => 3.0],
-            $totals('eventCount>1', 'pagePath,eventName'), 'the session_start and the click go');
+            $totals([['metric' => 'eventCount', 'operator' => '>', 'value' => '1']], 'pagePath,eventName'), 'the session_start and the click go');
     }
 
     /**
@@ -880,13 +880,11 @@ final class CubeReportingTest extends TestCase
      */
     public function testMetricsSharingAConditionReadOnlyItsRows(): void
     {
-        $rows = function (string $metrics, string $constraint = ''): array {
+        $rows = function (string $metrics, array $filters = []): array {
 
             $rsm = $this->manager($metrics, 'pagePath');
 
-            if ($constraint !== '') {
-                $rsm->setConstraints($rsm->parseConstraintsString($constraint));
-            }
+            owa_test_set_filters($rsm, $filters);
 
             $rs = $rsm->getResults();
 
@@ -908,7 +906,7 @@ final class CubeReportingTest extends TestCase
         // Not shared: every path, /buy at 0 page views.
         $this->assertArrayHasKey('/buy', $rows('pageViews,eventCount')[0]);
         $this->assertArrayHasKey('/buy', $rows('pageViewsPerSession')[0]);
-        $this->assertArrayHasKey('/buy', $rows('pageViews', 'eventCount>0')[0]);
+        $this->assertArrayHasKey('/buy', $rows('pageViews', [['metric' => 'eventCount', 'operator' => '>', 'value' => '0']])[0]);
 
         $rsm = $this->manager('pageViews', 'pagePath');
         $rsm->getResults();
@@ -930,8 +928,7 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray(
-            'eventCount,pageViews,sessions,totalUsers,newUsers,totalEngagementTime');
+        $rsm->setMetrics( [ 'eventCount', 'pageViews', 'sessions', 'totalUsers', 'newUsers', 'totalEngagementTime' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -968,8 +965,7 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray(
-            'engagedSessions,bouncedSessions,engagementRate,bounceRate,engagedSessionsPerUser');
+        $rsm->setMetrics( [ 'engagedSessions', 'bouncedSessions', 'engagementRate', 'bounceRate', 'engagedSessionsPerUser' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -1005,10 +1001,10 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray(
-            'entrances,eventCountPerUser,pageViewsPerUser,averageEngagementTimePerUser,revenuePerUser,'
-          . 'sessionsPerUser,eventsPerSession,averageEngagementTimePerPageView,engagedSessionsPerUser,'
-          . 'transactionRevenue,totalUsers');
+        $rsm->setMetrics([
+            'entrances', 'eventCountPerUser', 'pageViewsPerUser', 'averageEngagementTimePerUser', 'revenuePerUser',
+            'sessionsPerUser', 'eventsPerSession', 'averageEngagementTimePerPageView', 'engagedSessionsPerUser',
+            'transactionRevenue', 'totalUsers']);
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -1050,9 +1046,9 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('entrances,exits,pageViews,exitRate');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('pagePath'));
-        $rsm->setConstraints($rsm->parseConstraintsString('eventName==page_view'));
+        $rsm->setMetrics( [ 'entrances', 'exits', 'pageViews', 'exitRate' ] );
+        $rsm->setDimensions( [ 'pagePath' ] );
+        $rsm->setFilters( [ [ 'dimension' => 'eventName', 'value' => 'page_view' ] ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -1095,7 +1091,7 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews,eventCount');
+        $rsm->setMetrics( [ 'pageViews', 'eventCount' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -1184,8 +1180,7 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray(
-            'pageViews,sessions,totalUsers,eventCount,pageViewsPerSession,sessionsPerUser,eventsPerSession');
+        $rsm->setMetrics( [ 'pageViews', 'sessions', 'totalUsers', 'eventCount', 'pageViewsPerSession', 'sessionsPerUser', 'eventsPerSession' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -1217,8 +1212,7 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray(
-            'transactions,transactionRevenue,revenuePerTransaction,revenuePerSession,purchasingSessions,ecommerceConversionRate');
+        $rsm->setMetrics( [ 'transactions', 'transactionRevenue', 'revenuePerTransaction', 'revenuePerSession', 'purchasingSessions', 'ecommerceConversionRate' ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -1273,7 +1267,7 @@ final class CubeReportingTest extends TestCase
         try {
             $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-            $rsm->metrics = $rsm->metricsStringToArray('transactionRevenue,refunds,refundAmount,netRevenue');
+            $rsm->setMetrics( [ 'transactionRevenue', 'refunds', 'refundAmount', 'netRevenue' ] );
             $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
             $rsm->setSiteId(self::SITE);
             $rsm->setLimit(25);
@@ -1341,7 +1335,7 @@ final class CubeReportingTest extends TestCase
 
             $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-            $rsm->metrics = $rsm->metricsStringToArray('transactions,transactionRevenue,taxRevenue,shippingRevenue,revenuePerTransaction');
+            $rsm->setMetrics( [ 'transactions', 'transactionRevenue', 'taxRevenue', 'shippingRevenue', 'revenuePerTransaction' ] );
             $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
             $rsm->setSiteId(self::SITE);
             $rsm->setLimit(25);
@@ -1411,7 +1405,7 @@ final class CubeReportingTest extends TestCase
 
         try {
             $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-            $rsm->metrics = $rsm->metricsStringToArray('transactionRevenue');
+            $rsm->setMetrics( [ 'transactionRevenue' ] );
             $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
             $rsm->setSiteId(self::SITE);
 
@@ -1516,8 +1510,8 @@ final class CubeReportingTest extends TestCase
         $got = $this->withRows($rows, function () {
 
             $rsm = $this->manager('sessions', 'attributedSourceMedium');
-            $rsm->setConstraints($rsm->parseConstraintsString('pagePath==/attributed'));
-            $rsm->setSorts($rsm->sortStringToArray('sessions-'));
+            $rsm->setFilters( [ [ 'dimension' => 'pagePath', 'value' => '/attributed' ] ] );
+            $rsm->setSort( [ [ 'name' => 'sessions', 'descending' => true ] ] );
 
             $rs = $rsm->getResults();
 
@@ -1574,7 +1568,7 @@ final class CubeReportingTest extends TestCase
             foreach (['taggedSource', 'taggedMedium', 'taggedCampaign'] as $dim) {
 
                 $rsm = $this->manager('pageViews', $dim);
-                $rsm->setConstraints($rsm->parseConstraintsString('pagePath==/tagged'));
+                $rsm->setFilters( [ [ 'dimension' => 'pagePath', 'value' => '/tagged' ] ] );
 
                 $rs = $rsm->getResults();
 
@@ -1623,7 +1617,7 @@ final class CubeReportingTest extends TestCase
         ], function () {
 
             $rsm = $this->manager('eventCount', 'operatingSystemWithVersion');
-            $rsm->setConstraints($rsm->parseConstraintsString('pagePath==/os'));
+            $rsm->setFilters( [ [ 'dimension' => 'pagePath', 'value' => '/os' ] ] );
 
             $rs = $rsm->getResults();
 
@@ -1683,7 +1677,7 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('sessions,pageViewsPerSession');
+        $rsm->setMetrics( [ 'sessions', 'pageViewsPerSession' ] );
         // A day the fixture wrote nothing on.
         $rsm->setTimePeriod('date_range', '20200101', '20200101');
         $rsm->setSiteId(self::SITE);
@@ -1708,9 +1702,9 @@ final class CubeReportingTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViewsPerSession');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('pagePath'));
-        $rsm->setSorts($rsm->sortStringToArray('pageViewsPerSession-'));
+        $rsm->setMetrics( [ 'pageViewsPerSession' ] );
+        $rsm->setDimensions( [ 'pagePath' ] );
+        $rsm->setSort( [ [ 'name' => 'pageViewsPerSession', 'descending' => true ] ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(5);
@@ -1763,7 +1757,7 @@ final class CubeReportingTest extends TestCase
     public function testASegmentReportReadsOnlyTheSegmentsRows(): void
     {
         $rsm = $this->manager('eventCount', 'eventName');
-        $rsm->setSegment('dynamic::pagePath==/two');
+        $rsm->setSegment( [ [ 'dimension' => 'pagePath', 'value' => '/two' ] ] );
 
         $rs = $rsm->getResults();
 

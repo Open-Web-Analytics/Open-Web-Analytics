@@ -8,8 +8,7 @@ namespace OWA\Module\Base\Classes;
  * overlay's GET base/overlay/clicks (Controller\OverlayClicks) answer with.
  *
  * Built from the request's values, by the names Traits\ReportQuery
- * declares, and its filters: parts (setFilters()), or text where they came
- * on a link (the overlay's).
+ * declares, and its filters as parts (setFilters()).
  */
 class ReportQueryRunner {
 
@@ -28,14 +27,8 @@ class ReportQueryRunner {
     /** @var array<string, mixed> name => value */
     private $values;
 
-    /** @var string the filters as text, from a link */
-    private $constraints;
-
     /** @var array{0: mixed, 1: mixed}|null dimension and metric filters, as parts */
     private $filters = null;
-
-    /** @var array<string, list<array<string, string>>>|null the filters the result set's query echoes; null for links */
-    private $echo_filters = null;
 
     /** @var int|null statements the database had refused when this query began */
     private $refused_before = null;
@@ -47,12 +40,10 @@ class ReportQueryRunner {
      *                                          compareStartDate, compareEndDate, rowValues; metrics,
      *                                          dimensions, sort and segment as lists
      *                                          (ResultSetManager::QUERY_PARAMS)
-     * @param string               $constraints the filters as text, where they came on a link
      */
-    public function __construct( array $values, $constraints = '' ) {
+    public function __construct( array $values ) {
 
-        $this->values      = $values;
-        $this->constraints = (string) $constraints;
+        $this->values = $values;
     }
 
     /**
@@ -65,18 +56,6 @@ class ReportQueryRunner {
     public function setFilters( $dimensionFilters, $metricFilters = [] ) {
 
         $this->filters = [ $dimensionFilters, $metricFilters ];
-    }
-
-    /**
-     * The result set answers with its query (`query`, the filters as these
-     * parts) in place of the v1 links (self, next, previous).
-     *
-     * @param  array<string, list<array<string, string>>> $filters field => parts, as the request gave them
-     * @return void
-     */
-    public function echoQuery( array $filters ) {
-
-        $this->echo_filters = $filters;
     }
 
     /**
@@ -465,11 +444,6 @@ class ReportQueryRunner {
             $rsm->setFilters( $this->filters[0], $this->filters[1] );
         }
 
-        if ( $this->constraints !== '' ) {
-
-            $rsm->setConstraints( $rsm->constraintsStringToArray( $this->constraints ) );
-        }
-
         if ( $this->value( 'propertyId' ) ) {
 
             $rsm->setPropertyId( $this->value( 'propertyId' ) );
@@ -497,11 +471,6 @@ class ReportQueryRunner {
 
                     $rsm->query_params[ $key ] = $value;
                 }
-            }
-
-            if ( $this->echo_filters !== null ) {
-
-                $rsm->resultSet->echoQuery( $this->echo_filters );
             }
         }
 

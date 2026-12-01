@@ -87,8 +87,6 @@ const OVERLAY_CLICK_POINTS = [
  * NULL,NULL. The overlay token is minted over this exact string, so the constant
  * is what keeps the mint and the request in step.
  */
-const OVERLAY_CONSTRAINTS = 'pagePath==' . OVERLAY_PAGE_PATH . ',eventName==click';
-const OVERLAY_HEATMAP_METRICS = 'eventCount';
 
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
@@ -221,27 +219,11 @@ function provision(): array
         // Scoped tokens: one action, one resource, minutes. Minted here because
         // only the server can sign them.
         'page_path'      => OVERLAY_PAGE_PATH,
-        'constraints'    => OVERLAY_CONSTRAINTS,
-        /*
-         * Bound to `constraints` rather than to a bespoke document_id, because
-         * that is the parameter the dimensional query actually carries the page
-         * in. The token machinery is generic -- resource_key names whichever
-         * request parameter is being pinned -- so this is the same guarantee,
-         * on the parameter that now exists.
-         */
-        /*
-         * A token is also bound to the Profile, metrics and dimensions of the
-         * query, so the heatmap's is minted for the query the launcher builds.
-         */
-        'heatmap_metrics'    => OVERLAY_HEATMAP_METRICS,
-        'heatmap_dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
+        // Bound to `pagePath`, the parameter the heatmap's link names its page
+        // by, and to the Profile.
         'heatmap_token'  => \OWA\Core\OverlayToken::mint(
-            $user_id, 'clicks', 'constraints', OVERLAY_CONSTRAINTS, 600,
-            [
-                'siteId'     => $site_id,
-                'metrics'    => OVERLAY_HEATMAP_METRICS,
-                'dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
-            ]
+            $user_id, 'clicks', 'pagePath', OVERLAY_PAGE_PATH, 600,
+            [ 'siteId' => $site_id, 'pagePath' => OVERLAY_PAGE_PATH ]
         ),
         'player_token'   => \OWA\Core\OverlayToken::mint(
             $user_id, 'recording', 'recording_id', $recording_id, 600,

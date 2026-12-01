@@ -15,17 +15,17 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class RepeatedConstraintTest extends TestCase
 {
-    private function constraints( string $string ): array
+    private function constraints( array $filters ): array
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-        $rsm->setConstraints( $rsm->constraintsStringToArray( $string ) );
+        owa_test_set_filters($rsm, $filters);
 
         return [ $rsm, array_values( (array) $rsm->getConstraints() ) ];
     }
 
     public function testBothFiltersOnOneDimensionAreKept(): void
     {
-        list( , $all ) = $this->constraints( 'pagePath=@/blog,pagePath!@/blog/tag' );
+        list( , $all ) = $this->constraints( [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog'], ['dimension' => 'pagePath', 'operator' => '!@', 'value' => '/blog/tag']] );
 
         $this->assertSame(
             [ [ 'pagePath', '=@', '/blog' ], [ 'pagePath', '!@', '/blog/tag' ] ],
@@ -35,14 +35,14 @@ final class RepeatedConstraintTest extends TestCase
 
     public function testTheFirstIsTheOneFoundByName(): void
     {
-        list( $rsm ) = $this->constraints( 'pagePath=@/blog,pagePath!@/blog/tag' );
+        list( $rsm ) = $this->constraints( [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog'], ['dimension' => 'pagePath', 'operator' => '!@', 'value' => '/blog/tag']] );
 
         $this->assertSame( '/blog', $rsm->getConstraint( 'pagePath' )['value'] );
     }
 
     public function testOtherDimensionsAreUnaffected(): void
     {
-        list( , $all ) = $this->constraints( 'pagePath=@/blog,sessionChannel==Direct,pagePath!@/blog/tag' );
+        list( , $all ) = $this->constraints( [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog'], ['dimension' => 'sessionChannel', 'value' => 'Direct'], ['dimension' => 'pagePath', 'operator' => '!@', 'value' => '/blog/tag']] );
 
         $this->assertSame( [ 'pagePath', 'sessionChannel', 'pagePath' ], array_column( $all, 'name' ) );
     }

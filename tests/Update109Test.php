@@ -133,7 +133,7 @@ final class Update109Test extends TestCase
             // As it was written when this update ran, before Update111.
             $shipped = \OWA\Module\Base\Update\Update111::toOld($shipped);
 
-            $this->assertSame($text, \OWA\Module\Base\Classes\ConstraintParts::toText($shipped['settings']['constraints']), $id);
+            $this->assertSame($text, Update109::textOf($shipped['settings']['constraints']), $id);
         }
     }
 

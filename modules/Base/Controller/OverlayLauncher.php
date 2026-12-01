@@ -15,7 +15,7 @@ class OverlayLauncher extends \OWA\Core\Controller {
      * when viewportWidth says its window was as wide as the reader's. Shared
      * with the report widget's heatmap link, which builds the same request.
      */
-    const HEATMAP_DIMENSIONS = 'elementAnchor,anchorX,anchorY,clickX,clickY,viewportWidth';
+    const HEATMAP_DIMENSIONS = [ 'elementAnchor', 'anchorX', 'anchorY', 'clickX', 'clickY', 'viewportWidth' ];
 
     public function action() {
 
@@ -91,16 +91,10 @@ class OverlayLauncher extends \OWA\Core\Controller {
             'module'         => 'base',
             'version'        => 'overlay',
             'propertyId'     => $propertyId,
-            'metrics'        => 'eventCount',
-            'dimensions'     => self::HEATMAP_DIMENSIONS,
-            'constraints'    => ( $byPath ? 'pagePath==' : 'pagePathPlusQuery==' )
-                . \OWA\Module\Base\Classes\ResultSetManager::constraintValue( $value )
-                . ',eventName==click',
-            // By the click's position alone: a group's count can change
-            // between pages when the cube is rebuilt, its position cannot.
-            'sort'           => self::HEATMAP_DIMENSIONS,
-            'resultsPerPage' => 1000,
-        ] + $period, 'constraints' );
+            // The page, by its path or by its path and query string; the
+            // clicks route builds the rest of the query (OverlayClicks).
+            ( $byPath ? 'pagePath' : 'pagePathPlusQuery' ) => $value,
+        ] + $period, $byPath ? 'pagePath' : 'pagePathPlusQuery' );
 
         $overlay = base64_encode( $template->makeParamString(
             [ 'action' => 'loadHeatmap', 'api_url' => $api ], false, 'json' ) );

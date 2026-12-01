@@ -27,7 +27,7 @@ final class DimensionResolutionTest extends TestCase
         $rsm = $this->manager();
         $rsm->metrics = $metrics;
         $rsm->setDimensions($dimensions);
-        $rsm->setConstraints([]);
+        $rsm->setFilters([]);
 
         return $rsm;
     }

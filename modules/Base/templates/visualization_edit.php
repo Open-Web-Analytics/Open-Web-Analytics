@@ -30,7 +30,7 @@ $owa_errors = (array) $view->validation_errors;
 $owa_steps  = (array) $view->steps ?: [ (array) $view->blankStep ];
 
 // The errors each step row shows; the rest are shown under the steps.
-$owa_shownErrors = [ 'name' => true, 'constraints' => true ];
+$owa_shownErrors = [ 'name' => true, 'dimensionFilters' => true ];
 ?>
 
 <?php
@@ -52,8 +52,8 @@ $owa_shownErrors = [ 'name' => true, 'constraints' => true ];
     <?php // The saved funnel opens on this Property, as a saved report does. ?>
     <input type="hidden" name="propertyId" value="<?php $view->out( $view->get( 'propertyId' ) );?>">
     <?php // The filter, written by the script from its pills. ?>
-    <input type="hidden" name="constraints" id="owa_funnelConstraints"
-           value="<?php $view->out( (string) $view->constraints );?>">
+    <input type="hidden" name="dimensionFilters" id="owa_funnelConstraints"
+           value="<?php $view->out( (string) $view->dimensionFilters );?>">
 
     <div class="owa_editorHead">
         <div class="owa_editorName">
@@ -140,8 +140,8 @@ $owa_shownErrors = [ 'name' => true, 'constraints' => true ];
                 include( 'filter_pills.php' );
             ?>
             <p class="owa_builderHelp"><?php $view->out( \OWA\Core\CoreAPI::t( 'A filter applies to every step.' ) ); ?></p>
-            <?php if ( ! empty( $owa_errors['constraints'] ) ):?>
-            <p class="validation_error"><?php $view->out( $owa_errors['constraints'] );?></p>
+            <?php if ( ! empty( $owa_errors['dimensionFilters'] ) ):?>
+            <p class="validation_error"><?php $view->out( $owa_errors['dimensionFilters'] );?></p>
             <?php endif;?>
         </section>
 

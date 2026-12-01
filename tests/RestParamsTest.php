@@ -352,16 +352,19 @@ final class RestParamsTest extends TestCase
     {
         $class = \OWA\Module\Base\Controller\OverlayClicks::class;
 
-        $this->assertSame([], $class::restParamProblems(['metrics' => 'pageViews', 'period' => 'last_seven_days',
-            'resultsPerPage' => '1000', 'page' => '2', 'sort' => 'pageViews-', 'constraints' => 'pagePath==/a']));
+        // The page, by its path or by its path and query string: scalars on the link.
+        $this->assertSame([], $class::restParamProblems(['pagePath' => '/a', 'period' => 'last_seven_days',
+            'resultsPerPage' => '1000', 'page' => '2']));
+        $this->assertSame([], $class::restParamProblems(['pagePathPlusQuery' => '/a?b=1,2']));
 
-        // The v1 route's format and report_name are not parameters.
-        $this->assertSame(['format', 'report_name'], array_keys($class::restParamProblems(['metrics' => 'pageViews',
-            'format' => 'json', 'report_name' => 'clickstream'])));
+        // The route asks one query: no query part, segment, rowValues, filter text or v1 format.
+        $this->assertSame(['metrics', 'dimensions', 'sort', 'dimensionFilters', 'metricFilters', 'segment', 'rowValues',
+            'constraints', 'format', 'report_name'],
+            array_keys($class::restParamProblems(['pagePath' => '/a', 'metrics' => '["pageViews"]', 'dimensions' => '["pagePath"]',
+                'sort' => '[]', 'dimensionFilters' => '[]', 'metricFilters' => '[]', 'segment' => '[]', 'rowValues' => '{}',
+                'constraints' => 'pagePath==/a', 'format' => 'json', 'report_name' => 'clickstream'])));
 
-        $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'resultsPerPage' => '5000', 'page' => '0'])));
-        $this->assertSame(['segment', 'rowValues'], array_keys($class::restParamProblems(['metrics' => 'pageViews', 'segment' => 'pagePath==/a', 'rowValues' => '{}'])));
-        $this->assertSame(['metrics'], array_keys($class::restParamProblems([])));
+        $this->assertSame(['page', 'resultsPerPage'], array_keys($class::restParamProblems(['pagePath' => '/a', 'resultsPerPage' => '5000', 'page' => '0'])));
     }
 
     /** The player's link carries the report's period, which a recording does not read. */

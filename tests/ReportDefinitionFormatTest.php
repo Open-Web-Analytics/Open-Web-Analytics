@@ -124,7 +124,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $this->assertSame( 'springsale', $d['titleSuffix'],
             'the normalisation applies to the value, so the title shows what was matched' );
-        $this->assertSame( 'campaign==springsale', $d['constraints'] );
+        $this->assertSame( [ [ 'dimension' => 'campaign', 'value' => 'springsale' ] ], $d['filters']['dimensionFilters'] );
     }
 
     /** ...and a parameter without it keeps its case. */
@@ -141,11 +141,8 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->assertSame( 'Example.COM', $d['titleSuffix'] );
     }
 
-    /**
-     * The reason constraints are structured rather than a string with
-     * placeholders: the two kinds of value are encoded differently.
-     */
-    public function testARequestValueIsNotEncodedInTheConstraintString(): void
+    /** A value from the request is the part's value as given; the link that carries it encodes it, once. */
+    public function testARequestValueIsTheFiltersValueAsGiven(): void
     {
         $d = $this->declared(
             $this->base( [
@@ -158,8 +155,8 @@ final class ReportDefinitionFormatTest extends TestCase
             [ 'referralWebSite' => 'a b&c' ]
         );
 
-        $this->assertSame( 'medium==organic-search,referralWebSite==a b&c', $d['constraints'],
-            'a value from the request is written as given; the link that carries it encodes it, once' );
+        $this->assertSame( [ [ 'dimension' => 'medium', 'value' => 'organic-search' ],
+            [ 'dimension' => 'referralWebSite', 'value' => 'a b&c' ] ], $d['filters']['dimensionFilters'] );
     }
 
     /** The query string of a link carrying $params, as makeLink() writes it. */
@@ -172,13 +169,11 @@ final class ReportDefinitionFormatTest extends TestCase
 
     /**
      * A page path holding + & # and % reaches a per-page report through its
-     * link, and its query through the widgets' API links, as the same value:
-     * encoded once by each link, decoded once by each request.
+     * link, encoded once and decoded once, and its widgets' query as the same
+     * value: the query is posted as JSON, never put on a URL.
      */
     public function testAPagePathSurvivesALinkIntoAPerPageReport(): void
     {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-
         $document = json_decode( (string) file_get_contents(
             \OWA\Core\Env::root() . '/modules/Base/reports/document.json' ), true );
 
@@ -190,29 +185,22 @@ final class ReportDefinitionFormatTest extends TestCase
 
             $d = $this->declared( $document, [ 'pagePath' => $request['pagePath'] ] );
 
-            $constraints = (string) ( $d['widgets'][0]['query']['constraints'] ?? '' );
+            $filters = (array) ( $d['widgets'][0]['query']['dimensionFilters'] ?? [] );
 
-            $this->assertNotSame( '', $constraints, 'Page Detail\'s trend is constrained on the page' );
+            $this->assertNotSame( [], $filters, 'Page Detail\'s trend is filtered on the page' );
 
-            parse_str( self::carried( [ 'do' => 'reports', 'constraints' => $constraints ] ), $api );
-
-            $this->assertSame( [ [ 'name' => 'pagePath', 'value' => $path, 'operator' => '==' ] ],
-                $rsm->parseConstraintsString( $api['constraints'] ?? '' ), "$path: the API link" );
+            $this->assertSame( [ [ 'dimension' => 'pagePath', 'value' => $path ] ],
+                json_decode( (string) json_encode( $filters ), true ), "$path: the query's JSON body" );
         }
-
-        $this->assertSame( [], (array) $rsm->request_errors );
     }
 
     /**
-     * A request value survives the trip through the constraints string: built
-     * here, carried on a link (PHP decodes the query string once), and parsed
-     * by the query. A comma in it does not end its clause, and a % or an
-     * escape it holds is its own.
+     * A request value reaches the query's filters as it was given, and
+     * survives the query's JSON body. A comma, a % or an escape it holds is
+     * its own.
      */
     public function testARequestValueReachesTheQueryAsItWasGiven(): void
     {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-
         foreach ( [ 'spring%26summer', '/a,b', '/x%2Cy', 'p#frag', '50%', '/50%25off', 'a b&c=d' ] as $value ) {
 
             $d = $this->declared(
@@ -226,17 +214,13 @@ final class ReportDefinitionFormatTest extends TestCase
                 [ 'pagePath' => $value ]
             );
 
-            parse_str( self::carried( [ 'constraints' => $d['constraints'] ] ), $request );
-
             $this->assertSame(
                 [
-                    [ 'name' => 'pagePath', 'value' => $value, 'operator' => '==' ],
-                    [ 'name' => 'eventName', 'value' => 'click', 'operator' => '==' ],
+                    [ 'dimension' => 'pagePath', 'value' => $value ],
+                    [ 'dimension' => 'eventName', 'value' => 'click' ],
                 ],
-                $rsm->parseConstraintsString( $request['constraints'] ), $value );
+                json_decode( (string) json_encode( $d['filters']['dimensionFilters'] ), true ), $value );
         }
-
-        $this->assertSame( [], (array) $rsm->request_errors );
     }
 
     public function testAnOperatorOtherThanEqualsIsHonoured(): void
@@ -245,28 +229,29 @@ final class ReportDefinitionFormatTest extends TestCase
             $this->base( [ 'settings' => [ 'dimensionFilters' => [
                 [ 'dimension' => 'ad', 'operator' => '!=', 'value' => 'null' ] ] ] ] ) );
 
-        $this->assertSame( 'ad!=null', $d['constraints'] );
+        $this->assertSame( [ [ 'dimension' => 'ad', 'operator' => '!=', 'value' => 'null' ] ], $d['filters']['dimensionFilters'] );
     }
 
-    /** The empty test takes no value and builds the "(not set)" form. */
-    public function testTheEmptyTestsBuildTheNotSetForm(): void
+    /** The empty tests reach the query as written. */
+    public function testTheEmptyTestsReachTheQuery(): void
     {
         $d = $this->declared(
             $this->base( [ 'settings' => [ 'dimensionFilters' => [
                 [ 'dimension' => 'sessionCampaign', 'operator' => 'notEmpty' ],
                 [ 'dimension' => 'sessionAd', 'operator' => 'empty' ] ] ] ] ) );
 
-        $this->assertSame( 'sessionCampaign!=(not set),sessionAd==(not set)', $d['constraints'] );
+        $this->assertSame( [ [ 'dimension' => 'sessionCampaign', 'operator' => 'notEmpty' ],
+            [ 'dimension' => 'sessionAd', 'operator' => 'empty' ] ], $d['filters']['dimensionFilters'] );
     }
 
-    /** A literal value is escaped as a constraint value, so a comma in it stays its own. */
-    public function testALiteralValueIsEscaped(): void
+    /** A literal value reaches the query as written, a comma and a % its own. */
+    public function testALiteralValueIsKeptAsWritten(): void
     {
         $d = $this->declared(
             $this->base( [ 'settings' => [ 'dimensionFilters' => [
                 [ 'dimension' => 'pageTitle', 'operator' => '=@', 'value' => 'a,b 5%' ] ] ] ] ) );
 
-        $this->assertSame( 'pageTitle=@a%2Cb 5%25', $d['constraints'] );
+        $this->assertSame( 'a,b 5%', $d['filters']['dimensionFilters'][0]['value'] );
     }
 
     /**
@@ -505,9 +490,9 @@ final class ReportDefinitionFormatTest extends TestCase
             []
         );
 
-        $this->assertSame( 'hostName==', $d['constraints'],
-            'an absent parameter constrains on empty -- which returns nothing, rather '
-            . 'than dropping the constraint and returning every row' );
+        $this->assertSame( [ [ 'dimension' => 'hostName', 'value' => '' ] ], $d['filters']['dimensionFilters'],
+            'an absent parameter is a filter with no value -- which the query refuses, rather '
+            . 'than dropping the filter and returning every row' );
     }
 
     /**
@@ -529,7 +514,7 @@ final class ReportDefinitionFormatTest extends TestCase
             ],
         ] ) );
 
-        $this->assertSame( 'sessions,pageViews', $d['metrics'] );
+        $this->assertSame( [ 'sessions', 'pageViews' ], $d['metrics'] );
 
         foreach ( $d['widgets'] as $widget ) {
             $this->assertArrayNotHasKey( 'metrics', $widget['query'],
@@ -542,12 +527,12 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         $d = $this->declared(
             $this->base( [
-                'metrics' => 'sessions,{extra}',
+                'metrics' => [ 'sessions', '{extra}' ],
                 'params'  => [ 'extra' => [] ],
             ] ),
             [ 'extra' => 'bounces' ] );
 
-        $this->assertSame( 'sessions,bounces', $d['metrics'] );
+        $this->assertSame( [ 'sessions', 'bounces' ], $d['metrics'] );
     }
 
     /**
@@ -574,7 +559,7 @@ final class ReportDefinitionFormatTest extends TestCase
             ],
         ] ) );
 
-        $this->assertSame( 'sessions,pageViews', $d['metrics'],
+        $this->assertSame( [ 'sessions', 'pageViews' ], $d['metrics'],
             'the report-wide value is untouched by a widget overriding it' );
 
         $widgets = $d['widgets'];
@@ -582,7 +567,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->assertArrayNotHasKey( 'metrics', $widgets[0]['query'],
             'a widget that does not override carries no copy, so it follows the report' );
 
-        $this->assertSame( 'transactionRevenue', $widgets[1]['query']['metrics'],
+        $this->assertSame( [ 'transactionRevenue' ], $widgets[1]['query']['metrics'],
             'a widget that overrides keeps exactly what it asked for' );
     }
 
@@ -648,10 +633,10 @@ final class ReportDefinitionFormatTest extends TestCase
             $byVar[ $entry['var'] ] = $entry['query']['metrics'] ?? '';
         }
 
-        $this->assertSame( 'sessions,pageViews', $byVar['trendurl'] ?? null,
+        $this->assertSame( [ 'sessions', 'pageViews' ], $byVar['trendurl'] ?? null,
             'a widget that overrides nothing must query the report metrics' );
 
-        $this->assertSame( 'transactionRevenue', $byVar['dimurl'] ?? null,
+        $this->assertSame( [ 'transactionRevenue' ], $byVar['dimurl'] ?? null,
             "a widget's own metrics must win over the report's, or an author cannot "
             . 'pin one widget while the rest follow the metric set' );
     }
@@ -1126,7 +1111,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->assertNotEmpty( $metrics );
 
         foreach ( $metrics as $m ) {
-            $this->assertSame( 'sessions,totalUsers', $m,
+            $this->assertSame( [ 'sessions', 'totalUsers' ], $m,
                 'a metric set replaced a trend card\'s own metrics' );
         }
     }
@@ -1152,7 +1137,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
         foreach ( \OWA\Tests\ReportRenderHarness::queriesIn( $html ) as $q ) {
             /* Absent and empty are the same answer here: it asked for no metrics. */
-            $this->assertSame( '', (string) ( $q['query']['metrics'] ?? '' ) );
+            $this->assertSame( [], (array) ( $q['query']['metrics'] ?? [] ) );
         }
     }
 
@@ -1210,11 +1195,10 @@ final class ReportDefinitionFormatTest extends TestCase
         $day  = self::period( '20261030', '20261030' );
         $week = self::period( '20261024', '20261030' );
 
-        // As the template holds it: text, as the widget's link carries it.
-        $trend = [ 'metrics' => 'sessions', 'dimensions' => 'date', 'sort' => 'date' ];
+        $trend = [ 'metrics' => [ 'sessions' ], 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ];
 
         $this->assertSame(
-            [ 'metrics' => 'sessions', 'dimensions' => 'dateHour', 'sort' => 'dateHour' ],
+            [ 'metrics' => [ 'sessions' ], 'dimensions' => [ 'dateHour' ], 'sort' => [ [ 'name' => 'dateHour' ] ] ],
             \OWA\Core\ConfiguredReport::trendQuery( $trend, $day ) );
 
         $this->assertSame( $trend, \OWA\Core\ConfiguredReport::trendQuery( $trend, $week ) );
@@ -1229,13 +1213,13 @@ final class ReportDefinitionFormatTest extends TestCase
         }
 
         $broken = \OWA\Core\ConfiguredReport::trendQuery(
-            [ 'dimensions' => 'date,medium', 'sort' => 'date-' ], $day );
+            [ 'dimensions' => [ 'date', 'medium' ], 'sort' => [ [ 'name' => 'date', 'descending' => true ] ] ], $day );
 
-        $this->assertSame( 'dateHour,medium', $broken['dimensions'] );
-        $this->assertSame( 'dateHour-', $broken['sort'] );
+        $this->assertSame( [ 'dateHour', 'medium' ], $broken['dimensions'] );
+        $this->assertSame( [ [ 'name' => 'dateHour', 'descending' => true ] ], $broken['sort'] );
 
         // A trend over something other than days is the author's choice.
-        $months = [ 'dimensions' => 'yearMonth', 'sort' => 'yearMonth' ];
+        $months = [ 'dimensions' => [ 'yearMonth' ], 'sort' => [ [ 'name' => 'yearMonth' ] ] ];
 
         $this->assertSame( $months, \OWA\Core\ConfiguredReport::trendQuery( $months, $day ) );
     }
@@ -1247,7 +1231,7 @@ final class ReportDefinitionFormatTest extends TestCase
      */
     public function testAOneDayStartOfAWeekOrMonthIsByDay(): void
     {
-        $trend = [ 'metrics' => 'sessions', 'dimensions' => 'date', 'sort' => 'date' ];
+        $trend = [ 'metrics' => [ 'sessions' ], 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ];
 
         $cases = [
             [ 'this_week',  '2026-11-15', 'date' ],     // a Sunday
@@ -1263,7 +1247,7 @@ final class ReportDefinitionFormatTest extends TestCase
             $tp->now = ( new DateTimeImmutable( $today . ' 08:15' ) )->getTimestamp();
             $tp->set( $name );
 
-            $this->assertSame( $x, \OWA\Core\ConfiguredReport::trendQuery( $trend, $tp )['dimensions'], "$name on $today" );
+            $this->assertSame( [ $x ], \OWA\Core\ConfiguredReport::trendQuery( $trend, $tp )['dimensions'], "$name on $today" );
         }
     }
 
@@ -1281,8 +1265,8 @@ final class ReportDefinitionFormatTest extends TestCase
 
             $query = $this->queryFor( $html, 'cardurl' );
 
-            $this->assertSame( $x, $query['dimensions'], $period );
-            $this->assertSame( $x, $query['sort'], $period );
+            $this->assertSame( [ $x ], $query['dimensions'], $period );
+            $this->assertSame( [ [ 'name' => $x ] ], $query['sort'], $period );
 
             $this->assertSame( [ 'makeAreaChart', [ [ 'x' => $x, 'y' => 'sessions' ] ], 'card-chart' ],
                 $this->widgetNamed( $html, 'card' )['queue'][0] ?? null,
@@ -1524,7 +1508,7 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         $this->requireDbAsAdmin();
 
-        foreach ( [ 'exit-pages' => 'pageViews,exits,exitRate', 'entry-pages' => 'sessions,bounceRate,engagementRate' ] as $report => $metrics ) {
+        foreach ( [ 'exit-pages' => [ 'pageViews', 'exits', 'exitRate' ], 'entry-pages' => [ 'sessions', 'bounceRate', 'engagementRate' ] ] as $report => $metrics ) {
 
             $html    = $this->renderedWith( self::shippedById()[ $report ], self::threeSets() );
             $queries = \OWA\Tests\ReportRenderHarness::queriesIn( $html );
@@ -1661,9 +1645,9 @@ final class ReportDefinitionFormatTest extends TestCase
     private static function threeSets(): array
     {
         return [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions', 'chartMetric' => 'sessions' ],
-            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => 'transactions', 'chartMetric' => 'transactions' ],
-            'goals'      => [ 'label' => 'Goals', 'metrics' => 'goalValueAll', 'chartMetric' => 'sessions' ],
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ], 'chartMetric' => 'sessions' ],
+            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => [ 'transactions' ], 'chartMetric' => 'transactions' ],
+            'goals'      => [ 'label' => 'Goals', 'metrics' => [ 'goalValueAll' ], 'chartMetric' => 'sessions' ],
         ];
     }
 
@@ -1698,7 +1682,7 @@ final class ReportDefinitionFormatTest extends TestCase
             $metrics[] = $q['query']['metrics'];
         }
 
-        $this->assertSame( [ 'sessions', 'transactions', 'goalValueAll' ], $metrics );
+        $this->assertSame( [ [ 'sessions' ], [ 'transactions' ], [ 'goalValueAll' ] ], $metrics );
     }
 
     /**
@@ -1725,7 +1709,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $queries = \OWA\Tests\ReportRenderHarness::queriesIn( $html );
 
         $this->assertCount( 1, $queries, 'a report that measures one way renders one widget' );
-        $this->assertSame( 'pageViews,sessions', $queries[0]['query']['metrics'],
+        $this->assertSame( [ 'pageViews', 'sessions' ], $queries[0]['query']['metrics'],
             "the site's sets must not override what the report declared" );
     }
 
@@ -1935,8 +1919,8 @@ final class ReportDefinitionFormatTest extends TestCase
             [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ],
             [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] );
 
-        $this->assertSame( 'host==example.com,medium==organic-search', $query['constraints'] ?? null,
-            "a widget's constraint must narrow the report's, not replace it" );
+        $this->assertSame( [ [ 'dimension' => 'host', 'value' => 'example.com' ], [ 'dimension' => 'medium', 'value' => 'organic-search' ] ],
+            $query['dimensionFilters'] ?? null, "a widget's filter must narrow the report's, not replace it" );
     }
 
     /**
@@ -1949,7 +1933,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $query = $this->constraintReport( [],
             [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] );
 
-        $this->assertSame( 'host==example.com', $query['constraints'] ?? null );
+        $this->assertSame( [ [ 'dimension' => 'host', 'value' => 'example.com' ] ], $query['dimensionFilters'] ?? null );
     }
 
     /**
@@ -1964,8 +1948,8 @@ final class ReportDefinitionFormatTest extends TestCase
         $query = $this->constraintReport(
             [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ] );
 
-        $this->assertSame( 'medium==organic-search', $query['constraints'] ?? null,
-            'an absent report constraint must not contribute an empty clause' );
+        $this->assertSame( [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ], $query['dimensionFilters'] ?? null,
+            'an absent report filter must not contribute an empty one' );
     }
 
     /** A widget's constraint encodes a request value, like the report's does. */
@@ -1998,10 +1982,10 @@ final class ReportDefinitionFormatTest extends TestCase
         $viaReport = $this->queryFor(
             $this->renderedWith( $reportWide, [], [ 'host' => 'a b&c' ] ), 'dimurl' );
 
-        $this->assertSame( $viaReport['constraints'], $viaWidget['constraints'] ?? null,
-            'a widget constraint must encode a request value exactly as a report one does' );
+        $this->assertSame( $viaReport['dimensionFilters'], $viaWidget['dimensionFilters'] ?? null,
+            'a widget filter must carry a request value exactly as a report one does' );
 
-        $this->assertStringContainsString( '&', (string) $viaReport['constraints'],
+        $this->assertSame( 'a b&c', $viaReport['dimensionFilters'][0]['value'] ?? null,
             'the value must survive the round trip intact, ampersand and all' );
     }
 
@@ -2124,7 +2108,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->assertStringContainsString( 'owa_shareBody', $html );
         $this->assertStringNotContainsString( 'makePieChart', $html );
 
-        $this->assertSame( 'medium', $this->queryFor( $html, 'mediumurl' )['dimensions'] ?? null,
+        $this->assertSame( [ 'medium' ], $this->queryFor( $html, 'mediumurl' )['dimensions'] ?? null,
             'the charted dimension must be the queried one' );
     }
 
@@ -2613,16 +2597,16 @@ final class ReportDefinitionFormatTest extends TestCase
         $report = [ [ 'dimension' => 'host', 'value' => 'example.com' ] ];
         $own    = [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ];
 
-        $this->assertSame( 'host==example.com',
-            $this->constraintReport( [], $report )['constraints'] ?? null,
+        $this->assertSame( $report,
+            $this->constraintReport( [], $report )['dimensionFilters'] ?? null,
             'a widget that adds nothing keeps the report constraint' );
 
-        $this->assertSame( 'medium==organic-search',
-            $this->constraintReport( [ 'dimensionFilters' => $own ], null )['constraints'] ?? null,
+        $this->assertSame( $own,
+            $this->constraintReport( [ 'dimensionFilters' => $own ], null )['dimensionFilters'] ?? null,
             'a widget constraint stands alone when the report has none' );
 
-        $this->assertSame( 'host==example.com,medium==organic-search',
-            $this->constraintReport( [ 'dimensionFilters' => $own ], $report )['constraints'] ?? null,
+        $this->assertSame( array_merge( $report, $own ),
+            $this->constraintReport( [ 'dimensionFilters' => $own ], $report )['dimensionFilters'] ?? null,
             'and is ADDED to the report constraint, never substituted for it' );
     }
 
@@ -2649,10 +2633,11 @@ final class ReportDefinitionFormatTest extends TestCase
             ],
         ], [] );
 
-        $this->assertSame( 'medium==</script>', $this->widgetNamed( $html, 'dim' )['options']['grid']['ownConstraints'] ?? null,
+        $this->assertSame( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => '</script>' ] ] ],
+            $this->widgetNamed( $html, 'dim' )['options']['grid']['ownFilters'] ?? null,
             'the widget\'s own, not the report\'s' );
 
-        $this->assertStringContainsString( '"ownConstraints":"medium==\u003C\/script\u003E"', $html,
+        $this->assertStringContainsString( '"value":"\u003C\/script\u003E"', $html,
             'encoded, so it cannot close the element it is handed over in' );
     }
 

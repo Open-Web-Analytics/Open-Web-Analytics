@@ -149,7 +149,7 @@ class CustomReports {
      */
     const WIDGET_KEYS = [
         'type', 'id', 'container', 'title', 'showTitle', 'query', 'colspan', 'rowspan',
-        'chartMetric', 'metricSets', 'more', 'link', 'links', 'dimensionFilters', 'metricFilters', 'ownConstraints',
+        'chartMetric', 'metricSets', 'more', 'link', 'links', 'dimensionFilters', 'metricFilters', 'ownFilters',
         'compare', 'valueLabels', 'formatters', 'rowActions', 'excludeColumns', 'boxWidth',
         'showMetricBoxes', 'showBreakdownGrid', 'breakdownRows', 'plotGridRows', 'pagePath',
     ];

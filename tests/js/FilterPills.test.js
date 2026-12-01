@@ -17,91 +17,21 @@ require('../../modules/Base/src/reporting/owa.fieldchooser.js');
 require('../../modules/Base/src/reporting/owa.filterpills.js');
 
 /**
- * The filter pills (OWA.filterPills): how a stored constraints string is read
- * back into pills, and how a pill is added, changed and removed.
- *
- * A clause is split where the server splits it, by the report grid's reader
- * (OWA.dataGrid.parseClause()), so a clause using an operator the form does not
- * offer comes back whole.
+ * The filter pills (OWA.filterPills): how stored filter parts are read back
+ * into pills, and how a pill is added, changed and removed.
  */
-
-/*
- * What config_dom.php sets from ResultSetManager::CONSTRAINT_OPERATORS on every
- * page; ConstraintOperatorsJsTest checks that it does, and in this order.
- */
-const SERVER_OPERATORS = ['==', '!=', '>=', '<=', '>', '<', '=~', '!~', '=@', '!@'];
 
 /* What config_dom.php sets from ConstraintParts::EMPTY_TESTS. */
 const SERVER_EMPTY_TESTS = { empty: '==(not set)', notEmpty: '!=(not set)' };
 
 beforeEach(() => {
-    OWA.setSetting('constraint_operators', SERVER_OPERATORS);
     OWA.setSetting('constraint_empty_tests', SERVER_EMPTY_TESTS);
 });
 
-/** What the grid reads from one clause, in the pills' shape. */
-function asTheGridReadsIt(clause) {
-    const [c] = OWA.dataGrid.parseConstraints(clause);
-
+/** A grid's constraint {name, operator, value}, in the pills' shape. */
+function asTheGridReadsIt(c) {
     return { name: c.name, op: c.operator, value: c.value };
 }
-
-describe('a stored clause', () => {
-
-    test.each([
-        ['sessions>=5',          { name: 'sessions',  op: '>=', value: '5' }],
-        ['sessions<=5',          { name: 'sessions',  op: '<=', value: '5' }],
-        ['pagePath=~^/blog/',    { name: 'pagePath',  op: '=~', value: '^/blog/' }],
-        ['pagePath!~^/blog/',    { name: 'pagePath',  op: '!~', value: '^/blog/' }],
-        ['pagePath!@/blog/',     { name: 'pagePath',  op: '!@', value: '/blog/' }],
-        // =@ is one of the form's, but the server reads >= first.
-        ['pageTitle=@a>=b',      { name: 'pageTitle=@a', op: '>=', value: 'b' }],
-        ['pagePath=@/blog/',     { name: 'pagePath',  op: '=@', value: '/blog/' }],
-        ['browserType==Chrome',  { name: 'browserType', op: '==', value: 'Chrome' }],
-        ['pageViews>50',         { name: 'pageViews', op: '>',  value: '50' }],
-        ['pageTitle==a>b',       { name: 'pageTitle', op: '==', value: 'a>b' }],
-    ])('%s splits where the server and the grid split it', (clause, expected) => {
-
-        expect(OWA.filterPills.split(clause)).toEqual(expected);
-        expect(OWA.filterPills.split(clause)).toEqual(asTheGridReadsIt(clause));
-    });
-
-    test('round-trips through parse() and stringify() unchanged', () => {
-
-        const str = 'sessions>=5,pagePath=~^/blog/,pagePath!@/tag/,medium!=(not set)';
-
-        expect(OWA.filterPills.stringify(OWA.filterPills.parse(str))).toBe(str);
-    });
-
-    test('a value is escaped as the server reads it', () => {
-
-        const f = [{ name: 'pagePath', op: '==', value: '/a,b%' }];
-
-        expect(OWA.filterPills.stringify(f)).toBe('pagePath==/a%2Cb%25');
-        expect(OWA.filterPills.parse(OWA.filterPills.stringify(f))).toEqual(f);
-    });
-
-    test('an empty test keeps (not set) as part of its operator', () => {
-
-        expect(OWA.filterPills.split('medium==(not set)')).toEqual({ name: 'medium', op: '==(not set)', value: '' });
-        expect(OWA.filterPills.split('source!=(not set)')).toEqual({ name: 'source', op: '!=(not set)', value: '' });
-    });
-
-    test('name and value are trimmed', () => {
-
-        expect(OWA.filterPills.split(' sessions >= 5 ')).toEqual({ name: 'sessions', op: '>=', value: '5' });
-    });
-});
-
-describe('the operators', () => {
-
-    test('are the ones the page was given, read when a clause is split', () => {
-
-        OWA.setSetting('constraint_operators', ['>', '>=']);
-
-        expect(OWA.filterPills.split('sessions>=5')).toEqual({ name: 'sessions', op: '>', value: '=5' });
-    });
-});
 
 /*
  * A stored clause may use an operator the form does not offer. Its pill reads
@@ -116,11 +46,11 @@ test('a pill for an operator the form does not offer reads in words', () => {
 
 /* The pill and the grid's chip are one sentence: the pills call the grid's. */
 test.each([
-    'sessions>=5', 'pagePath=@/blog/', 'medium==(not set)', 'source!=(not set)', 'pagePath==',
-])('the pill for %s reads as the grid chip does', (clause) => {
-    const [c] = OWA.dataGrid.parseConstraints(clause);
-
-    expect(OWA.filterPills.words(asTheGridReadsIt(clause))).toBe(OWA.dataGrid.filterWords(c));
+    { name: 'sessions', operator: '>=', value: '5' }, { name: 'pagePath', operator: '=@', value: '/blog/' },
+    { name: 'medium', operator: '==(not set)', value: '' }, { name: 'source', operator: '!=(not set)', value: '' },
+    { name: 'pagePath', operator: '==', value: '' },
+])('the pill for %o reads as the grid chip does', (c) => {
+    expect(OWA.filterPills.words(asTheGridReadsIt(c))).toBe(OWA.dataGrid.filterWords(c));
 });
 
 test('an operator with no value reads without one, on a pill as on a chip', () => {
@@ -164,7 +94,7 @@ describe('in a translated locale', () => {
         };
 
         const p = pills();
-        p.set('medium==organic');
+        p.setParts([{ dimension: 'medium', value: 'organic' }]);
 
         const $pill = $('#p .owa_filterPill');
 
@@ -245,7 +175,7 @@ describe('the form', () => {
         $('#v input[value="No"]').prop('checked', true).trigger('change');
         $('#af').trigger('click');
 
-        expect(p.get()).toBe('isOutbound==No');
+        expect(p.getParts()).toEqual([{ dimension: 'isOutbound', value: 'No' }]);
         expect($('#p .owa_filterPillEdit').text()).toBe('Outbound Click is No');
     });
 
@@ -262,7 +192,7 @@ describe('the form', () => {
         $('#v').val('2026-11-01').trigger('input');
         $('#af').trigger('click');
 
-        expect(p.get()).toBe('date<20261101');
+        expect(p.getParts()).toEqual([{ dimension: 'date', operator: '<', value: '20261101' }]);
         expect($('#p .owa_filterPillEdit').text()).toBe('Date before 20261101');
 
         $('#p .owa_filterPillEdit').trigger('click');
@@ -298,9 +228,9 @@ describe('a pill', () => {
 
     test('opens the form on its filter, which Update filter changes in place', () => {
         const changes = [];
-        const p = page(undefined, () => changes.push(p.get()));
+        const p = page(undefined, () => changes.push(p.getParts()));
 
-        p.set('medium==organic,source=@news');
+        p.setParts([{ dimension: 'medium', value: 'organic' }, { dimension: 'source', operator: '=@', value: 'news' }]);
         $('#p .owa_filterPill').eq(0).find('.owa_filterPillEdit').trigger('click');
 
         expect($('#d').text()).toBe('Medium');
@@ -317,8 +247,8 @@ describe('a pill', () => {
         $('#o').val('!=').trigger('change');
         $('#af').trigger('click');
 
-        expect(p.get()).toBe('medium!=organic,source=@news');
-        expect(changes[changes.length - 1]).toBe('medium!=organic,source=@news');
+        expect(p.getParts()).toEqual([{ dimension: 'medium', operator: '!=', value: 'organic' }, { dimension: 'source', operator: '=@', value: 'news' }]);
+        expect(changes[changes.length - 1]).toEqual([{ dimension: 'medium', operator: '!=', value: 'organic' }, { dimension: 'source', operator: '=@', value: 'news' }]);
         expect($('#af').text()).toBe('Add filter');
         expect($('#p .owa_filterPill')).toHaveLength(2);
     });
@@ -326,7 +256,7 @@ describe('a pill', () => {
     test('names the filter it changes, and its X the filter it removes', () => {
         const p = page();
 
-        p.set('medium==organic');
+        p.setParts([{ dimension: 'medium', value: 'organic' }]);
 
         expect($('#p .owa_filterPillEdit').attr('aria-label')).toBe('Change the filter Medium is organic');
         expect($('#p .owa_filterPillEdit').attr('aria-controls')).toBe('f');
@@ -336,7 +266,7 @@ describe('a pill', () => {
     test('a stored Yes/No value reads as Yes or No, however it was written', () => {
         const p = page();
 
-        p.set('isOutbound==1');
+        p.setParts([{ dimension: 'isOutbound', value: '1' }]);
 
         expect($('#p .owa_filterPillEdit').text()).toBe('Outbound Click is Yes');
     });
@@ -344,7 +274,7 @@ describe('a pill', () => {
     test('keeps a stored operator the form does not offer, and a name it does not list', () => {
         const p = page();
 
-        p.set('pageViews>=5');
+        p.setParts([{ dimension: 'pageViews', operator: '>=', value: '5' }]);
         $('#p .owa_filterPillEdit').trigger('click');
 
         expect($('#d').text()).toBe('pageViews');
@@ -353,7 +283,7 @@ describe('a pill', () => {
 
         $('#af').trigger('click');
 
-        expect(p.get()).toBe('pageViews>=5');
+        expect(p.getParts()).toEqual([{ dimension: 'pageViews', operator: '>=', value: '5' }]);
 
         // A new filter is not offered the stored operator.
         p.open();
@@ -364,18 +294,18 @@ describe('a pill', () => {
     test('changed to an empty test drops its value', () => {
         const p = page();
 
-        p.set('medium==organic');
+        p.setParts([{ dimension: 'medium', value: 'organic' }]);
         $('#p .owa_filterPillEdit').trigger('click');
         $('#o').val('==(not set)').trigger('change');
         $('#af').trigger('click');
 
-        expect(p.get()).toBe('medium==(not set)');
+        expect(p.getParts()).toEqual([{ dimension: 'medium', operator: 'empty' }]);
     });
 
     test('Filter, while a pill is being changed, starts a new filter', () => {
         const p = page();
 
-        p.set('medium==organic');
+        p.setParts([{ dimension: 'medium', value: 'organic' }]);
         $('#p .owa_filterPillEdit').trigger('click');
         $('#a').trigger('click');
 
@@ -387,16 +317,16 @@ describe('a pill', () => {
         $('#v').val('news').trigger('input');
         $('#af').trigger('click');
 
-        expect(p.get()).toBe('medium==organic,source==news');
+        expect(p.getParts()).toEqual([{ dimension: 'medium', value: 'organic' }, { dimension: 'source', value: 'news' }]);
     });
 
     test("removed by its X, the others keep their place", () => {
         const p = page();
 
-        p.set('medium==organic,source=@news,medium!=(not set)');
+        p.setParts([{ dimension: 'medium', value: 'organic' }, { dimension: 'source', operator: '=@', value: 'news' }, { dimension: 'medium', operator: 'notEmpty' }]);
         $('#p .owa_filterPill').eq(1).find('.owa_filterPillRemove').trigger('click');
 
-        expect(p.get()).toBe('medium==organic,medium!=(not set)');
+        expect(p.getParts()).toEqual([{ dimension: 'medium', value: 'organic' }, { dimension: 'medium', operator: 'notEmpty' }]);
     });
 });
 
@@ -423,13 +353,27 @@ describe('stored parts', () => {
             { name: 'source', op: '==(not set)', value: '' },
         ]);
         expect(OWA.filterPills.toParts(pills)).toEqual(parts);
-        expect(OWA.filterPills.stringify(pills)).toBe('medium==organic,source=@a%2Cb,medium!=(not set),source==(not set)');
     });
 
-    test('none is no pills, and a string is read as the constraints string', () => {
+    test('none is no pills, nor is anything that is not a list', () => {
         expect(OWA.filterPills.fromParts(undefined)).toEqual([]);
         expect(OWA.filterPills.fromParts([])).toEqual([]);
-        expect(OWA.filterPills.fromParts('medium==organic')).toEqual([{ name: 'medium', op: '==', value: 'organic' }]);
+        expect(OWA.filterPills.fromParts('medium==organic')).toEqual([]);
+    });
+
+    test('a metric filter reads as a pill, and is stored keyed metric', () => {
+        OWA.setSetting('metric_names', ['pageViews']);
+
+        const pills = OWA.filterPills.fromParts(OWA.filterPills.partsOf({
+            dimensionFilters: [{ dimension: 'medium', value: 'organic' }],
+            metricFilters: [{ metric: 'pageViews', operator: '>', value: '5' }],
+        }));
+
+        expect(pills).toEqual([{ name: 'medium', op: '==', value: 'organic' }, { name: 'pageViews', op: '>', value: '5' }]);
+        expect(OWA.filterPills.byKind(OWA.filterPills.toParts(pills))).toEqual({
+            dimensionFilters: [{ dimension: 'medium', value: 'organic' }],
+            metricFilters: [{ metric: 'pageViews', operator: '>', value: '5' }],
+        });
     });
 
     test('a pill changed in the form comes back as parts, the others as they were', () => {

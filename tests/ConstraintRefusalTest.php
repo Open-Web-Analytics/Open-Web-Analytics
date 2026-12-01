@@ -51,43 +51,16 @@ final class ConstraintRefusalTest extends TestCase
      */
     public function testAConstraintValueIsReadAsWritten(): void
     {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
+        $rsm = $this->rsm();
+        $rsm->setFilters([['dimension' => 'pageTitle', 'value' => 'Tom &amp; Jerry']]);
 
-        $parsed = $rsm->parseConstraintsString('pageTitle==Tom &amp; Jerry');
-
-        $this->assertSame('Tom &amp; Jerry', $parsed[0]['value'] ?? null);
-    }
-
-    /**
-     * A clause with no operator is refused, not dropped: dropped, the query
-     * ran without it. Commas with nothing between them say nothing.
-     */
-    public function testAClauseWithNoOperatorIsRefused(): void
-    {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-
-        $parsed = $rsm->parseConstraintsString('pagePath==/a,b,eventName==click,,');
-
-        $this->assertSame(['pagePath', 'eventName'], array_column($parsed, 'name'));
-        $this->assertSame(['"b" is not a constraint: it needs a name, an operator and a value.'], $rsm->request_errors);
-
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-        $rsm->parseConstraintsString('==direct');
-        $this->assertCount(1, $rsm->request_errors, 'an operator with no name before it');
-    }
-
-    /** A value holding the operator keeps it: the clause splits at the first. */
-    public function testAValueMayHoldItsOperator(): void
-    {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-
-        $this->assertSame('a==b', $rsm->parseConstraintsString('pageTitle==a==b')[0]['value'] ?? null);
+        $this->assertSame('Tom &amp; Jerry', $rsm->getConstraint('pageTitle')['value'] ?? null);
     }
 
     public function testAValidDimensionConstraintIsApplied(): void
     {
         $rsm = $this->rsm();
-        $rsm->setConstraints($rsm->constraintsStringToArray('sessionMedium==direct'));
+        $rsm->setFilters( [ [ 'dimension' => 'sessionMedium', 'value' => 'direct' ] ] );
 
         $this->assertContains('sessionMedium', $this->appliedNames($rsm));
         $this->assertSame([], $this->errorsOf($rsm));
@@ -96,7 +69,7 @@ final class ConstraintRefusalTest extends TestCase
     public function testAValidMetricConstraintIsApplied(): void
     {
         $rsm = $this->rsm();
-        $rsm->setConstraints($rsm->constraintsStringToArray('pageViews>=5'));
+        $rsm->setFilters( [], [ [ 'metric' => 'pageViews', 'operator' => '>=', 'value' => '5' ] ] );
 
         $this->assertContains('pageViews', $this->appliedNames($rsm));
         $this->assertSame([], $this->errorsOf($rsm));
@@ -105,22 +78,25 @@ final class ConstraintRefusalTest extends TestCase
     /** A Yes/No dimension takes the words its cells show; anything else is refused, not compared with the flag. */
     public function testABooleanDimensionTakesYesOrNo(): void
     {
-        foreach (['isOutbound==Yes', 'isOutbound!=no', 'isOutbound==1'] as $clause) {
-            $rsm = $this->rsm();
-            $rsm->setConstraints($rsm->constraintsStringToArray($clause));
+        foreach ([['value' => 'Yes'], ['operator' => '!=', 'value' => 'no'], ['value' => '1']] as $test) {
+            $part = ['dimension' => 'isOutbound'] + $test;
+            $rsm  = $this->rsm();
+            owa_test_set_filters($rsm, [$part]);
 
-            $this->assertContains('isOutbound', $this->appliedNames($rsm), $clause);
-            $this->assertFalse($rsm->hasRequestErrors(), $clause);
+            $this->assertContains('isOutbound', $this->appliedNames($rsm), json_encode($part));
+            $this->assertFalse($rsm->hasRequestErrors(), json_encode($part));
         }
 
-        foreach (['isOutbound==Maybe' => 'is Yes or No; "Maybe" is neither', 'isOutbound=@Ye' => 'can only be filtered with is or is not',
-                  'isOutbound==(not set)' => 'is Yes or No, so it cannot be (not set)'] as $clause => $why) {
-            $rsm = $this->rsm();
-            $rsm->setConstraints($rsm->constraintsStringToArray($clause));
+        foreach ([[['value' => 'Maybe'], 'is Yes or No; "Maybe" is neither'],
+                  [['operator' => '=@', 'value' => 'Ye'], 'can only be filtered with is or is not'],
+                  [['operator' => 'empty'], 'is Yes or No, so it cannot be (not set)']] as [$test, $why]) {
+            $part = ['dimension' => 'isOutbound'] + $test;
+            $rsm  = $this->rsm();
+            owa_test_set_filters($rsm, [$part]);
 
-            $this->assertTrue($rsm->hasRequestErrors(), $clause);
-            $this->assertNotContains('isOutbound', $this->appliedNames($rsm), $clause);
-            $this->assertStringContainsString($why, implode(' ', $this->errorsOf($rsm)), $clause);
+            $this->assertTrue($rsm->hasRequestErrors(), json_encode($part));
+            $this->assertNotContains('isOutbound', $this->appliedNames($rsm), json_encode($part));
+            $this->assertStringContainsString($why, implode(' ', $this->errorsOf($rsm)), json_encode($part));
         }
     }
 
@@ -131,7 +107,7 @@ final class ConstraintRefusalTest extends TestCase
     public function testNotSetOnAMetricIsRefused(): void
     {
         $rsm = $this->rsm();
-        $rsm->setConstraints($rsm->constraintsStringToArray('pageViews==(not set)'));
+        $rsm->setFilters( [], [ [ 'metric' => 'pageViews', 'operator' => 'empty' ] ] );
 
         $this->assertTrue($rsm->hasRequestErrors());
         $this->assertNotContains('pageViews', $this->appliedNames($rsm));
@@ -141,7 +117,7 @@ final class ConstraintRefusalTest extends TestCase
     public function testAConstraintOnACalculatedMetricIsRefused(): void
     {
         $rsm = $this->rsm();
-        $rsm->setConstraints($rsm->constraintsStringToArray('pageViewsPerSession>2'));
+        $rsm->setFilters( [], [ [ 'metric' => 'pageViewsPerSession', 'operator' => '>', 'value' => '2' ] ] );
 
         $this->assertTrue($rsm->hasRequestErrors());
         $this->assertSame(['"pageViewsPerSession" is calculated from other metrics, so it cannot be constrained on.'],
@@ -153,26 +129,16 @@ final class ConstraintRefusalTest extends TestCase
     public function testAMetricInASegmentIsRefused(): void
     {
         $rsm = $this->rsm();
-        $rsm->setSegment('dynamic::sessionMedium==direct,pageViews>5');
+        $rsm->setSegment( [ [ 'dimension' => 'sessionMedium', 'value' => 'direct' ], [ 'dimension' => 'pageViews', 'operator' => '>', 'value' => '5' ] ] );
 
         $this->assertTrue($rsm->hasRequestErrors());
         $this->assertSame(['sessionMedium'], $rsm->getDimensionNamesFromSegment());
     }
 
-    /** A saved segment is not implemented: refused rather than run over everybody. */
-    public function testASavedSegmentIsRefused(): void
-    {
-        $rsm = $this->rsm();
-        $rsm->setSegment('id::7');
-
-        $this->assertTrue($rsm->hasRequestErrors());
-        $this->assertNull($rsm->getSegment());
-    }
-
     public function testADimensionSegmentIsAccepted(): void
     {
         $rsm = $this->rsm();
-        $rsm->setSegment('dynamic::sessionMedium==direct');
+        $rsm->setSegment( [ [ 'dimension' => 'sessionMedium', 'value' => 'direct' ] ] );
 
         $this->assertFalse($rsm->hasRequestErrors());
         $this->assertSame(['sessionMedium'], $rsm->getDimensionNamesFromSegment());
@@ -184,7 +150,7 @@ final class ConstraintRefusalTest extends TestCase
     public function testAnUnknownConstraintNameIsRefused(): void
     {
         $rsm = $this->rsm();
-        $rsm->setConstraints($rsm->constraintsStringToArray('bogusDimension==direct'));
+        $rsm->setFilters( [ [ 'dimension' => 'bogusDimension', 'value' => 'direct' ] ] );
 
         $this->assertNotContains('bogusDimension', $this->appliedNames($rsm),
             'an unresolvable name must not reach the query');
@@ -201,7 +167,7 @@ final class ConstraintRefusalTest extends TestCase
     public function testAConstraintWithNoValueIsRefused(): void
     {
         $rsm = $this->rsm();
-        $rsm->setConstraints($rsm->constraintsStringToArray('sessionMedium=='));
+        $rsm->setFilters( [ [ 'dimension' => 'sessionMedium', 'value' => '' ] ] );
 
         $this->assertNotContains('sessionMedium', $this->appliedNames($rsm));
 
@@ -217,10 +183,10 @@ final class ConstraintRefusalTest extends TestCase
     public function testBothRefusalsBehaveAlike(): void
     {
         $missingValue = $this->rsm();
-        $missingValue->setConstraints($missingValue->constraintsStringToArray('sessionMedium=='));
+        $missingValue->setFilters( [ [ 'dimension' => 'sessionMedium', 'value' => '' ] ] );
 
         $unknownName = $this->rsm();
-        $unknownName->setConstraints($unknownName->constraintsStringToArray('bogusDimension==direct'));
+        $unknownName->setFilters( [ [ 'dimension' => 'bogusDimension', 'value' => 'direct' ] ] );
 
         $this->assertCount(1, $this->errorsOf($missingValue));
         $this->assertCount(1, $this->errorsOf($unknownName));
@@ -238,7 +204,7 @@ final class ConstraintRefusalTest extends TestCase
     public function testAGoodConstraintSurvivesABadOneBesideIt(): void
     {
         $rsm = $this->rsm();
-        $rsm->setConstraints($rsm->constraintsStringToArray('sessionMedium==direct,bogusDimension==x'));
+        $rsm->setFilters( [ [ 'dimension' => 'sessionMedium', 'value' => 'direct' ], [ 'dimension' => 'bogusDimension', 'value' => 'x' ] ] );
 
         $this->assertContains('sessionMedium', $this->appliedNames($rsm));
         $this->assertNotContains('bogusDimension', $this->appliedNames($rsm));
@@ -256,10 +222,10 @@ final class ConstraintRefusalTest extends TestCase
     {
         $rsm = $this->rsm();
         $rsm->setSiteId(md5('owa-test-site'));
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('pagePath'));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ 'pagePath' ] );
         $rsm->setTimePeriod('date_range', '20100101', '20301231', '', '');
-        $rsm->setConstraints($rsm->constraintsStringToArray('bogusDimension==direct'));
+        $rsm->setFilters( [ [ 'dimension' => 'bogusDimension', 'value' => 'direct' ] ] );
 
         $rs = $rsm->getResults();
 

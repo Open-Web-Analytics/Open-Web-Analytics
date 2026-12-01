@@ -7,7 +7,7 @@ jest.mock('jquery', () => {
     return jq;
 });
 
-import { stepsProblem, previewSteps, previewUrl, storedFilter, percent, sayEach, isFullUrl, pathProblem }
+import { stepsProblem, previewSteps, previewBody, storedFilter, percent, sayEach, isFullUrl, pathProblem }
     from '../../modules/Base/src/reporting/owa.visualizationEdit.js';
 import PATH_CASES from '../fixtures/funnel_path_cases.json';
 import { OWA } from '../../modules/Base/src/reporting/owa.format.js';
@@ -75,14 +75,11 @@ describe('the preview', () => {
         expect(previewSteps([blank()])).toEqual([]);
     });
 
-    test('asks with the steps and the filter\'s parts added to the page\'s preview link', () => {
+    test('asks with the steps and the filter\'s parts in its JSON body, not on its link', () => {
         const filter = [{ dimension: 'browserType', value: 'Chrome' }];
 
-        expect(previewUrl('/index.php?owa_do=base.visualizationPreview', [page('/a')], filter))
-            .toBe('/index.php?owa_do=base.visualizationPreview&steps='
-                + encodeURIComponent(JSON.stringify([page('/a')]))
-                + '&funnelFilter=' + encodeURIComponent(JSON.stringify(filter)));
-        expect(previewUrl('/x?a=1', [], undefined)).toBe('/x?a=1&steps=%5B%5D&funnelFilter=%5B%5D');
+        expect(previewBody([page('/a')], filter)).toEqual({ steps: [page('/a')], dimensionFilters: filter });
+        expect(previewBody([], undefined)).toEqual({ steps: [], dimensionFilters: [] });
     });
 
     test('the form holds the filter as the JSON of its parts; none, or JSON it cannot read, is none', () => {

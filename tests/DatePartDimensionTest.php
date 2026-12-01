@@ -154,14 +154,14 @@ final class DatePartDimensionTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimension));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setTimePeriod('date_range', '20260101', '20261231');
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(100);
 
         if ($sorted) {
-            $rsm->setSorts($rsm->sortStringToArray($dimension));
+            $rsm->setSort( [ [ 'name' => $dimension ] ] );
         }
 
         $rs = $rsm->getResults();

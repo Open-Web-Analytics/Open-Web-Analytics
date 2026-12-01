@@ -705,12 +705,12 @@ final class CustomDimensionBuildTest extends TestCase
     // ---- reporting on it --------------------------------------------------
 
     /** dimension value => pageViews for today, from a real query. */
-    private function report(string $dimension, string $constraints = '', bool $bySite = false)
+    private function report(string $dimension, array $filters = [], bool $bySite = false)
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimension));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setTimePeriod('date_range', (string) $this->yyyymmdd, (string) $this->yyyymmdd);
 
         if ($bySite) {
@@ -719,9 +719,7 @@ final class CustomDimensionBuildTest extends TestCase
             $rsm->setPropertyId((string) self::PROPERTY);
         }
 
-        if ($constraints !== '') {
-            $rsm->setConstraints($rsm->constraintsStringToArray($constraints));
-        }
+        owa_test_set_filters($rsm, $filters);
 
         return $rsm->getResults();
     }
@@ -740,7 +738,7 @@ final class CustomDimensionBuildTest extends TestCase
         $this->seed(['tier' => 'gold']);
         $this->rebuild();
 
-        $rs = $this->report('cd_tier', 'cd_tier==gold');
+        $rs = $this->report('cd_tier', [['dimension' => 'cd_tier', 'value' => 'gold']]);
 
         $this->assertSame([], (array) $rs->errors);
 
@@ -750,7 +748,7 @@ final class CustomDimensionBuildTest extends TestCase
         $this->assertSame('gold', (string) $rows[0]['cd_tier']['value']);
         $this->assertSame(1, (int) $rows[0]['pageViews']['value']);
 
-        $this->assertSame([], (array) $this->report('cd_tier', 'cd_tier==silver')->getResultsRows(),
+        $this->assertSame([], (array) $this->report('cd_tier', [['dimension' => 'cd_tier', 'value' => 'silver']])->getResultsRows(),
             'a constraint on it is applied, not dropped');
     }
 
@@ -775,7 +773,7 @@ final class CustomDimensionBuildTest extends TestCase
         $this->seed(['tier' => 'gold']);
         $this->rebuild();
 
-        $rs = $this->report('cd_tier', '', true);
+        $rs = $this->report('cd_tier', [], true);
 
         $this->assertSame([], (array) $rs->errors);
         $this->assertSame('gold', (string) $rs->getResultsRows()[0]['cd_tier']['value']);
@@ -839,12 +837,14 @@ final class CustomDimensionBuildTest extends TestCase
 
         $day = (string) $this->yyyymmdd;
 
-        $segment = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day, 'cd_tier==gold');
+        $segment = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day,
+            ['dimensionFilters' => [['dimension' => 'cd_tier', 'value' => 'gold']]]);
 
         $this->assertSame([(string) self::VISITOR], array_map('strval', (array) $segment->subjects('visitor')),
             (string) $segment->getError());
 
-        $none = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day, 'cd_tier==silver');
+        $none = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day,
+            ['dimensionFilters' => [['dimension' => 'cd_tier', 'value' => 'silver']]]);
 
         $this->assertSame([], $none->subjects('visitor'));
         $this->assertNull($none->getError(), 'matched nobody, not refused');
@@ -866,14 +866,16 @@ final class CustomDimensionBuildTest extends TestCase
 
         $day = (string) $this->yyyymmdd;
 
-        $rs = (new \OWA\Module\Base\Classes\ReportQueryRunner([
+        $runner = new \OWA\Module\Base\Classes\ReportQueryRunner([
             'metrics'     => [ 'pageViews' ],
             'dimensions'  => [ 'cd_tier' ],
             'siteId'      => self::SITE,
             'period'      => 'date_range',
             'startDate'   => $day,
             'endDate'     => $day,
-        ], 'cd_tier==gold'))->getResultSet();
+        ]);
+        $runner->setFilters([['dimension' => 'cd_tier', 'value' => 'gold']]);
+        $rs = $runner->getResultSet();
 
         $this->assertSame([], (array) $rs->request_errors);
         $this->assertSame('gold', (string) $rs->getResultsRows()[0]['cd_tier']['value']);

@@ -560,10 +560,10 @@ test.describe('custom reports', () => {
             await expect(dialogSave(page)).toBeDisabled();
             await expect(page.locator('#dlgError')).toContainText('Add the filter you started');
 
-            // A comma would split the stored list, so it is not accepted.
+            // A value may hold a comma: a filter is stored as its parts.
             await fillFilter(page, { value: 'a,b' });
-            await expect(page.locator('#dlgFilterAdd')).toBeDisabled();
-            await expect(page.locator('#dlgError')).toContainText('comma');
+            await expect(page.locator('#dlgFilterAdd')).toBeEnabled();
+            await expect(page.locator('#dlgError')).not.toContainText('comma');
 
             // Filling it in lets the filter be added, as a pill, and the
             // widget applied; the filter reaches the definition.
@@ -2367,11 +2367,11 @@ test.describe('custom reports', () => {
              *
              * changeGranularity() sets xDimension before it fetches, so polling
              * that is polling something already true -- the assertions below
-             * would then read the URL of the request still in flight.
+             * would then read the query of the request still in flight.
              */
             await expect.poll(async () => page.evaluate(
-                () => decodeURIComponent(window.w1.resultSet.self)), { timeout: 20_000 })
-                .toContain('dimensions=yearMonth');
+                () => (window.w1.resultSet.query || {}).dimensions || []), { timeout: 20_000 })
+                .toContain('yearMonth');
 
             /*
              * ...and on the Total. Sessions is a distinct count, so the Total
@@ -2383,7 +2383,7 @@ test.describe('custom reports', () => {
                 .not.toBeNull();
 
             const after = await page.evaluate(() => ({
-                url: window.w1.resultSet.self,
+                query: window.w1.resultSet.query,
                 x: window.w1.areaChart.xDimension,
                 timeformat: window.w1.areaChart.flotOptions.xaxis.timeformat,
                 firstX: window.w1.areaChart.dataseries[0].data[0][0],
@@ -2396,8 +2396,8 @@ test.describe('custom reports', () => {
             // The QUERY changed, and the sort with it -- a sort naming a
             // dimension the query no longer has is one the server cannot
             // resolve.
-            expect(decodeURIComponent(after.url)).toContain('dimensions=yearMonth,sessionMedium');
-            expect(decodeURIComponent(after.url)).toContain('sort=yearMonth');
+            expect(after.query.dimensions).toEqual(['yearMonth', 'sessionMedium']);
+            expect(after.query.sort.map((s) => s.name)).toEqual(['yearMonth']);
 
             // A month axis labelled with days would repeat the same day number
             // every tick.

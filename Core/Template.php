@@ -409,8 +409,8 @@ class Template extends TemplateEngine {
     /**
      * A report widget's query, as OWA.reportQuery holds it: the widget's
      * parameters over the link state $add_state asks for, as makeLink()
-     * merges them, without the route (do, module, version, format). The
-     * filters stay the constraints string, as on a link.
+     * merges them, without the route (do, module, version, format). Lists
+     * and filters stay lists: OWA.reportQuery posts the query as JSON.
      *
      * @param  array<string, mixed> $params
      * @param  bool|list<string>    $add_state true for all of the link state, or its keys to add
@@ -430,6 +430,28 @@ class Template extends TemplateEngine {
         unset( $query['do'], $query['module'], $query['version'], $query['format'], $query['nonce'] );
 
         return array_filter( $query, static fn ( $v ) => $v !== null && $v !== '' && $v !== false );
+    }
+
+    /**
+     * A report's rows action (Module\Base\Controller\Traits\ReportRows), as
+     * owa.rowsReport.js posts to it: its URL, its nonce, and the report's
+     * scope from the link state (Classes\ReportSegment::SCOPE) with $params,
+     * which the request's JSON body carries with the reader's filters.
+     *
+     * @param  string               $action <module>.<name>Ajax
+     * @param  array<string, mixed> $params the report's own parameters
+     * @return array{url: string, nonce: string, params: array<string, mixed>}
+     */
+    public function rowsRequest( $action, array $params = [] ) {
+
+        $scope = array_intersect_key( $this->getAllStateParams(),
+            array_flip( \OWA\Module\Base\Classes\ReportSegment::SCOPE ) );
+
+        return [
+            'url'    => $this->makeAjaxLink( $action ),
+            'nonce'  => $this->ajaxNonce( $action ),
+            'params' => array_filter( $scope + $params, static fn ( $v ) => $v !== null && $v !== '' && $v !== false ),
+        ];
     }
 
     /**
@@ -591,8 +613,8 @@ class Template extends TemplateEngine {
      *
      * **The token holds the resource as the API will READ it back**: the
      * value as given, which makeLink() encodes once and PHP decodes once. The
-     * heatmap passes `constraints` as pagePath==/pricing, and the request
-     * arrives as pagePath==/pricing.
+     * heatmap passes `pagePath` as /pricing, and the request arrives as
+     * /pricing.
      *
      * @param    LinkParams $params      the API request params
      * @param    string    $resourceKey    which param names the resource

@@ -126,7 +126,7 @@ final class TypedConstraintTest extends TestCase
     public function testAYesNoDimensionsNotSetIsARequestError(): void
     {
         $rsm = new ResultSetManager();
-        $rsm->setConstraints($rsm->parseConstraintsString('isOutbound==(not set)'));
+        $rsm->setFilters( [ [ 'dimension' => 'isOutbound', 'operator' => 'empty' ] ] );
 
         $this->assertTrue($rsm->hasRequestErrors());
         $this->assertNotContains('isOutbound', array_keys((array) $rsm->getConstraints()));

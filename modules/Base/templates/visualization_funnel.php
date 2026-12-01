@@ -79,6 +79,9 @@ foreach ( $owa_steps as $owa_s ) {
     <div style="clear:both;"></div>
 </div>
 
+<?php // What a change in the filters draws again (owa.rowsReport.js). ?>
+<div data-rows-part="body">
+
 <?php if ( $view->get('funnel_saved_filter') ): ?>
 <p class="owa_funnelSavedFilter"><?php
     $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Counts only where %s.' ),
@@ -174,19 +177,26 @@ foreach ( $owa_steps as $owa_s ) {
 </div>
 <?php endif;?>
 
+</div>
+
 <?php
     /*
      * The steps table's rows, the segment filter and the scope switch, for
-     * owa.rowsReport.js. A filter added, changed or removed reloads the
-     * report, because the segment is resolved server-side -- it selects the
-     * people, and the funnel is then counted over all of their pages.
+     * owa.rowsReport.js. A filter added, changed or removed asks
+     * base.funnelRowsAjax for the funnel again, the filters in its JSON body:
+     * the segment is resolved server-side -- it selects the people, and the
+     * funnel is then counted over all of their pages.
      */
 ?>
 <script type="application/json" data-ui="rows-report:config"><?php echo $view->scriptJson( [
     'grid'     => 'funnel-steps-grid',
     'item'     => 'funnelSteps',
     'table'    => $view->get( 'funnel_table' ),
-    'filter'   => [ 'ids' => 'funnel', 'item' => 'funnelConstraints', 'firstPage' => false ]
+    'rows'     => $view->rowsRequest( 'base.funnelRowsAjax', [
+        'reportId'    => \OWA\Module\Base\Controller\Report::CUSTOM_PREFIX . $view->get( 'visualization_id' ),
+        'funnelScope' => (string) $owa_scope,
+    ] ),
+    'filter'   => [ 'ids' => 'funnel', 'item' => 'funnelConstraints' ]
         + (array) $view->get( 'funnel_filter' ),
     'reloadOn' => [
         [ 'input' => 'funnel-scope-visitor', 'params' => [ 'owa_funnelScope' => 'visitor' ] ],

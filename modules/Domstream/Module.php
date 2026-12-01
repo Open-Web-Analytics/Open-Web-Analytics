@@ -109,6 +109,8 @@ class Module extends \OWA\Core\Module {
             'OWA\\Module\\Domstream\\Controller\\ProcessEvent' );
         $this->registerAction( 'domstream.reportDomstreams',
             'OWA\\Module\\Domstream\\Controller\\ReportDomstreams' );
+        $this->registerAction( 'domstream.recordingsRowsAjax',
+            'OWA\\Module\\Domstream\\Controller\\RecordingsRowsAjax' );
         $this->registerAction( 'domstream.playerLauncher',
             'OWA\\Module\\Domstream\\Controller\\PlayerLauncher' );
     }
