@@ -36,7 +36,7 @@ final class ReportCharacterizationTest extends TestCase
 
     /**
      * The parameterised reports are the ones a naive harness under-tests: run
-     * with no parameter, the constraint interpolation -- the only thing that
+     * with no parameter, the filter interpolation -- the only thing that
      * distinguishes them from a pure config report -- never executes.
      *
      * Asked of the report as it is TODAY, not of the recorded controller. The

@@ -43,7 +43,7 @@ final class QueryShapeDelegationTest extends TestCase
             'metric filters' => [ fn ( $rsm ) => $rsm->setFilters( [], [ [ 'metric' => 'pageViews', 'operator' => 'empty' ] ] ),
                 'metricFilters: empty is not an operator a metric filter takes.' ],
             // Text, as a link carries it, is read into parts and checked as they are.
-            'setConstraints' => [ fn ( $rsm ) => $rsm->setFilters( [ [ 'dimension' => 'pagePath', 'value' => '' ] ] ),
+            'setFilters' => [ fn ( $rsm ) => $rsm->setFilters( [ [ 'dimension' => 'pagePath', 'value' => '' ] ] ),
                 'dimensionFilters: The filter on pagePath has no value.' ],
         ];
     }
@@ -76,7 +76,7 @@ final class QueryShapeDelegationTest extends TestCase
         $this->assertSame( [ 'sessions', 'pageViews' ], $rsm->metrics );
         $this->assertSame( [ 'pagePath' ], $rsm->dimensions );
         $this->assertSame( [ [ 'sessions', 'DESC' ], [ 'pagePath', 'ASC' ] ], $rsm->params['orderby'] );
-        $this->assertSame( [ 'operator' => '!=', 'value' => '(not set)', 'name' => 'pagePath' ], $rsm->getConstraint( 'pagePath' ) );
-        $this->assertSame( [ 'operator' => '>', 'value' => '2', 'name' => 'pageViews' ], $rsm->getConstraint( 'pageViews' ) );
+        $this->assertSame( [ 'operator' => '!=', 'value' => '(not set)', 'name' => 'pagePath' ], $rsm->getFilter( 'pagePath' ) );
+        $this->assertSame( [ 'operator' => '>', 'value' => '2', 'name' => 'pageViews' ], $rsm->getFilter( 'pageViews' ) );
     }
 }

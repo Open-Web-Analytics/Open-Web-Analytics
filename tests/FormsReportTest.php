@@ -10,7 +10,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
 /**
  * The Forms report: forms started and submitted, by the page they were on.
  *
- * Runs the report's OWN widget queries and constraint, read from
+ * Runs the report's OWN widget queries and filter, read from
  * reports/forms.json, against a fixture cube. No two pages alike, so a count
  * landing on the wrong page or the wrong metric cannot pass by coincidence:
  *
@@ -19,7 +19,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  *   /signup    5 starts   1 submit     20%
  *   /about     page views and a custom event named signup_form_submit
  *
- * /about must not appear: the constraint keeps page views out, and is anchored,
+ * /about must not appear: the filter keeps page views out, and is anchored,
  * so an event that only CONTAINS form_submit -- the name a migrated 1.x action
  * "Signup Form Submit" gets -- is not a form submit.
  */
@@ -172,7 +172,7 @@ final class FormsReportTest extends TestCase
     }
 
     /**
-     * The report's constraint string, built as ConfiguredReport builds it: the
+     * The report's filter string, built as ConfiguredReport builds it: the
      * regular expression has to survive that string and its parse back, and a
      * hand-built copy could not show it does.
      */
@@ -181,7 +181,7 @@ final class FormsReportTest extends TestCase
         return $report['settings']['dimensionFilters'];
     }
 
-    /** The named widget's query, run with the report's own constraints. */
+    /** The named widget's query, run with the report's own filters. */
     private function runWidget( string $widgetId ): array
     {
         $report = $this->report();
@@ -260,10 +260,10 @@ final class FormsReportTest extends TestCase
     }
 
     /**
-     * The constraint matches form_start and form_submit and nothing else, so
+     * The filter matches form_start and form_submit and nothing else, so
      * eventCount under it is their sum: ten starts and six submits.
      */
-    public function testTheConstraintAdmitsOnlyTheTwoFormEvents(): void
+    public function testTheFilterAdmitsOnlyTheTwoFormEvents(): void
     {
         $report = $this->report();
 

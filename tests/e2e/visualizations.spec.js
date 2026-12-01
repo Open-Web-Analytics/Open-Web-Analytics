@@ -521,7 +521,7 @@ test.describe('visualizations', () => {
         await page.click('#owa_funnelFilterAdd');
 
         await expect(page.locator('#owa_funnelFilters .owa_filterPill')).toContainText('contains');
-        await expect(page.locator('#owa_funnelConstraints')).toHaveValue('[{"dimension":"pagePath","operator":"=@","value":"/"}]');
+        await expect(page.locator('#owa_funnelFilters')).toHaveValue('[{"dimension":"pagePath","operator":"=@","value":"/"}]');
         await expect(page.locator('#owa_visualizationSubmit')).toBeEnabled();
 
         await Promise.all([

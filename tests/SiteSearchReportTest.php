@@ -13,7 +13,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  *
  * Runs the report's OWN widget queries, read from reports/site-search.json,
  * against a fixture cube. Every session also has a page view, which the
- * report's constraint must keep out of every count.
+ * report's filter must keep out of every count.
  *
  *   session 1   boots, boots, Red Shoes
  *   session 2   boots
@@ -162,7 +162,7 @@ final class SiteSearchReportTest extends TestCase
         return $definition;
     }
 
-    /** The named widget's query, run with the report's own constraints. */
+    /** The named widget's query, run with the report's own filters. */
     private function runWidget( string $widgetId ): array
     {
         $report = $this->report();

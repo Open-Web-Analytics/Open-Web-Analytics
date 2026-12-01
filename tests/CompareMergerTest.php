@@ -8,7 +8,7 @@ use OWA\Module\Base\Classes\CompareMerger;
 
 /**
  * A comparison period's numbers put beside a result set's (CompareMerger),
- * and the `in` constraint the comparison query is restricted with.
+ * and the `in` filter the comparison query is restricted with.
  */
 final class CompareMergerTest extends TestCase
 {
@@ -179,7 +179,7 @@ final class CompareMergerTest extends TestCase
             CompareMerger::restrictable( [ 'date', 'medium', 'dateHour', 'dayOfWeek', 'yearMonth', 'year' ] ) );
     }
 
-    public function testTheInConstraintBindsEachValue(): void
+    public function testTheInFilterBindsEachValue(): void
     {
         if ( ! owa_test_db_available() ) {
             $this->markTestSkipped( 'Building SQL needs the configured driver.' );
@@ -197,9 +197,9 @@ final class CompareMergerTest extends TestCase
         $this->assertStringNotContainsString( 'DROP TABLE', $sql, 'the values are bound, not written into the SQL' );
     }
 
-    public function testInIsNotPartOfTheRestConstraintSyntax(): void
+    public function testInIsNotPartOfTheRestFilterSyntax(): void
     {
-        $this->assertArrayNotHasKey( 'in', \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS );
+        $this->assertArrayNotHasKey( 'in', \OWA\Module\Base\Classes\ResultSetManager::FILTER_OPERATORS );
         $this->assertContains( 'in', \OWA\Core\Db::ALLOWED_OPERATORS );
     }
 

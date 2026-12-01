@@ -4,12 +4,12 @@
  *
  * WHY THIS EXISTS
  * Asserting that the dashboard RENDERS says nothing about its numbers: a proxy
- * stripping a constraint parameter would leave every source showing the same
+ * stripping a filter parameter would leave every source showing the same
  * unfiltered total and the page rendering fine.
  *
  * WHAT IT COVERS
  * The facets a report is actually made of, rather than any particular report:
- * constraints, sorts, secondary dimensions, and reconciliation between the
+ * filters, sorts, secondary dimensions, and reconciliation between the
  * dimensional rows and the aggregate. Most reports are pure declaration --
  * metrics, dimensions, sort, a link template -- so testing the engine's facets
  * covers what all of them do.
@@ -106,19 +106,19 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
         row?.[name]?.value ?? row?.[name] ?? row?.dimensions?.[name]?.value ?? row?.dimensions?.[name] ?? ''
     );
 
-    test('the unconstrained aggregate matches the seeded total', async ({ request }) => {
+    test('the unfiltered aggregate matches the seeded total', async ({ request }) => {
         const data = await report(request, { owa_metrics: ['sessions'] });
 
         expect(Number(data.aggregates.sessions.value)).toBe(fx.expected.total_visits);
     });
 
     /**
-     * The case the Varnish bug broke: a constraint must actually constrain, and
+     * The case the Varnish bug broke: a filter must actually filter, and
      * each value must give its OWN number. Asserting one value is not enough --
-     * a query that ignores its constraint returns the total, which for a single
+     * a query that ignores its filter returns the total, which for a single
      * check could coincidentally be right.
      */
-    test('a constraint filters, and each value gives its own count', async ({ request }) => {
+    test('a filter filters, and each value gives its own count', async ({ request }) => {
         for (const [source, expected] of Object.entries(fx.expected.by_source)) {
             const data = await report(request, {
                 owa_metrics: ['sessions'],
@@ -126,15 +126,15 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
             });
 
             expect(Number(data.aggregates.sessions.value),
-                `constraint source==${source} returned the wrong count`).toBe(expected);
+                `filter source==${source} returned the wrong count`).toBe(expected);
 
             expect(Number(data.aggregates.sessions.value),
-                `constraint source==${source} returned the UNCONSTRAINED total -- the constraint was ignored`
+                `filter source==${source} returned the UNFILTERED total -- the filter was ignored`
             ).not.toBe(fx.expected.total_visits);
         }
     });
 
-    test('a constraint matching nothing returns zero, not everything', async ({ request }) => {
+    test('a filter matching nothing returns zero, not everything', async ({ request }) => {
         const data = await report(request, {
             owa_metrics: ['sessions'],
             owa_dimensionFilters: [{ dimension: 'sessionSource', value: fx.expected.absent_source }],
@@ -144,7 +144,7 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
     });
 
     /**
-     * An EMPTY constraint value must not silently mean "no filter".
+     * An EMPTY filter value must not silently mean "no filter".
      *
      * `source==` is a non-empty STRING carrying an empty VALUE, so it survives
      * every emptiness check until Db::where() drops it -- which is precisely how
@@ -152,7 +152,7 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
      * error. Whatever the engine decides to do here, returning the full
      * unfiltered total silently is the one outcome that must not stand.
      */
-    test('an empty constraint value does not silently return everything', async ({ request }) => {
+    test('an empty filter value does not silently return everything', async ({ request }) => {
         const data = await report(request, {
             owa_metrics: ['sessions'],
             owa_dimensionFilters: [{ dimension: 'sessionSource', value: '' }],
@@ -169,13 +169,13 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
             : null;
 
         expect(/no value/i.test(errors),
-            `an empty constraint value produced no error saying so. errors=${errors}`
+            `an empty filter value produced no error saying so. errors=${errors}`
         ).toBe(true);
 
         const silent = value === fx.expected.total_visits && !/no value/i.test(errors);
 
         expect(silent,
-            `an empty constraint value returned the unconstrained total (${value}) with no `
+            `an empty filter value returned the unfiltered total (${value}) with no `
             + `error to say so. A lost request parameter must not be indistinguishable from `
             + `"no filter requested". errors=${errors}`
         ).toBe(false);
@@ -281,7 +281,7 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
         expect(got).toEqual(want);
     });
 
-    test('a constraint and a breakdown compose', async ({ request }) => {
+    test('a filter and a breakdown compose', async ({ request }) => {
         const data = await report(request, {
             owa_metrics: ['sessions'],
             owa_dimensions: ['sessionMedium'],

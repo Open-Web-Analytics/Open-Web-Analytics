@@ -74,24 +74,24 @@ test.describe('goal event definitions', () => {
         // --- CREATE ------------------------------------------------------------
         await gotoAction(page, 'base.goalEventDefinitionEdit', `&owa_siteId=${FIXTURE.siteId}`);
 
-        // The condition is a constraint row -- the same markup and class names
+        // The condition is a filter row -- the same markup and class names
         // the report builder uses. That is what makes naming a condition look
         // the same wherever it is done.
         //
-        // Scoped to the condition list: the FUNNEL rows are constraint rows too,
+        // Scoped to the condition list: the FUNNEL rows are filter rows too,
         // which is the point, so an unscoped locator matches both and resolves
         // to two elements.
-        const condition = page.locator('.owa_goalEventCondition li.constraintRow');
+        const condition = page.locator('.owa_goalEventCondition li.filterRow');
 
-        await expect(condition.locator('.constraintDimensionPicker')).toBeVisible();
-        await expect(condition.locator('.constraintOperatorPicker')).toBeVisible();
+        await expect(condition.locator('.filterDimensionPicker')).toBeVisible();
+        await expect(condition.locator('.filterOperatorPicker')).toBeVisible();
 
         // Conditions are a LIST: "a purchase over 50 from the pricing page" is
         // two conditions, and one triple could not express it.
-        await page.locator('.owa_goalEventCondition .constraintAddButton').first().click();
+        await page.locator('.owa_goalEventCondition .filterAddButton').first().click();
         await expect(condition).toHaveCount(2);
 
-        await page.locator('.owa_goalEventCondition .constraintRemoveButton').first().click();
+        await page.locator('.owa_goalEventCondition .filterRemoveButton').first().click();
         await expect(condition).toHaveCount(1);
 
         // How several combine is asked once, about the set.
@@ -295,7 +295,7 @@ test.describe('goal event definitions', () => {
 
         const fresh = page.locator('.owa_goalCondition').first();
         await chooseProperty(fresh, 'Source (from the URL)');
-        await fresh.locator('input.constraintValueField').fill('newsletter');
+        await fresh.locator('input.filterValueField').fill('newsletter');
 
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
@@ -406,7 +406,7 @@ test.describe('goal event definitions', () => {
         const rows = page.locator('.owa_goalCondition');
         await chooseProperty(rows.first(), 'Outbound click');
 
-        await rows.first().locator('.constraintAddButton').click();
+        await rows.first().locator('.filterAddButton').click();
         await expect(rows).toHaveCount(2);
         await expect(rows.nth(1).locator('.owa_goalPropertyButton')).toHaveCount(1);
 

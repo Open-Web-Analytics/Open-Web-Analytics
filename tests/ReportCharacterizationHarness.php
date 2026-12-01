@@ -46,13 +46,13 @@ final class ReportCharacterizationHarness
      * A fixed value for every request parameter a report reads.
      *
      * The 20 parameterised reports interpolate a URL parameter into their
-     * constraints and title. Snapshotting them with no parameter would leave
+     * filters and title. Snapshotting them with no parameter would leave
      * the one part that differs from a pure config report completely untested,
      * so every parameter is supplied -- the same sentinel everywhere, so the
      * snapshot shows WHERE it lands rather than what it is.
      *
      * LOWERCASE deliberately. Several detail reports normalise the value with
-     * strtolower() before building their constraint -- ReportAdDetail,
+     * strtolower() before building their filter -- ReportAdDetail,
      * ReportCampaignDetail and ReportSourceDetail among them -- so a
      * mixed-case sentinel would arrive changed and every check for it would
      * have to be loosened to case-insensitive. A sentinel that is a fixed point

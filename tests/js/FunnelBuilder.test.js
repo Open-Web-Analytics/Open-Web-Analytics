@@ -56,8 +56,8 @@ function stepRow(index = 0) {
         <select class="owa_funnelStepMatch" name="owa_stepMatch[]">
             <option value="all" selected>all</option><option value="any">any</option>
         </select>
-        <ul class="constraintList owa_funnelConditions" data-owa-repeatable>
-            <li class="constraintRow owa_funnelCondition" data-saved-property="page_path">
+        <ul class="filterList owa_funnelConditions" data-owa-repeatable>
+            <li class="filterRow owa_funnelCondition" data-saved-property="page_path">
                 <select class="owa_funnelConditionProperty" name="owa_stepConditionProperty[${index}][]">
                     <option value="page_path" selected>Page path</option>
                 </select>
@@ -254,10 +254,10 @@ describe('a repeatable list\'s + and X', () => {
 
     function list() {
         document.body.insertAdjacentHTML('beforeend', `
-            <ul class="constraintList" id="repeat" data-owa-repeatable>
-                <li class="constraintRow"><input class="constraintValueField" value="a">
-                    <button type="button" class="constraintAddButton">+</button>
-                    <button type="button" class="constraintRemoveButton">X</button></li>
+            <ul class="filterList" id="repeat" data-owa-repeatable>
+                <li class="filterRow"><input class="filterValueField" value="a">
+                    <button type="button" class="filterAddButton">+</button>
+                    <button type="button" class="filterRemoveButton">X</button></li>
             </ul>`);
         return document.getElementById('repeat');
     }
@@ -273,25 +273,25 @@ describe('a repeatable list\'s + and X', () => {
         await new Promise((ready) => $(ready));
         const ul = list();
 
-        $(ul).find('.constraintAddButton').first().trigger('click');
-        expect(ul.querySelectorAll('.constraintRow')).toHaveLength(2);
-        expect(ul.querySelectorAll('.constraintRow')[1].querySelector('input').value).toBe('');
+        $(ul).find('.filterAddButton').first().trigger('click');
+        expect(ul.querySelectorAll('.filterRow')).toHaveLength(2);
+        expect(ul.querySelectorAll('.filterRow')[1].querySelector('input').value).toBe('');
 
-        $(ul).find('.constraintRemoveButton').last().trigger('click');
-        expect(ul.querySelectorAll('.constraintRow')).toHaveLength(1);
+        $(ul).find('.filterRemoveButton').last().trigger('click');
+        expect(ul.querySelectorAll('.filterRow')).toHaveLength(1);
     });
 
     test('a key that is not a click does nothing', async () => {
         await new Promise((ready) => $(ready));
         const ul = list();
-        const add = ul.querySelector('.constraintAddButton');
+        const add = ul.querySelector('.filterAddButton');
 
         for (const key of ['a', 'Tab', 'ArrowDown', 'Enter', ' ']) {
             $(add).trigger($.Event('keypress', { key, which: key === 'Enter' ? 13 : key.charCodeAt(0) }));
             $(add).trigger($.Event('keydown', { key }));
         }
 
-        expect(ul.querySelectorAll('.constraintRow')).toHaveLength(1);
+        expect(ul.querySelectorAll('.filterRow')).toHaveLength(1);
     });
 
     test.each([
@@ -300,8 +300,8 @@ describe('a repeatable list\'s + and X', () => {
     ])('%s draws them as buttons', (file) => {
         const src = fs.readFileSync(path.join(__dirname, '../..', file), 'utf8');
 
-        expect(src).toMatch(/<button type="button" class="constraintAddButton"/);
-        expect(src).toMatch(/<button type="button" class="constraintRemoveButton"/);
-        expect(src).not.toMatch(/<span class="constraint(Add|Remove)Button"/);
+        expect(src).toMatch(/<button type="button" class="filterAddButton"/);
+        expect(src).toMatch(/<button type="button" class="filterRemoveButton"/);
+        expect(src).not.toMatch(/<span class="filter(Add|Remove)Button"/);
     });
 });

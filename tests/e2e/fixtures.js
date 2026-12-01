@@ -335,7 +335,7 @@ async function openConfiguredReport(page, { reportId, period = 'last_thirty_days
     /*
      * Every parameter the definition DECLARES, supplied.
      *
-     * A report that enumerates a constraint is refused outright when the value
+     * A report that enumerates a filter is refused outright when the value
      * behind it is missing -- rendering a detail report's heading over
      * site-wide data is worse than an error. So a sweep that opens every report
      * has to arrive with each one's parameters, or it is opening the error view

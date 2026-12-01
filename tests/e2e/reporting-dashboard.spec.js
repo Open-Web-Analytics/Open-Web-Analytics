@@ -627,7 +627,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
      *
      * One row: the grid constrains to medium==referral, and of the four seeded
      * visits exactly one is a referral -- the other three are two organic
-     * searches and a direct. So the count is the constraint working.
+     * searches and a direct. So the count is the filter working.
      *
      * It shows the referring URL: referralPageTitle would need the referring
      * page fetched, which OWA does not do.
@@ -1152,8 +1152,8 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
 
     /*
      * The Filter button, its dialog and its chips, end to end: a filter is
-     * added, the grid requeries with it (constraint_change ->
-     * changeConstraints -> getNewResultSet, posting it as dimensionFilters), and its chip
+     * added, the grid requeries with it (filter_change ->
+     * changeFilters -> getNewResultSet, posting it as dimensionFilters), and its chip
      * takes it off again.
      *
      * Deterministic against the fixture: the Browser Types grid is a single

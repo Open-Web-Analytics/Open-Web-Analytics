@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * The generated sections of the Reports and Metrics and Dimensions pages list
  * every entry of the code they are read from: the predefined periods, the
  * metric sets, the row actions, the custom report widget types, the
- * capabilities and the constraint operators.
+ * capabilities and the filter operators.
  *
  * Each section runs in its own process, as the publish workflow runs it: the
  * generator loads every shipped module, which must not leak into the tests
@@ -244,19 +244,19 @@ final class WikiDocsReportingTest extends TestCase
         }
     }
 
-    public function testEveryConstraintOperatorIsListedWithItsMeaning(): void
+    public function testEveryFilterOperatorIsListedWithItsMeaning(): void
     {
-        $md = self::section( 'constraint-operators' );
+        $md = self::section( 'filter-operators' );
 
-        $this->assertSame( array_keys( ResultSetManager::CONSTRAINT_OPERATORS ),
-            ( new ResultSetManager() )->constraint_operators,
-            'the operators a constraint is parsed with are the ones the page lists' );
+        $this->assertSame( array_keys( ResultSetManager::FILTER_OPERATORS ),
+            ( new ResultSetManager() )->filter_operators,
+            'the operators a filter is parsed with are the ones the page lists' );
 
-        foreach ( ResultSetManager::CONSTRAINT_OPERATORS as $operator => $meaning ) {
+        foreach ( ResultSetManager::FILTER_OPERATORS as $operator => $meaning ) {
             $this->assertStringContainsString( "| `$operator` | $meaning |", $md );
         }
 
-        foreach ( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS as $name => $form ) {
+        foreach ( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS as $name => $form ) {
             $this->assertMatchesRegularExpression( '/^\| `' . preg_quote( $form, '/' ) . '` \|.*`' . $name . '`/m', $md );
         }
     }

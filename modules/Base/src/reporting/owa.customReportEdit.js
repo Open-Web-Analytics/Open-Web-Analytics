@@ -388,6 +388,7 @@ export function applyPanel( rules, config, widget, panel ) {
     // Stored as REST takes them: dimensionFilters and metricFilters.
     var kinds = OWA.filterPills.byKind( panel.filters || [] );
 
+    // "constraints" is the old stored key; it is not written back.
     delete widget.constraints;
 
     [ 'dimensionFilters', 'metricFilters' ].forEach( function ( key ) {

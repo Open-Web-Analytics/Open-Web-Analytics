@@ -209,12 +209,12 @@ final class DimensionRegistryTest extends TestCase
 
         $b->setFilters( [ [ 'dimension' => 'cd_plan', 'value' => 'gold' ] ] );
 
-        $this->assertTrue($b->hasRequestErrors(), "a constraint on another Property's is refused");
+        $this->assertTrue($b->hasRequestErrors(), "a filter on another Property's is refused");
 
         $a->setFilters( [ [ 'dimension' => 'cd_plan', 'value' => 'gold' ] ] );
 
         $this->assertFalse($a->hasRequestErrors());
-        $this->assertSame('gold', $a->getConstraint('cd_plan')['value'] ?? null);
+        $this->assertSame('gold', $a->getFilter('cd_plan')['value'] ?? null);
     }
 
     /** A report query checks the request's names against its Property before it sets the filter. */
@@ -233,12 +233,12 @@ final class DimensionRegistryTest extends TestCase
             'dimensionFilters' => $gold, 'segment' => $gold]);
 
         $this->assertSame([], $a->request_errors);
-        $this->assertSame('gold', $a->getConstraint('cd_plan')['value'] ?? null);
+        $this->assertSame('gold', $a->getFilter('cd_plan')['value'] ?? null);
         $this->assertSame(['cd_plan'], $a->getDimensionNamesFromSegment());
 
         $b = $rest(['propertyId' => self::B, 'dimensionFilters' => $gold]);
 
-        $this->assertNotSame([], $b->request_errors, "another Property's, as a constraint");
+        $this->assertNotSame([], $b->request_errors, "another Property's, as a filter");
 
         $b = $rest(['propertyId' => self::B, 'segment' => $gold]);
 
@@ -246,10 +246,10 @@ final class DimensionRegistryTest extends TestCase
     }
 
     /**
-     * The request's own siteId constraint does not replace the siteId param,
+     * The request's own siteId filter does not replace the siteId param,
      * and does not decide whose dimensions the request may name.
      */
-    public function testASiteIdConstraintDoesNotOverrideTheSiteParam(): void
+    public function testASiteIdFilterDoesNotOverrideTheSiteParam(): void
     {
         $runner = new \OWA\Module\Base\Classes\ReportQueryRunner([
             'metrics'     => [ 'pageViews' ],
@@ -259,7 +259,7 @@ final class DimensionRegistryTest extends TestCase
         $rsm = $runner->resultSetManager();
 
         $this->assertSame([], $rsm->request_errors);
-        $this->assertSame(self::SITE_A, $rsm->getConstraint('siteId')['value'] ?? null);
+        $this->assertSame(self::SITE_A, $rsm->getFilter('siteId')['value'] ?? null);
         $this->assertSame(self::A, $rsm->dimensionRegistry()->propertyId());
     }
 

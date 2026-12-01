@@ -49,7 +49,7 @@ beforeEach(() => {
 afterEach(() => {
     jest.restoreAllMocks();
     jest.useRealTimers();
-    for (const k of ['funnelSteps', 'funnelConstraints', 'domstreams', 'domstreamConstraints']) {
+    for (const k of ['funnelSteps', 'funnelFilters', 'domstreams', 'domstreamFilters']) {
         delete OWA.items[k];
     }
     $(document).off();
@@ -87,7 +87,7 @@ describe('a rows action is asked with a JSON body, no URL carrying the filters',
 const funnel = (extra) => ({
     grid: 'funnel-steps-grid', item: 'funnelSteps', table: rows,
     rows: JSON.parse(JSON.stringify(ROWS)),
-    filter: { ids: 'funnel', item: 'funnelConstraints', ...filter },
+    filter: { ids: 'funnel', item: 'funnelFilters', ...filter },
     reloadOn: [{ input: 'funnel-scope-visitor', params: { owa_funnelScope: 'visitor' } },
         { input: 'funnel-scope-session', params: { owa_funnelScope: 'session' } }],
     ...extra,
@@ -113,8 +113,8 @@ describe('a report of computed rows (the funnel)', () => {
         startRowsReport(funnel({ table: null }));
 
         expect(OWA.items.funnelSteps).toBeUndefined();
-        expect(OWA.items.funnelConstraints).toBeInstanceOf(OWA.filterPills);
-        expect(OWA.items.funnelConstraints.getParts()).toEqual([ { dimension: 'medium', value: 'email' } ]);
+        expect(OWA.items.funnelFilters).toBeInstanceOf(OWA.filterPills);
+        expect(OWA.items.funnelFilters.getParts()).toEqual([ { dimension: 'medium', value: 'email' } ]);
     });
 
     test('a reloadOn input reloads with its parameters, keeping the page', () => {
@@ -135,7 +135,7 @@ describe('a report of computed rows (the funnel)', () => {
         });
 
         startRowsReport(funnel());
-        OWA.items.funnelConstraints.apply([ { dimension: 'medium', value: 'organic' } ]);
+        OWA.items.funnelFilters.apply([ { dimension: 'medium', value: 'organic' } ]);
 
         expect(posted).toHaveLength(1);
         expect(posted[0][0]).toBe(ROWS.url);
@@ -154,7 +154,7 @@ describe('a report of computed rows (the funnel)', () => {
         jest.spyOn(window.history, 'replaceState').mockImplementation(() => {});
 
         startRowsReport(funnel({ table: null }));
-        OWA.items.funnelConstraints.apply([ { dimension: 'medium', value: 'organic' } ]);
+        OWA.items.funnelFilters.apply([ { dimension: 'medium', value: 'organic' } ]);
         $('#funnel-scope-session').trigger('change');
 
         expect(went).toEqual([]);
@@ -168,7 +168,7 @@ describe('a report of computed rows (a module\'s list)', () => {
     const list = (extra) => ({
         grid: 'list-grid', item: 'listGrid', table: rows,
         gridOptions: { columnFormatters: { play: 'overlayLink' } },
-        filter: { ids: 'list', item: 'listConstraints', ...filter },
+        filter: { ids: 'list', item: 'listFilters', ...filter },
         sizedWindow: { link: 'a.owa_overlayLink', name: 'A player' },
         ...extra,
     });
@@ -179,9 +179,9 @@ describe('a report of computed rows (a module\'s list)', () => {
         startRowsReport(list());
 
         expect(OWA.items.listGrid.options.grid.columnFormatters).toEqual({ play: 'overlayLink' });
-        expect(OWA.items.listConstraints.getParts()).toEqual([ { dimension: 'medium', value: 'email' } ]);
+        expect(OWA.items.listFilters.getParts()).toEqual([ { dimension: 'medium', value: 'email' } ]);
         delete OWA.items.listGrid;
-        delete OWA.items.listConstraints;
+        delete OWA.items.listFilters;
     });
 
     test('opens a sized-window link in a window of its data-width by data-height', () => {
@@ -193,7 +193,7 @@ describe('a report of computed rows (a module\'s list)', () => {
 
         expect(window.open).toHaveBeenCalledWith('https://owa.test/play', 'A player',
             'menubar=yes,location=yes,resizable=no,scrollbars=yes,status=yes,height=600,width=800,noopener');
-        delete OWA.items.listConstraints;
+        delete OWA.items.listFilters;
     });
 });
 

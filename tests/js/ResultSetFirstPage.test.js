@@ -36,7 +36,7 @@ describe('the page a requery asks for', () => {
     });
 
     test('a new filter drops the page', () => {
-        explorer.changeConstraints([{ name: 'pagePath', operator: '=~', value: 'blog' }]);
+        explorer.changeFilters([{ name: 'pagePath', operator: '=~', value: 'blog' }]);
         expect(requested.dimensionFilters).toEqual([{ dimension: 'pagePath', operator: '=~', value: 'blog' }]);
         expect(requested).not.toHaveProperty('page');
         expect(requested.resultsPerPage).toBe(25);

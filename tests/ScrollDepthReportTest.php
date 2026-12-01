@@ -24,7 +24,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  * a resumed page view does. Counted, they would put seven more at 25.
  *
  * NO TWO LEVELS ALIKE, so a count landing on the wrong threshold, or a
- * constraint that let page views through, cannot pass by coincidence:
+ * filter that let page views through, cannot pass by coincidence:
  *
  *   /a  7 views   one to 90, two to 50, three to 25, one not at all
  *   /b  5 views   four to 75, one not at all
@@ -183,7 +183,7 @@ final class ScrollDepthReportTest extends TestCase
      * Where page views stopped, site-wide, shallowest first.
      *
      * Twelve page views are in the fixture and none of them may reach this: the
-     * report is constrained to scroll events, and a page view counted here would
+     * report is filtered to scroll events, and a page view counted here would
      * inflate every level.
      */
     public function testDeepestPointReachedInThresholdOrder(): void

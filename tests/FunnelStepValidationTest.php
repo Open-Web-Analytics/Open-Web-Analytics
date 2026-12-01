@@ -26,14 +26,14 @@ final class FunnelStepValidationTest extends TestCase
      * @param array $steps  each { name?, event?, custom?, match?, conditions: [[property, operator, value]] }
      *                      or { name?, path } for a page, or raw old-kind fields
      */
-    private function params( array $steps, string $constraints = '' ): array
+    private function params( array $steps, string $filters = '' ): array
     {
         /*
          * On a Property, as the builder always posts one: a new funnel is
          * stored on it. Not digits, so nothing reads custom dimensions for it
          * from a database the no-database job does not have.
          */
-        $p = [ 'name' => 'Probe', 'propertyId' => 'funnel-step-validation', 'dimensionFilters' => $constraints,
+        $p = [ 'name' => 'Probe', 'propertyId' => 'funnel-step-validation', 'dimensionFilters' => $filters,
             'stepName' => [], 'stepEvent' => [],
             'stepCustomEvent' => [], 'stepMatch' => [], 'stepConditionProperty' => [],
             'stepConditionOperator' => [], 'stepConditionValue' => [] ];
@@ -69,9 +69,9 @@ final class FunnelStepValidationTest extends TestCase
     }
 
     /** The validation messages for these steps, field => message. */
-    private function errors( array $steps, string $constraints = '' ): array
+    private function errors( array $steps, string $filters = '' ): array
     {
-        $controller = new \OWA\Module\Base\Controller\VisualizationSave( $this->params( $steps, $constraints ) );
+        $controller = new \OWA\Module\Base\Controller\VisualizationSave( $this->params( $steps, $filters ) );
 
         $controller->validate();
 
@@ -87,9 +87,9 @@ final class FunnelStepValidationTest extends TestCase
         return $validator->hasErrors ? (array) $validator->getErrorMsgs() : [];
     }
 
-    private function refuses( array $steps, string $constraints = '' ): bool
+    private function refuses( array $steps, string $filters = '' ): bool
     {
-        return (bool) $this->errors( $steps, $constraints );
+        return (bool) $this->errors( $steps, $filters );
     }
 
     private function step( string $name, string $path ): array
@@ -390,9 +390,9 @@ final class FunnelStepValidationTest extends TestCase
             // Written under the registry, so it reads them afresh.
             \OWA\Module\Base\Classes\DimensionRegistry::forget();
 
-            $save = function ( array $step, string $constraints = '' ) use ( $mine ) {
+            $save = function ( array $step, string $filters = '' ) use ( $mine ) {
                 $controller = new \OWA\Module\Base\Controller\VisualizationSave(
-                    [ 'propertyId' => $mine ] + $this->params( [ $step ], $constraints ) );
+                    [ 'propertyId' => $mine ] + $this->params( [ $step ], $filters ) );
                 $controller->validate();
                 $v = new \ReflectionProperty( \OWA\Core\Controller::class, 'v' );
                 $validator = $v->getValue( $controller );

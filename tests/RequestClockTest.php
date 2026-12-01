@@ -70,7 +70,7 @@ final class RequestClockTest extends TestCase
     /**
      * And so do the date parts a report groups by.
      *
-     * yyyymmdd is what every period constraint reads, so a clock set to a day
+     * yyyymmdd is what every period filter reads, so a clock set to a day
      * in the past must answer that day, not today.
      */
     public function testTheDatePartsFollow(): void

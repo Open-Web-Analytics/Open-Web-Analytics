@@ -25,7 +25,7 @@ require('../../modules/Base/src/reporting/owa.fieldchooser.js');
 
 beforeEach(() => {
     OWA.setSetting('metric_names', ['sessions', 'pageViews', 'bounceRate']);
-    OWA.setSetting('constraint_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' });
+    OWA.setSetting('filter_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' });
 });
 
 // A query as a result set answers with it (resultSet.query): an object.
@@ -82,7 +82,7 @@ function draw(rs, options, $parent) {
     ($parent || $('body')).append('<div id="' + id + '"></div>');
     const grid = new OWA.dataGrid(id, Object.assign({ showRowNumbers: true, excludeColumns: [], columnFormatters: {}, showExplorerControls: true }, options || {}));
     const events = [];
-    ['page_forward', 'page_back', 'page_change', 'show_more', 'dimension_list_change', 'sort_column_change', 'constraint_change']
+    ['page_forward', 'page_back', 'page_change', 'show_more', 'dimension_list_change', 'sort_column_change', 'filter_change']
         .forEach((name) => $('#' + id).on(name, (e, ...args) => events.push([name, ...args])));
     grid.generate(rs);
     return { grid, $root: $('#' + id), events };
@@ -622,7 +622,7 @@ describe('the bar', () => {
 
         $root.find('.owa_gridChipRemove').first().trigger('click');
 
-        expect(events).toEqual([['constraint_change', [{ name: 'sessions', operator: '>', value: '5' }]]]);
+        expect(events).toEqual([['filter_change', [{ name: 'sessions', operator: '>', value: '5' }]]]);
     });
 
     test('adding a filter appends it to those there are', () => {
@@ -638,7 +638,7 @@ describe('the bar', () => {
         $pop.find('.owa_gridFilterInput').val('Firefox').trigger('input');
         $pop.find('form').trigger('submit');
 
-        expect(events).toEqual([['constraint_change', [{ name: 'sessions', operator: '>', value: '5' }, { name: 'browserType', operator: '==', value: 'Firefox' }]]]);
+        expect(events).toEqual([['filter_change', [{ name: 'sessions', operator: '>', value: '5' }, { name: 'browserType', operator: '==', value: 'Firefox' }]]]);
     });
 
     test('a metric is filtered by greater or less than, picked in the field chooser', () => {
@@ -675,7 +675,7 @@ describe('the bar', () => {
         $root.find('.owa_filterYesNo input[value="No"]').prop('checked', true).trigger('change');
         $root.find('form').trigger('submit');
 
-        expect(events).toEqual([['constraint_change', [{ name: 'isOutbound', operator: '==', value: 'No' }]]]);
+        expect(events).toEqual([['filter_change', [{ name: 'isOutbound', operator: '==', value: 'No' }]]]);
 
         const { $root: $after } = draw(resultSet({ filters: [{ name: 'isOutbound', operator: '==', value: '1' }], rs: { relatedDimensions: {
             event: [{ name: 'isOutbound', label: 'Outbound Click', data_type: 'boolean' }],
@@ -701,7 +701,7 @@ describe('the bar', () => {
         expect($apply.prop('disabled')).toBe(false);
 
         $root.find('form').trigger('submit');
-        expect(events).toEqual([['constraint_change', [{ name: 'browserType', operator: '==(not set)', value: '' }]]]);
+        expect(events).toEqual([['filter_change', [{ name: 'browserType', operator: '==(not set)', value: '' }]]]);
     });
 
     test('the pager names the rows, and Rows per page starts again at page one', () => {

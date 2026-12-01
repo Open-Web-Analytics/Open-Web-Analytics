@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
  * A =~ or !~ report filter is refused when its pattern can make the database
  * backtrack without end, and the patterns reports actually use still run.
  */
-final class RegexConstraintLimitTest extends TestCase
+final class RegexFilterLimitTest extends TestCase
 {
     private function problem(string $p): ?string
     {

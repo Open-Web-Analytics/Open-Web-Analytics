@@ -9,7 +9,7 @@ use OWA\Core\MetricSets;
  *
  * The query is assembled as report_widgets.php assembles it: the widget's own
  * metrics, else the report's, else the metric set being viewed (Site Usage by
- * default); the report's constraint, with the widget's own added to it.
+ * default); the report's filter, with the widget's own added to it.
  *
  * Every query names the Profile (site id) it reads, which is how a test with
  * one Profile per report keeps them apart. The metric sets are its
@@ -93,7 +93,7 @@ trait ReportWidgetRunner
         return array_values( (array) $parts );
     }
 
-    /** The named widget's query, run with the report's own constraints, for today on one Profile. */
+    /** The named widget's query, run with the report's own filters, for today on one Profile. */
     private function runWidget( string $reportId, string $widgetId, string $siteId, string $metricSet = MetricSets::DEFAULT_KEY ): array
     {
 
@@ -132,7 +132,7 @@ trait ReportWidgetRunner
         $rsm->setLimit( (int) ( $query['resultsPerPage'] ?? 100 ) );
 
         foreach ( $rowValues as $dimension => $values ) {
-            $rsm->setConstraint( $dimension, $values, 'in' );
+            $rsm->addFilter( $dimension, $values, 'in' );
         }
 
         if ( ! empty( $query['sort'] ) ) {

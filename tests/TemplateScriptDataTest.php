@@ -383,7 +383,7 @@ final class TemplateScriptDataTest extends TestCase
         $this->assertStringContainsString( 'id="funnel-steps-grid"', $this->funnelWithSteps(), 'the grid draws into an element the funnel does not have' );
         $this->assertSame( 'funnelSteps', $config['item'] );
         $this->assertSame( $table, $config['table'] );
-        $this->assertSame( [ 'ids' => 'funnel', 'item' => 'funnelConstraints' ] + $filter, $config['filter'] );
+        $this->assertSame( [ 'ids' => 'funnel', 'item' => 'funnelFilters' ] + $filter, $config['filter'] );
         // The rows action it asks again, with the funnel's own parameters; the filters go in the body.
         $this->assertStringContainsString( 'base.funnelRowsAjax', $config['rows']['url'] );
         $this->assertNotSame( '', $config['rows']['nonce'] );
@@ -410,7 +410,7 @@ final class TemplateScriptDataTest extends TestCase
         $config = $this->config( (string) $view->assembleView( $data ), 'rows-report:config' );
 
         $this->assertSame( 'domstreams', $config['item'] );
-        $this->assertSame( 'domstreamConstraints', $config['filter']['item'] );
+        $this->assertSame( 'domstreamFilters', $config['filter']['item'] );
         $this->assertSame( [ 'play' => 'overlayLink' ], $config['gridOptions']['columnFormatters'] );
 
         $this->assertSame( (array) $data['domstreams_filter_dimensions'], $config['filter']['dimensions'] );

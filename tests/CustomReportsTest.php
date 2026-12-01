@@ -405,7 +405,7 @@ final class CustomReportsTest extends TestCase
         $definition['settings'] = ['dimensionFilters' => [['dimension' => 'eventName', 'value' => 'click']]];
         $this->assertSame('', CustomReports::validate($definition), 'a filter as a shipped report writes one');
 
-        // Its shape is ConstraintParts::problems()'s, in its words (QueryShapeTest has the cases).
+        // Its shape is FilterParts::problems()'s, in its words (QueryShapeTest has the cases).
         $definition['settings'] = ['dimensionFilters' => 'sessionMedium==referral'];
         $this->assertSame('The report filter: Not a list of filters.', CustomReports::validate($definition), 'a filter as text');
 
@@ -661,7 +661,7 @@ final class CustomReportsTest extends TestCase
      * A card's rows lead to the report that details that dimension.
      *
      * DERIVED from what the destination declares, not from a list kept here. A
-     * detail report says it is read under a constraint -- dom-clicks names
+     * detail report says it is read under a filter -- dom-clicks names
      * `{dimension: pagePath, fromParam: pagePath}` -- so the report itself
      * already knows what a link into it has to carry.
      *
@@ -724,14 +724,14 @@ final class CustomReportsTest extends TestCase
     }
 
     /**
-     * Several dimensions constrained from ONE parameter: the one named after
+     * Several dimensions filtered from ONE parameter: the one named after
      * the parameter is the one a link comes from.
      *
      * No shipped report has this shape, so the definition is synthetic.
      */
     public function testSeveralDimensionsFromOneValuePreferTheParametersName(): void
     {
-        $m = new ReflectionMethod(CustomReports::class, 'constrainedDimension');
+        $m = new ReflectionMethod(CustomReports::class, 'filteredDimension');
 
         $definition = [
             'params'  => ['pagePath' => []],
@@ -832,13 +832,13 @@ final class CustomReportsTest extends TestCase
     // ------------------------------------------------------------------
 
     /**
-     * The same rule as the row link, minus the constraint.
+     * The same rule as the row link, minus the filter.
      *
      * Scoped to the dimension the same way -- a card of top pages leads to the
      * full Top Pages report, not to a list of every report on the install --
      * but the destination must read NO parameter, because this link carries no
      * value. That is the whole difference between the two lists: a detail
-     * report followed from here would answer "is constrained on pagePath,
+     * report followed from here would answer "is filtered on pagePath,
      * which the request did not supply".
      */
     public function testTheFullReportTargetsAreScopedToTheDimension(): void
@@ -1007,12 +1007,12 @@ final class CustomReportsTest extends TestCase
     }
 
     // ------------------------------------------------------------------
-    // Constraints, part by part
+    // Filters, part by part
     // ------------------------------------------------------------------
 
     /**
      * A widget's filters are checked by the one check of a filter's shape
-     * (ConstraintParts::problems(); QueryShapeTest has the cases), in its
+     * (FilterParts::problems(); QueryShapeTest has the cases), in its
      * words, and each name resolves through the Property's registry as its
      * list's kind -- refused at save time, not told to every reader who
      * opens the report.

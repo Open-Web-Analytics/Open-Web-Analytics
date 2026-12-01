@@ -156,7 +156,7 @@ describe('the widget the panel writes', () => {
     const panel = (over) => Object.assign({
         index: 0, title: 'Top browsers', colspan: 6, rowspan: 2,
         metrics: ['visits', 'pageViews'], dimensions: ['browserType'],
-        sort: 'visits', sortDesc: true, constraints: [], linkTo: '', moreTo: '', moreLabel: '',
+        sort: 'visits', sortDesc: true, filters: [], linkTo: '', moreTo: '', moreLabel: '',
     }, over);
 
     test('a card keeps its span, its fields in the author\'s order and its sort', () => {
@@ -212,7 +212,7 @@ describe('the widget the panel writes', () => {
 
         const parts = [{ dimension: 'sessionMedium', value: 'referral' }, { dimension: 'pageViews', operator: '>', value: '5' },
             { dimension: 'sessionStartTime', operator: 'notEmpty' }];
-        const widget = applyPanel(rules, CONFIG, { type: 'grid' }, panel({ constraints: parts }));
+        const widget = applyPanel(rules, CONFIG, { type: 'grid' }, panel({ filters: parts }));
 
         expect(widget.dimensionFilters).toEqual([parts[0], parts[2]]);
         expect(widget.metricFilters).toEqual([{ metric: 'pageViews', operator: '>', value: '5' }]);

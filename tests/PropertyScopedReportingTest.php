@@ -692,14 +692,14 @@ final class PropertyScopedReportingTest extends TestCase
         $rsm->setPropertyId((string) self::PROPERTY);
 
         $this->assertSame((string) self::PROPERTY, $property->invoke($rsm));
-        $this->assertEmpty($rsm->getConstraint('siteId'), 'a Property query was narrowed to a Profile');
+        $this->assertEmpty($rsm->getFilter('siteId'), 'a Property query was narrowed to a Profile');
 
         // A siteId narrows it; with no propertyId it also names the cube.
         $filtered = new \OWA\Module\Base\Classes\ResultSetManager();
         $filtered->setSiteId(self::TWO);
 
         $this->assertSame((string) self::PROPERTY, $property->invoke($filtered));
-        $this->assertSame(self::TWO, $filtered->getConstraint('siteId')['value'] ?? null);
+        $this->assertSame(self::TWO, $filtered->getFilter('siteId')['value'] ?? null);
     }
 
     // ---------------------------------------------------------------- roster

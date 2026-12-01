@@ -277,16 +277,16 @@ final class ReportMetricDimensionContractTest extends TestCase
     }
 
     /**
-     * Every constraint in a JSON definition names a registered dimension or
+     * Every filter in a JSON definition names a registered dimension or
      * metric, at the report level and inside every widget.
      *
-     * The query refuses an unknown constraint name, so a stale one does not
+     * The query refuses an unknown filter name, so a stale one does not
      * narrow the report: it empties it. `campaign!=null`, `ad!=null` and
      * `medium==organic-search` survived the v2 rename this way on the
      * campaigns, ads and keywords reports. The scope reader above takes only
      * the first match of each key per file, so it never saw them.
      */
-    public function testEveryConstraintNamesSomethingRegistered(): void
+    public function testEveryFilterNamesSomethingRegistered(): void
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
         $bad = [];
@@ -296,23 +296,23 @@ final class ReportMetricDimensionContractTest extends TestCase
 
             $label = str_replace(\OWA\Core\Env::root() . '/', '', $file);
 
-            foreach ($this->constraintNames(json_decode(file_get_contents($file), true), $rsm) as $name) {
+            foreach ($this->filterNames(json_decode(file_get_contents($file), true), $rsm) as $name) {
                 $seen++;
                 if (!in_array($name, self::$dimensions, true) && !in_array($name, self::$metrics, true)) {
-                    $bad[] = "$label: constraint '$name'";
+                    $bad[] = "$label: filter '$name'";
                 }
             }
         }
 
-        $this->assertGreaterThan(10, $seen, 'no constraints were read, so this would pass vacuously');
+        $this->assertGreaterThan(10, $seen, 'no filters were read, so this would pass vacuously');
 
         $this->assertSame([], $bad,
-            "Reports constrained on a name that is not a registered dimension or metric:\n"
+            "Reports filtered on a name that is not a registered dimension or metric:\n"
             . implode("\n", $bad));
     }
 
-    /** @return string[] every constraint name anywhere in a decoded definition */
-    private function constraintNames($node, $rsm): array
+    /** @return string[] every filter name anywhere in a decoded definition */
+    private function filterNames($node, $rsm): array
     {
         if (!is_array($node)) {
             return [];
@@ -324,10 +324,10 @@ final class ReportMetricDimensionContractTest extends TestCase
 
             if (($key === 'dimensionFilters' || $key === 'metricFilters') && is_array($value)) {
                 foreach ($value as $c) {
-                    $out[] = \OWA\Module\Base\Classes\ConstraintParts::nameOf((array) $c);
+                    $out[] = \OWA\Module\Base\Classes\FilterParts::nameOf((array) $c);
                 }
             } else {
-                $out = array_merge($out, $this->constraintNames($value, $rsm));
+                $out = array_merge($out, $this->filterNames($value, $rsm));
             }
         }
 
@@ -343,7 +343,7 @@ final class ReportMetricDimensionContractTest extends TestCase
      * largest row that way. "Has a value" is `!=(not set)`, or `notEmpty` in
      * the array form.
      */
-    public function testNoConstraintUsesNotEqualsNullForIsSet(): void
+    public function testNoFilterUsesNotEqualsNullForIsSet(): void
     {
         $bad = [];
 

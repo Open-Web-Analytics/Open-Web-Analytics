@@ -1,15 +1,15 @@
 <?php
 
-use OWA\Module\Base\Classes\ConstraintParts;
+use OWA\Module\Base\Classes\FilterParts;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
- * Filters as parts (Classes\ConstraintParts) in the shipped definitions. The
+ * Filters as parts (Classes\FilterParts) in the shipped definitions. The
  * cases of the check of a part are QueryShapeTest's.
  */
-final class ConstraintPartsTest extends TestCase
+final class FilterPartsTest extends TestCase
 {
     /**
      * Every filter in every shipped definition is parts in dimensionFilters
@@ -34,7 +34,7 @@ final class ConstraintPartsTest extends TestCase
             foreach ( $holders as $where => $holder ) {
 
                 if ( array_key_exists( 'constraints', $holder ) ) {
-                    $bad[] = "$where: constraints";
+                    $bad[] = "$where: filters";
                 }
 
                 foreach ( [ 'dimension', 'metric' ] as $kind ) {
@@ -45,7 +45,7 @@ final class ConstraintPartsTest extends TestCase
 
                     $seen++;
 
-                    foreach ( ConstraintParts::problems( $holder[ $kind . 'Filters' ], $kind, true ) as $problem ) {
+                    foreach ( FilterParts::problems( $holder[ $kind . 'Filters' ], $kind, true ) as $problem ) {
                         $bad[] = "$where: $problem";
                     }
                 }

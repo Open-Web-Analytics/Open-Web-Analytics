@@ -10,7 +10,7 @@
  * page, 3 at one coordinate -- so an assertion cannot pass by landing on a
  * number that is right for another reason.
  *
- * Every report here is ALSO constrained on eventName==click. Without it a
+ * Every report here is ALSO filtered on eventName==click. Without it a
  * grid grouping by domElementId folds every page view, marker and purchase into
  * one bucket at NULL, and eventCount for that bucket is every other event on the
  * site.

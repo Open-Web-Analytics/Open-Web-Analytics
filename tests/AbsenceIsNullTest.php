@@ -12,7 +12,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * Four changes that only make sense together, which is why they are tested
  * together:
  *
- *   1. a negating constraint tolerates NULL, so a LEFT JOINed dimension the row
+ *   1. a negating filter tolerates NULL, so a LEFT JOINed dimension the row
  *      does not have stops being silently discarded
  *   2. an absent dimension renders as "(not set)", so nothing on screen changes
  *      when a value stops being stored
@@ -96,7 +96,7 @@ final class AbsenceIsNullTest extends TestCase
             'the behaviour being fixed: the absent row is dropped' );
 
         $this->assertSame( [ 's2', 'absent' ], $tags( '( d.src != "google" OR d.src IS NULL )' ),
-            'the clause the constraint compiler now emits keeps it' );
+            'the clause the filter compiler now emits keeps it' );
     }
 
     /** An absent dimension is labelled at render time, not in the row. */

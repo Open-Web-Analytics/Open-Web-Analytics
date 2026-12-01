@@ -8,17 +8,17 @@ require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
- * Which rows a typed constraint selects, over a real cube (TypedConstraintTest
- * pins what each constraint becomes).
+ * Which rows a typed filter selects, over a real cube (TypedFilterTest
+ * pins what each filter becomes).
  *
  * Three page views, one per session, built so the old tests selected the
  * wrong rows: a first session (prior sessions 0) beside one whose count never
  * arrived (NULL), an acquisition that never resolved, and session starts on
  * the days either side of 1 November.
  */
-final class TypedConstraintRowsTest extends TestCase
+final class TypedFilterRowsTest extends TestCase
 {
-    const SITE     = 'owa-typed-constraint-site';
+    const SITE     = 'owa-typed-filter-site';
     const PROPERTY = 7777000000000078;
 
     /** Each row: prior sessions, first source, new vs returning, session start (local). */
@@ -42,7 +42,7 @@ final class TypedConstraintRowsTest extends TestCase
         $property = \OWA\Core\CoreAPI::entityFactory('base.property');
         $property->setProperties([
             'id'            => self::PROPERTY,
-            'name'          => 'Typed constraint fixture',
+            'name'          => 'Typed filter fixture',
             'domain'        => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
@@ -57,7 +57,7 @@ final class TypedConstraintRowsTest extends TestCase
             'id'          => self::PROPERTY * 10,
             'site_id'     => self::SITE,
             'property_id' => self::PROPERTY,
-            'name'        => 'Typed constraint fixture profile',
+            'name'        => 'Typed filter fixture profile',
             'domain'      => 'example.test',
         ]);
 
@@ -131,7 +131,7 @@ final class TypedConstraintRowsTest extends TestCase
         Strings::useLocale(null);
     }
 
-    /** The page paths a constraint selects, sorted. */
+    /** The page paths a filter selects, sorted. */
     private function paths(array $filters): array
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;

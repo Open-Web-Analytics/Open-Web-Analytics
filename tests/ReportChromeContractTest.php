@@ -141,7 +141,7 @@ final class ReportChromeContractTest extends TestCase
         /*
          * Every parameter the definition declares, supplied.
          *
-         * A definition that enumerates a constraint is refused when the value
+         * A definition that enumerates a filter is refused when the value
          * behind it is missing -- rendering site-wide data under a detail
          * report's heading is worse than an error. So a chrome test has to
          * arrive with the report's parameters, or it is testing the error view.

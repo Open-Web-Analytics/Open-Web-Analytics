@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
  * The report grid and the filter pills word the server's operators, and read
  * a part's empty tests from the page.
  */
-final class ConstraintOperatorsJsTest extends TestCase
+final class FilterOperatorsJsTest extends TestCase
 {
     private const EXPLORER = 'modules/Base/src/reporting/owa.resultSetExplorer.js';
     private const PILLS    = 'modules/Base/src/reporting/owa.filterpills.js';
@@ -19,12 +19,12 @@ final class ConstraintOperatorsJsTest extends TestCase
     {
         require_once __DIR__ . '/PageConfig.php';
 
-        $this->assertSame( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS,
-            owa_test_page_config()['config']['constraint_empty_tests'] ?? null );
+        $this->assertSame( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS,
+            owa_test_page_config()['config']['filter_empty_tests'] ?? null );
 
         $src = (string) file_get_contents( \OWA\Core\Env::root() . '/' . self::PILLS );
 
-        $this->assertStringContainsString( "OWA.getSetting( 'constraint_empty_tests' )", $src );
+        $this->assertStringContainsString( "OWA.getSetting( 'filter_empty_tests' )", $src );
     }
 
     /** The Jest file stands in for config_dom.php, so its empty tests are the server's. */
@@ -33,7 +33,7 @@ final class ConstraintOperatorsJsTest extends TestCase
         $src = (string) file_get_contents( \OWA\Core\Env::root() . '/tests/js/FilterPills.test.js' );
 
         $this->assertSame( 1, preg_match( '/const SERVER_EMPTY_TESTS = (\{.*?\});/', $src, $m ) );
-        $this->assertSame( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS,
+        $this->assertSame( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS,
             json_decode( (string) preg_replace( '/(\w+):/', '"$1":', str_replace( "'", '"', $m[1] ) ), true ) );
     }
 
@@ -45,7 +45,7 @@ final class ConstraintOperatorsJsTest extends TestCase
         $this->assertSame( 1, preg_match( '/OWA\.dataGrid\.OPERATOR_PHRASES = \{(.*?)\};/s', $src, $block ) );
         preg_match_all( "/^\s*'([^']+)':/m", $block[1], $keys );
 
-        $this->assertSame( array_keys( ResultSetManager::CONSTRAINT_OPERATORS ), $keys[1] );
+        $this->assertSame( array_keys( ResultSetManager::FILTER_OPERATORS ), $keys[1] );
     }
 
     /** The reporting scripts word an operator from one table of operators and one of empty tests. */
