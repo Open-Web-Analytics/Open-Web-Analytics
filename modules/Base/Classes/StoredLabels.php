@@ -7,9 +7,9 @@ namespace OWA\Module\Base\Classes;
  *
  * A dimension names its set with `label_set` in config/dimensions.php. The
  * stored value stays English: a report translates it where it is shown
- * (ResultSetManager::applyMetaDataToSingleResultRow()), and a constraint maps
+ * (ResultSetManager::applyMetaDataToSingleResultRow()), and a filter maps
  * a translated word back to the English it stands for
- * (ResultSetManager::applyConstraint()). A value outside the set (a channel
+ * (ResultSetManager::applyFilter()). A value outside the set (a channel
  * named in a site's own conf/channels.php) is shown and filtered as stored.
  */
 class StoredLabels {

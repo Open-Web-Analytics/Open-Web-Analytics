@@ -10,7 +10,7 @@ import { OWA } from './owa.format.js';
  *     { "grid": "funnel-steps-grid", "item": "funnelSteps", "table": { "resultsRows": [ ... ] },
  *       "gridOptions": { "columnFormatters": { ... } },
  *       "rows": { "url": "<its rows action>", "nonce": "...", "params": { <the report's scope> } },
- *       "filter": { "ids": "funnel", "item": "funnelConstraints",
+ *       "filter": { "ids": "funnel", "item": "funnelFilters",
  *                   "dimensions": [ ... ], "metrics": [ ... ],
  *                   "filters": { "dimensionFilters": [ ... ], "metricFilters": [ ... ] } },
  *       "reloadOn": [ { "input": "funnel-scope-visitor", "params": { "owa_funnelScope": "visitor" } } ],

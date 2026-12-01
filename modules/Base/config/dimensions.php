@@ -45,9 +45,9 @@ return [
 
         /*
          * `date` and `siteId` are not here because a report asks for them: the
-         * ENGINE requires them. Every query constrains on the period, a REST
-         * query naming a Profile constrains on the site too, and
-         * applyConstraints() resolves both through the dimension registry --
+         * ENGINE requires them. Every query filters on the period, a REST
+         * query naming a Profile filters on the site too, and
+         * applyFilters() resolves both through the dimension registry --
          * without them the cube refuses every query with "date is not a
          * registered dimension".
          *

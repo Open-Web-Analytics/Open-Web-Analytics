@@ -99,7 +99,7 @@ return function () {
 
         $by = $dims ? $list( array_keys( $dims ) ) : 'date';
 
-        $constrained = [];
+        $filtered = [];
 
         $c = (array) ( $d['settings']['dimensionFilters'] ?? [] );
 
@@ -107,26 +107,26 @@ return function () {
 
             $op = $part['operator'] ?? '==';
 
-            if ( isset( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $op ] ) ) {
+            if ( isset( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS[ $op ] ) ) {
 
-                $constrained[] = $code( $part['dimension'] . \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $op ] );
+                $filtered[] = $code( $part['dimension'] . \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS[ $op ] );
 
             } elseif ( isset( $part['fromParam'] ) ) {
 
-                $constrained[] = $code( $part['dimension'] . $op ) . ' the ' . $code( $part['fromParam'] ) . ' URL parameter';
+                $filtered[] = $code( $part['dimension'] . $op ) . ' the ' . $code( $part['fromParam'] ) . ' URL parameter';
 
             } else {
 
-                $constrained[] = $code( $part['dimension'] . $op . ( $part['value'] ?? '' ) );
+                $filtered[] = $code( $part['dimension'] . $op . ( $part['value'] ?? '' ) );
             }
         }
 
-        // A declared parameter the report-wide constraint does not read is
-        // still required: a widget's constraint reads it.
+        // A declared parameter the report-wide filter does not read is
+        // still required: a widget's filter reads it.
         foreach ( array_keys( (array) ( $d['params'] ?? [] ) ) as $p ) {
 
             if ( ! in_array( $p, array_column( $c, 'fromParam' ), true ) ) {
-                $constrained[] = 'the ' . $code( $p ) . ' URL parameter';
+                $filtered[] = 'the ' . $code( $p ) . ' URL parameter';
             }
         }
 
@@ -135,14 +135,14 @@ return function () {
             $what,
             $by,
             $metrics ? $list( $metrics ) : "The Property's metric sets",
-            $constrained ? implode( '; ', $constrained ) : '—',
+            $filtered ? implode( '; ', $filtered ) : '—',
         ];
     };
 
     $row = fn ( array $cells ) => '| ' . implode( ' | ', array_map(
         fn ( $c ) => str_replace( [ '|', "\n" ], [ '\\|', ' ' ], (string) $c ), $cells ) ) . " |\n";
 
-    $head = "| Report | Id | What it shows | Groups by | Metrics | Constrained to |\n|---|---|---|---|---|---|\n";
+    $head = "| Report | Id | What it shows | Groups by | Metrics | Filters |\n|---|---|---|---|---|---|\n";
 
     $out    = '';
     $in_nav = [];
@@ -186,7 +186,7 @@ return function () {
 
         $out .= "### Reached from other reports\n\n"
               . "These reports have no navigation entry. They open from a row or link in another report.\n\n"
-              . "| Report | Id | What it shows | Groups by | Metrics | Constrained to | Linked from |\n|---|---|---|---|---|---|---|\n";
+              . "| Report | Id | What it shows | Groups by | Metrics | Filters | Linked from |\n|---|---|---|---|---|---|---|\n";
 
         foreach ( $rest as $id ) {
 

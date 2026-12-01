@@ -72,10 +72,10 @@ OWA.reportQuery = {
         return Array.isArray( value ) ? value : [];
     },
 
-    /** A filter part as a constraint {name, operator, value}: an empty test as its clause tail. */
+    /** A filter part as a clause {name, operator, value}: an empty test as its clause tail. */
     clause : function ( part, kind ) {
 
-        var tests = OWA.getSetting( 'constraint_empty_tests' ) || {};
+        var tests = OWA.getSetting( 'filter_empty_tests' ) || {};
         var op    = String( part.operator || '==' );
 
         if ( tests.hasOwnProperty( op ) ) {
@@ -85,10 +85,10 @@ OWA.reportQuery = {
         return { name: String( part[ kind ] || '' ), operator: op, value: String( part.value === undefined ? '' : part.value ) };
     },
 
-    /** A constraint {name, operator, value} as a part of its kind: `==` left out, an empty test by its name. */
+    /** A clause {name, operator, value} as a part of its kind: `==` left out, an empty test by its name. */
     part : function ( c, kind ) {
 
-        var tests = OWA.getSetting( 'constraint_empty_tests' ) || {};
+        var tests = OWA.getSetting( 'filter_empty_tests' ) || {};
         var part  = {};
 
         part[ kind ] = c.name;
@@ -110,7 +110,7 @@ OWA.reportQuery = {
         return part;
     },
 
-    /** A query's filters, dimension filters then metric filters, each as a constraint {name, operator, value}. */
+    /** A query's filters, dimension filters then metric filters, each as a clause {name, operator, value}. */
     filters : function ( query ) {
 
         var out = [];
@@ -125,7 +125,7 @@ OWA.reportQuery = {
         return out;
     },
 
-    /** A copy of a query with these constraints as its filters, each by whether its name is a metric's (metric_names). */
+    /** A copy of a query with these clauses as its filters, each by whether its name is a metric's (metric_names). */
     withFilters : function ( query, list ) {
 
         var metrics = OWA.getSetting( 'metric_names' ) || [];
@@ -292,7 +292,7 @@ OWA.resultSetExplorer = function(dom_id, options) {
              * rows were computed rather than queried: the goal funnel's steps
              * come from one ordered query the report ran itself, so there is no
              * result-set URL behind them to re-query with a different dimension
-             * or a new constraint. Drawing the controls anyway offers the reader
+             * or a new filter. Drawing the controls anyway offers the reader
              * choices that cannot do anything.
              */
             showExplorerControls: true
@@ -416,8 +416,8 @@ OWA.resultSetExplorer.prototype = {
         this.getNewResultSet( this.queryWith( { dimensions: dims, page: null } ) );
     },
 
-    /** Filter by these constraints ({name, operator, value} each), as the grid's filters edit them. */
-    changeConstraints : function ( list ) {
+    /** Filter by these clauses ({name, operator, value} each), as the grid's filters edit them. */
+    changeFilters : function ( list ) {
 
         // A new filter starts on the first page.
         this.getNewResultSet( OWA.reportQuery.with( OWA.reportQuery.withFilters( this.resultSet.query, list ), { page: null } ) );
@@ -517,9 +517,9 @@ OWA.resultSetExplorer.prototype = {
             that.changeSort(column, direction);
         });
 
-        // subscribe to constraint_change event
-        jQuery( "#" + dom_id ).on( 'constraint_change', function(event, constraints) {
-            that.changeConstraints(constraints);
+        // subscribe to filter_change event
+        jQuery( "#" + dom_id ).on( 'filter_change', function(event, filters) {
+            that.changeFilters(filters);
         });
 
         // Rows per page and Go to.
@@ -1051,7 +1051,7 @@ OWA.resultSetExplorer.prototype = {
  *   show_more             (resultsPerPage)
  *   dimension_list_change (dims)
  *   sort_column_change    (column, 'asc'|'desc')
- *   constraint_change     (the filters: {name, operator, value} each)
+ *   filter_change         (the filters: {name, operator, value} each)
  *
  * The rows are built from the result set and nothing else, so a refetch
  * redraws the whole grid rather than patching it.
@@ -1424,7 +1424,7 @@ OWA.dataGrid.valueInput = function ( field, id ) {
 
 /**
  * A widget's own filters -- { dimensionFilters, metricFilters }, as its
- * definition gave them -- as constraints {name, operator, value}.
+ * definition gave them -- as clauses {name, operator, value}.
  */
 OWA.dataGrid.ownList = function ( own ) {
 
@@ -1900,7 +1900,7 @@ OWA.dataGrid.prototype = {
             && this.dimensionLists( rs ).shown.length <= OWA.dataGrid.MAX_DIMENSIONS;
     },
 
-    constraints : function ( rs ) {
+    filters : function ( rs ) {
 
         return OWA.reportQuery.filters( rs.query );
     },
@@ -1982,7 +1982,7 @@ OWA.dataGrid.prototype = {
 
             $filters.append( $add );
 
-            this.constraints( rs ).forEach( function ( c, index ) {
+            this.filters( rs ).forEach( function ( c, index ) {
                 $filters.append( that.chip( rs, c, index ) );
             } );
         }
@@ -2098,10 +2098,10 @@ OWA.dataGrid.prototype = {
             .attr( 'aria-label', OWA.l( 'Remove this filter' ) )
             .on( 'click', function () {
 
-                var list = that.constraints( rs );
+                var list = that.filters( rs );
 
                 list.splice( index, 1 );
-                that.emit( 'constraint_change', [ list ] );
+                that.emit( 'filter_change', [ list ] );
             } );
 
         return jQuery( '<span class="owa_gridChip"></span>' ).append( $text ).append( $remove );
@@ -2971,7 +2971,7 @@ OWA.dataGrid.prototype = {
             }
 
             var op   = operator();
-            var list = that.constraints( rs );
+            var list = that.filters( rs );
 
             list.push( {
                 name: chooser.get(),
@@ -2979,7 +2979,7 @@ OWA.dataGrid.prototype = {
                 value: OWA.dataGrid.EMPTY_TESTS.hasOwnProperty( op ) ? '' : value.get()
             } );
 
-            that.emit( 'constraint_change', [ list ] );
+            that.emit( 'filter_change', [ list ] );
         } );
 
         conditions();
@@ -3055,9 +3055,9 @@ OWA.linkTrendToBreakdownGrid = function ( trend, grid ) {
         trend.areaChart.changeBreakdown( ( dims && dims[0] ) || '' );
     } );
 
-    jQuery( selector ).on( 'constraint_change', function ( event, constraints ) {
+    jQuery( selector ).on( 'filter_change', function ( event, filters ) {
 
-        trend.changeConstraints( constraints );
+        trend.changeFilters( filters );
     } );
 };
 

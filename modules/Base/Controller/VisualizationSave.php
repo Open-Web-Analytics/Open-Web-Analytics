@@ -113,7 +113,7 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
     /**
      * The funnel's filter as the builder posts it: the JSON of its dimension
-     * filters (Classes\ConstraintParts). Null for none; the posted text itself
+     * filters (Classes\FilterParts). Null for none; the posted text itself
      * when it is not JSON, which CustomReports::filtersProblem() refuses.
      *
      * @param  mixed $posted
@@ -299,11 +299,11 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
         $definition = [ 'steps' => $steps ];
 
-        $constraints = self::filterFromForm( $this->getParam( 'dimensionFilters' ) );
+        $filters = self::filterFromForm( $this->getParam( 'dimensionFilters' ) );
 
-        if ( is_array( $constraints ) && $constraints ) {
+        if ( is_array( $filters ) && $filters ) {
 
-            $definition['dimensionFilters'] = $constraints;
+            $definition['dimensionFilters'] = $filters;
         }
 
         $report->set( 'name', trim( (string) $this->getParam( 'name' ) ) );

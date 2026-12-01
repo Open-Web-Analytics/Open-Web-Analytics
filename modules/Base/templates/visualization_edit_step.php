@@ -7,7 +7,7 @@
  * condition field's name are written by the builder's script as the list
  * changes (owa.funnelbuilder.js).
  *
- * The condition rows are the goal event definition form's -- .constraintRow,
+ * The condition rows are the goal event definition form's -- .filterRow,
  * a property picker that follows the event, an operator and a value -- under
  * the step's own class names, so owa.goalbuilder.js drives them the same way.
  *
@@ -66,10 +66,10 @@ if ( \OWA\Module\Base\Entity\GoalEventDefinition::isCustomTrigger( $owa_picked )
             <?php $view->out( \OWA\Core\CoreAPI::t( 'of these match:' ) );?>
         </div>
 
-        <ul class="constraintList owa_funnelConditions" data-owa-repeatable>
+        <ul class="filterList owa_funnelConditions" data-owa-repeatable>
         <?php foreach ( (array) ( $owa_step['conditions'] ?? [] ) as $owa_cond ):?>
-            <li class="constraintRow owa_funnelCondition" data-saved-property="<?php $view->out( (string) ( $owa_cond['property'] ?? '' ) );?>">
-                <span class="constraintDimensionPicker">
+            <li class="filterRow owa_funnelCondition" data-saved-property="<?php $view->out( (string) ( $owa_cond['property'] ?? '' ) );?>">
+                <span class="filterDimensionPicker">
                     <select class="dim-list owa_funnelConditionProperty"
                             name="stepConditionProperty[<?php echo (int) $owa_stepIndex;?>][]"
                             aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Property' ) );?>">
@@ -80,7 +80,7 @@ if ( \OWA\Module\Base\Entity\GoalEventDefinition::isCustomTrigger( $owa_picked )
                     <?php endforeach;?>
                     </select>
                 </span>
-                <span class="constraintOperatorPicker">
+                <span class="filterOperatorPicker">
                     <select class="operator-list owa_funnelConditionOperator"
                             name="stepConditionOperator[<?php echo (int) $owa_stepIndex;?>][]"
                             aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Comparison' ) );?>">
@@ -89,14 +89,14 @@ if ( \OWA\Module\Base\Entity\GoalEventDefinition::isCustomTrigger( $owa_picked )
                     <?php endforeach;?>
                     </select>
                 </span>
-                <input class="constraintValueField owa_funnelConditionValue" type="text"
+                <input class="filterValueField owa_funnelConditionValue" type="text"
                        name="stepConditionValue[<?php echo (int) $owa_stepIndex;?>][]"
                        aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Value' ) );?>"
                        value="<?php $view->out( (string) ( $owa_cond['value'] ?? '' ) );?>">
-                <button type="button" class="constraintAddButton"
+                <button type="button" class="filterAddButton"
                         title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Add another condition' ) );?>"
                         aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Add another condition' ) );?>">+</button>
-                <button type="button" class="constraintRemoveButton"
+                <button type="button" class="filterRemoveButton"
                         title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Remove this condition' ) );?>"
                         aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Remove this condition' ) );?>">X</button>
                 <div class="owa_funnelConditionHelp"></div>

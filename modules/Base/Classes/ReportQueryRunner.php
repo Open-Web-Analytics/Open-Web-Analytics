@@ -215,7 +215,7 @@ class ReportQueryRunner {
      *
      * A TREND's comparison is a line of its own: the comparison's rows,
      * restricted to the values of its other dimensions on the page (an `in`
-     * constraint per dimension), at most COMPARE_ROW_LIMIT of them.
+     * filter per dimension), at most COMPARE_ROW_LIMIT of them.
      *
      * A GRID's rows are those of both periods. The page's own rows are
      * compared with the same groups in the comparison (restrictToGroups()).
@@ -275,13 +275,13 @@ class ReportQueryRunner {
 
                 /*
                  * Not when the request already filters this dimension (one
-                 * constraint per name), or when a value is missing: IN never
+                 * filter per name), or when a value is missing: IN never
                  * matches NULL. The row limit bounds the query instead.
                  */
-                if ( $values && ! $crsm->getConstraint( $dim )
+                if ( $values && ! $crsm->getFilter( $dim )
                         && ! in_array( null, $values, true ) && ! in_array( '', $values, true ) ) {
 
-                    $crsm->setConstraint( $dim, array_values( array_unique( $values ) ), 'in' );
+                    $crsm->addFilter( $dim, array_values( array_unique( $values ) ), 'in' );
                 }
             }
 
@@ -340,7 +340,7 @@ class ReportQueryRunner {
         $ahead   = $per + 1;
         $fetched = (int) $rs->rowsRead;
 
-        if ( $per < 1 || $rsm->metricConstraints() || $this->wasRefused() ) {
+        if ( $per < 1 || $rsm->metricFilters() || $this->wasRefused() ) {
 
             return $rs;
         }
@@ -495,7 +495,7 @@ class ReportQueryRunner {
     /**
      * Only the rows a grid is showing: `rowValues` is an object of dimension
      * name to a list of its values (or that object as JSON text), and each
-     * becomes an `in` constraint. How a trend draws a line per row of the
+     * becomes an `in` filter. How a trend draws a line per row of the
      * grid under it. Empty values are dropped: IN never matches NULL.
      *
      * @param  \OWA\Module\Base\Classes\ResultSetManager $rsm
@@ -540,7 +540,7 @@ class ReportQueryRunner {
                 continue;
             }
 
-            $rsm->setConstraint( (string) $dim, $values, 'in' );
+            $rsm->addFilter( (string) $dim, $values, 'in' );
         }
     }
 }

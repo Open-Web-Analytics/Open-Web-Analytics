@@ -10,9 +10,9 @@ namespace OWA\Module\Base\Classes;
  * report is then drawn over everything those subjects did. It is deliberately
  * not a filter on the report's own rows, and the difference is not academic.
  *
- * Constraining a funnel's own rows with `medium==organic` would drop
+ * Filtering a funnel's own rows with `medium==organic` would drop
  * every step a subject reached on some other medium, and the funnel would
- * collapse for reasons that have nothing to do with the funnel. Constraining a
+ * collapse for reasons that have nothing to do with the funnel. Filtering a
  * list of a visitor's activity the same way would hide exactly the activity of
  * the people the segment asked for. So a segment picks the users and then shows all of
  * their activity.
@@ -135,7 +135,7 @@ class ReportSegment {
     }
 
     /**
-     * What the filter control may constrain on.
+     * What the filter control may filter on.
      *
      * The authority is the reporting stack, not a list written out here: a list
      * of our own would offer names the segment then refuses.
@@ -218,7 +218,7 @@ class ReportSegment {
 
         $results = $rsm->getResults();
 
-        // The constraint itself was refused -- an unknown dimension, a missing
+        // The filter itself was refused -- an unknown dimension, a missing
         // value. Say so instead of quietly showing an unsegmented report.
         if ( ! empty( $results->request_errors ) ) {
 

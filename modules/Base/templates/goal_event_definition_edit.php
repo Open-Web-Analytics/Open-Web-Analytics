@@ -3,10 +3,10 @@
 /*
  * One goal event definition.
  *
- * The condition is presented as a constraint row -- the same markup and the
- * same class names the report builder uses (li.constraintRow >
- * .constraintDimensionPicker / .constraintOperatorPicker /
- * .constraintValueField), because the pill styling is written against those
+ * The condition is presented as a filter row -- the same markup and the
+ * same class names the report builder uses (li.filterRow >
+ * .filterDimensionPicker / .filterOperatorPicker /
+ * .filterValueField), because the pill styling is written against those
  * classes and naming a condition is the same act in both places.
  *
  * Any number of rows (data-owa-repeatable), each a property/operator/value
@@ -105,12 +105,12 @@ $owa_ke = (array) $view->goalEventDefinition;
                 <div class="owa_goalTriggerHelp"><?php $view->out( \OWA\Core\CoreAPI::t( 'A custom event, sent with trackCustomEvent, needs no conditions: leave them empty to count every one.' ) );?></div>
                 <span class="validation_error"><?php $view->out( $view->validation_errors['triggerEvent'] ?? '' );?></span>
 
-                <ul class="constraintList owa_goalEventCondition" data-owa-repeatable>
+                <ul class="filterList owa_goalEventCondition" data-owa-repeatable>
                 <?php foreach ( $owa_conditions as $owa_cond ):?>
-                    <li class="constraintRow owa_goalCondition"
+                    <li class="filterRow owa_goalCondition"
                         data-saved-property="<?php $view->out( in_array( (string) ( $owa_cond['condition_property'] ?? '' ),
                             (array) $view->savedProperties, true ) ? $owa_cond['condition_property'] : '' );?>">
-                        <span class="constraintDimensionPicker">
+                        <span class="filterDimensionPicker">
                             <select class="dim-list owa_goalProperty" name="conditionProperty[]"
                                     aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Property' ) );?>">
                             <?php foreach ( (array) $view->conditionProperties as $owa_prop ):?>
@@ -122,7 +122,7 @@ $owa_ke = (array) $view->goalEventDefinition;
                             <?php endforeach;?>
                             </select>
                         </span>
-                        <span class="constraintOperatorPicker">
+                        <span class="filterOperatorPicker">
                             <select class="operator-list" name="conditionOperator[]"
                                     aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Comparison' ) );?>">
                             <?php foreach ( \OWA\Module\Base\Entity\GoalEventDefinition::operators() as $owa_value => $owa_label ):?>
@@ -133,13 +133,13 @@ $owa_ke = (array) $view->goalEventDefinition;
                             <?php endforeach;?>
                             </select>
                         </span>
-                        <input class="constraintValueField" type="text" aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Value' ) );?>"
+                        <input class="filterValueField" type="text" aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Value' ) );?>"
                                name="conditionValue[]"
                                value="<?php $view->out( $owa_cond['condition_value'] ?? '' );?>">
-                        <button type="button" class="constraintAddButton"
+                        <button type="button" class="filterAddButton"
                                 title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Add another condition' ) );?>"
                                 aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Add another condition' ) );?>">+</button>
-                        <button type="button" class="constraintRemoveButton"
+                        <button type="button" class="filterRemoveButton"
                                 title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Remove this condition' ) );?>"
                                 aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Remove this condition' ) );?>">X</button>
                         <div class="owa_goalConditionHelp"></div>

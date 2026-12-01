@@ -4,7 +4,7 @@ namespace OWA\Module\Base\Classes;
 /**
  * A report query's metrics, dimensions and sort as data, and the one check
  * of each (Core\Params types `names` and `sorts`). Its filters and segment
- * are ConstraintParts.
+ * are FilterParts.
  *
  * LISTS are a query as REST takes it and as every definition stores it:
  *

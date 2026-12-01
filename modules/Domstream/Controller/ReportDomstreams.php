@@ -12,7 +12,7 @@ namespace OWA\Module\Domstream\Controller;
  * (MAX(offset_ms + duration_ms)), and counted in samples, clicks and key
  * presses. The samples themselves are never read here.
  *
- * Segmented like every report: the constraints select VISITS through the
+ * Segmented like every report: the filters select VISITS through the
  * shared ReportSegment, and the recordings made during them are listed. A
  * recording happens inside one visit and every dimension offered is a visit
  * property, so selecting people would return their recordings from other

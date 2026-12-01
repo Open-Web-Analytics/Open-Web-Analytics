@@ -31,7 +31,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
     /**
      * The segment -- which people the funnel is drawn for -- is not the
      * funnel's own idea. It lives in ReportSegment, which any report may use,
-     * so a constraint means the same thing wherever it is: it picks the
+     * so a filter means the same thing wherever it is: it picks the
      * PEOPLE, and their whole activity is then counted.
      *
      * @var \OWA\Module\Base\Classes\ReportSegment|null
@@ -136,7 +136,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
         ];
 
         $this->savedFilters = $saved;
-        $this->set( 'funnel_saved_constraints', $saved );
+        $this->set( 'funnel_saved_filters', $saved );
 
         $scope = $this->scope();
 
@@ -240,7 +240,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
             /*
              * The Completion Rate: of those who entered, the share who reached
              * the last step. Against the population that ENTERED the funnel,
-             * not against a separate query: constraints on every step at once
+             * not against a separate query: filters on every step at once
              * would be ANDed on a single fact row, which has one path.
              */
             $completion_rate = $entered > 0
@@ -573,11 +573,11 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
          * The segment: WHICH subjects are in the funnel at all.
          *
          * Selected by an OUTER query through the ordinary reporting stack, so
-         * the funnel accepts exactly the constraints every other report does --
+         * the funnel accepts exactly the filters every other report does --
          * validated against the registry, resolved through the same joins, and
          * refused the same way when a name does not exist.
          *
-         * Deliberately not folded into the WHERE below. Constraining the funnel
+         * Deliberately not folded into the WHERE below. Applying it to the funnel
          * query itself would filter the ROWS -- `medium==organic` would
          * drop every step the subject reached on some other medium and the
          * funnel would collapse for reasons that have nothing to do with the
@@ -822,7 +822,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
     }
 
     /**
-     * What the filter control may constrain on.
+     * What the filter control may filter on.
      *
      * Delegated, because the funnel's segment is the same ReportSegment other
      * reports use, and a picker that offered different choices in two places

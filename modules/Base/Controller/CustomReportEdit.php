@@ -258,14 +258,14 @@ class CustomReportEdit extends \OWA\Core\ReportController {
 
         /*
          * Where a card's rows can lead, per dimension. Derived from what each
-         * detail report says it is constrained on, so the builder offers a card
+         * detail report says it is filtered on, so the builder offers a card
          * grouped by browserType only the report that reads a browserType.
          */
         $this->set( 'link_targets', \OWA\Module\Base\Classes\CustomReports::linkTargetsByDimension() );
 
         /*
          * ...and where a "View Full Report" link under a widget can go. The
-         * same rule, minus the constraint: scoped to the widget's dimension the
+         * same rule, minus the filter: scoped to the widget's dimension the
          * same way, but the destination must need no value, because this link
          * carries none.
          */

@@ -24,7 +24,7 @@ $owa_rows              = isset( $owa_table['resultsRows'] ) ? $owa_table['result
          * The segment: WHICH visits the recordings are listed for, as filter
          * pills. The choices come from the reporting stack
          * (ReportSegment::options()), so this report offers exactly the
-         * constraints every other one accepts.
+         * filters every other one accepts.
          */
     ?>
     <span class="owa_reportControl owa_reportFilters">
@@ -104,7 +104,7 @@ $owa_rows              = isset( $owa_table['resultsRows'] ) ? $owa_table['result
     'gridOptions' => [ 'columnFormatters' => [ 'play' => 'overlayLink' ] ],
     'filter'      => [
         'ids'         => 'domstream',
-        'item'        => 'domstreamConstraints',
+        'item'        => 'domstreamFilters',
         'dimensions'  => $owa_filter_dimensions,
         'metrics'     => $owa_filter_metrics,
         'filters'     => $view->get('domstreams_filters'),

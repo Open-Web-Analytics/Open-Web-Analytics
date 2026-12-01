@@ -555,7 +555,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * Separate from `trend`, which also draws boxes but as part of a chart:
      * these stand alone and each one measures its OWN rows. `traffic` is the
      * case -- three boxes, same metric, one per medium -- which is why a
-     * widget can carry a constraint of its own.
+     * widget can carry a filter of its own.
      */
 ?>
         <div id="<?php $view->out( $owa_container ); ?>"></div>

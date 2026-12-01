@@ -200,11 +200,11 @@ export function start( config ) {
         dimension: 'owa_funnelFilterDimension', operator: 'owa_funnelFilterOperator',
         value: 'owa_funnelFilterValue', addFilter: 'owa_funnelFilterAdd', cancel: 'owa_funnelFilterCancel'
     }, DIMENSIONS, function () {
-        jQuery( '#owa_funnelConstraints' ).val( JSON.stringify( filters.getParts() ) );
+        jQuery( '#owa_funnelFilters' ).val( JSON.stringify( filters.getParts() ) );
         refresh();
     } );
 
-    filters.setParts( storedFilter( jQuery( '#owa_funnelConstraints' ).val() ) );
+    filters.setParts( storedFilter( jQuery( '#owa_funnelFilters' ).val() ) );
 
     function rows() {
         return $list.children( '.owa_funnelStep' );
@@ -429,7 +429,7 @@ export function start( config ) {
             syncRows();
             refresh();
         } )
-        .on( 'click', '.owa_funnelConditions .constraintRemoveButton', function () {
+        .on( 'click', '.owa_funnelConditions .filterRemoveButton', function () {
             window.setTimeout( refresh, 0 );
         } )
         .on( 'click', '.owa_funnelStepRemove', function () {
@@ -518,7 +518,7 @@ export function start( config ) {
 
     jQuery( '#owa_funnelForm' ).on( 'submit', function ( e ) {
 
-        jQuery( '#owa_funnelConstraints' ).val( JSON.stringify( filters.getParts() ) );
+        jQuery( '#owa_funnelFilters' ).val( JSON.stringify( filters.getParts() ) );
 
         if ( blocker() ) {
             e.preventDefault();

@@ -54,8 +54,8 @@ class Db extends \OWA\Core\Base {
         'empty', 'notempty',
         // The empty test of a number column, where '' would compare as 0.
         'null', 'notnull',
-        // Internal, like between: a list of values. Not in the REST
-        // constraint syntax (ResultSetManager::CONSTRAINT_OPERATORS).
+        // Internal, like between: a list of values. Not a REST filter
+        // operator (ResultSetManager::FILTER_OPERATORS).
         'in',
     ];
 
