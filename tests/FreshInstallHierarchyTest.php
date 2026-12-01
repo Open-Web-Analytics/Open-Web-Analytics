@@ -3,34 +3,33 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * A freshly installed OWA and a migrated one must be indistinguishable.
  *
- * Update021 gives an existing install an Organization, a Property per website
- * and "Observation Profile N" beneath it. Installing created the hierarchy
- * TABLES and nothing in them, so a brand new install had its one site sitting
- * under "Unassigned" in both the site selector and the Property roster, while
- * an install of the same age that had been migrated looked correct.
- *
- * The values are duplicated between SiteManager and Update021 deliberately -- a
- * migration has to stay self-contained -- so this pins that they agree. If they
- * drift, "Observation Profile 1" means one thing on one install and something
- * else on another.
+ * An install creates the Organization, Property and "Observation Profile N"
+ * that 1.13's Update021 gave an existing install, so a new install's one site
+ * does not sit under "Unassigned" in the site selector and the Property roster.
+ * Update021's values are pinned below. If they drift, "Observation Profile 1"
+ * means one thing on one install and something else on another.
  */
 final class FreshInstallHierarchyTest extends TestCase
 {
-    public function testTheDefaultsMatchWhatTheMigrationUses(): void
+    /**
+     * The values 1.13's Update021 gave every upgraded installation, pinned
+     * here because 2.0 upgrades from 1.14 and does not carry that update.
+     */
+    public function testTheDefaultsMatchWhatTheMigrationUsed(): void
     {
-        $this->assertSame(
-            \OWA\Module\Base\Update\Update021::DEFAULT_ORGANIZATION_NAME,
-            \OWA\Module\Base\Classes\SiteManager::DEFAULT_ORGANIZATION_NAME,
+        $this->assertSame('My Organization', \OWA\Module\Base\Classes\SiteManager::DEFAULT_ORGANIZATION_NAME,
             'A fresh install would name its Organization differently from a migrated one.' );
 
-        $this->assertSame(
-            \OWA\Module\Base\Update\Update021::PROFILE_NAME_PREFIX,
-            \OWA\Module\Base\Classes\SiteManager::PROFILE_NAME_PREFIX,
+        $this->assertSame('Observation Profile ', \OWA\Module\Base\Classes\SiteManager::PROFILE_NAME_PREFIX,
             'A fresh install would name its Profiles differently from a migrated one.' );
+
+        $this->assertSame('organization:default', \OWA\Module\Base\Classes\SiteManager::DEFAULT_ORGANIZATION_KEY,
+            'A fresh install would mint a different default Organization id from a migrated one.' );
     }
 
     public function testCreatingASiteGivesItAPropertyAndANumberedProfile(): void
@@ -92,8 +91,7 @@ final class FreshInstallHierarchyTest extends TestCase
             $site->delete( $site->get( 'id' ) );
 
             if ( ! empty( $property_id ) ) {
-                $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
-                $property->delete( $property_id );
+                owa_test_remove_property( $property_id );
             }
         }
     }
@@ -115,15 +113,14 @@ final class FreshInstallHierarchyTest extends TestCase
     /**
      * Renaming the only Organization must not make it un-findable.
      *
-     * This looked the default up by matching DEFAULT_ORGANIZATION_NAME, and
-     * there is a screen for renaming an Organization -- so the name was a key
-     * that the product invites you to change. Renaming it made the next call
-     * mint a SECOND Organization: the rename appeared to revert, and every
-     * Property added afterwards attached to the new empty row.
+     * The default is not looked up by DEFAULT_ORGANIZATION_NAME: there is a
+     * screen for renaming an Organization, and after a rename such a lookup
+     * would mint a SECOND Organization -- the rename appearing to revert, and
+     * every Property added afterwards attaching to the new empty row.
      *
      * Asked in a FRESH PROCESS on purpose. The entity cache is per-process and
      * getByColumn() populates it, so asking again in this one is answered from
-     * the lookup made before the rename -- the same masking that let this ship.
+     * the lookup made before the rename, which would mask exactly this.
      */
     public function testRenamingTheOrganizationDoesNotMintASecondOne(): void
     {
@@ -173,7 +170,7 @@ final class FreshInstallHierarchyTest extends TestCase
 
     private function askInAFreshProcess(): string
     {
-        $descriptors = array( 1 => array( 'pipe', 'w' ), 2 => array( 'pipe', 'w' ) );
+        $descriptors = [ 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
 
         $proc = proc_open(
             escapeshellarg( PHP_BINARY ) . ' '
@@ -226,7 +223,7 @@ final class FreshInstallHierarchyTest extends TestCase
 
         $this->assertNotEmpty( $first );
 
-        $created = array( $first );
+        $created = [ $first ];
 
         try {
             /* Move it, exactly as the Property Details screen does. */
@@ -249,8 +246,52 @@ final class FreshInstallHierarchyTest extends TestCase
         } finally {
 
             foreach ( $created as $id ) {
-                $p = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
-                $p->delete( $id );
+                owa_test_remove_property( $id );
+            }
+        }
+    }
+
+    /**
+     * An archived Property is not reused. It is hidden from every screen, so a
+     * new Profile for its domain put there could not be found.
+     */
+    public function testAnArchivedPropertyIsNotReused(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable.' );
+        }
+
+        $sm     = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'siteManager' );
+        $domain = 'archived-' . substr( md5( uniqid( '', true ) ), 0, 8 ) . '.example';
+
+        $first = $sm->ensurePropertyFor( $domain, 'First' );
+
+        $this->assertNotEmpty( $first );
+
+        $created = [ $first ];
+
+        try {
+            $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+            $property->load( $first );
+            $property->set( 'archived_date', 1756000000 );
+            $property->update();
+
+            $second = $sm->ensurePropertyFor( $domain, 'Second' );
+
+            $this->assertNotEmpty( $second );
+
+            $created[] = $second;
+
+            $this->assertNotSame( $first, $second,
+                'The new Profile would have been put in the archived Property.' );
+
+            $this->assertSame( $second, $sm->ensurePropertyFor( $domain, 'Third' ),
+                'The live Property for the domain is found again.' );
+
+        } finally {
+
+            foreach ( array_unique( $created ) as $id ) {
+                owa_test_remove_property( $id );
             }
         }
     }
@@ -271,13 +312,13 @@ final class FreshInstallHierarchyTest extends TestCase
 
         $sm = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'siteManager' );
 
-        $created = array();
+        $created = [];
 
         try {
             $first  = $sm->ensurePropertyFor( '', 'App One' );
             $second = $sm->ensurePropertyFor( '', 'App Two' );
 
-            $created = array_filter( array( $first, $second ) );
+            $created = array_filter( [ $first, $second ] );
 
             $this->assertNotEmpty( $first );
             $this->assertNotEmpty( $second );
@@ -288,8 +329,7 @@ final class FreshInstallHierarchyTest extends TestCase
         } finally {
 
             foreach ( $created as $id ) {
-                $p = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
-                $p->delete( $id );
+                owa_test_remove_property( $id );
             }
         }
     }
@@ -297,7 +337,7 @@ final class FreshInstallHierarchyTest extends TestCase
     /**
      * The default id must not be derived from the name.
      *
-     * Two reasons. It has to match what Update021 mints, so a migrated install
+     * Two reasons. It has to match what 1.13's Update021 minted, so a migrated install
      * and a fresh one are indistinguishable -- and an id derived from a
      * renameable column is one ContentDerivedIdCoverageTest has to treat as
      * needing migration, because it cannot tell that intent apart from a
@@ -314,20 +354,14 @@ final class FreshInstallHierarchyTest extends TestCase
                 \OWA\Module\Base\Classes\SiteManager::DEFAULT_ORGANIZATION_KEY ),
             'The two keys collide, so this test cannot tell them apart.' );
 
-        $src = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Classes/SiteManager.php' );
-
-        $this->assertStringNotContainsString(
-            'generateId( self::DEFAULT_ORGANIZATION_NAME )', $src,
+        // A database OWA did not name carries no id, so the default is minted.
+        $this->assertSame(
+            (string) $organization->generateId( \OWA\Module\Base\Classes\SiteManager::DEFAULT_ORGANIZATION_KEY ),
+            (string) \OWA\Module\Base\Classes\SiteManager::newOrganizationId( 'owatest' ),
             'The id is still derived from the name.' );
 
-        /* The value is the contract with Update021, which cannot reach in here. */
-        $migration = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Update/Update021.php' );
-
-        $this->assertStringContainsString(
-            "'" . \OWA\Module\Base\Classes\SiteManager::DEFAULT_ORGANIZATION_KEY . "'", $migration,
-            'The migration and the installer derive the default Organization id from '
-            . 'different keys, so a migrated install and a fresh one disagree.' );
+        // One OWA named carries the Organization's id.
+        $this->assertSame( '7000000000000001', (string) \OWA\Module\Base\Classes\SiteManager::newOrganizationId(
+            \OWA\Module\Base\Classes\InstallDatabase::nameFor( '7000000000000001' ) ) );
     }
 }

@@ -1,32 +1,62 @@
 <?php /** @var \OWA\Core\ViewScope $view */ ?>
-<div id="owa_header">
+<div id="owa_header" data-ui="shell:header">
 
-    <?php $owa_logo = $view->makeImageLinkIfPresent( \OWA\Core\CoreAPI::getSetting( 'base', 'logo_image_path' ) ); ?>
-    <span class="owa_logo"><?php if ( $owa_logo ): ?><img src="<?php echo $owa_logo; ?>" alt="Open Web Analytics"><?php else: ?>Open Web Analytics<?php endif; ?></span>
+    <?php
+    /*
+     * The slide-out menu's button, on a screen that has one (the report and
+     * settings views set nav_rail). Below 900px it takes the logo's place and
+     * the logo moves to the top of the slide-out (logo_image.php); at full
+     * width it is hidden (owa.report.css, owa.reportnav.js).
+     */
+    ?>
+    <?php if ( $view->get( 'nav_rail' ) ):?>
+    <button type="button" class="owa_reportNavToggle" aria-controls="owa_reportNavRail" aria-expanded="false"
+            aria-label="<?php $view->out( $view->get( 'nav_section' ) === 'analytics' ? \OWA\Core\CoreAPI::t( 'Show the report menu' ) : \OWA\Core\CoreAPI::t( 'Show the menu' ) );?>">
+        <i class="fas fa-bars" aria-hidden="true"></i>
+    </button>
+    <?php endif;?>
+    <span class="owa_logo"><?php include( 'logo_image.php' );?></span>
+    <span class="owa_headerRule" aria-hidden="true"></span>
+    <?php
+    /*
+     * The Property chooser, beside the logo, on screens that are about a
+     * Property (the report and hierarchy views set site_hierarchy). On a narrow
+     * screen owa.report.js moves it into the slide-out menu.
+     */
+    ?>
+    <?php if ( $view->get( 'site_hierarchy' ) ):?>
+    <div class="owa_headerSiteControl"><?php include( 'site_control.php' );?></div>
+    <?php endif;?>
      &nbsp
+    <?php
+        /*
+         * nav_header: a module adds entries here (see Core\Navigation). OWA
+         * has none of its own: its sections and Settings are the rail
+         * (nav_shell.php), and Documentation, Report a Bug and Donate are in
+         * the help menu on the right, since each leaves the application.
+         */
+        $owa_header_links = \OWA\Core\Navigation::links( 'nav_header', [] );
+    ?>
+    <?php if ( $owa_header_links ):?>
     <span class="owa_navigation">
         <UL>
-            <?php if ($view->getCurrentUser()->isCapable('view_site_list')): ?>
-                <LI><a href="<?php echo $view->makeLink(array('do' => 'base.reportingHome'));?>">Analytics</a></LI>
-            <?php endif; ?>
-            <?php if ($view->getCurrentUser()->isCapable('edit_settings')): ?>
-                <LI><a href="<?php echo $view->makeLink(array('do' => 'base.optionsGeneral'));?>">Settings</a></LI>
-            <?php endif; ?>
+            <?php foreach ( $owa_header_links as $owa_link ):?>
             <?php
-                /*
-                 * Documentation and Report a Bug used to sit here. They are in
-                 * the help menu on the right now: both leave the application
-                 * for GitHub, which is a different kind of thing from Analytics
-                 * and Settings, and listing them here spent half the bar on
-                 * links that navigate away from it.
-                 *
-                 * This item was also never closed, so the markup nested the
-                 * rest of the bar inside it.
-                 */
+            /*
+             * An icon, named by aria-label and a tooltip. An entry a module adds
+             * without one shows its label.
+             */
             ?>
-            <LI><a href="https://github.com/sponsors/padams">Donate</a></LI>
+            <?php if ( ! empty( $owa_link['icon'] ) ):?>
+            <?php $owa_is_current = $owa_link['id'] === (string) $view->get( 'nav_section' ); ?>
+            <LI><a class="owa_navIcon<?php echo $owa_is_current ? ' is-current' : '';?>"<?php echo $owa_is_current ? ' aria-current="page"' : '';?> href="<?php $view->safeHref( $owa_link['href'] );?>" aria-label="<?php $view->out( $owa_link['label'] );?>" title="<?php $view->out( $owa_link['label'] );?>"><i class="<?php $view->out( $owa_link['icon'] );?>" aria-hidden="true"></i></a></LI>
+            <?php else:?>
+            <LI><a href="<?php $view->safeHref( $owa_link['href'] );?>"><?php $view->out( $owa_link['label'] );?></a></LI>
+            <?php endif;?>
+            <?php endforeach;?>
         </UL>
     </span>
+    <?php endif;?>
     <?php $cu = $view->getCurrentUser(); ?>
 <?php if ( \OWA\Core\CoreAPI::isCurrentUserAuthenticated() ): ?>
     <?php
@@ -40,273 +70,67 @@
     ?>
     <span class="owa_userMenu">
         <button type="button" id="owa_userMenuToggle" class="owa_userMenuToggle"
-                aria-expanded="false" aria-controls="owa_userMenuPanel" aria-haspopup="true">
+                aria-expanded="false" aria-controls="owa_userMenuPanel" aria-haspopup="true"
+                aria-label="<?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Account: %s' ), $cu->getUserData('user_id') ) );?>">
+            <i class="fas fa-user-circle owa_userMenuIcon" aria-hidden="true"></i>
             <span class="owa_userMenuName"><?php $view->out( $cu->getUserData('user_id') );?></span>
             <i class="fas fa-chevron-down owa_userMenuCaret" aria-hidden="true"></i>
         </button>
         <div id="owa_userMenuPanel" class="owa_userMenuPanel" role="menu" hidden>
-            <a role="menuitem" class="owa_userMenuItem owa_myProfileLink"
-               href="<?php echo $view->makeLink( array( 'do' => 'base.myProfile' ), false );?>">Profile</a>
             <?php
-                /*
-                 * An embedded install signs people in through its host, so it
-                 * has no session of its own to end -- the same condition that
-                 * hid the old Logout link.
-                 */
+                /* nav_user_menu. */
+                $owa_user_links = [
+                    [ 'id' => 'profile', 'label' => \OWA\Core\CoreAPI::t( 'Profile' ), 'class' => 'owa_myProfileLink',
+                           'href' => $view->makeLink( [ 'do' => 'base.myProfile' ], false ) ],
+                    [ 'id' => 'logout', 'label' => \OWA\Core\CoreAPI::t( 'Logout' ), 'class' => 'owa_userMenuLogout',
+                           'href' => $view->makeLink( [ 'do' => 'base.logout' ], false, '', false, true ) ],
+                ];
             ?>
-            <?php if ( ! \OWA\Core\CoreAPI::getSetting( 'base', 'is_embedded' ) ):?>
-            <a role="menuitem" class="owa_userMenuItem owa_userMenuLogout"
-               href="<?php echo $view->makeLink(array('do' => 'base.logout'), false);?>">Logout</a>
-            <?php endif;?>
+            <?php foreach ( \OWA\Core\Navigation::links( 'nav_user_menu', $owa_user_links ) as $owa_link ):?>
+            <a role="menuitem" class="owa_userMenuItem <?php $view->out( $owa_link['class'] ?? '' );?>"
+               href="<?php $view->safeHref( $owa_link['href'] );?>"><?php $view->out( $owa_link['label'] );?></a>
+            <?php endforeach;?>
         </div>
     </span>
 <?php
     /*
-     * The badge count is NOT rendered here and is not a call of its own.
-     *
-     * One fetch returns the notifications, and the badge is the length of what
-     * came back -- so the number and the list cannot disagree, which is the
-     * failure mode of a separately-computed count. The count is owned by the
-     * same code that draws the panel.
-     *
-     * makeApiLink() builds the endpoint AND mints the nonce, so this does not
-     * hard-code where the API lives or how a nonce is derived. Both routes are
-     * named `notifications` and differ only by HTTP method, so one URL serves
-     * the read and the dismiss.
+     * The badge count is not rendered here: the bell's code (owa.header.js)
+     * counts the unread rows of its one fetch. Each Ajax action's URL and
+     * nonce are on the element.
      */
-    $owa_apiUrl = $view->makeApiLink( array(
-        'do'      => 'notifications',
-        'module'  => 'base',
-        'version' => 'v1',
-    ) );
 ?>
-    <span class="owa_notificationBell">
+    <span class="owa_notificationBell" data-ui="header:notifications"
+          data-owa-notifications-read="<?php $view->out( $view->makeAjaxLink( 'base.notificationsAjax' ) ); ?>"
+          data-owa-notifications-read-nonce="<?php $view->out( $view->ajaxNonce( 'base.notificationsAjax' ) ); ?>"
+          data-owa-notifications-mark-read="<?php $view->out( $view->makeAjaxLink( 'base.notificationMarkReadAjax' ) ); ?>"
+          data-owa-notifications-mark-read-nonce="<?php $view->out( $view->ajaxNonce( 'base.notificationMarkReadAjax' ) ); ?>"
+          data-owa-notifications-dismiss="<?php $view->out( $view->makeAjaxLink( 'base.notificationDismissAjax' ) ); ?>"
+          data-owa-notifications-dismiss-nonce="<?php $view->out( $view->ajaxNonce( 'base.notificationDismissAjax' ) ); ?>">
         <button type="button" id="owa_notificationToggle" class="owa_notificationToggle"
                 aria-expanded="false" aria-controls="owa_notificationPanel"
-                aria-label="Notifications">
+                aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Notifications' ) ); ?>">
             <i class="fas fa-bell"></i>
             <span id="owa_notificationBadge" class="owa_notificationBadge">0</span>
         </button>
         <div id="owa_notificationPanel" class="owa_notificationPanel" hidden>
-            <div class="owa_notificationPanelHeader">Notifications</div>
+            <div class="owa_notificationPanelHeader"><?php $view->out( \OWA\Core\CoreAPI::t( 'Notifications' ) ); ?></div>
             <div id="owa_notificationItems" class="owa_notificationItems">
-                <p class="info_text">Loading...</p>
+                <p class="info_text"><?php $view->out( \OWA\Core\CoreAPI::t( 'Loading...' ) ); ?></p>
             </div>
         </div>
     </span>
-    <script>
-    (function () {
-        var toggle = document.getElementById('owa_notificationToggle');
-        var panel  = document.getElementById('owa_notificationPanel');
-        var badge  = document.getElementById('owa_notificationBadge');
-        var items  = document.getElementById('owa_notificationItems');
-
-        if (!toggle) { return; }
-
-        // Route, nonce and endpoint all come from makeApiLink(): this install
-        // addresses the API as api/index.php?do=...&module=...&version=...,
-        // and assembling path segments here would only work on an install
-        // whose URLs are rewritten.
-        var apiUrl = <?php echo json_encode( $owa_apiUrl ); ?>;
-
-        // The badge counts the UNREAD rows we hold -- not how many rows there
-        // are, because a read notification stays on screen without counting.
-        // Still derived from the content and nowhere else.
-        function paintBadge() {
-            var unread = items.querySelectorAll('.owa_notification.is-unread').length;
-
-            badge.textContent = unread;
-
-            /*
-             * Nothing unread, nothing to show.
-             *
-             * This used to stay put and go grey, because a badge that comes and
-             * goes moves the bell under the cursor. It no longer can: the badge
-             * overhangs the button and is not part of what spaces the header
-             * controls, so showing or hiding it moves nothing.
-             */
-            badge.hidden = unread === 0;
-        }
-
-        function markRead(id, el) {
-            if (!el.classList.contains('is-unread')) { return; }
-
-            // Unbold immediately; the row stays either way, and a click that
-            // looks like nothing happened invites a second one.
-            el.classList.remove('is-unread');
-            paintBadge();
-
-            fetch(apiUrl + '&notificationId=' + encodeURIComponent(id),
-                  { method: 'POST', credentials: 'same-origin' })
-                .catch(function () { /* the next load re-reads the truth */ });
-        }
-
-        function dismiss(id, el) {
-            fetch(apiUrl + '&notificationId=' + encodeURIComponent(id),
-                  { method: 'DELETE', credentials: 'same-origin' })
-                .then(function (r) {
-                    if (!r.ok) { return; }
-                    // Remove locally rather than refetching: the server has
-                    // just been told, and a round trip to learn what we did
-                    // would make the click feel slower than it is.
-                    el.remove();
-                    paintBadge();
-                    if (!items.querySelector('.owa_notification')) { renderEmpty(); }
-                })
-                .catch(function () { /* leave it on screen; the next load re-reads */ });
-        }
-
-        function renderEmpty() {
-            items.innerHTML = '';
-            paintBadge();
-            var p = document.createElement('p');
-            p.className = 'info_text';
-            p.textContent = 'Nothing new.';
-            items.appendChild(p);
-        }
-
-        // An icon per TYPE. Unknown types get a neutral bell rather than
-        // nothing, so a row never renders with an empty hole where the icon is.
-        var ICONS = { release: 'fa-box', general: 'fa-bell' };
-
-        // "3d" rather than a date, the way a notification list reads. Falls
-        // back to a real date past a week, where "37d" stops being useful.
-        function relativeTime(seconds) {
-            var diff = Math.floor(Date.now() / 1000) - seconds;
-
-            if (diff < 60)     { return 'just now'; }
-            if (diff < 3600)   { return Math.floor(diff / 60) + 'm'; }
-            if (diff < 86400)  { return Math.floor(diff / 3600) + 'h'; }
-            if (diff < 604800) { return Math.floor(diff / 86400) + 'd'; }
-
-            return new Date(seconds * 1000)
-                .toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-        }
-
-        function render(list) {
-            items.innerHTML = '';
-
-            if (!list.length) { renderEmpty(); return; }
-
-            list.forEach(function (n) {
-                var row = document.createElement('div');
-                // is-unread is what the styling keys on, and what the badge
-                // counts. One class, one source of truth.
-                row.className = 'owa_notification' + (n.read ? '' : ' is-unread');
-
-                var icon = document.createElement('span');
-                icon.className = 'owa_notificationIcon';
-                var glyph = document.createElement('i');
-                glyph.className = 'fas ' + (ICONS[n.type] || ICONS.general);
-                glyph.setAttribute('aria-hidden', 'true');
-                icon.appendChild(glyph);
-                row.appendChild(icon);
-
-                var main = document.createElement('div');
-                main.className = 'owa_notificationMain';
-
-                var title = document.createElement('div');
-                title.className = 'owa_notificationTitle';
-                if (n.url) {
-                    var a = document.createElement('a');
-                    a.href = n.url;
-                    // A new tab, deliberately: these point at github.com, and
-                    // marking read is a request of our own -- letting the same
-                    // click navigate away races it.
-                    a.target = '_blank';
-                    a.rel = 'noopener noreferrer';
-                    // textContent throughout: these are other people's words
-                    // and none of them are markup here.
-                    a.textContent = n.title;
-                    title.appendChild(a);
-                } else {
-                    title.textContent = n.title;
-                }
-                main.appendChild(title);
-
-                if (n.excerpt) {
-                    var excerpt = document.createElement('div');
-                    excerpt.className = 'owa_notificationExcerpt';
-                    excerpt.textContent = n.excerpt;
-                    main.appendChild(excerpt);
-                }
-
-                if (n.published_at) {
-                    var when = document.createElement('div');
-                    when.className = 'owa_notificationWhen';
-                    when.textContent = relativeTime(n.published_at);
-                    main.appendChild(when);
-                }
-
-                row.appendChild(main);
-
-                // An x, not the word "Dismiss": the row is already busy, and
-                // this is the control people look for in the corner.
-                var x = document.createElement('button');
-                x.type = 'button';
-                x.className = 'owa_notificationDismiss';
-                x.setAttribute('aria-label', 'Dismiss notification');
-                x.textContent = '\u00d7';
-                x.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    dismiss(n.id, row);
-                });
-                row.appendChild(x);
-
-                // Anywhere on the row, the way a notification list behaves --
-                // not only the headline.
-                row.addEventListener('click', function () { markRead(n.id, row); });
-
-                items.appendChild(row);
-            });
-        }
-
-        fetch(apiUrl, { credentials: 'same-origin' })
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (data) {
-                // The REST view wraps everything in an envelope --
-                // {requestId, httpResponse, error, data} -- so the payload is
-                // one level down. Reading data.notifications silently yields
-                // undefined and an empty badge, which looks exactly like
-                // "nothing to show".
-                var list = (data && data.data && data.data.notifications) || [];
-                render(list);
-                paintBadge();
-            })
-            .catch(function () { renderEmpty(); });
-
-        toggle.addEventListener('click', function () {
-            var open = !panel.hidden;
-            panel.hidden = open;
-            toggle.setAttribute('aria-expanded', String(!open));
-        });
-
-        document.addEventListener('click', function (e) {
-            if (!panel.hidden && !e.target.closest('.owa_notificationBell')) {
-                panel.hidden = true;
-                toggle.setAttribute('aria-expanded', 'false');
-            }
-        });
-    })();
-    </script>
 <?php endif; ?>
     <?php
         /*
          * THE ACCOUNT MENU.
          *
-         * This was "Hi, <name> ! * Logout" -- a greeting, a bullet and a link,
-         * which spent the widest part of the bar saying hello and left the two
-         * things people come here to do looking like punctuation.
-         *
-         * The name is now the control: a button that opens a menu holding
-         * Profile and Logout. Same interaction as the notification bell beside
-         * it -- a button with aria-expanded, a panel with hidden, and a click
-         * outside to close -- so the two behave alike.
+         * The name is the control: a button that opens a menu holding Profile and
+         * Logout. Same interaction as the notification bell beside it -- a button with
+         * aria-expanded, a panel with hidden, and a click outside to close -- so the
+         * two behave alike.
          */
     ?>
-<?php if ( ! \OWA\Core\CoreAPI::isCurrentUserAuthenticated()
-           && ! \OWA\Core\CoreAPI::getSetting( 'base', 'is_embedded' ) ): ?>
+<?php if ( ! \OWA\Core\CoreAPI::isCurrentUserAuthenticated() ): ?>
     <?php
         /*
          * Signed out, the account slot is a way in rather than a menu. Before
@@ -315,7 +139,7 @@
          */
     ?>
     <span class="owa_userMenu">
-        <a class="owa_userMenuSignIn" href="<?php echo $view->makeLink(array('do' => 'base.loginForm'), false);?>">Login</a>
+        <a class="owa_userMenuSignIn" href="<?php echo $view->makeLink(['do' => 'base.loginForm'], false);?>"><?php $view->out( \OWA\Core\CoreAPI::t( 'Login' ) ); ?></a>
     </span>
 <?php endif; ?>
     <?php
@@ -336,90 +160,26 @@
     <span class="owa_helpMenu">
         <button type="button" id="owa_helpMenuToggle" class="owa_helpMenuToggle"
                 aria-expanded="false" aria-controls="owa_helpMenuPanel"
-                aria-haspopup="true" aria-label="Help">
+                aria-haspopup="true" aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Help' ) ); ?>">
             <i class="fas fa-question" aria-hidden="true"></i>
         </button>
         <div id="owa_helpMenuPanel" class="owa_helpMenuPanel owa_headerMenuPanel" role="menu" hidden>
+            <?php foreach ( \OWA\Core\Navigation::links( 'nav_help_menu', [
+                [ 'id' => 'documentation', 'label' => \OWA\Core\CoreAPI::t( 'Documentation' ),
+                       'href' => $view->makeWikiLink( 'v2-Home' ) ],
+                [ 'id' => 'bugs', 'label' => \OWA\Core\CoreAPI::t( 'Report a Bug' ),
+                       'href' => 'https://github.com/Open-Web-Analytics/Open-Web-Analytics/issues' ],
+                [ 'id' => 'github', 'label' => 'GitHub',
+                       'href' => 'https://github.com/Open-Web-Analytics/Open-Web-Analytics' ],
+                [ 'id' => 'donate', 'label' => \OWA\Core\CoreAPI::t( 'Donate' ),
+                       'href' => 'https://github.com/sponsors/padams' ],
+            ] ) as $owa_link ):?>
             <a role="menuitem" class="owa_headerMenuItem" target="_blank" rel="noopener"
-               href="https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki">Documentation</a>
-            <a role="menuitem" class="owa_headerMenuItem" target="_blank" rel="noopener"
-               href="https://github.com/Open-Web-Analytics/Open-Web-Analytics/issues">Report a Bug</a>
-            <a role="menuitem" class="owa_headerMenuItem" target="_blank" rel="noopener"
-               href="https://github.com/Open-Web-Analytics/Open-Web-Analytics">GitHub</a>
+               href="<?php $view->safeHref( $owa_link['href'] );?>"><?php $view->out( $owa_link['label'] );?></a>
+            <?php endforeach;?>
         </div>
     </span>
-    <script>
-    (function () {
-        /*
-         * Both header menus are wired by one routine.
-         *
-         * They behave identically -- open on the control, close on a click
-         * outside, close on Escape, report state through aria-expanded -- and
-         * two copies of that is how the two come to differ.
-         */
-        var menus = [];
-
-        function wire(toggleId, panelId, wrapperClass) {
-
-            var toggle = document.getElementById(toggleId);
-            var panel  = document.getElementById(panelId);
-
-            if (!toggle || !panel) {
-                return;
-            }
-
-            var menu = {
-                toggle: toggle,
-                panel: panel,
-                wrapper: wrapperClass,
-                close: function () {
-                    panel.hidden = true;
-                    toggle.setAttribute('aria-expanded', 'false');
-                }
-            };
-
-            toggle.addEventListener('click', function () {
-
-                var open = !panel.hidden;
-
-                // One at a time: opening either closes the other, so two
-                // panels cannot overlap each other in the corner of the bar.
-                menus.forEach(function (other) {
-                    if (other !== menu) {
-                        other.close();
-                    }
-                });
-
-                panel.hidden = open;
-                toggle.setAttribute('aria-expanded', String(!open));
-            });
-
-            document.addEventListener('click', function (e) {
-                if (!panel.hidden && !e.target.closest('.' + wrapperClass)) {
-                    menu.close();
-                }
-            });
-
-            // Escape closes it and puts the focus back on the control that
-            // opened it, so a keyboard user is not left adrift in the page.
-            document.addEventListener('keydown', function (e) {
-                if (e.key === 'Escape' && !panel.hidden) {
-                    menu.close();
-                    toggle.focus();
-                }
-            });
-
-            menus.push(menu);
-        }
-
-        wire('owa_userMenuToggle', 'owa_userMenuPanel', 'owa_userMenu');
-        wire('owa_helpMenuToggle', 'owa_helpMenuPanel', 'owa_helpMenu');
-    })();
-    </script>
     <div class="post-nav"></div>
-    <?php if (!empty($service_msg)): ?>
-    <div class="owa_headerServiceMsg"><?php echo $service_msg; ?></div>
-    <?php endif;?>
 
     <?php $view->headerActions(); ?>
 

@@ -1,5 +1,7 @@
 {
     "title": "Exit Pages",
+    "description": "The pages sessions ended on, with exits and exit rate.",
+    "metrics": "pageViews,exits,exitRate",
     "widgets": [
         {
             "type": "trend",
@@ -8,26 +10,26 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {visits.formatted} visits to the site."
+            }
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "exitPagePath,exitPageTitle",
-                "sort": "visits-",
+                "metrics": "pageViews,exits,exitRate",
+                "dimensions": "pagePath",
+                "sort": "exits-",
                 "resultsPerPage": 30
             },
             "link": {
-                "linkColumn": "exitPagePath",
+                "linkColumn": "pagePath",
                 "template": {
                     "do": "base.report",
                     "reportId": "document",
                     "pagePath": "%s"
                 },
-                "valueColumns": "exitPagePath"
+                "valueColumns": "pagePath"
             }
         }
     ]

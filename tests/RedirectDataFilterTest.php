@@ -25,9 +25,9 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class RedirectDataFilterTest extends TestCase
 {
-    private function controller()
+    private function controller( array $params = [] )
     {
-        return new class( array() ) extends \OWA\Core\Controller {
+        return new class( $params ) extends \OWA\Core\Controller {
 
             public function action() {
 
@@ -54,7 +54,7 @@ final class RedirectDataFilterTest extends TestCase
     {
         $c = $this->controller();
         $c->set('kept', 'scalar');
-        $c->set('modules', array('base', 'maxmind'));
+        $c->set('modules', ['base', 'maxmind']);
         $c->set('thing', new stdClass);
 
         $c->setRedirectAction('base.optionsGeneral');
@@ -76,12 +76,62 @@ final class RedirectDataFilterTest extends TestCase
     public function testTheValuesWerePresentBeforeTheRedirectWasSet(): void
     {
         $c = $this->controller();
-        $c->set('modules', array('base'));
+        $c->set('modules', ['base']);
 
-        $this->assertSame(array('base'), $c->data['modules']);
+        $this->assertSame(['base'], $c->data['modules']);
 
         $c->setRedirectAction('base.optionsGeneral');
 
         $this->assertArrayNotHasKey('modules', $c->data);
+    }
+
+    /**
+     * Every save lands back on its screen with the Property being looked at:
+     * an install-wide setting's save went to the first Property.
+     */
+    public function testTheRequestsPropertyGoesWithTheRedirect(): void
+    {
+        $c = $this->controller(['propertyId' => 'prop-42']);
+
+        $c->setRedirectAction('base.optionsGeneral');
+
+        $this->assertSame('prop-42', $c->data['propertyId'] ?? null);
+    }
+
+    /** A Property the controller names, or none (one it deleted), wins. */
+    public function testAPropertyTheControllerSetsWins(): void
+    {
+        $c = $this->controller(['propertyId' => 'prop-42']);
+        $c->set('propertyId', 'prop-7');
+        $c->setRedirectAction('base.propertyProfiles');
+        $this->assertSame('prop-7', $c->data['propertyId']);
+
+        $c = $this->controller(['propertyId' => 'prop-42']);
+        $c->set('propertyId', '');
+        $c->setRedirectAction('base.reportingHome');
+        $this->assertSame('', $c->data['propertyId']);
+    }
+
+    public function testNoPropertyIsAddedWhenTheRequestHasNone(): void
+    {
+        $c = $this->controller();
+
+        $c->setRedirectAction('base.optionsGeneral');
+
+        $this->assertArrayNotHasKey('propertyId', $c->data);
+    }
+
+    /** One list: what a report link carries, less the Profile. */
+    public function testTheRedirectCarriesTheReportLinkStateWithoutTheProfile(): void
+    {
+        $this->assertSame(
+            array_values(array_diff(\OWA\Core\View::LINK_STATE_KEYS, ['siteId'])),
+            \OWA\Core\Controller::reportState());
+
+        $c = $this->controller(['propertyId' => 'p1', 'siteId' => 's1', 'compare' => 'previous_period']);
+        $c->setRedirectAction('base.optionsGeneral');
+
+        $this->assertSame('previous_period', $c->data['compare'] ?? null);
+        $this->assertArrayNotHasKey('siteId', $c->data);
     }
 }

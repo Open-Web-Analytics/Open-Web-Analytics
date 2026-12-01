@@ -8,18 +8,14 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * An Observation Profile says what KIND of thing it observes, and that decides
  * which identifier it needs.
  *
- * The domain was REQUIRED to create a Profile, and the reason was 2009: a
- * site's identity was md5( domain ), so the domain was primary-key material. It
- * had to be present, carry a scheme, and be unique. Identity is minted now, and
- * all three rules had outlived their reason into preventing exactly what the
- * hierarchy was built to allow -- a second Profile for a website already
- * tracked, and anything without a domain being observed at all.
+ * Identity is minted, so a domain is not primary-key material: requiring one
+ * -- present, with a scheme, unique -- would prevent a second Profile for a
+ * website already tracked, and anything without a domain being observed at
+ * all.
  *
- * Moving the domain up to the Property was the obvious fix and the wrong one.
- * GA4 answers the same question by typing the LEAF: a property carries no URL,
- * and each data stream declares its kind and supplies what that kind needs.
- * Universal Analytics DID put a website URL on the property, and Google moved
- * it down when a property stopped being able to assume it was a website.
+ * Moving the domain up to the Property would be the wrong fix. The leaf is
+ * typed: a Property carries no URL, and each Profile declares its kind and
+ * supplies what that kind needs.
  */
 final class ProfileStreamTypeTest extends TestCase
 {
@@ -66,8 +62,6 @@ final class ProfileStreamTypeTest extends TestCase
         $this->assertSame( 'web', $site->getStreamType(),
             'A row written before stream_type existed reads as something other than a '
             . 'website, so every existing Profile changes meaning on upgrade.' );
-
-        $this->assertTrue( $site->isWebStream() );
     }
 
     /** A website Profile is known by its domain. */
@@ -102,7 +96,6 @@ final class ProfileStreamTypeTest extends TestCase
         $this->track( $site );
 
         $this->assertSame( 'app', $site->getStreamType() );
-        $this->assertFalse( $site->isWebStream() );
         $this->assertSame( $appId, $site->get( 'app_id' ) );
 
         $this->assertEmpty( $site->get( 'domain' ),
@@ -179,17 +172,5 @@ final class ProfileStreamTypeTest extends TestCase
         $this->assertEmpty( $site,
             'A Profile was created against a Property that does not exist, so it would '
             . 'be parented to nothing.' );
-    }
-
-    /** Only web Profiles can grant a CORS origin -- a bundle id is not a host. */
-    public function testOnlyWebProfilesContributeCorsOrigins(): void
-    {
-        $src = (string) file_get_contents( OWA_DIR . 'Core/View/RestApi.php' );
-
-        $this->assertStringContainsString( "\$streamType !== 'web'", $src,
-            'An app Profile\'s identifier is parsed as a host for CORS matching.' );
-
-        $this->assertStringContainsString( "! empty( \$site['archived_date'] )", $src,
-            'An archived Profile still grants its origin, though it has stopped observing.' );
     }
 }

@@ -1,109 +1,83 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Abstract Module Class
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * NavLink: one report nav link, as getLinkStruct() builds it. NavItem: a nav
+ * subgroup, a NavLink with its links under `subgroup`; only `subgroup` when a
+ * link was added before the subgroup was.
+ *
+ * @phpstan-type NavLink array{ref: string|array<string, string>, anchortext: string, order: int|null, priviledge: string, icon_class: string}
+ * @phpstan-type NavItem array{ref?: string|array<string, string>, anchortext?: string, order?: int|null, priviledge?: string, icon_class?: string, subgroup?: list<NavLink>}
+ * @phpstan-type ActivationDeclaration array{activated_by: list<mixed>, intake_queue_type: string}
+ * @phpstan-type JobRegistration array{name: string, command: string, schedule: string, params: array<mixed>, description: string, module: string, source: string, while_updates_pending?: bool, retry?: array<string, mixed>|null}
  */
 
-// TODO: replace with explicit property declarations (deprecated in PHP 8.2).
+// Modules set properties they do not declare; this attribute is PHP 8.2's
+// supported way to allow it.
 #[\AllowDynamicProperties]
 abstract class Module {
 
     /**
-     * Name of module
+     * Name of module: static::NAME, set by the constructor; '' until then.
      *
      * @var string
      */
-    var $name;
+    public $name = '';
+
+    /**
+     * The module's runtime name. Every module class declares its own:
+     *
+     *     const NAME = 'acme';
+     *
+     * This empty one stands for none: a module class that does not declare
+     * its own is refused when it is loaded (declaresName(),
+     * CoreAPI::moduleClassFactory(), CoreAPI::getPresentModules()). Read
+     * without building the module by Core\VersionInfo and
+     * Classes\TableInventory.
+     *
+     * @var string
+     */
+    const NAME = '';
+
+    /**
+     * The entities this module implements, by name. Read without building the
+     * module (Classes\TableInventory), and registered by _registerEntities().
+     *
+     * @var list<string>
+     */
+    const ENTITIES = [];
 
     /**
      * Description of Module
      *
      * @var string
      */
-    var $description;
+    public $description;
 
     /**
      * Version of Module
      *
      * @var string
      */
-    var $version;
-
-    /**
-     * Schema Version of Module
-     *
-     * @var string
-     */
-    //var $schema_version = 1;
+    public $version;
 
     /**
      * Name of author of module
      *
      * @var string
      */
-    var $author;
-
-    /**
-     * URL for author of module
-     *
-     * @var mixed
-     */
-    var $author_url;
-
-    /**
-     * Wiki Page title. Used to generate link to OWA wiki for this module.
-     *
-     * Must be unique or else it will could clobber another wiki page.
-     *
-     * @var string
-     */
-    var $wiki_title;
+    public $author;
 
     /**
      * name used in display situations
      *
      * @var mixed
      */
-    var $display_name;
+    public $display_name;
 
-    /**
-     * Array of event names that this module has handlers for
-     *
-     * @var array
-     */
-    var $subscribed_events;
-
-    /**
-     * Array of link information for admin panels that this module implements.
-     *
-     * @var array
-     */
     /**
      * What a report nav item shows when its module names no icon.
      * Present in the bundled font-awesome, and in the same v4-prefix family the
@@ -111,14 +85,27 @@ abstract class Module {
      */
     const DEFAULT_NAV_ICON = 'fa fa-chart-bar';
 
-    var $admin_panels;
+    /**
+     * The entity every metric is computed from and every dimension is a
+     * column of: the cube. A registration on any other is refused.
+     */
+    const FACT_ENTITY = 'base.event';
 
     /**
-     * Array of navigation links that this module implements
+     * The settings panels this module registers, keyed by the page's action
+     * (registerSettingsPanel()); null until it registers one.
      *
-     * @var array
+     * @var array<int|string, array<string, mixed>>|null
      */
-    var $nav_links;
+    public $admin_panels;
+
+    /**
+     * Array of navigation links that this module implements: group =>
+     * subgroup => item; null until it adds one.
+     *
+     * @var array<string, array<string, NavItem>>|null
+     */
+    public $nav_links;
 
     /**
      * Whether registerReports() has run for this module this request.
@@ -127,6 +114,8 @@ abstract class Module {
      * own flag rather than inferred from the registry being non-empty, because
      * a module that legitimately registers no reports would otherwise be asked
      * again on every lookup.
+     *
+     * @var bool
      */
     public $reports_registered = false;
 
@@ -135,14 +124,7 @@ abstract class Module {
      *
      * @var mixed
      */
-    var $metrics;
-
-    /**
-     * Array of graphs that are implemented by this module
-     *
-     * @var array
-     */
-    var $graphs;
+    public $metrics;
 
     /**
      * The Module Group that the module belongs to.
@@ -151,132 +133,153 @@ abstract class Module {
      *
      * @var string
      */
-    var $group;
+    public $group;
 
     /**
-     * Array of Entities that are implmented by the module
+     * The entities this module implements, by name: static::ENTITIES, and
+     * any registerEntity() adds.
      *
-     * @var array
+     * @var list<string>
      */
-    var $entities = array();
+    public $entities = [];
+
+    /**
+     * Why the last install() returned false, translated; '' when it did not.
+     *
+     * @var string
+     */
+    public $install_problem = '';
+
+    /**
+     * Why the last update() refused before applying anything, translated; ''
+     * when it did not. Set when the module's schema state is unknown
+     * (unknownSchemaStateProblem()).
+     *
+     * @var string
+     */
+    public $update_problem = '';
 
     /**
      * Required Schema Version
      *
      * @var int
      */
-    var $required_schema_version;
+    public $required_schema_version;
 
     /**
-     * Available Updates
+     * Available Updates, schema version => update
      *
-     * @var array
+     * @var array<int, \OWA\Core\Update>
      */
-    var $updates = array();
+    public $updates = [];
 
     /**
-     * Event Processors Map
+     * What the last update() stopped for, when an update stopped for the
+     * operator rather than failing (Update::$awaiting); '' otherwise.
      *
-     * @var array
+     * @var string
      */
-    var $event_processors = array();
+    public $update_awaiting = '';
 
     /**
-     * Dimensions
+     * Called by update() after each update it applies. Returning false stops
+     * update() before the next one, and update() returns false. cmd=core-update-schema sets
+     * it to renew its lease.
      *
-     * @var array
+     * @var callable|null
      */
-    var $dimensions = array();
+    public $after_each_update = null;
 
     /**
-     * Dimensions
+     * Event Processors Map, event type => processor action
      *
-     * @var array
+     * @var array<string, string>
      */
-    var $denormalizedDimensions = array();
+    public $event_processors = [];
 
     /**
+     * Dimensions, name => entity => registration
      *
-     * @var array
+     * @var array<string, array<string, array<string, mixed>>>
      */
-    var $formatters = array();
+    public $denormalizedDimensions = [];
 
     /**
-     * cli_commands
+     * cli_commands, command => action
      *
-     * @var array
+     * @var array<string, string>
      */
-    var $cli_commands = array();
+    public $cli_commands = [];
 
     /**
      * Scheduled jobs this module contributes, keyed by job name.
      *
-     * @var array
+     * @var array<string, JobRegistration>
      */
-    var $scheduled_jobs = array();
+    public $scheduled_jobs = [];
 
     /**
-     * API Methods
+     * An extension's registrations that write to the service, waiting until
+     * the service adds the module (Service::addModule()): a refused
+     * extension's never reach it (Core\Extensions). Each is
+     * ['route', version, route, method, value], ['map', map, key, value].
      *
-     * @var array
+     * @var list<array<int, mixed>>
      */
-    var $api_methods = array();
-
-    /**
-     * Controllers
-     *
-     * @var array
-     */
-    var $actionControllers = array();
+    public $pending_registrations = [];
 
     /**
      * Update from CLI Required flag
      *
      * Used by controllers to see if an update error was becuase it needs
      * to be applied from the command line instead of via the browser.
+     * Null until update() stops for it.
      *
-     * @var boolean
+     * @var bool|null
      */
-    var $update_from_cli_required;
+    public $update_from_cli_required;
     
     /**
-	 * Filesystem path of the module's directory
-	 */
-    var $path;
+     * Filesystem path of the module's directory
+     *
+     * @var string
+     */
+    public $path;
 
-	var $config_required;
+    /**
+     * Shown on the Modules screen; nothing else reads it.
+     *
+     * @var bool|null
+     */
+    public $config_required;
 
     /**
      * Constructor
      *
      *
      */
-    function __construct() {
-		
-		// runtime name stays lowercase; on-disk dir is PascalCase (PSR-4)
-		$this->path = OWA_MODULES_DIR . \OWA\Core\Lib::moduleDirName( $this->name ) . '/';
-		
-        //parent::__construct();
-		
-		/**
-		 * Initial registration calls
-		 */
-		$this->init();
-		
-        /**
-         * Register Filters
-         */
-        //$this->registerFilters();
+    public function __construct() {
 
+        $this->name = static::NAME;
+
+        // runtime name stays lowercase; on-disk dir is PascalCase (PSR-4)
+        $this->path = \OWA\Core\Env::moduleDir( $this->name );
+        
+        /**
+         * Initial registration calls
+         */
+        $this->init();
+        
         /**
          * Register Metrics
          */
-        $this->registerMetrics();
+        $this->registerMetricsFromConfig();
 
         /**
          * Register Dimensions
          */
         $this->registerDimensions();
+        $this->registerDimensionsFromConfig();
 
         /**
          * Register CLI Commands
@@ -300,16 +303,22 @@ abstract class Module {
 
     }
     
-    function init() {
-	    
-	    return false;
+    /**
+     * Initial registration hook, called first by the constructor.
+     *
+     * @return mixed unread: the constructor ignores it
+     */
+    public function init() {
+        
+        return false;
     }
 
     /**
      * Method for registering event processors
      *
+     * @return mixed unread: the constructor ignores it
      */
-    function _registerEventProcessors() {
+    public function _registerEventProcessors() {
 
         return false;
     }
@@ -318,9 +327,9 @@ abstract class Module {
      * Returns array of admin Links for this module to be used in navigation
      *
      * @access public
-     * @return array
+     * @return array<int|string, array<string, mixed>>|null null when it registers none
      */
-    function getAdminPanels() {
+    public function getAdminPanels() {
 
         return $this->admin_panels;
     }
@@ -330,9 +339,9 @@ abstract class Module {
      * used in report navigation
      *
      * @access public
-     * @return array
+     * @return array<string, array<string, NavItem>>|null null when it adds none
      */
-    function getNavigationLinks() {
+    public function getNavigationLinks() {
 
         return $this->nav_links;
     }
@@ -345,7 +354,7 @@ abstract class Module {
      * @access public
      * @return void
      */
-    function _registerEventHandlers() {
+    public function _registerEventHandlers() {
 
         return;
     }
@@ -353,20 +362,33 @@ abstract class Module {
     /**
      * Attaches an event handler to the event queue
      *
-     * @param array $event_name
-     * @param string $handler_name
-     * @return boolean
+     * @param string|list<string> $event_name
+     * @param string|object $handler_name a handler class of this module, by
+     *                                    file name in $dir, or the handler
+     * @param string $method
+     * @param string $dir
+     * @return bool
      */
-    function registerEventHandler($event_name, $handler_name, $method = 'notify', $dir = 'handlers') {
+    public function registerEventHandler($event_name, $handler_name, $method = 'notify', $dir = 'handlers') {
+
+        /*
+         * Once per module, event and handler. A module attaches its handlers
+         * when it is constructed, and it can be constructed again -- to
+         * activate it, to read what it registers -- which would otherwise
+         * handle each event twice for the rest of the process.
+         * The handler is a new object each time, so it is known by its class.
+         */
+        $key = $this->name . '|' . ( is_object( $handler_name ) ? get_class( $handler_name ) : $dir . '/' . $handler_name ) . '::' . $method;
 
         if (!is_object($handler_name)) {
 
-            //$handler = &owa_lib::factory($handler_dir,'owa_', $handler_name);
-            $handler_name = \OWA\Core\CoreAPI::moduleGenericFactory($this->name, $dir, $handler_name, $class_suffix = null, $params = '', $class_ns = 'owa_');
+            $handler_name = \OWA\Core\CoreAPI::moduleGenericFactory($this->name, $dir, $handler_name);
         }
 
         $eq = \OWA\Core\CoreAPI::getEventDispatch();
-        $eq->attach($event_name, array($handler_name, $method));
+        $eq->attach($event_name, [$handler_name, $method], $key);
+
+        return true;
     }
 
     /**
@@ -379,12 +401,12 @@ abstract class Module {
      * @param string $dir
      * @return void
      */
-    function registerFilter($filter_name, $handler_name, $method = '', $priority = 10, $dir = 'filters') {
+    public function registerFilter($filter_name, $handler_name, $method = '', $priority = 10, $dir = 'filters') {
 
         // if it's an object
         if ( is_object( $handler_name ) ) {
 
-            \OWA\Core\CoreAPI::registerFilter($filter_name, array($handler_name, $method), $priority);
+            \OWA\Core\CoreAPI::registerFilter($filter_name, [$handler_name, $method], $priority);
 
         // if it's a static method name
         } elseif ( strpos( $handler_name, '::') ) {
@@ -393,30 +415,242 @@ abstract class Module {
 
         // else try to create the class object
         } else {
-            // create object
-            if ( ! class_exists( $handler_name ) ) {
+            // A class name, or a class of this module named by convention.
+            if ( class_exists( $handler_name ) ) {
 
-                //$handler = &owa_lib::factory($handler_dir,'owa_', $handler_name);
-                $class = \OWA\Core\CoreAPI::moduleGenericFactory($this->name, $dir, $handler_name, $class_suffix = null, $params = '', $class_ns = 'owa_');
+                $class = new $handler_name();
+
+            } else {
+
+                $class = \OWA\Core\CoreAPI::moduleGenericFactory($this->name, $dir, $handler_name);
             }
 
             // register
-            \OWA\Core\CoreAPI::registerFilter($filter_name, array($class, $method), $priority);
+            \OWA\Core\CoreAPI::registerFilter($filter_name, [$class, $method], $priority);
         }
     }
 
     /**
-     * Attaches an event handler to the event queue
+     * Declare one of this module's settings.
      *
-     * @param array $event_name
-     * @param string $handler_name
-     * @return boolean
-     * @depricated
+     * The module is NOT a parameter: it is $this->name. A module method that
+     * made its caller repeat which module it belonged to would be one more
+     * thing that can disagree with itself.
+     *
+     * See Settings::registerField() for what the args mean. The short version:
+     * `default` always; `storable` if a value can be persisted at all, without
+     * which it is a static code constant and never queried; `autoload` if boot
+     * needs it; `scopes` for which levels may hold a row; `type`, `options`,
+     * `label` and `description` if a fieldset will render it.
+     *
+     * @param string $key
+     * @param array<string, mixed> $args name => value, any type: `default` is
+     *                                   the setting's own
+     * @return void
      */
-    function _addHandler($event_name, $handler_name) {
+    public function registerSettingsField( $key, array $args = [] ) {
 
-        return $this->registerEventHandler($event_name, $handler_name);
+        \OWA\Core\CoreAPI::configSingleton()->registerField( $this->moduleName(), $key, $args );
+    }
 
+    /**
+     * Declare a group of settings that render together, as one <fieldset>.
+     *
+     * The SET names its settings, rather than each setting naming its set.
+     * Layout is a property of the layout, and declaring it here means the
+     * order is just the order of the array -- no `order` integers to reconcile
+     * between fields registered in different places, and no way for two fields
+     * to claim the same position.
+     *
+     * A setting appears on a screen because a fieldset lists it. That is the
+     * whole test: schema_version needs no flag keeping it off the settings
+     * pages, because nothing lists it.
+     *
+     * Keys: id, legend, description, settings. The id is namespaced with this
+     * module, so a bare 'tracking' becomes 'base.tracking' and two modules
+     * cannot collide.
+     *
+     * @param array<string, mixed> $set id, legend, description, settings
+     * @return void
+     */
+    public function registerSettingsFieldSet( array $set ) {
+
+        $set['module'] = $this->moduleName();
+
+        $id = (string) ( $set['id'] ?? '' );
+
+        if ( $id === '' ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                'A settings fieldset needs an id; ignoring one registered by %s.', $this->moduleName() ) );
+
+            return;
+        }
+
+        if ( strpos( $id, '.' ) === false ) {
+
+            $set['id'] = $this->moduleName() . '.' . $id;
+        }
+
+        \OWA\Core\CoreAPI::configSingleton()->registerFieldSet( $set );
+    }
+
+    /**
+     * Settings every module has because the framework requires them, whatever
+     * the module author writes.
+     *
+     * Core tacks these on rather than asking for them. They are not a module
+     * author's business: `is_active` decides whether the module loads at all
+     * and `schema_version` decides whether its updates run, so an author who
+     * forgot to mark one eager would break their own activation in a way that
+     * is very hard to trace back to a missing line in a declaration file.
+     *
+     * A module MAY still describe one -- the Modules screen toggles is_active
+     * and wants a label for it -- but settingsRegistry() merges the chrome and
+     * keeps autoload forced on.
+     *
+     * @return array<string, array{autoload: bool}>
+     */
+    public static function mechanicalSettings() {
+
+        /*
+         * DELIBERATELY NO DEFAULTS. Only eagerness.
+         *
+         * A registered default lands in default_config, and persistSetting()
+         * drops any stored value equal to its default -- so declaring
+         * `is_active => false` would let it delete a module's stored is_active
+         * row, and declaring `schema_version => 0` would do the same to a
+         * module sitting at version 0. Both make a module look uninstalled and
+         * re-run its updates. These two keys carry database STATE, not configuration, and
+         * nothing may treat them as restating a default.
+         */
+        return [
+            'is_active'      => [ 'autoload' => true ],
+            'schema_version' => [ 'autoload' => true ],
+        ];
+    }
+
+    /**
+     * The settings catalogue for every module present on disk, with the core
+     * settings added.
+     *
+     * STATIC, and that is the point rather than a convenience: this has to be
+     * answerable before any module object exists. Service::_loadModules()
+     * calls getActiveModules(), which reads `is_active` out of the settings
+     * array -- so modules cannot be instantiated until settings are loaded, and
+     * a registry collected from module OBJECTS could never be available to
+     * Settings::load(). A file can be read with no class loading, no module
+     * list and no database.
+     *
+     * Each module may ship modules/<Dir>/settings.php returning
+     *
+     *     [ 'module'   => 'maxmind_geoip',
+     *       'settings' => [ '<key>' => [ 'default' => ..., 'autoload' => true,
+     *                                    ...chrome ] ] ]
+     *
+     * The file names its own module because core cannot work it out:
+     * Lib::moduleDirName() is LOSSY -- 'maxmind_geoip' and 'maxmindGeoip' both
+     * produce 'MaxmindGeoip' -- and the stored rows use the first form, so
+     * inverting a directory name would be a guess that silently keys settings
+     * under a module nobody reads.
+     *
+     * No `autoload` on an entry means that setting is lazy. No chrome keys mean
+     * it is code-only and will never appear on a screen.
+     *
+     * A module ships one only if it has settings of its own (or activation
+     * constants). Its is_active and schema_version are OWA's bookkeeping and
+     * need no file: Settings::isRegistered() declares them for any module on
+     * disk. A module with stored settings beyond those two and no file is
+     * still loaded wholesale at boot, with a notice (Settings::undeclaredModules()).
+     *
+     * The file may also name the constants that activate the module, and the
+     * intake queue type it provides (ModuleActivation):
+     *
+     *     'activated_by' => [ 'OWA_SQS_QUEUE_URL' ], 'intake_queue_type' => 'sqs'
+     *
+     * @return array{fields: array<string, array<mixed>>, declared: array<string, true>, activation: array<string, ActivationDeclaration>}
+     */
+    public static function settingsRegistry() {
+
+        if ( self::$settings_registry !== null ) {
+
+            return self::$settings_registry;
+        }
+
+        $fields     = [];
+        $declared   = [];
+        $activation = [];
+
+        $mechanical = self::mechanicalSettings();
+
+        foreach ( \OWA\Core\CoreAPI::getPresentModules() as $dir ) {
+
+            $file = \OWA\Core\Env::moduleDir( $dir ) . 'settings.php';
+
+            if ( ! file_exists( $file ) ) {
+
+                continue;
+            }
+
+            $decl = include $file;
+
+            $module = is_array( $decl ) ? (string) ( $decl['module'] ?? '' ) : '';
+
+            if ( $module === '' || ! isset( $decl['settings'] ) ) {
+
+                \OWA\Core\CoreAPI::notice( sprintf(
+                    '%s must return an array with a module name and a settings array; ignoring it.',
+                    $file ) );
+
+                continue;
+            }
+
+            $declared_settings = (array) $decl['settings'];
+
+            /*
+             * ADDED, not merely merged when mentioned: every module has is_active and
+             * schema_version, whether or not its file lists them.
+             */
+            foreach ( $mechanical as $key => $args ) {
+
+                // Chrome from the module if it offered any, eagerness from core.
+                $declared_settings[ $key ] = array_merge(
+                    (array) ( $declared_settings[ $key ] ?? [] ), $args );
+            }
+
+            foreach ( $declared_settings as $key => $args ) {
+
+                $fields[ $module . '|' . $key ] = (array) $args;
+            }
+
+            $declared[ $module ] = true;
+
+            // The constants that switch the module on (ModuleActivation).
+            if ( ! empty( $decl['activated_by'] ) ) {
+
+                $activation[ $module ] = [
+                    'activated_by'      => array_values( (array) $decl['activated_by'] ),
+                    'intake_queue_type' => (string) ( $decl['intake_queue_type'] ?? '' ),
+                ];
+            }
+        }
+
+        return self::$settings_registry = [ 'fields' => $fields, 'declared' => $declared, 'activation' => $activation ];
+    }
+
+    /** @var array{fields: array<string, array<mixed>>, declared: array<string, true>, activation: array<string, ActivationDeclaration>}|null settingsRegistry(), read once per process */
+    private static $settings_registry = null;
+
+    /**
+     * Forget the settings registry, so the next settingsRegistry() reads the
+     * modules' settings.php files again. CoreAPI::forgetSingletons() calls
+     * this.
+     *
+     * @return void
+     */
+    public static function forgetSettingsRegistry() {
+
+        self::$settings_registry = null;
     }
 
     /**
@@ -425,7 +659,7 @@ abstract class Module {
      * @access public
      * @return void
      */
-    function registerAdminPanels() {
+    public function registerAdminPanels() {
 
         return;
     }
@@ -433,25 +667,18 @@ abstract class Module {
     /**
      * Register a settings screen: its nav entry AND its page title, once.
      *
-     * The two used to be declared in different places -- 'anchortext' here and
-     * a headline the view set for itself -- so they drifted, and a reader was
-     * given two names for one screen. base.optionsGeneral was "Main
-     * Configuration" in the nav and "General Configuration Options" on the
-     * page; three other screens had the same split.
-     *
      * `title` is the one name. The nav renders it, and the framework hands it
      * to the page, so a screen registered this way CANNOT disagree with itself.
      * A view that sets its own headline is then a bug rather than a second
      * opinion, which is what SettingsPageTitleTest asserts.
      *
      * Keys: do, title, capability, group, order. `priviledge` and `anchortext`
-     * are still written for registerSettingsPanel's consumers, which read the
-     * older shape.
+     * are also written, for registerSettingsPanel's consumers.
      *
-     * @param array $page
-     * @return bool
+     * @param array<string, mixed> $page
+     * @return true
      */
-    function registerSettingsPage( $page ) {
+    public function registerSettingsPage( $page ) {
 
         $title = (string) ( $page['title'] ?? '' );
 
@@ -469,6 +696,30 @@ abstract class Module {
         $page['group']      = $page['group'] ?? 'General';
         $page['order']      = $page['order'] ?? 1;
 
+        /*
+         * Which tier of the nav this page belongs to: Instance, Organization,
+         * Property or Observation Profile.
+         *
+         * Defaulted from `group`, which is what existing registrations write
+         * and which has always meant the install-wide menu. A module with
+         * per-Property configuration can now say so instead of being filed
+         * under Instance whatever it asked for.
+         */
+        $page['section'] = $page['section'] ?? $page['group'];
+
+        /*
+         * What the viewer must have, so a page asking for something stricter than
+         * edit_settings is shown only to those who have it.
+         */
+        $page['capability'] = $page['capability'] ?? 'edit_settings';
+
+        /*
+         * The fieldsets this page renders, in order. Named by the page rather
+         * than each fieldset naming its page, so layout is declared where the
+         * layout decision is made and the order is just the order of the array.
+         */
+        $page['fieldsets'] = (array) ( $page['fieldsets'] ?? [] );
+
         // What marks this panel as carrying an authoritative title.
         $page['owa_titled'] = true;
 
@@ -478,33 +729,27 @@ abstract class Module {
     /**
      * Registers an admin panel with this module
      *
+     * @param  array<string, mixed> $panel
+     * @return true
      */
-    function registerSettingsPanel($panel) {
+    public function registerSettingsPanel($panel) {
 
-        $this->admin_panels[] = $panel;
+        // Keyed by the page's action, so registering it again replaces it. A
+        // request asks for the panels more than once (a settings screen's nav,
+        // then its title, then its fieldsets), and registerAdminPanels() runs
+        // each time, because it also registers the fieldsets the pages render.
+        if ( isset( $panel['do'] ) ) {
+
+            $this->admin_panels[ (string) $panel['do'] ] = $panel;
+
+        } else {
+
+            $this->admin_panels[] = $panel;
+        }
 
         return true;
     }
 
-    /**
-     * Registers an admin panel with this module
-     * @depricated
-     */
-    function addAdminPanel($panel) {
-
-        return $this->registerSettingsPanel($panel);
-    }
-
-    /**
-     * Adds a new Subgroup in the navigation
-     *
-     * @param string $subgroupName
-     * @param string $ref
-     * @param string $anchortext
-     * @param integer $order
-     * @param string $priviledge
-     * @param string $groupName
-     */
     /**
      * A top-level report nav item.
      *
@@ -515,36 +760,114 @@ abstract class Module {
      * looking broken next to Base's eight. A generic icon is the honest default:
      * the item IS a report group, and a module with something better to say
      * still says it.
+     *
+     * $order places the item among the group's others, lowest first
+     * (CoreAPI::sortNavigation). Omitted, it follows every item that gave one,
+     * in registration order.
+     *
+     * Links already added to the subgroup (addNavigationLinkInSubGroup()) stay
+     * in it.
+     *
+     * @param string $subgroupName
+     * @param string|array<string, string> $ref an action name, or link params (reportRef())
+     * @param string $anchortext
+     * @param int|null $order
+     * @param string $priviledge
+     * @param string $groupName
+     * @param string $icon_class
+     * @return void
      */
-    public function addNavigationSubGroup($subgroupName, $ref, $anchortext, $order = 0, $priviledge = 'view_reports', $groupName = 'Reports', $icon_class = self::DEFAULT_NAV_ICON) {
-        $this->nav_links[$groupName][$subgroupName] = $this->getLinkStruct($ref, $anchortext, $order,$priviledge, $icon_class);
+    public function addNavigationSubGroup($subgroupName, $ref, $anchortext, $order = null, $priviledge = 'view_reports', $groupName = 'Reports', $icon_class = self::DEFAULT_NAV_ICON) {
+
+        $item = $this->getLinkStruct($ref, $anchortext, $order,$priviledge, $icon_class);
+
+        if ( isset( $this->nav_links[$groupName][$subgroupName]['subgroup'] ) ) {
+
+            $item['subgroup'] = $this->nav_links[$groupName][$subgroupName]['subgroup'];
+        }
+
+        $this->nav_links[$groupName][$subgroupName] = $item;
     }
 
     /**
      * Adds a new Link to an existing Subgroup in the navigation
      *
      * @param string $subgroupName
-     * @param string $ref
+     * @param string|array<string, string> $ref an action name, or link params (reportRef())
      * @param string $anchortext
-     * @param integer $order
+     * @param int|null $order lowest first; omitted, after those that give one
      * @param string $priviledge
      * @param string $groupName
+     * @return void
      */
-    public function addNavigationLinkInSubGroup($subgroupName, $ref, $anchortext, $order = 0, $priviledge = 'view_reports', $groupName = 'Reports') {
+    public function addNavigationLinkInSubGroup($subgroupName, $ref, $anchortext, $order = null, $priviledge = 'view_reports', $groupName = 'Reports') {
         $this->nav_links[$groupName][$subgroupName]['subgroup'][] = $this->getLinkStruct($ref, $anchortext, $order,$priviledge);
     }
 
     /**
-     * Abstract method for registering a module's entities
+     * The module's runtime name, before the constructor has set $this->name
+     * too: a module declares its settings in its own constructor, before it
+     * calls parent::__construct().
      *
-     * This method must be defined in concrete module classes in order for entities to be registered.
+     * @return string
      */
-    function _registerEntities() {
+    protected function moduleName() {
 
-        return false;
+        return $this->name !== '' ? $this->name : static::NAME;
     }
 
-    function registerNavigation() {
+    /**
+     * Registers the module's ENTITIES. Final: ENTITIES is how a module
+     * declares its tables, and the only list Classes\TableInventory reads.
+     *
+     * @return void
+     */
+    final public function _registerEntities() {
+
+        $this->registerEntity( static::ENTITIES );
+    }
+
+    /**
+     * Whether $class declares its own NAME: a non-empty string constant of
+     * the class itself, not one it inherits from Core\Module or another
+     * module class. Boot-free, so Core\VersionInfo can ask.
+     *
+     * @param  string $class
+     * @return bool
+     */
+    public static function declaresName( $class ) {
+
+        $class = ltrim( (string) $class, '\\' );
+
+        if ( ! class_exists( $class ) || ! defined( $class . '::NAME' ) ) {
+
+            return false;
+        }
+
+        $constant = new \ReflectionClassConstant( $class, 'NAME' );
+
+        return strcasecmp( $constant->getDeclaringClass()->getName(), $class ) === 0
+            && is_string( $constant->getValue() ) && $constant->getValue() !== '';
+    }
+
+    /**
+     * The error a module class without its own NAME is refused with.
+     *
+     * @param  string $class
+     * @return string
+     */
+    public static function undeclaredNameProblem( $class ) {
+
+        return sprintf( \OWA\Core\CoreAPI::t( '%s is not loaded as a module: it declares no NAME of its own. A module class declares its runtime name, as in const NAME = \'acme\'.' ),
+            ltrim( (string) $class, '\\' ) );
+    }
+
+    /**
+     * Hook for adding report nav links, called when the nav is built.
+     *
+     * @return mixed unread: the nav builder ignores it
+     */
+    public function registerNavigation() {
 
         return false;
     }
@@ -553,7 +876,7 @@ abstract class Module {
      * Abstract hook for registering a module's reports.
      *
      * Called LAZILY -- from the registry, when a report is actually needed --
-     * and deliberately NOT from the constructor, which is where registerMetrics(),
+     * and deliberately NOT from the constructor, which is where
      * registerDimensions(), registerJobs() and the rest are called from.
      *
      * The constructor runs on every request, including every tracker beacon
@@ -561,10 +884,29 @@ abstract class Module {
      * json_decode on the logging path for each one, which is the opposite of the
      * direction that path has been going. registerNavigation() is the precedent
      * to follow, and for exactly the same reason.
+     *
+     * @return mixed unread: the registry ignores it
      */
-    function registerReports() {
+    public function registerReports() {
 
         return false;
+    }
+
+    /**
+     * A navigation ref pointing at a report by its id.
+     *
+     * Reports are reached through one action, so the action alone does not say
+     * which report.
+     *
+     *     $this->addNavigationLinkInSubGroup(
+     *         'Content', $this->reportRef( 'pages' ), 'Top Pages', 1 );
+     *
+     * @param string $id a registered report id
+     * @return array{do: string, reportId: string} link parameters
+     */
+    protected function reportRef( $id ) {
+
+        return [ 'do' => 'base.report', 'reportId' => $id ];
     }
 
     /**
@@ -581,7 +923,10 @@ abstract class Module {
      * ...or an array naming a controller, for a report that is not
      * configuration and never will be:
      *
-     *     $this->registerReport( 'domstreams', [ 'controller' => 'base.reportDomstreams' ] );
+     *     $this->registerReport( 'recordings', [ 'controller' => 'acme.reportRecordings' ] );
+     *
+     * A controller report states its one-sentence `description` in that array,
+     * as a JSON definition states it in the file.
      *
      * That second form is what lets the registry be the single indirection for
      * every report. Conversion order stops mattering, because a config that says
@@ -595,30 +940,13 @@ abstract class Module {
      * costs no parsing at all.
      *
      * @param string       $id          stable, url-safe, human-meaningful
-     * @param string|array $definition  json path relative to the module, or ['controller' => action]
+     * @param string|array<string, string> $definition  json path relative to the module, or ['controller' => action]
+     * @return bool false when another module holds the id
      */
-    /**
-     * A navigation ref pointing at a report by its id.
-     *
-     * Reports are reached through one action now, so the action alone no longer
-     * says which report -- addNavigationLink('base.reportPages') has nothing to
-     * become except the pair.
-     *
-     *     $this->addNavigationLinkInSubGroup(
-     *         'Content', $this->reportRef( 'pages' ), 'Top Pages', 1 );
-     *
-     * @param string $id a registered report id
-     * @return array link parameters
-     */
-    protected function reportRef( $id ) {
-
-        return array( 'do' => 'base.report', 'reportId' => $id );
-    }
-
     protected function registerReport( $id, $definition ) {
 
         if ( is_string( $definition ) ) {
-            $definition = array( 'json' => $this->path . $definition );
+            $definition = [ 'json' => $this->path . $definition ];
         }
 
         $definition['module'] = $this->name;
@@ -654,9 +982,10 @@ abstract class Module {
      * Can take an array of entities or just a single entity as a string.
      * Will add an enetiy to the module's entity array. Required for entity installation, etc.
      *
-     * @param $entity_name array or string
+     * @param string|list<string> $entity_name
+     * @return void
      */
-    function registerEntity($entity_name) {
+    public function registerEntity($entity_name) {
 
         if (is_array($entity_name)) {
             $this->entities = array_merge($this->entities, $entity_name);
@@ -666,21 +995,55 @@ abstract class Module {
     }
 
     /**
-     * Registers Entity
-     *
-     * Depreicated see registerEntity
-     *
-     * @depricated
+     * @return list<string>
      */
-    function _addEntity($entity_name) {
-
-        return $this->registerEntity($entity_name);
-    }
-
-
-    function getEntities() {
+    public function getEntities() {
 
         return $this->entities;
+    }
+
+    /**
+     * Creates each of this module's tables that does not exist, from its
+     * entity as it is defined now. A table that exists is left as it is, and
+     * no schema version is recorded.
+     *
+     * install() runs it. So do cmd=core-install on an installed system and
+     * the upgrade cycle (tests/tools/upgrade_cycle.php), before the pending
+     * updates: an update gives the same result when the tables this creates
+     * were there before it ran (v2-Schema-Updater).
+     *
+     * createTable() is CREATE TABLE IF NOT EXISTS and returns true either way,
+     * so whether a table was there is asked first.
+     *
+     * @return array{created: list<string>, existing: list<string>, failed: list<string>} table names
+     */
+    public function createMissingTables() {
+
+        $out = [ 'created' => [], 'existing' => [], 'failed' => [] ];
+
+        if ( empty( $this->entities ) ) {
+
+            return $out;
+        }
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach ( $this->entities as $name ) {
+
+            $entity = \OWA\Core\CoreAPI::entityFactory( $this->name . '.' . $name );
+            $table  = $entity->getTableName();
+
+            if ( is_object( $db ) && method_exists( $db, 'tableExists' ) && $db->tableExists( $table ) ) {
+
+                $out['existing'][] = $table;
+
+                continue;
+            }
+
+            $out[ $entity->createTable() ? 'created' : 'failed' ][] = $table;
+        }
+
+        return $out;
     }
 
     /**
@@ -688,48 +1051,50 @@ abstract class Module {
      *
      * Creates database tables and sets schema version
      *
+     * @return bool false when a table was not created
      */
-    function install() {
+    public function install() {
 
         \OWA\Core\CoreAPI::notice('Starting installation of module: '.$this->name);
 
         $errors = '';
+        $this->install_problem = '';
 
-        /*
-         * Whether every table this module owns had to be created.
-         *
-         * createTable() is CREATE TABLE IF NOT EXISTS and returns true either
-         * way, so it cannot say whether it built the table or found it. That
-         * difference decides what the schema version may be set to below, so it
-         * is measured here instead.
-         */
-        $all_tables_are_new = true;
+        // An extension that declares what a loaded module registers is not installed or activated.
+        if ( \OWA\Core\Extensions::isExtension( $this ) ) {
 
-        // Install schema
-        if (!empty($this->entities)) {
+            $clashes = \OWA\Core\Extensions::clashes( $this, array_diff_key( \OWA\Core\CoreAPI::serviceSingleton()->modules, [ $this->name => true ] ) );
 
-            $db = \OWA\Core\CoreAPI::dbSingleton();
+            if ( $clashes ) {
 
-            foreach ($this->entities as $k => $v) {
+                \OWA\Core\Extensions::refuse( \OWA\Core\Extensions::dirOf( $this ), implode( ' ', $clashes ) );
+                $this->install_problem = implode( ' ', $clashes );
 
-                $entity = \OWA\Core\CoreAPI::entityFactory($this->name.'.'.$v);
-
-                if ( is_object( $db ) && method_exists( $db, 'tableExists' )
-                     && $db->tableExists( $entity->getTableName() ) ) {
-
-                    $all_tables_are_new = false;
-                }
-
-                //owa_coreAPI::debug("about to  execute createtable");
-                $status = $entity->createTable();
-
-                if ($status != true) {
-                    \OWA\Core\CoreAPI::notice("Entity Installation Failed.");
-                    $errors = true;
-                    //return false;
-                }
-
+                return false;
             }
+        }
+
+        $problem = $this->unknownSchemaStateProblem();
+
+        if ( $problem !== '' ) {
+
+            \OWA\Core\CoreAPI::notice( $problem );
+            $this->install_problem = $problem;
+
+            return false;
+        }
+
+        $tables = $this->createMissingTables();
+
+        // Whether every table this module owns had to be created, which decides what the schema version may be set to below.
+        $all_tables_are_new = ! $tables['existing'];
+
+        if ( $tables['failed'] ) {
+
+            \OWA\Core\CoreAPI::notice("Entity Installation Failed.");
+            $errors = true;
+            $this->install_problem = sprintf( \OWA\Core\CoreAPI::t( 'Its table %s could not be created. The error log says why.' ),
+                end( $tables['failed'] ) );
         }
 
         // activate module and persist configuration changes
@@ -739,65 +1104,56 @@ abstract class Module {
             $ret = $this->postInstall();
 
             if ($ret == true) {
-	            
+                
                 \OWA\Core\CoreAPI::notice("Post install procedure was a success.");
                 
             } else {
-	            
+                
                 \OWA\Core\CoreAPI::notice("Post install procedure failed.");
             }
 
             /*
              * The schema version, written only when it is provably correct.
              *
-             * Writing the REQUIRED version unconditionally was wrong on a re-run:
-             * CREATE TABLE IF NOT EXISTS leaves existing tables untouched, so the
-             * version jumped to the latest while the tables stayed old. update()
-             * selects work with `$seq > $current_schema_version`, so every update
-             * in between was skipped -- permanently, since nothing revisits them
-             * and isSchemaCurrent() then answers true. Reachable from the admin
-             * UI, whose "Activate" control calls install(): deactivate a module,
-             * upgrade OWA, activate it again, and its migrations were gone.
+             * Writing the REQUIRED version unconditionally would be wrong on a
+             * re-run: CREATE TABLE IF NOT EXISTS leaves existing tables
+             * untouched, and update() selects work with
+             * `$seq > $current_schema_version`, so every update in between would
+             * be skipped for good. The admin UI's "Activate" control calls
+             * install(), so deactivate, upgrade, activate reaches here.
              *
-             * Three cases, and only the first two can be answered here:
+             * Three cases:
              *
-             *  - Already recorded: leave it. cmd=update migrates from there.
+             *  - Already recorded: leave it. cmd=core-update-schema migrates from there.
              *  - Not recorded, and every table was just created at the current
              *    definition (which includes a module with no tables at all).
              *    The required version is then the truth, and recording it
              *    REPAIRS a module that was activated without being installed.
-             *  - Not recorded, tables already existed, and updates exist between
-             *    1 and required: unknowable from here. Say so and leave it
-             *    absent -- getSchemaVersion() reads that as 1, so cmd=update
-             *    replays the updates and records the version as it goes, which
-             *    is the safe direction.
+             *  - Not recorded, and a table was there. Before the install is
+             *    complete the tables are from an earlier attempt of this
+             *    install, made from the current entities, so the required
+             *    version is recorded and the install finishes. After it, the
+             *    state of the tables is unknown, and install() refused above,
+             *    before creating anything (unknownSchemaStateProblem()).
              */
             $recorded = \OWA\Core\CoreAPI::getSetting( $this->name, 'schema_version' );
 
             if ( ! $recorded ) {
 
                 /*
-                 * Freshness alone decides it. A second clause for "the module
-                 * requires schema 1, so nothing could be pending" was correct
-                 * but unreachable: only base registers entities, so for every
-                 * other module the loop above never runs and this is already
-                 * true, and for base it is already false. An untestable branch
-                 * that no module can exercise is one nobody will notice going
-                 * wrong -- and omitting it fails in the safe direction, since
-                 * the cost is a version left unrecorded rather than one
-                 * wrongly claimed current.
+                 * Freshness alone decides it: for a module that registers no entities the
+                 * loop above never runs and this is already true. Omitting a
+                 * "requires schema 1" clause fails in the safe direction -- a version left
+                 * unrecorded rather than one wrongly claimed current.
                  */
-                if ( $all_tables_are_new ) {
+                if ( $all_tables_are_new || ! $this->installComplete() ) {
 
                     \OWA\Core\CoreAPI::persistSetting(
                         $this->name, 'schema_version', $this->getRequiredSchemaVersion() );
 
                 } else {
 
-                    \OWA\Core\CoreAPI::notice( sprintf(
-                        'Module %s has tables but no recorded schema version, so its version '
-                      . 'was left unset rather than assumed current. Run "cmd=update" to apply '
-                      . 'any pending updates and record it.', $this->name ) );
+                    \OWA\Core\CoreAPI::notice( self::unknownStateMessage( $this->name ) );
                 }
             }
             //activate the module and save the configuration
@@ -815,51 +1171,82 @@ abstract class Module {
     /**
      * Post installation hook
      *
+     * @return bool
      */
-    function postInstall() {
+    public function postInstall() {
 
         return true;
     }
 
-    function isCliUpdateModeRequired() {
+    /**
+     * @return bool|null true when update() stopped for an update that runs from
+     *                   the CLI only; null until it does
+     */
+    public function isCliUpdateModeRequired() {
 
         return $this->update_from_cli_required;
     }
 
     /**
-     * Checks for and applies schema upgrades for the module
+     * A module's schema updates, sequence => class, in order: the ones
+     * update() applies, and the list cmd=version-info publishes
+     * (Core\VersionInfo). Static and boot-free, so both read the same list.
      *
+     * Update files are PSR-4 class files in the module's Update directory:
+     * UpdateNNN.php holds class UpdateNNN, and the sequence is the NNN
+     * ((int) 'Update011' is 0, so the digits are taken explicitly). Any other
+     * file there is not an update and is skipped rather than mis-sequenced.
+     *
+     * @param  string $name the module's name, such as base or maxmind_geoip
+     * @return array<int, class-string> sequence => fully qualified class name
      */
-    function update() {
+    public static function updateClasses( $name ) {
 
-        // list files in a directory (on-disk: PascalCase module dir + PSR-4 'Update' segment)
-        $files = \OWA\Core\Lib::listDir(OWA_DIR.'modules'.'/'.\OWA\Core\Lib::moduleDirName($this->name).'/'.'Update', false);
-        //print_r($files);
+        $dir   = \OWA\Core\Lib::moduleDirName( $name );
+        $files = \OWA\Core\Lib::listDir( \OWA\Core\Env::moduleDir( $dir ) . 'Update', false ) ?: [];
+        $out   = [];
 
-        $current_schema_version = \OWA\Core\CoreAPI::getSetting($this->name, 'schema_version');
+        foreach ( $files as $file ) {
 
-        // extract sequence
-        foreach ($files as $k => $v) {
-            // Update files are PSR-4 class files: UpdateNNN.php, holding class
-            // UpdateNNN. The sequence is the NNN.
-            //
-            // This used to be substr($name, 0, -4) + settype('integer'), which
-            // worked while the files were named '011.php'. The PSR-4 relocation
-            // renamed them to 'Update011.php' -- required, because PSR-4 maps
-            // OWA\Module\Base\Update\Update011 to Base/Update/Update011.php and
-            // '011' is not a legal class name -- but this parser was not
-            // updated with them. (int) 'Update011' is 0, so the guard below
-            // ('0 > current_schema_version') was never true and NO update could
-            // run on any install, while the CLI still reported success because
-            // the loop simply completed over an empty set.
-            $classname = substr($v['name'], 0, -4);
+            $basename = substr( $file['name'], 0, -4 );
 
-            if ( ! preg_match( '/^Update(\d+)$/', $classname, $seq_match ) ) {
-                // Not an update class file; ignore rather than mis-sequence it.
+            if ( substr( $file['name'], -4 ) !== '.php' || ! preg_match( '/^Update(\d+)$/', $basename, $m ) ) {
+
                 continue;
             }
 
-            $seq = (int) $seq_match[1];
+            /** @var class-string $class */
+            $class = '\\' . \OWA\Core\Env::moduleNamespace( $dir ) . '\\Update\\' . $basename;
+
+            $out[ (int) $m[1] ] = $class;
+        }
+
+        ksort( $out, SORT_NUMERIC );
+
+        return $out;
+    }
+
+    /**
+     * Checks for and applies schema upgrades for the module
+     *
+     * @return bool
+     */
+    public function update() {
+
+        $this->update_problem = $this->unknownSchemaStateProblem();
+
+        if ( $this->update_problem !== '' ) {
+
+            \OWA\Core\CoreAPI::notice( $this->update_problem );
+
+            return false;
+        }
+
+        $current_schema_version = \OWA\Core\CoreAPI::getSetting($this->name, 'schema_version');
+
+        foreach ( self::updateClasses( $this->name ) as $seq => $class ) {
+
+            $classname = substr( $class, strrpos( $class, '\\' ) + 1 );
 
             if ($seq > $current_schema_version) {
 
@@ -884,8 +1271,6 @@ abstract class Module {
         // sort the array
         ksort($this->updates, SORT_NUMERIC);
 
-        //print_r(array_keys($this->updates));
-
         foreach ($this->updates as $k => $obj) {
 
             \OWA\Core\CoreAPI::notice(sprintf("Applying Update %d (%s)", $k, get_class($obj)));
@@ -894,6 +1279,15 @@ abstract class Module {
 
             if ($ret == true) {
                 \OWA\Core\CoreAPI::notice("Update Succeeded");
+
+                if ( $this->after_each_update && ! call_user_func( $this->after_each_update ) ) {
+
+                    return false;
+                }
+            } elseif ( $obj->awaiting !== '' ) {
+                // Stopped for the operator, not failed: see Update::$awaiting.
+                $this->update_awaiting = $obj->awaiting;
+                return false;
             } else {
                 \OWA\Core\CoreAPI::notice("Update Failed");
                 return false;
@@ -904,21 +1298,13 @@ abstract class Module {
     }
 
     /**
-     * Deactivates and removes schema for the module
-     *
-     */
-    function uninstall() {
-
-        return;
-    }
-
-    /**
      * Places the Module into the active module list in the global configuration
      *
+     * @return bool false when is_active was not stored (CoreAPI::persistSetting())
      */
-    function activate() {
-	
-		$ret = \OWA\Core\CoreAPI::persistSetting( $this->name, 'is_active', true );
+    public function activate() {
+    
+        $ret = \OWA\Core\CoreAPI::persistSetting( $this->name, 'is_active', true );
         \OWA\Core\CoreAPI::notice("Module $this->name activated");
         
         return $ret;
@@ -928,84 +1314,315 @@ abstract class Module {
      * Deactivates the module by removing it from
      * the active module list in the global configuration
      *
+     * @return bool false while a constant in owa-config.php keeps it active
      */
-    function deactivate() {
+    public function deactivate() {
 
-        if ($this->name != 'base') {
+        // OWA runs on base: it is never deactivated.
+        if ( $this->name === 'base' ) {
 
-            \OWA\Core\CoreAPI::persistSetting( $this->name, 'is_active', false );
-    	}
-    }
+            \OWA\Core\CoreAPI::notice( 'Module base cannot be deactivated: OWA needs it to run.' );
 
-    /**
-     * Checks to se if the schema is up to date
-     *
-     */
-    function isSchemaCurrent() {
-
-        $current_schema = $this->getSchemaVersion();
-        $required_schema = $this->getRequiredSchemaVersion();
-
-        \OWA\Core\CoreAPI::debug("$this->name Schema version is $current_schema");
-        \OWA\Core\CoreAPI::debug("$this->name Required Schema version is $required_schema");
-
-        if ($current_schema >= $required_schema) {
-            return true;
-        } else {
             return false;
         }
-    }
 
-    function getSchemaVersion() {
+        // A module its own constant activates stays active while it is set (ModuleActivation).
+        $constant = self::activatedByConstant( $this->name );
 
-        $current_schema = \OWA\Core\CoreAPI::getSetting($this->name, 'schema_version');
+        if ( $constant !== '' ) {
 
-        if (empty($current_schema)) {
-            $current_schema = 1;
+            \OWA\Core\CoreAPI::notice( sprintf( 'Module %s stays active while %s is set in owa-config.php.', $this->name, $constant ) );
 
-            // if this is the base module then we need to let filters know to install the base schema
-            if ($this->name === 'base') {
-            //    $s = owa_coreAPI::serviceSingleton();
-            //    $s->setInstallRequired();
-            }
+            return false;
         }
 
-        return $current_schema;
-    }
-
-    function getRequiredSchemaVersion() {
-
-        return $this->required_schema_version;
-    }
-
-    /**
-     * Registers updates
-     *
-     */
-    function _registerUpdates() {
-
-        return;
-
-    }
-
-    /**
-     * Adds an update class into the update array.
-     * This should be used to within the _registerUpdates method or else
-     * it will not get called.
-     *
-     */
-    function _addUpdate($sequence, $class) {
-
-        $this->updates[$sequence] = $class;
+        \OWA\Core\CoreAPI::persistSetting( $this->name, 'is_active', false );
 
         return true;
     }
 
     /**
+     * The constant keeping a module active, or ''.
+     *
+     * @param string $name the module's name
+     * @return string
+     */
+    public static function activatedByConstant( $name ) {
+
+        return \OWA\Core\CoreAPI::configSingleton()->configFileConstantFor( (string) $name, 'is_active' );
+    }
+
+    /**
+     * Whether nothing is pending for this module: an update is due when this
+     * is false. Its schema, here; Base adds the release (Module::isUpToDate()).
+     *
+     * @return bool
+     */
+    public function isUpToDate() {
+
+        return $this->isSchemaCurrent();
+    }
+
+    /**
+     * Checks to se if the schema is up to date
+     *
+     * @return bool
+     */
+    public function isSchemaCurrent() {
+
+        $current_schema = $this->getSchemaVersion();
+        $required_schema = $this->getRequiredSchemaVersion();
+
+        if ($current_schema >= $required_schema) {
+            return true;
+        }
+
+        \OWA\Core\CoreAPI::debug( sprintf( '%s schema is at %s and requires %s.',
+            $this->name, $current_schema, $required_schema ) );
+
+        return false;
+    }
+
+    /**
+     * The stored schema_version, as stored. None stored reads as 1, and as 0
+     * when one of the module's tables exists on a completed install: the
+     * state of the tables is unknown then (hasUnknownSchemaState()), and no
+     * update runs.
+     *
+     * @return int|string
+     */
+    public function getSchemaVersion() {
+
+        $current_schema = \OWA\Core\CoreAPI::getSetting($this->name, 'schema_version');
+
+        if (empty($current_schema)) {
+            $current_schema = $this->hasUnknownSchemaState() ? 0 : 1;
+        }
+
+        return $current_schema;
+    }
+
+    /** What a table is renamed to when cmd=core-install --force moves it aside: <table>_before_<yyyymmddHHMMSS>. */
+    const MOVED_ASIDE = '_before_';
+
+    /** The longest table name MySQL and MariaDB take. */
+    const TABLE_NAME_LIMIT = 64;
+
+    /**
+     * Whether, on an installation whose install is complete, no
+     * schema_version is recorded for this module while one of its entity
+     * tables exists. Nothing says which updates those tables have had, so
+     * none is applied: install(), update() and cmd=core-update-schema refuse,
+     * and cmd=core-install --force moves the tables aside (moveTablesAside())
+     * and installs the module fresh.
+     *
+     * Before the install is complete the tables are from an earlier attempt
+     * of this install, and a re-run creates the missing ones and finishes.
+     *
+     * @return bool
+     */
+    public function hasUnknownSchemaState() {
+
+        return ! \OWA\Core\CoreAPI::getSetting( $this->name, 'schema_version' )
+            && $this->installComplete() && $this->existingTables();
+    }
+
+    /**
+     * Whether this installation's install is complete: owa-config.php is
+     * there and install_complete is recorded, as InstallManager::isInstalled()
+     * asks.
+     *
+     * @return bool
+     */
+    protected function installComplete() {
+
+        return \OWA\Core\CoreAPI::configSingleton()->isConfigFilePresent()
+            && (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'install_complete' );
+    }
+
+    /**
+     * Why nothing is applied to this module, translated; '' when its schema
+     * state is known.
+     *
+     * @return string
+     */
+    public function unknownSchemaStateProblem() {
+
+        return $this->hasUnknownSchemaState() ? self::unknownStateMessage( $this->name ) : '';
+    }
+
+    /**
+     * @param  string $name a module's name
+     * @return string
+     */
+    public static function unknownStateMessage( $name ) {
+
+        return sprintf( \OWA\Core\CoreAPI::t( 'Module %s has tables but no recorded schema version, so the state of its tables is unknown. Run php cli.php cmd=core-install --force to move them aside and install the module fresh.' ), $name );
+    }
+
+    /**
+     * This module's entity tables that exist.
+     *
+     * @return list<string> table names
+     */
+    public function existingTables() {
+
+        if ( empty( $this->entities ) ) {
+
+            return [];
+        }
+
+        $out = [];
+
+        // A server with no database to ask (a collector, an installer with no config yet) has none.
+        try {
+
+            $db = \OWA\Core\CoreAPI::dbSingleton();
+
+            if ( ! is_object( $db ) || ! method_exists( $db, 'tableExists' ) ) {
+
+                return [];
+            }
+
+            foreach ( $this->entities as $name ) {
+
+                $table = \OWA\Core\CoreAPI::entityFactory( $this->name . '.' . $name )->getTableName();
+
+                if ( $db->tableExists( $table ) ) {
+
+                    $out[] = $table;
+                }
+            }
+
+        } catch ( \Throwable $e ) {
+
+            return [];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The name a table is moved aside to.
+     *
+     * @param  string $table
+     * @param  string $stamp yyyymmddHHMMSS
+     * @return string
+     */
+    public static function movedAsideName( $table, $stamp ) {
+
+        return $table . self::MOVED_ASIDE . $stamp;
+    }
+
+    /**
+     * Why this module's tables cannot be moved aside under $stamp, translated:
+     * a new name over the length limit, or one a table has already; '' when
+     * they can.
+     *
+     * @param  string $stamp yyyymmddHHMMSS
+     * @return string
+     */
+    public function moveAsideProblem( $stamp ) {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach ( $this->existingTables() as $table ) {
+
+            $to = self::movedAsideName( $table, $stamp );
+
+            if ( strlen( $to ) > self::TABLE_NAME_LIMIT ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s cannot be moved aside: %2$s is longer than %3$d characters. Nothing was renamed.' ),
+                    $table, $to, self::TABLE_NAME_LIMIT );
+            }
+
+            if ( $db->tableExists( $to ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s cannot be moved aside: %2$s exists. Nothing was renamed.' ), $table, $to );
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Rename each of this module's tables that exists to
+     * <table>_before_<stamp>. Every new name is checked first, against the
+     * length limit and against the tables there, and nothing is renamed when
+     * one is refused. The tables are not dropped.
+     *
+     * @param  string $stamp yyyymmddHHMMSS
+     * @return array{moved: array<string, string>, problem: string} old name => new name; problem '' when none
+     */
+    public function moveTablesAside( $stamp ) {
+
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $tables = $this->existingTables();
+        $out    = [ 'moved' => [], 'problem' => $this->moveAsideProblem( $stamp ) ];
+
+        if ( $out['problem'] !== '' ) {
+
+            return $out;
+        }
+
+        foreach ( $tables as $table ) {
+
+            $to = self::movedAsideName( $table, $stamp );
+
+            if ( $db->renameTable( $table, $to ) === false ) {
+
+                $out['problem'] = sprintf( \OWA\Core\CoreAPI::t( 'Renaming %1$s to %2$s failed. The error log says why.' ), $table, $to );
+
+                return $out;
+            }
+
+            $out['moved'][ $table ] = $to;
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return int
+     */
+    public function getRequiredSchemaVersion() {
+
+        return $this->required_schema_version;
+    }
+
+    /**
+     * Route tracking events of these types to a processor action.
+     *
+     * The type is the name the tracker sends -- page_view, a module's own -- and it
+     * is registered under its dispatch name, tracking.<type>. An exact name
+     * outranks the tracking.* wildcard Base holds for custom events, so a
+     * module's type never reaches Base's processor.
+     *
+     * @param string|string[] $event_types current names
+     * @param string          $processor   an action, e.g. acme.processEvent
+     * @return void
+     */
+    public function addTrackingEventProcessor( $event_types, $processor ) {
+
+        $names = [];
+
+        foreach ( (array) $event_types as $type ) {
+
+            $names[] = \OWA\Core\CoreAPI::trackingDispatchName( $type );
+        }
+
+        $this->addEventProcessor( $names, $processor );
+    }
+
+    /**
      * Adds an event processor class to the processor array. This is used to determin
      * which class to use to process a particular event
+     *
+     * @param string|list<string> $event_types dispatch names
+     * @param string              $processor   an action
+     * @return void
      */
-    function addEventProcessor($event_types, $processor) {
+    public function addEventProcessor($event_types, $processor) {
         
         if ( is_string( $event_types ) ) {
             
@@ -1013,30 +1630,8 @@ abstract class Module {
         }
         
         foreach( $event_types as $event_type) {
-	    
+        
             $this->event_processors[$event_type] = $processor;
-        }
-    }
-
-    function registerMetric($metric_name, $classes, $params = array(), $label = '', $description = '', $group = '') {
-
-        if ( ! $label ) {
-            $label = $metric_name;
-        }
-
-        if ( ! $description ) {
-            $description = 'No description available.';
-        }
-
-        if ( ! is_array( $classes ) ) {
-
-            $classes = array($classes);
-        }
-
-        foreach ($classes as $class_name) {
-
-            $map = array('name' => $metric_name, 'class' => $class_name, 'params' => $params, 'label' => $label, 'description' => $description, 'group' => $group);
-            $this->metrics[$metric_name][] = $map;
         }
     }
 
@@ -1044,29 +1639,32 @@ abstract class Module {
      * Registers a metric definition which is used by the
      * resultSetExplorer and getResultSet API methods
      *
-     * This method dynamically creates an owa_metric class and
-     * properly configures it based on the properties passed in.
+     * Stored as a base.configurableMetric definition, configured from the
+     * properties passed in.
      *
      * Map properties include:
      *
-     *         'name'            => '',             // the name of the metric as called via the API
-     *        'label'            => '',             // the label that will be displayed in result sets
-     *        'description'    => '',             // the descript displayed in the GUI
-     *        'group'            => 'unknown',    // the group that this metric will belong to in the UI
-     *        'entity'        => '',          // the entity to use when calculating this metric
-     *                                        // you must register the same metric for each entity that
-     *                                        // it can be calculated on.
-     *        'metric_type'    => '',          // 'count', 'distinct_count', 'sum', or 'calculated'
-     *        'data_type'        => '',          // 'integrer', 'currency', 'average'
-     *        'column'        => '',          // the column of the entity to use when calculating
-     *        'child_metrics'    => array(),     // if it's a clculated metric, the child metrics used in the formula.
-     *        'formula'        => ''           // if it's a calculated metric, the formula to use (e.g. pageViews / visits).
+     *        'name'              // the name of the metric as called via the API
+     *        'label'             // the label shown in result sets; the name when empty
+     *        'description'       // the description shown in the UI
+     *        'group'             // the group the metric belongs to in the UI
+     *        'entity'            // Module::FACT_ENTITY; a metric on any other is refused
+     *        'metric_type'       // 'count', 'distinct_count', 'sum', 'boolean_true_count',
+     *                            // 'avg_difference', or 'calculated', 'ratio', 'difference'
+     *        'data_type'         // one of Metric::DATA_TYPES; any other is dropped, with a notice
+     *        'column'            // the column of the entity an aggregate reads
+     *        'subtrahend_column' // avg_difference: the column subtracted from 'column'
+     *        'condition'         // the rows an aggregate counts
+     *        'numerator', 'denominator'      // a calculated ratio, each a metric name
+     *        'minuend', 'subtrahend'         // a calculated difference, each a metric name
+     *        'precision'         // a ratio's decimal places
      *
-     *
+     * @param array<string, mixed> $params the keys above => value; others are dropped
+     * @return void
      */
-    function registerMetricDefinition( $params ) {
+    public function registerMetricDefinition( $params ) {
 
-        $map = array(
+        $map = [
             'name'            => '',
             'label'            => '',
             'description'    => '',
@@ -1083,68 +1681,81 @@ abstract class Module {
              * its subtrahend would render a subtraction against nothing.
              */
             'subtrahend_column' => '',
-            'child_metrics'    => array(),
-            'formula'        => ''
-        );
+            /*
+             * Here for the same reason as subtrahend_column: array_intersect_key()
+             * below filters params down to THIS map, so a key missing from it is
+             * dropped in silence -- and a metric that lost its condition would
+             * count every row while claiming to count some of them.
+             */
+            'condition'         => [],
+            /*
+             * A ratio's declaration. Same reason as subtrahend_column and
+             * condition: array_intersect_key() below filters params down to
+             * THIS map, so a key missing from it is dropped in silence.
+             */
+            'numerator'        => '',
+            'denominator'      => '',
+            // A difference's declaration, for the same reason.
+            'minuend'          => '',
+            'subtrahend'       => '',
+            'precision'        => ''
+        ];
 
         $map = array_intersect_key( array_merge( $map, $params ), $map );
 
-        if ( ! isset( $map['name'] ) ) {
-            // throw exception
+        if ( (string) $map['name'] === '' || (string) $map['metric_type'] === '' ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                'A metric definition is ignored: it names no %s.',
+                (string) $map['name'] === '' ? 'name' : 'metric_type' ) );
+
+            return;
         }
 
-        if ( ! isset( $map['label'] ) ) {
+        if ( (string) $map['label'] === '' ) {
+
             $map['label'] = $map['name'];
         }
 
-        if ( ! isset( $map['entity'] ) ) {
-            // throw exception
+        if ( (string) $map['data_type'] !== '' && ! in_array( $map['data_type'], \OWA\Core\Metric::DATA_TYPES, true ) ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                'The metric "%s" is shown unformatted: its data_type "%s" is not one of %s.',
+                $map['name'], (string) $map['data_type'], implode( ', ', \OWA\Core\Metric::DATA_TYPES ) ) );
+
+            $map['data_type'] = '';
         }
 
-        if ( ! isset( $map['metric_type'] ) ) {
-            // throw exception
+        // Computed from other metrics (Metric::setMetricType()), so it reads no
+        // entity. Any other kind aggregates a column of one.
+        $calculated = in_array( $map['metric_type'], [ 'calculated', 'ratio', 'difference' ], true );
+
+        if ( ! $calculated && ( (string) $map['entity'] === '' || (string) $map['column'] === '' ) ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                'The metric "%s" is ignored: a %s metric names the entity and the column it reads.',
+                $map['name'], $map['metric_type'] ) );
+
+            return;
         }
 
-        if ( ! isset( $map['data_type'] ) ) {
-            // throw exception
+        if ( $map['entity'] !== '' && $map['entity'] !== self::FACT_ENTITY ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                'The metric "%s" is registered on %s and is ignored. Register metrics on %s.',
+                $map['name'], $map['entity'], self::FACT_ENTITY ) );
+
+            return;
         }
 
-        if ( isset( $map['metric_type'] )
-             && $map['metric_type'] != 'calculated'
-             && ! isset( $map['column'] ) )
-        {
-
-            // throw exception
-
-        }
-
-        if ( isset( $map['metric_type'] )
-             && $map['metric_type'] === 'calculated'
-             && ! isset( $map['child_metrics'] ) )
-        {
-
-            // throw exception
-
-        }
-
-        if ( isset( $map['metric_type'] )
-             && $map['metric_type'] === 'calculated'
-             && ! isset( $map['formula'] ) )
-        {
-
-            // throw exception
-
-        }
-
-        $definition = array(
+        $definition = [
             'name'             => $map['name'],
             'class'         => 'base.configurableMetric',
             'params'         => $map,
             'label'         => $map['label'],
             'description'     => $map['description'],
             'group'         => $map['group']
-        );
-        //print_r($definition);
+        ];
         $this->metrics[ $map['name'] ][] = $definition;
 
     }
@@ -1154,34 +1765,41 @@ abstract class Module {
      *
      * registers a dimension for use by metrics in producing results sets.
      *
-     * @param    $dim_name string
-     * @param    $entity_names    string||array the names of entity housing the dimension. uses module.name format
-     * @param    $column    string the name of the column that represents the dimension
-     * @param     $family    string the name of the group or family that this dimension belongs to. optional.
-     * @param    $description    string    a short description of this metric, used in various interfaces.
-     * @param    $label    string the lable of the dimension
-     * @param     $foreign_key_name the name of the foreign key column that should
-     *          be used to relate the metric entity to the dimension's entity.
-     *          If one is not specfied, metrics will use any valid foreign key column they can find.
-     *          Specifying this is important when the same column in a table is used by
-     *          two different dimensions but the meaning of the column differs based on the value of the foreign key.
-     *          a good example is the page_title column in the documents table. It is used by three dimensions:
-     *          pageTitle, entryPageTitle, and existPageTitle.
-     * @param    $denormalized    boolean    flag marks the dimension as being denormalized into a fact table
-     *          as opposed to being housed in a related table.
+     * @param string $dim_name
+     * @param string|list<string> $entity_names Module::FACT_ENTITY; a registration on any other is refused
+     * @param string $column the name of the column that represents the dimension
+     * @param string $label the lable of the dimension
+     * @param string $family the name of the group or family that this dimension belongs to. optional.
+     * @param string $description a short description of this metric, used in various interfaces.
+     * @param string $foreign_key_name recorded with the dimension; nothing reads it
+     * @param bool   $denormalized must be true: a dimension is a column of the fact table
+     * @param string $data_type
+     * @param array<string, mixed> $options more of the registration, name => value
+     * @return void
      */
-    function registerDimension(
+    public function registerDimension(
             $dim_name, $entity_names, $column, $label, $family,
             $description = '', $foreign_key_name = '',
-            $denormalized = false, $data_type = 'string') {
+            $denormalized = false, $data_type = 'string',
+            array $options = []) {
 
         if ( ! is_array( $entity_names ) ) {
-            $entity_names = array($entity_names);
+            $entity_names = [$entity_names];
         }
 
         foreach ($entity_names as $entity) {
 
-            $dim = array(
+            if ( $entity !== self::FACT_ENTITY || ! $denormalized ) {
+
+                \OWA\Core\CoreAPI::notice( sprintf( $entity !== self::FACT_ENTITY
+                    ? 'The dimension "%1$s" is registered on %2$s and is ignored: dimensions are columns of %3$s.'
+                    : 'The dimension "%1$s" is not registered as denormalized and is ignored: dimensions are columns of %3$s.',
+                    $dim_name, $entity, self::FACT_ENTITY ) );
+
+                continue;
+            }
+
+            $this->denormalizedDimensions[$dim_name][$entity] = array_merge( $options, [
                 'family'             => $family,
                 'name'                 => $dim_name,
                 'entity'             => $entity,
@@ -1191,34 +1809,192 @@ abstract class Module {
                 'foreign_key_name'     => $foreign_key_name,
                 'data_type'         => $data_type,
                 'denormalized'         => $denormalized
-            );
-
-            if ($denormalized) {
-                $this->denormalizedDimensions[$dim_name][$entity] = $dim;
-            } else {
-                /*
-                 * Keyed by entity, like the denormalized branch above.
-                 *
-                 * This loop runs once per entity the dimension was registered
-                 * against, and the old flat write ($this->dimensions[$dim_name])
-                 * overwrote itself on each turn -- so a name registered against
-                 * several entities kept only the last, and the rest were lost
-                 * before anything could read them. That is why a second schema
-                 * generation could not be registered under an existing name: it
-                 * would replace the first rather than sit beside it.
-                 *
-                 * Storing every entity does NOT change which one is resolved.
-                 * getDimension() still answers with the last registration when
-                 * asked without an entity, exactly as the flat array did. The
-                 * information is now retained so that a caller CAN ask by
-                 * entity; nothing yet changes what an unscoped caller gets.
-                 */
-                $this->dimensions[$dim_name][$entity] = $dim;
-            }
+            ] );
         }
     }
 
-    function registerActions() {
+    /**
+     * A module's dimension vocabulary, from `config/dimensions.php`.
+     *
+     * A dimension is a name, a column and what to call it -- data, not code --
+     * so it belongs in a file beside the other vocabularies core reads:
+     * `reports/*.json`, `config/tracking_properties.json`,
+     * `<module>/settings.php`.
+     *
+     * Every module gets this for free, like settings: ship the file and the
+     * dimensions are registered. Nothing has to be added to a module class.
+     *
+     * @return void
+     */
+    protected function registerDimensionsFromConfig() {
+
+        $declaration = $this->readVocabulary( 'dimensions' );
+
+        if ( ! $declaration ) {
+
+            return;
+        }
+
+        foreach ( (array) $declaration['dimensions'] as $name => $d ) {
+
+            /*
+             * A dimension is a COLUMN or an EXPRESSION, and there are two
+             * kinds of expression: several columns joined (`parts`) and one
+             * component of a date (`datePart`). What they share is the only
+             * thing the reporting seam needs to know -- the emitted SQL carries
+             * an alias placeholder, so lookupDimension() substitutes into it
+             * instead of writing the alias in front. `expression` says that
+             * once, rather than the seam learning each kind's key.
+             */
+            $options = [];
+
+            if ( isset( $d['parts'] ) ) {
+
+                $options['parts']      = (array) $d['parts'];
+                $options['expression'] = true;
+
+                $column = \OWA\Module\Base\Classes\DimensionExpression::sql(
+                    $options['parts'],
+                    isset( $d['separator'] ) ? $d['separator'] : ' / ' );
+
+            } elseif ( isset( $d['datePart'] ) ) {
+
+                $options['datePart']   = (string) $d['datePart'];
+                $options['expression'] = true;
+
+                $column = \OWA\Module\Base\Classes\DimensionExpression::datePart(
+                    isset( $d['column'] ) ? $d['column'] : 'yyyymmdd',
+                    $options['datePart'] );
+
+            } else {
+
+                $column = $d['column'];
+            }
+
+            // Resolved by the reports API, left out of the pickers.
+            if ( ! empty( $d['internal'] ) ) {
+
+                $options['internal'] = true;
+            }
+
+            // Stored words shown and filtered in the locale (Classes\StoredLabels).
+            if ( ! empty( $d['label_set'] ) ) {
+
+                $options['label_set'] = (string) $d['label_set'];
+            }
+
+            $this->registerDimension(
+                $name,
+                isset( $d['entity'] ) ? $d['entity'] : $declaration['entity'],
+                $column,
+                $d['label'],
+                $d['family'],
+                isset( $d['description'] ) ? $d['description'] : '',
+                isset( $d['foreign_key_name'] ) ? $d['foreign_key_name'] : '',
+                // A dimension declared false is refused by registerDimension().
+                isset( $d['denormalized'] ) ? (bool) $d['denormalized'] : true,
+                isset( $d['data_type'] ) ? $d['data_type'] : 'string',
+                $options );
+        }
+    }
+
+    /**
+     * A module's metric vocabulary, from `config/metrics.php`.
+     *
+     * Same shape and the same reason. A definition names a column and a kind
+     * the query builder already knows how to render, so it carries no SQL --
+     * which is exactly what makes it a file rather than a class.
+     *
+     * @return void
+     */
+    protected function registerMetricsFromConfig() {
+
+        $declaration = $this->readVocabulary( 'metrics' );
+
+        if ( ! $declaration ) {
+
+            return;
+        }
+
+        foreach ( (array) $declaration['metrics'] as $name => $m ) {
+
+            $this->registerMetricDefinition( array_merge(
+                [
+                    'name'   => $name,
+                    'entity' => $declaration['entity'],
+                ],
+                $m ) );
+        }
+    }
+
+    /**
+     * Read and check one of this module's vocabulary files.
+     *
+     * Refused rather than half-applied: a file that cannot say which entity its
+     * names read from would register a vocabulary against nothing, and the
+     * failure would surface as an empty report rather than as a bad file.
+     *
+     * @param  string $kind 'dimensions' or 'metrics'
+     * @return array<mixed>|null the declaration, or null when there is no usable file
+     */
+    private function readVocabulary( $kind ) {
+
+        $file = $this->path . 'config' . DIRECTORY_SEPARATOR . $kind . '.php';
+
+        if ( ! file_exists( $file ) ) {
+
+            return null;
+        }
+
+        $declaration = include $file;
+
+        if ( ! is_array( $declaration )
+          || empty( $declaration['entity'] )
+          || ! isset( $declaration[ $kind ] ) ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                '%s must return an array with an entity and a %s array; ignoring it.',
+                $file, $kind ) );
+
+            return null;
+        }
+
+        $declaration[ $kind ] = self::translatedVocabulary( (array) $declaration[ $kind ] );
+
+        return $declaration;
+    }
+
+    /**
+     * A vocabulary's entries with what a reader sees -- each one's
+     * Strings::VOCABULARY_KEYS -- in the locale in use, for the pickers, the
+     * reports and the REST metadata alike. Strings::extract() catalogues them
+     * from the config file.
+     *
+     * @param  array<mixed> $entries name => metric or dimension declaration
+     * @return array<mixed> $entries with those values translated
+     */
+    public static function translatedVocabulary( array $entries ) {
+
+        foreach ( $entries as $name => $entry ) {
+
+            foreach ( \OWA\Core\Strings::VOCABULARY_KEYS as $key ) {
+
+                if ( is_array( $entry ) && isset( $entry[ $key ] ) && is_string( $entry[ $key ] ) && $entry[ $key ] !== '' ) {
+
+                    $entries[ $name ][ $key ] = \OWA\Core\Strings::translate( $entry[ $key ] );
+                }
+            }
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Hook for registering this module's actions, called by the constructor.
+     *
+     * @return mixed unread: the constructor ignores it
+     */
+    public function registerActions() {
 
         return false;
     }
@@ -1227,16 +2003,15 @@ abstract class Module {
     /**
      * Registers a Web Action and ontroller Implementation
      *
-     * @param    $action_name    string    the name of the action used as the value in the 'do' url param
-     * @param    $class_name     string    the name of the controller class
-     * @param    $file            string    the path to the file housing the class
-     *
+     * @param string $action_name the name of the action used as the value in the 'do' url param
+     * @param string $class_name  the name of the controller class, PSR-4 autoloadable
+     * @param string $file        ignored: a class file path, which modules written before
+     *                            PSR-4 still pass
+     * @return void
      */
-    protected function registerAction( $action_name, $class_name, $file ) {
-		
-		$s = \OWA\Core\CoreAPI::serviceSingleton();
-    	$s->setMapValue( 'actions', $action_name, ['class_name' => $class_name, 'file' => OWA_BASE_MODULE_DIR . $file ] );
+    protected function registerAction( $action_name, $class_name, $file = '' ) {
 
+        \OWA\Core\CoreAPI::serviceSingleton()->setMapValue( 'actions', $action_name, [ 'class_name' => $class_name ] );
     }
     
     /**
@@ -1244,26 +2019,41 @@ abstract class Module {
      *
      * Routes are unique to the version/action/request_method combination
      *
-     * @param	 $version		 string	   the version namespace of the route
-     * @param    $route__name    string    the name of the action used as the value in the 'do' param of the request
-     * @param	 $request_method string	   the HTTP request method.
-     * @param    $class_name     string    the class name of the controller
-     * @param    $file           string    the module path to the file housing the class
-     *
+     * @param string $version        the version namespace of the route
+     * @param string $route_name     the name of the action used as the value in the 'do' param of the request
+     * @param string $request_method the HTTP request method.
+     * @param string $class_name     the class name of the controller, PSR-4 autoloadable
+     * @param array<string, mixed>|string $params the route's configuration, e.g. params_order. A module
+     *                                     written before PSR-4 passes a class file path here and the
+     *                                     configuration after it; the path is ignored.
+     * @param array<string, mixed> $legacy_params the configuration, when $params is a path
+     * @return void
      */
-    function registerRestApiRoute( $version, $route_name, $request_method, $class_name, $file, $params = [] ) {
-		
-		if ( $file ) {
-		
-			$file = $this->path . $file;				
-		}
-		
-		$s = \OWA\Core\CoreAPI::serviceSingleton();
-		
-		$s->setRestApiRoute( $this->name, $version, $route_name, $request_method, array( 'class_name' => $class_name, 'file' => $file, 'conf' => $params ) );
+    public function registerRestApiRoute( $version, $route_name, $request_method, $class_name, $params = [], $legacy_params = [] ) {
+
+        if ( is_string( $params ) ) {
+
+            $params = $legacy_params;
+        }
+
+        $route = [ 'class_name' => $class_name, 'conf' => $params ];
+
+        if ( \OWA\Core\Extensions::isExtension( $this ) ) {
+
+            $this->pending_registrations[] = [ 'route', $version, $route_name, $request_method, $route ];
+
+            return;
+        }
+
+        \OWA\Core\CoreAPI::serviceSingleton()->setRestApiRoute( $this->name, $version, $route_name, $request_method, $route );
     }
 
-    function registerCliCommand($command, $class) {
+    /**
+     * @param string $command the name typed after cmd=
+     * @param string $class   the action it runs
+     * @return void
+     */
+    public function registerCliCommand($command, $class) {
 
         $this->cli_commands[$command] = $class;
     }
@@ -1292,38 +2082,310 @@ abstract class Module {
      * today. A job that processes "yesterday's data" is incremental and will
      * quietly skip days -- make it convergent before registering it.
      *
-     * @param string $name      job identity, unique across all modules
-     * @param string $command   a name registered with registerCliCommand()
-     * @param string $schedule  a cron expression, an @alias, or 'off'
-     * @param array  $params    arguments passed to the controller verbatim
+     * @param string $name        job identity, unique across all modules
+     * @param string $command     a name registered with registerCliCommand()
+     * @param string $schedule    a cron expression, an @alias, or 'off'
+     * @param array<mixed> $params arguments passed to the controller verbatim,
+     *                             name => value
+     * @param string $description what it does, in a sentence or two, for an
+     *                            administrator: the System Health screen shows
+     *                            it, and cmd=schedule-status format=markdown
+     *                            writes it out for the wiki
+     * @param bool   $while_updates_pending whether schedule-run runs it while
+     *                            schema updates are pending, when it runs no
+     *                            other job: only for a command that needs no
+     *                            current schema (Controller::needsCurrentSchema())
+     * @param array<string, mixed>|null $retry this job's retry policy
+     *                            (Classes\RetryPolicy), over its command's; null
+     *                            for the command's, else the recurring default.
+     *                            An unusable one leaves the job unregistered.
      * @return void
      */
-    function registerJob( $name, $command, $schedule, $params ) {
+    public function registerJob( $name, $command, $schedule, $params, $description = '', $while_updates_pending = false, $retry = null ) {
 
-        $this->scheduled_jobs[ $name ] = array(
-            'name'     => $name,
-            'command'  => $command,
-            'schedule' => $schedule,
-            'params'   => (array) $params,
-            'module'   => $this->name,
-            'source'   => 'code',
-        );
-    }
+        if ( $retry !== null && ( $problem = \OWA\Module\Base\Classes\RetryPolicy::problem( $retry ) ) !== null ) {
 
-    function registerFormatter($type, $formatter) {
+            \OWA\Core\CoreAPI::notice( sprintf( 'Job %s: %s; not registering it.', $name, $problem ) );
 
-        $this->formatters[$type] = $formatter;
-    }
-
-    function registerApiMethod($api_method_name, $user_function, $argument_names, $file = '', $required_capability = '') {
-
-        $map = array('callback' => $user_function, 'args' => $argument_names, 'file' => $file);
-
-        if ($required_capability) {
-            $map['required_capability'] = $required_capability;
+            return;
         }
 
-        $this->api_methods[$api_method_name] = $map;
+        $this->scheduled_jobs[ $name ] = [
+            'name'        => $name,
+            'command'     => $command,
+            'schedule'    => $schedule,
+            'params'      => (array) $params,
+            'description' => (string) $description,
+            'module'      => $this->name,
+            'source'      => 'code',
+            'while_updates_pending' => (bool) $while_updates_pending,
+        ];
+
+        // Only when given, so a registration without one reads as before.
+        if ( $retry !== null ) {
+
+            $this->scheduled_jobs[ $name ]['retry'] = $retry;
+        }
+    }
+
+    /**
+     * A stable seed for spreading one job's schedule, per install and per job
+     * (Cron::dailySpreadFor() and the rest).
+     *
+     * The fallbacks matter: an install that has not been configured yet has no
+     * public_url, and seeding every one of those from the same empty string
+     * would put exactly the installs most likely to share an image back on the
+     * same minute. The directory path differs per install even then.
+     *
+     * @param  string $job the job's name
+     * @return string
+     */
+    protected function jobSeed( $job ) {
+
+        $seed = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' );
+
+        if ( $seed === '' ) {
+
+            $seed = \OWA\Core\Env::root() . '/';
+        }
+
+        // The JOB NAME is part of it, or every daily job on one install lands
+        // on the same minute -- which is the collision the spread exists to
+        // avoid, just moved from between installs to within one.
+        return $seed . '|' . $job;
+    }
+
+    /**
+     * One of this module's registration lists: what `config/<name>.php` returns.
+     *
+     * A module opts in by calling the matching *FromConfig() method from its
+     * register*() hook, so registration stays explicit: nothing is registered
+     * because a file or a class exists. The file is included on each call, so
+     * a t() call in it translates in the locale in use when the hook runs.
+     *
+     * @param  string $name the file's base name
+     * @return array<mixed> the list; empty, with a notice, when the file is missing or returns no array
+     */
+    protected function registrationConfig( $name ) {
+
+        $file = $this->path . 'config' . DIRECTORY_SEPARATOR . $name . '.php';
+
+        if ( ! is_file( $file ) ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf( '%s does not exist; registering nothing from it.', $file ) );
+
+            return [];
+        }
+
+        // A static closure, so the file cannot reach $this.
+        $config = ( static function ( $path ) {
+
+            return include $path;
+        } )( $file );
+
+        if ( ! is_array( $config ) ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf( '%s must return an array; registering nothing from it.', $file ) );
+
+            return [];
+        }
+
+        return $config;
+    }
+
+    /**
+     * registerAction() for each entry of `config/<file>.php`: action name => controller class.
+     *
+     * @param  string $file
+     * @return void
+     */
+    protected function registerActionsFromConfig( $file = 'actions' ) {
+
+        foreach ( $this->registrationConfig( $file ) as $action => $class ) {
+
+            $this->registerAction( (string) $action, (string) $class );
+        }
+    }
+
+    /**
+     * registerCliCommand() for each entry of `config/<file>.php`: command => action name.
+     *
+     * @param  string $file
+     * @return void
+     */
+    protected function registerCliCommandsFromConfig( $file = 'cli_commands' ) {
+
+        foreach ( $this->registrationConfig( $file ) as $command => $action ) {
+
+            $this->registerCliCommand( (string) $command, (string) $action );
+        }
+    }
+
+    /**
+     * registerRestApiRoute() for each route of `config/<file>.php`: version =>
+     * route => HTTP method => [ 'class' => controller, 'conf' => the route's configuration ].
+     *
+     * @param  string $file
+     * @return void
+     */
+    protected function registerRestApiRoutesFromConfig( $file = 'rest_routes' ) {
+
+        foreach ( $this->registrationConfig( $file ) as $version => $routes ) {
+
+            foreach ( (array) $routes as $route => $methods ) {
+
+                foreach ( (array) $methods as $method => $r ) {
+
+                    $this->registerRestApiRoute( (string) $version, (string) $route, (string) $method,
+                        (string) $r['class'], (array) ( $r['conf'] ?? [] ) );
+                }
+            }
+        }
+    }
+
+    /**
+     * registerJob() for each entry of `config/<file>.php`: job name =>
+     * [ 'command', 'schedule', 'params', 'description' ].
+     *
+     * `schedule` is a cron expression, an @alias or 'off', or one derived per
+     * install and per job from jobSeed(): [ 'spread' => 'daily' ],
+     * [ 'spread' => 'weekly' ], [ 'spread' => 'hourly', 'interval' => 6 ]
+     * (hours) or [ 'spread' => 'minutely', 'interval' => 15 ]. A job without a
+     * command, or with a spread not named here, is not registered.
+     *
+     * `while_updates_pending` true lets schedule-run run the job while schema
+     * updates are pending, when it runs no other: its controller's
+     * needsCurrentSchema() must answer false (ScheduleCliTest holds that).
+     *
+     * @param  string $file
+     * @return void
+     */
+    protected function registerJobsFromConfig( $file = 'jobs' ) {
+
+        foreach ( $this->registrationConfig( $file ) as $name => $job ) {
+
+            $name     = (string) $name;
+            $schedule = $job['schedule'] ?? null;
+
+            if ( is_array( $schedule ) ) {
+
+                $seed = $this->jobSeed( $name );
+
+                switch ( $schedule['spread'] ?? null ) {
+
+                    case 'daily':
+                        $schedule = \OWA\Core\Cron::dailySpreadFor( $seed );
+                        break;
+
+                    case 'weekly':
+                        $schedule = \OWA\Core\Cron::weeklySpreadFor( $seed );
+                        break;
+
+                    case 'minutely':
+                        $schedule = \OWA\Core\Cron::minutelySpreadFor( $seed, (int) ( $schedule['interval'] ?? 15 ) );
+                        break;
+
+                    case 'hourly':
+                        $schedule = \OWA\Core\Cron::hourlySpreadFor( $seed, (int) ( $schedule['interval'] ?? 6 ) );
+                        break;
+
+                    default:
+                        $schedule = null;
+                }
+            }
+
+            if ( empty( $job['command'] ) || ! is_string( $schedule ) || $schedule === '' ) {
+
+                \OWA\Core\CoreAPI::notice( sprintf(
+                    'Job %s in %s needs a command and a schedule; not registering it.', $name, $file ) );
+
+                continue;
+            }
+
+            $this->registerJob( $name, (string) $job['command'], $schedule,
+                (array) ( $job['params'] ?? [] ), (string) ( $job['description'] ?? '' ),
+                ! empty( $job['while_updates_pending'] ), $job['retry'] ?? null );
+        }
+    }
+
+    /**
+     * registerSettingsPage() for each of `config/<file>.php`'s `pages`, then
+     * registerSettingsFieldSet() for each of its `fieldsets`.
+     *
+     * @param  string $file
+     * @return void
+     */
+    protected function registerAdminPanelsFromConfig( $file = 'admin_panels' ) {
+
+        $config = $this->registrationConfig( $file );
+
+        foreach ( (array) ( $config['pages'] ?? [] ) as $page ) {
+
+            $this->registerSettingsPage( $page );
+        }
+
+        foreach ( (array) ( $config['fieldsets'] ?? [] ) as $set ) {
+
+            $this->registerSettingsFieldSet( $set );
+        }
+    }
+
+    /**
+     * registerSettingsFieldSet() for each entry of `config/<file>.php`.
+     *
+     * @param  string $file
+     * @return void
+     */
+    protected function registerSettingsFieldSetsFromConfig( $file ) {
+
+        foreach ( $this->registrationConfig( $file ) as $set ) {
+
+            $this->registerSettingsFieldSet( $set );
+        }
+    }
+
+    /**
+     * Report nav from `config/<file>.php`: nav group => subgroup name => item.
+     *
+     * Each item is added with addNavigationSubGroup(), then each of its
+     * `links` with addNavigationLinkInSubGroup(). An item or link names a
+     * report id in `report` (reportRef()) or its link params in `ref`, gives
+     * `anchortext`, and optionally `order` and `priviledge` (default
+     * view_reports); an item optionally `icon_class` (default DEFAULT_NAV_ICON).
+     *
+     * @param  string $file
+     * @return void
+     */
+    protected function registerNavigationFromConfig( $file = 'navigation' ) {
+
+        foreach ( $this->registrationConfig( $file ) as $group => $subgroups ) {
+
+            foreach ( (array) $subgroups as $name => $item ) {
+
+                $this->addNavigationSubGroup( (string) $name, $this->navigationConfigRef( $item ),
+                    (string) $item['anchortext'], $item['order'] ?? null,
+                    $item['priviledge'] ?? 'view_reports', (string) $group,
+                    $item['icon_class'] ?? self::DEFAULT_NAV_ICON );
+
+                foreach ( (array) ( $item['links'] ?? [] ) as $link ) {
+
+                    $this->addNavigationLinkInSubGroup( (string) $name, $this->navigationConfigRef( $link ),
+                        (string) $link['anchortext'], $link['order'] ?? null,
+                        $link['priviledge'] ?? 'view_reports', (string) $group );
+                }
+            }
+        }
+    }
+
+    /**
+     * A nav config entry's link: reportRef() of its `report`, else its `ref`.
+     *
+     * @param  array<string, mixed> $entry
+     * @return string|array<string, string>
+     */
+    private function navigationConfigRef( array $entry ) {
+
+        return isset( $entry['report'] ) ? $this->reportRef( (string) $entry['report'] ) : $entry['ref'];
     }
 
     /**
@@ -1336,18 +2398,44 @@ abstract class Module {
      * Implemntations can be overridden by other modules if they share the same key so consider using
      * modules namespacing for the key (i.e. module_name.key) to avoid conflicts.
      *
-     * @param    $type	string	the type/category of implementation		actions|event_queues
-     * @param    $key  string	the key name of the specific implmentation
-     * @param    $class_name     string    the name of the class
-     * @param    $file           string    the partial path to the file housing the class withing the module dir
-     *
+     * @param string $type       the type/category of implementation: actions|event_queues
+     * @param string $key        the key name of the specific implmentation
+     * @param string $class_name the name of the class, PSR-4 autoloadable
+     * @param array<mixed>|string $params passed to the class's constructor. A class file path here
+     *                                     (with the array after it) is ignored.
+     * @param array<mixed> $legacy_params the constructor's array, when $params is a path
+     * @return void
      */
-    function registerImplementation($type, $key, $class_name, $file, $params = []) {
+    public function registerImplementation( $type, $key, $class_name, $params = [], $legacy_params = [] ) {
 
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-        $file = $this->path . $file;
-        $class_info = array($class_name, $file, $params);
-        $s->setMapValue($type, $key, $class_info);
+        if ( is_string( $params ) ) {
+
+            $params = $legacy_params;
+        }
+
+        // The second element is a class file path, kept empty so the shape stays.
+        $this->setServiceMapValue( $type, $key, [ $class_name, '', $params ] );
+    }
+
+    /**
+     * A value in one of the service's maps: at once for OWA's modules; for an
+     * extension, once the service adds it (pending_registrations).
+     *
+     * @param  string $map
+     * @param  string $key
+     * @param  mixed  $value
+     * @return void
+     */
+    private function setServiceMapValue( $map, $key, $value ) {
+
+        if ( \OWA\Core\Extensions::isExtension( $this ) ) {
+
+            $this->pending_registrations[] = [ 'map', $map, $key, $value ];
+
+            return;
+        }
+
+        \OWA\Core\CoreAPI::serviceSingleton()->setMapValue( $map, $key, $value );
     }
 
     /**
@@ -1363,22 +2451,22 @@ abstract class Module {
      *        regular       = properties that are set by clients
      *        derived          = properties that are derived from or dependant on other properties
      *
-     * @param array $properties an associative array of tracking properties
+     * @param array<string, array<string, mixed>> $properties an associative array of tracking properties
      *
      * Example:
      *
-     *         'REMOTE_HOST'        => array(
-     *            'default_value'        => array( 'owa_trackingEventHelpers::remoteHostDefault' ),
-     *            'required'            => true,
-     *            'data_type'            => 'string',
-     *            'filter'            => true
-     *        )
+     *         'HTTP_USER_AGENT' => [
+     *             'callbacks' => [ '\\OWA\\Module\\Base\\Classes\\TrackingEventHelpers::userAgentDefault' ],
+     *             'required'  => true,
+     *             'data_type' => 'string',
+     *         ]
      *
      *
      * The key of the array is the name the property
+     *
+     * @return void
      */
-
-    function registerTrackingProperties( $type, $properties = array() ) {
+    public function registerTrackingProperties( $type, $properties = [] ) {
 
         switch( strtolower( $type ) ) {
 
@@ -1400,11 +2488,9 @@ abstract class Module {
 
         if ( is_array( $properties ) && $map_key ) {
 
-            $s = \OWA\Core\CoreAPI::serviceSingleton();
-
             foreach ( $properties as $k => $property ) {
 
-                $s->setMapValue( $map_key, $k, $property);
+                $this->setServiceMapValue( $map_key, $k, $property );
             }
         }
     }
@@ -1414,8 +2500,10 @@ abstract class Module {
      *
      * This method is called by a module's constructor
      * and should be redefined in a concrete module class.
+     *
+     * @return mixed unread: the constructor ignores it
      */
-    function registerApiMethods() {
+    public function registerApiMethods() {
 
         return false;
     }
@@ -1425,8 +2513,10 @@ abstract class Module {
      *
      * This method is called by a module's constructor
      * and should be redefined in a concrete module class.
+     *
+     * @return mixed unread: the constructor ignores it
      */
-    function registerCliCommands() {
+    public function registerCliCommands() {
 
         return false;
     }
@@ -1435,19 +2525,10 @@ abstract class Module {
      * Abstract method for registering scheduled jobs.
      *
      * Called by a module's constructor; redefine in a concrete module class.
-     */
-    function registerJobs() {
-
-        return false;
-    }
-
-    /**
-     * Abstract method for registering individual Metrics
      *
-     * This method is called by a module's constructor
-     * and should be redefined in a concrete module class.
+     * @return mixed unread: the constructor ignores it
      */
-    function registerMetrics() {
+    public function registerJobs() {
 
         return false;
     }
@@ -1457,8 +2538,10 @@ abstract class Module {
      *
      * This method is called by a module's constructor
      * and should be redefined in a concrete module class.
+     *
+     * @return mixed unread: the constructor ignores it
      */
-    function registerDimensions() {
+    public function registerDimensions() {
 
         return false;
     }
@@ -1466,30 +2549,39 @@ abstract class Module {
     /**
      * Abstract method for registering individual Filter Methods
      *
-     * This method is called by a module's constructor
-     * and should be redefined in a concrete module class.
+     * Called for every loaded module by Service::initializeFramework(), and
+     * redefined in a concrete module class.
+     *
+     * @return mixed unread: the constructor ignores it
      */
-    function registerFilters() {
+    public function registerFilters() {
 
         return false;
     }
 
     /**
      * Retuns internal struct array used for saving link infos
-     * @param string $ref
+     *
+     * @param string|array<string, string> $ref
      * @param string $anchortext
-     * @param integer $order
+     * @param int|null $order
      * @param string $priviledge
-     * @return array
+     * @param string $icon_class
+     * @return NavLink
      */
     private function getLinkStruct($ref,$anchortext,$order,$priviledge, $icon_class = '') {
-        return array('ref' => $ref,
+        return ['ref' => $ref,
                     'anchortext' => $anchortext,
                     'order' => $order,
                     'priviledge' => $priviledge,
-                    'icon_class' => $icon_class);
+                    'icon_class' => $icon_class];
     }
 
+    /**
+     * @param string               $name
+     * @param array<string, mixed> $map  the queue's configuration, name => value
+     * @return void
+     */
     protected function registerEventQueue( $name, $map ) {
 
         $map['queue_name'] = $name;
@@ -1498,5 +2590,3 @@ abstract class Module {
     }
 
 }
-
-?>

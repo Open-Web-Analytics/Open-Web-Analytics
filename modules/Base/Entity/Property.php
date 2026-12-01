@@ -7,17 +7,15 @@ namespace OWA\Module\Base\Entity;
  *
  * Holds what the thing IS -- name, domain, description -- as opposed to how it
  * is measured, which belongs to the observation profiles beneath it. A property
- * may have several profiles, which is what lets two schema generations run side
- * by side and what lets one website be measured more than one way.
+ * may have several profiles, which lets one website be measured more than one
+ * way.
  *
- * ACCESS IS GRANTED HERE, not on the profile. Someone who may see a website
- * should see its measurements: a per-profile grant would mostly express "you
- * may read the v1 data but not the v2 data", which nobody wants and which would
- * silently split a user's view at cutover (PLAN.html §3.5).
+ * ACCESS IS GRANTED HERE, not on the profile: someone who may see a website
+ * should see its measurements.
  */
 class Property extends \OWA\Core\Entity {
 
-    function __construct() {
+    public function __construct() {
 
         $this->setTableName( 'property' );
         $this->setCachable();
@@ -35,9 +33,7 @@ class Property extends \OWA\Core\Entity {
 
         /*
          * The domain describes the website, so it lives here rather than on the
-         * profile -- two profiles measuring one website necessarily share it,
-         * which is exactly what md5( domain ) as an identifier made impossible
-         * before identity was decoupled from it.
+         * profile -- two profiles measuring one website necessarily share it.
          */
         $domain = new \OWA\Module\Base\Classes\DbColumn( 'domain', OWA_DTD_VARCHAR255 );
         $domain->setIndex();
@@ -87,27 +83,48 @@ class Property extends \OWA\Core\Entity {
          */
         $archived_date = new \OWA\Module\Base\Classes\DbColumn( 'archived_date', OWA_DTD_BIGINT );
         $this->setProperty( $archived_date );
+
+        /*
+         * The domain's host (Spam\Hosts::of()) while this is a live web
+         * Property, NULL otherwise: archived, an app, or no domain. UNIQUE, so
+         * two live Properties cannot share a host, and any number of archived
+         * ones can. create() and update() keep it in step with domain,
+         * property_type and archived_date (liveHost()); Update103 adds it to an
+         * existing table.
+         */
+        $live_host = new \OWA\Module\Base\Classes\DbColumn( 'live_host', OWA_DTD_VARCHAR255 );
+        $live_host->setNullable();
+        $this->setProperty( $live_host );
+        $this->addUniqueIndex( self::LIVE_HOST_INDEX, [ 'live_host' ] );
     }
 
-    /** Web is the default: every Property that existed before types did is one. */
+    /** The UNIQUE index on live_host. */
+    const LIVE_HOST_INDEX = 'live_host_unique';
+
+    /** Web is the default, and what every Property migrated from 1.x is. */
     const TYPE_WEB = 'web';
     const TYPE_APP = 'app';
 
-    /** What a person is shown for each kind. */
+    /**
+     * What a person is shown for each kind.
+     *
+     * @return array<string, string> type => label
+     */
     public static function types() {
 
-        return array(
-            self::TYPE_WEB => 'A website',
-            self::TYPE_APP => 'An app',
-        );
+        return [
+            self::TYPE_WEB => \OWA\Core\CoreAPI::t( 'A website' ),
+            self::TYPE_APP => \OWA\Core\CoreAPI::t( 'An app' ),
+        ];
     }
 
     /**
      * What kind of thing this Property is.
      *
-     * Falsy means web. The column is added by a migration and is NULL on rows
-     * that predate it, and every one of those is a website -- they were minted
-     * from sites that had domains.
+     * Falsy means web: a NULL is a row minted from a 1.x site, which had a
+     * domain.
+     *
+     * @return string
      */
     public function getPropertyType() {
 
@@ -116,7 +133,11 @@ class Property extends \OWA\Core\Entity {
         return $type !== '' ? $type : self::TYPE_WEB;
     }
 
-    /** Does this Property describe a website? */
+    /**
+     * Does this Property describe a website?
+     *
+     * @return bool
+     */
     public function isWebProperty() {
 
         return $this->getPropertyType() === self::TYPE_WEB;
@@ -128,11 +149,80 @@ class Property extends \OWA\Core\Entity {
      * See Site::isArchived(). Archiving a Property archives its Profiles too,
      * because a Property is how a person says "this website" and removing it
      * means removing the ways it was being watched.
+     *
+     * @return bool
      */
     public function isArchived() {
 
         return (bool) $this->get('archived_date');
     }
-}
 
-?>
+    /**
+     * What live_host holds for this row: the domain's host while this is a
+     * live web Property, else null.
+     *
+     * @return string|null
+     */
+    public function liveHost() {
+
+        if ( $this->isArchived() || ! $this->isWebProperty() ) {
+
+            return null;
+        }
+
+        $host = \OWA\Module\Base\Classes\Spam\Hosts::of( (string) $this->get( 'domain' ) );
+
+        return $host !== '' ? $host : null;
+    }
+
+    /**
+     * @return bool
+     */
+    public function create() {
+
+        $this->syncLiveHost();
+
+        return parent::create();
+    }
+
+    /**
+     * @param  string $where
+     * @return bool
+     */
+    public function update( $where = '' ) {
+
+        $this->syncLiveHost();
+
+        return parent::update( $where );
+    }
+
+    /**
+     * Set live_host from the row's other columns before a write.
+     *
+     * Before Update103 the table has no such column, and cmd=property runs
+     * then (to archive the duplicates Update103 refuses): the column is left
+     * out of this object's writes.
+     *
+     * @return void
+     */
+    protected function syncLiveHost() {
+
+        if ( ! in_array( 'live_host', \OWA\Core\CoreAPI::dbSingleton()->listColumns( $this->getTableName() ), true ) ) {
+
+            unset( $this->properties['live_host'] );
+
+            return;
+        }
+
+        $host = $this->liveHost();
+
+        if ( $host === null ) {
+
+            $this->clear( 'live_host' );
+
+        } else {
+
+            $this->set( 'live_host', $host );
+        }
+    }
+}

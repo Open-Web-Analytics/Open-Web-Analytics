@@ -1,12 +1,6 @@
 <?php
 namespace OWA\Core\Db;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-
 /**
  * PDO transport, shared by every PDO-based driver.
  *
@@ -17,19 +11,14 @@ namespace OWA\Core\Db;
  *
  * WHY THE BUILDER STILL INTERPOLATES
  * ----------------------------------
- * NOTE: query() DOES prepare and bind when it is handed parameters -- see the
- * $params path below, which is how inserts and constrained selects run. What
- * follows describes the builder, which is a separate thing and still
- * interpolates.
+ * query() DOES prepare and bind when it is handed parameters -- see the
+ * $params path below, which is how inserts and constrained selects run. The
+ * builder is a separate thing and interpolates.
  *
- * The builder deliberately does not use placeholders throughout,
- * and that is not laziness. OWA's reporting layer composes its SQL
- * dynamically -- Db's builder assembles select lists, joins, group-bys and
- * constraints from a registry at runtime, and ResultSetManager drives it -- so
- * the statement text is not known until the moment it runs, and the values are
- * interpolated into it by the builder. Converting that to placeholders means
- * rewriting the builder, which is a much larger change than swapping a
- * transport and is not what this driver is for.
+ * OWA's reporting layer composes its SQL dynamically -- Db's builder assembles
+ * select lists, joins, group-bys and constraints from a registry at runtime,
+ * and ResultSetManager drives it -- so the statement text is not known until
+ * the moment it runs, and the values are interpolated into it by the builder.
  *
  * THE QUOTING TRAP
  * ----------------
@@ -40,12 +29,14 @@ namespace OWA\Core\Db;
  *
  * mysqli_real_escape_string() escapes without adding quotes. PDO::quote() adds
  * them -- quote("O'Brien") is "'O''Brien'". Returning that verbatim would
- * produce `col = ''O''Brien''` and break every query in the application, with
- * reporting hit hardest since that is where the dynamic construction lives. So
- * prepare() strips the outer pair that quote() adds. PdoDriverTest pins this;
- * it is the single easiest thing to get wrong here.
+ * produce `col = ''O''Brien''` and break every query in the application. So
+ * prepare() strips the outer pair that quote() adds. PdoDriverTest pins this.
+ *
+ * A row: column => value, every value a string or NULL.
+ *
+ * @phpstan-type Row array<string, string|null>
+ * @phpstan-import-type Bindings from \OWA\Core\Db
  */
-
 abstract class Pdo extends \OWA\Core\Db
 {
 
@@ -59,7 +50,11 @@ abstract class Pdo extends \OWA\Core\Db
      */
     protected $connect_failed = false;
 
-    /** The statement most recently executed, for getAffectedRows(). */
+    /**
+     * The statement most recently executed, for getAffectedRows().
+     *
+     * @var \PDOStatement|null
+     */
     protected $last_statement;
 
     /**
@@ -84,7 +79,10 @@ abstract class Pdo extends \OWA\Core\Db
      */
     abstract protected function sessionSqlMode();
 
-    function connect() {
+    /**
+     * @return bool
+     */
+    public function connect() {
 
         if ( $this->connect_failed ) {
 
@@ -95,7 +93,7 @@ abstract class Pdo extends \OWA\Core\Db
 
             $dsn = $this->dsn();
 
-            $options = array(
+            $options = [
                 // Failures surface as exceptions and are converted to the falsy
                 // returns callers already handle -- see query(). Silent mode
                 // would mean checking errorInfo() after every call and is easier
@@ -103,21 +101,17 @@ abstract class Pdo extends \OWA\Core\Db
                 \PDO::ATTR_ERRMODE            => \PDO::ERRMODE_EXCEPTION,
                 \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
                 \PDO::ATTR_PERSISTENT         => (bool) $this->getConnectionParam('persistant'),
-                // Server-side prepares would gain nothing here (no placeholders
-                // are used) and change quote()/error timing, so keep the driver
-                // behaving like the transport it replaces.
+                // Emulated: PDO substitutes the positional placeholders of a
+                // query with bindings itself, so each query is one round trip
+                // and quote() and error timing match the mysqli transport.
                 \PDO::ATTR_EMULATE_PREPARES   => true,
                 // Columns come back as STRINGS, as mysqli returns them.
                 //
-                // Without this PDO returns native types on mysqlnd, so an
-                // integer column arrives as int where it used to be '1'. That is
-                // not cosmetic: it changes `===` comparisons throughout, and it
-                // changes the REST API's JSON, where counts would start
-                // serialising as numbers instead of quoted strings -- a public
-                // contract change smuggled in by a transport swap. Caught by
-                // DbDriverSqlParityTest::testBothDriversReturnTheSameRows.
+                // Without this PDO returns native types on mysqlnd, which changes `===`
+                // comparisons throughout and the REST API's JSON, where counts would serialise
+                // as numbers instead of quoted strings. DbDriverSqlParityTest holds this.
                 \PDO::ATTR_STRINGIFY_FETCHES  => true,
-            );
+            ];
 
             try {
 
@@ -146,16 +140,11 @@ abstract class Pdo extends \OWA\Core\Db
 
             if ( $mode !== null ) {
 
-                $this->query( sprintf( "SET SESSION sql_mode='%s'", $this->prepare( $mode ) ) );
+                $this->query( 'SET SESSION sql_mode = ?', [ (string) $mode ] );
             }
         }
 
-        $this->connection_status = (bool) $this->connection;
-
-        if ( ! $this->connection_status ) {
-
-            $this->connectFailed();
-        }
+        $this->connection_status = true;
 
         return $this->connection_status;
     }
@@ -169,17 +158,14 @@ abstract class Pdo extends \OWA\Core\Db
      * should degrade instead.
      *
      * @param string $sql
-     * @return \PDOStatement|false
+     * @param Bindings $params
+     * @return \PDOStatement|bool  true for a statement with no result set
      */
-    function query( $sql, array $params = array() ) {
+    public function query( $sql, array $params = [] ) {
 
         if ( $this->connection_status == false ) {
 
-            \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
-
             $connected = $this->connect();
-
-            \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
 
             if ( ! $connected ) {
 
@@ -191,10 +177,10 @@ abstract class Pdo extends \OWA\Core\Db
 
         $this->e->debug( sprintf('Query: %s', $sql) );
 
-        $this->result     = array();
-        $this->new_result = false;
+        $this->num_queries++;
 
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__, $sql);
+        $this->result     = [];
+        $this->new_result = false;
 
         try {
 
@@ -284,8 +270,6 @@ abstract class Pdo extends \OWA\Core\Db
             return false;
         }
 
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
-
         $this->last_statement = $statement;
 
         // A statement with NO RESULT SET reports success as `true`, which is
@@ -298,7 +282,10 @@ abstract class Pdo extends \OWA\Core\Db
         return $this->new_result;
     }
 
-    function close() {
+    /**
+     * @return void
+     */
+    public function close() {
 
         // PDO closes on refcount drop; there is no explicit close. Clearing the
         // handle is the close, and it must also clear the latch so a later
@@ -318,9 +305,10 @@ abstract class Pdo extends \OWA\Core\Db
      * `=== null` and returning an array would change what they see.
      *
      * @param string $sql
-     * @return array|null
+     * @param Bindings $params
+     * @return list<Row>|null
      */
-    function get_results( $sql, array $params = array() ) {
+    public function get_results( $sql, array $params = [] ) {
 
         if ( $sql ) {
 
@@ -350,23 +338,22 @@ abstract class Pdo extends \OWA\Core\Db
      * get_results() builds a PHP array of the whole result before the caller
      * sees a single row, which is right for the small result sets most callers
      * ask for and wrong for a query whose rows are the work rather than the
-     * answer. One assoc array per row is about 460 bytes once PHP's overhead is
-     * counted -- measured at 46MB per 100,000 rows -- so a caller that only
-     * ever looks at one row at a time pays for all of them at once.
+     * answer: one assoc array per row is about 460 bytes once PHP's overhead is
+     * counted, so a caller that only ever looks at one row at a time would pay
+     * for all of them at once.
      *
      * The driver's own buffer still holds the result; what this avoids is the
-     * second, far more expensive copy in PHP arrays. Measured on the funnel:
-     * 30MB to 2MB, with no change in time.
+     * second, far more expensive copy in PHP arrays.
      *
      * Yields nothing at all when the query failed or matched no rows, which is
      * the same non-answer get_results() gives as null -- a foreach over it
      * simply does not run.
      *
      * @param  string $sql
-     * @param  array  $params
-     * @return \Generator
+     * @param  Bindings $params
+     * @return \Generator<int, Row, mixed, void>
      */
-    function get_result_iterator( $sql, array $params = array() ) {
+    public function get_result_iterator( $sql, array $params = [] ) {
 
         if ( $sql ) {
 
@@ -389,9 +376,10 @@ abstract class Pdo extends \OWA\Core\Db
      * failed, since a failed query has no row either.
      *
      * @param string $sql
-     * @return array|null
+     * @param Bindings $params
+     * @return Row|null
      */
-    function get_row( $sql, array $params = array() ) {
+    public function get_row( $sql, array $params = [] ) {
 
         $result = $this->query( $sql, $params );
 
@@ -412,10 +400,10 @@ abstract class Pdo extends \OWA\Core\Db
      * pair PDO::quote() contributes has to come back off. Anything else emits
      * `col = ''value''` and breaks every query in the application.
      *
-     * @param string $string
-     * @return string
+     * @param string|null $string
+     * @return string|null  null for null
      */
-    function prepare( $string ) {
+    public function prepare( $string ) {
 
         if ( is_null( $string ) ) {
 
@@ -446,19 +434,15 @@ abstract class Pdo extends \OWA\Core\Db
     }
 
     /**
-     * The PDO type for a bound value.
-     *
-     * Booleans go as int, not PARAM_BOOL: OWA stores them in TINYINT(1) columns
-     * and PARAM_BOOL round-trips as '' for false on some drivers, which lands as
-     * 0 under a permissive sql_mode and fails outright under a strict one.
-     */
-    /**
      * How many positional placeholders a statement carries.
      *
      * String literals are skipped so a '?' inside quoted text is not counted.
      * This driver assembles SQL from column names and bindValue() returns, so
      * quoted text is rare -- but a miscount here would refuse a legitimate
      * query, which is worse than the problem being guarded against.
+     *
+     * @param  string $sql
+     * @return int
      */
     public static function countPlaceholders( $sql ) {
 
@@ -505,6 +489,16 @@ abstract class Pdo extends \OWA\Core\Db
         return $count;
     }
 
+    /**
+     * The PDO type for a bound value.
+     *
+     * Booleans go as int, not PARAM_BOOL: OWA stores them in TINYINT(1) columns
+     * and PARAM_BOOL round-trips as '' for false on some drivers, which lands as
+     * 0 under a permissive sql_mode and fails outright under a strict one.
+     *
+     * @param  scalar|null $value
+     * @return int a \PDO::PARAM_ constant
+     */
     private static function paramType( $value ) {
 
         if ( is_null( $value ) ) {
@@ -520,7 +514,10 @@ abstract class Pdo extends \OWA\Core\Db
         return \PDO::PARAM_STR;
     }
 
-    function getAffectedRows() {
+    /**
+     * @return int
+     */
+    public function getAffectedRows() {
 
         return $this->last_statement instanceof \PDOStatement
             ? $this->last_statement->rowCount()

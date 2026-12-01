@@ -1,182 +1,299 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Pagination
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * @phpstan-import-type PeriodInfo from \OWA\Module\Base\Classes\TimePeriod
+ * @phpstan-import-type Readiness from \OWA\Module\Base\Classes\Cube\Status
+ * @phpstan-type Cell array<string, mixed>
+ * @phpstan-type ResultRow array<string, Cell>
+ * @phpstan-type RelatedDimensions array<string, list<array{name: string, label: string, description: string, group_label: string, data_type: string}>>
+ * @phpstan-type RelatedMetrics array<string, list<array{name: string, label: string, description: string, group: string, group_label: string, metric_type: string}>>
  */
 class PaginatedResultSet {
 
     /**
      * Unique hash of result set used by front end
      * to see if there are any changes.
+     *
+     * @var string|null
      */
-    var $guid;
-	
-	/**
-     * Time period of the results
-     * @object
-     */
-    var $timePeriod;
+    public $guid;
     
-    var $resultsPerPage = 25;
+    /**
+     * Time period of the results
+     *
+     * @var PeriodInfo|null
+     */
+    public $timePeriod;
+    
+    /** @var int|null */
+    public $resultsPerPage = 25;
     
     /**
      * The total number of result rows available
      * in the database
+     *
+     * @var int
      */
-    var $resultsTotal = 0;
+    public $resultsTotal = 0;
     
     /**
      * The total number of result rows
      * contained in this result set
+     *
+     * @var int|null
      */
-    var $resultsReturned;
+    public $resultsReturned;
     
-    var $sortColumn;
+    /** @var string|null */
+    public $sortColumn;
     
-    var $sortOrder;
+    /** @var string|null asc or desc */
+    public $sortOrder;
 
     /**
      * Aggregate values for metrics
+     *
+     * @var ResultRow name => cell
      */
-    var $aggregates = [];
-	
-	/**
+    public $aggregates = [];
+    
+    /**
      * Data set rows
+     *
+     * @var array<int, ResultRow> each row name => cell
      */
-	var $resultsRows = [];
-	
-	/**
+    public $resultsRows = [];
+    
+    /**
      * Labels for metrics and dimensions
+     *
+     * @var array<string, string|null>|null
      */
-    var $labels;
-	
-	/**
+    public $labels;
+    
+    /**
      * Convienence flag set when there are
      * additional pages of results
+     *
+     * @var bool|null
      */
-    var $more;
+    public $more;
     
-    var $page = 1;
+    /** @var int|null */
+    public $page = 1;
     
     /**
      * Total number of pages of results available
+     *
+     * @var float|null
      */
-    var $total_pages;
+    public $total_pages;
 
     /**
      * The API URL that produces the results
+     *
+     * @var string|null
      */
-    var $self;
+    public $self;
 
     /**
      * The API URL that produces the next page of results
+     *
+     * @var string|null
      */
-    var $next;
+    public $next;
 
     /**
      * The API URL that produces the previous page of results
+     *
+     * @var string|null
      */
-    var $previous;
+    public $previous;
+
+    /**
+     * The query that produced these results, as base.reportQueryAjax and
+     * POST base/v2/reports take it, with this page and page size: in place
+     * of self, next and previous on those (echoQuery()). Null otherwise.
+     *
+     * @var array<string, mixed>|null
+     */
+    public $query = null;
+
+    /** @var array<string, list<array<string, string>>>|null the filters `query` echoes; null for links */
+    private $echo_filters = null;
+
+    /**
+     * The result set carries its query (`query`) in place of the links, with
+     * the filters as the request gave them.
+     *
+     * @param  array<string, list<array<string, string>>> $filters field => parts
+     * @return void
+     */
+    public function echoQuery( array $filters ) {
+
+        $this->echo_filters = $filters;
+    }
 
     /**
      * The base API URL that is used to construct client side pagination links.
      * Does not contain any 'page' params.
+     *
+     * @var string|null
      */
-    var $base_url;
+    public $base_url;
 
     /**
      * The list of related dimensions that can be added to the result set
      *
+     * @var RelatedDimensions family => dimensions
      */
-    var $relatedDimensions = [];
+    public $relatedDimensions = [];
 
     /**
      * The list of related metrics that can be added to the result set
      *
+     * @var RelatedMetrics group => metrics
      */
-    var $relatedMetrics = [];
+    public $relatedMetrics = [];
     
     /**
      * The list of params that make up the query
      *
+     * @var array<string, mixed>|null
      */
-    var $queryParams;
+    public $queryParams;
     
-    var $errors;
+    /**
+     * When the newest data this result reads was built, as unix seconds: the
+     * cube moves only when a build runs, so this is what the numbers are "as
+     * of". Null with no rows, or where it does not apply.
+     *
+     * @var int|null
+     */
+    public $asOf = null;
+
+    /**
+     * Why there is no data to query, when there is none: the Property's cube
+     * does not exist yet. Classes\Cube\Status::readinessOfProperty(). Null otherwise.
+     *
+     * Set instead of querying, so a client can tell "not ready" from a real
+     * zero -- an empty result set alone cannot say which.
+     *
+     * @var Readiness|null
+     */
+    public $notReady = null;
+
+    /**
+     * Why there are no numbers, when the database refused or timed out a
+     * statement the answer was built from: in place of the rows, which would
+     * read as zeros. Null otherwise.
+     *
+     * @var string|null
+     */
+    public $unavailable = null;
+
+    /**
+     * The ISO 4217 exponent of the Property's currency (Currency::exponent()):
+     * how many digits of a currency value are below the major unit. A chart
+     * divides by 10 to this, as the server's own formatting does: 0 for JPY,
+     * 3 for KWD.
+     *
+     * @var int
+     */
+    public $currencyExponent = Currency::DEFAULT_EXPONENT;
+
+    /**
+     * How many rows the query has in all, counted apart from the page
+     * (ResultSetManager::countPages()), and whether that is a lower bound:
+     * the count stops COUNT_PAGES_AHEAD pages past this one. Null where the
+     * query is not paged.
+     *
+     * @var int|null
+     */
+    public $totalRows = null;
+
+    /** @var bool whether there are more rows than totalRows */
+    public $totalCapped = false;
+
+    /**
+     * The comparison period, when the request asked for one (`compare`): its
+     * key, startDate, endDate and aggregates. Each metric cell then carries
+     * compare_value, compare_formatted_value and change. See CompareMerger.
+     *
+     * @var array<string, mixed>|null
+     */
+    public $compare = null;
+
+    /** @var list<string>|null */
+    public $errors;
 
     /**
      * The subset of $errors that mean the REQUEST was malformed.
      *
-     * Separate because most of $errors is routine: a denormalized dimension
-     * resolves only against certain entities, so an ordinary product report
-     * records "not a registered dimension" without anything being wrong. Only
-     * these should turn a response into a failure.
+     * Separate because $errors can hold routine entries, such as an unknown
+     * sort column. Only these should turn a response into a failure.
      *
-     * @var array
+     * @var list<string>
      */
-    var $request_errors = array();
+    public $request_errors = [];
 
 
-    function __construct() {
+    public function __construct() {
 
     }
 
-    function setLimit($limit) {
+    /**
+     * @param  int|null $limit
+     * @return void
+     */
+    public function setLimit($limit) {
 
         $this->resultsPerPage = $limit;
     }
 
-    function setPage($page) {
+    /**
+     * @param  int|null $page
+     * @return void
+     */
+    public function setPage($page) {
 
         $this->page = $page;
     }
 
-    function setMorePages() {
+    /**
+     * @return void
+     */
+    public function setMorePages() {
 
         $this->more = true;
     }
 
-    function calculateOffset() {
+    /**
+     * @return int
+     */
+    public function calculateOffset() {
 
         return $this->resultsPerPage * ($this->page - 1);
     }
 
-    function countResults( $results = [] ) {
-		
-		$results = $results ?: [];
-		
+    /**
+     * @param  array<mixed>|null $results
+     * @return void
+     */
+    public function countResults( $results = [] ) {
+        
+        $results = $results ?: [];
+        
         $this->resultsTotal = count( $results );
 
         if ($this->resultsPerPage) {
-	        
+            
             $this->total_pages = ceil( ( $this->resultsTotal + $this->calculateOffset() ) / $this->resultsPerPage );
-		
+        
             if ( $this->resultsTotal <= $this->resultsPerPage ) {
             // no more pages
             } else {
@@ -187,31 +304,96 @@ class PaginatedResultSet {
         }
     }
 
-    function getRowCount() {
+    /**
+     * @param  int  $rows
+     * @param  bool $capped there are more
+     * @return void
+     */
+    public function setTotalRows( $rows, $capped ) {
+
+        $this->totalRows   = max( 0, (int) $rows );
+        $this->totalCapped = (bool) $capped;
+
+        if ( $this->resultsPerPage ) {
+
+            $this->total_pages = max( 1, (int) ceil( $this->totalRows / $this->resultsPerPage ) );
+        }
+    }
+
+    /**
+     * Rows from another query after this page's own: as many as the page has
+     * room for. $fetched is how many that query read, a row past the page at most,
+     * and is counted with this page's (countResults()), so the pager and the
+     * next link reach them.
+     *
+     * @param array<ResultRow> $rows
+     * @param int   $fetched
+     * @return void
+     */
+    public function appendRows( array $rows, $fetched ) {
+
+        $room = max( 0, (int) $this->resultsPerPage - count( (array) $this->resultsRows ) );
+
+        $this->resultsRows     = array_merge( array_values( (array) $this->resultsRows ), array_slice( array_values( $rows ), 0, $room ) );
+        $this->resultsReturned = count( $this->resultsRows );
+        $this->resultsTotal    = (int) $this->resultsTotal + (int) $fetched;
+
+        if ( $this->resultsPerPage ) {
+
+            // A counted total is set by its caller (setTotalRows()); otherwise the rows read are what is known.
+            if ( $this->totalRows === null ) {
+
+                $this->total_pages = ceil( ( $this->resultsTotal + $this->calculateOffset() ) / $this->resultsPerPage );
+            }
+
+            if ( $this->resultsTotal > $this->resultsPerPage ) {
+
+                $this->setMorePages();
+            }
+        }
+
+        $this->setResultSetUrls( (array) $this->queryParams );
+        $this->createResultSetHash();
+    }
+
+    /**
+     * @return int
+     */
+    public function getRowCount() {
 
         return $this->resultsTotal;
     }
     
-    function setQueryParams( $params ) {
-	    
-	    $this->queryParams = $params;
+    /**
+     * @param  array<string, mixed> $params
+     * @return void
+     */
+    public function setQueryParams( $params ) {
+        
+        $this->queryParams = $params;
     }
 
-    function generate( $results, $query_params, $options = []) {
-		
-		$defaults = [
-			
-			'resultsPerPage'	=> 10,
-			'page'				=> 1
-		];
-		
+    /**
+     * @param  array<int, ResultRow> $results
+     * @param  array<string, mixed>  $query_params
+     * @param  array{resultsPerPage?: int|null, page?: int|null} $options
+     * @return array<int, ResultRow> the rows of this page
+     */
+    public function generate( $results, $query_params, $options = []) {
+        
+        $defaults = [
+            
+            'resultsPerPage'    => 10,
+            'page'              => 1
+        ];
+        
         if ( ! empty( $results ) ) {
-	        
-	        $options = \OWA\Core\Lib::setDefaultParams( $defaults, $options );
-			
-			$this->setPage( $options['page'] );
-		
-			$this->setLimit( $options['resultsPerPage'] );
+            
+            $options = \OWA\Core\Lib::setDefaultParams( $defaults, $options );
+            
+            $this->setPage( $options['page'] );
+        
+            $this->setLimit( $options['resultsPerPage'] );
         
             $this->countResults( $results );
 
@@ -231,49 +413,54 @@ class PaginatedResultSet {
         $this->setResultSetUrls( $query_params );
         
         // geenrated a unique hash of the results
-		$this->createResultSetHash();
+        $this->createResultSetHash();
 
         return $this->resultsRows;
     }
     
     /**
-	 * Constructs REST API request urls for the result set
-	 * (base, self, next and previous, etc.)
-	 */
-    function setResultSetUrls( $query_params ) {
-		
-		//owa_coreAPI::debug('result set urls query params: ' . $query_params);
-		
+     * Constructs REST API request urls for the result set
+     * (base, self, next and previous, etc.)
+     *
+     * @param  array<string, mixed> $query_params
+     * @return void
+     */
+    public function setResultSetUrls( $query_params ) {
+
+        if ( $this->echo_filters !== null ) {
+
+            $this->setQueryParams( $query_params );
+
+            unset( $query_params['constraints'] );
+
+            $this->query = $query_params + array_filter( $this->echo_filters );
+
+            if ( $this->page ) {
+
+                $this->query['page'] = (int) $this->page;
+            }
+
+            if ( $this->resultsPerPage ) {
+
+                $this->query['resultsPerPage'] = (int) $this->resultsPerPage;
+            }
+
+            return;
+        }
+
         $urls = [];
-        $auth = \OWA\Core\Auth::get_instance();
-        // base url
-        $apiKey = '';
-        
-        // if the REST API request was authorized with an apiKey then
-        // we need to add that to the urls.		
-        if ( $auth->getAuthMethod() === 'api_key' ) {
-            $apiKey = \OWA\Core\CoreAPI::getCurrentUserApiKey();
-        }
-        
         $api_url = \OWA\Core\CoreAPI::getSetting('base', 'rest_api_url');
-		
-		$this->base_url = $api_url;
-		
-		// add query params
-		$query_params['do'] 		= 'reports';
-		$query_params['module'] 	= 'base';
-		$query_params['version'] 	= 'v1';
-        $query_params['apiKey']	= $apiKey;
         
-        // if the REST API request was authorized using cookies then
-        // we need to add a nonce to the urls
-        if ( $auth->getAuthMethod() === 'cookies' ) {
-            $query_params['nonce'] = \OWA\Core\CoreAPI::createRestApiNonce( $query_params['version'], $query_params['module'], $query_params['do'] );
-        }
-		
+        $this->base_url = $api_url;
+        
+        // add query params
+        $query_params['do']         = 'reports';
+        $query_params['module']     = 'base';
+        $query_params['version']    = 'v1';
+        
         // add current page if any
         if ( $this->page ) {
-	        
+            
             $query_params['page'] = $this->page;
         }
         
@@ -289,43 +476,35 @@ class PaginatedResultSet {
         
         $urls['self'] = sprintf($link_template, $api_url, $q);
         
-        // if there's an apiKey then we need to sign the request
-        if ( $apiKey ) {
-        
-            $urls['self'] = \OWA\Core\CoreAPI::signRequestUrl( $urls['self'], $apiKey );
-        }
             
         $this->self = $urls['self'];
 
-		// build url for next page of result set
+        // build url for next page of result set
         if ( $this->more ) {
-	        
-	        $next_query_params = $query_params;
-	        
-	        if ($this->page) {
-		        
-	            $next_query_params['page'] = $query_params['page'] + 1;
-	            
-	        } else {
-		        
-	            $next_query_params['page'] = 2;
-	        }
-	
-	        $nq = $this->buildQueryString($next_query_params);
-	        
-	        $urls['next'] = sprintf($link_template, $api_url, $nq);
             
-            if ( $apiKey ) {
-	           $urls['next'] = \OWA\Core\CoreAPI::signRequestUrl( $urls['next'], $apiKey );
+            $next_query_params = $query_params;
+            
+            if ($this->page) {
+                
+                $next_query_params['page'] = $query_params['page'] + 1;
+                
+            } else {
+                
+                $next_query_params['page'] = 2;
             }
+    
+            $nq = $this->buildQueryString($next_query_params);
+            
+            $urls['next'] = sprintf($link_template, $api_url, $nq);
+            
             
             $this->next = $urls['next'];
         }
-		
-		// build previous url if page is greater than 2
+        
+        // build previous url if page is greater than 2
         if ( $this->page >=2 ) {
-	        
-	        $previous_query_params = $query_params;
+            
+            $previous_query_params = $query_params;
             
             $previous_query_params['page'] = $query_params['page'] - 1;
             
@@ -333,9 +512,6 @@ class PaginatedResultSet {
             
             $urls['previous'] = sprintf($link_template, $api_url, $pq);
             
-            if ( $apiKey ) {
-                $urls['previous'] = \OWA\Core\CoreAPI::signRequestUrl( $urls['previous'], $apiKey );
-            }
             
             $this->previous = $urls['previous'];
         }
@@ -344,169 +520,67 @@ class PaginatedResultSet {
         $this->setQueryParams( $query_params );
     }
     
-    function buildQueryString($params, $seperator = '&') {
+    /**
+     * @param  array<string, mixed> $params
+     * @param  string $seperator
+     * @return string
+     */
+    public function buildQueryString($params, $seperator = '&') {
 
-        $new = array();
-        // OWA's own API URLs, so the app namespace -- which is empty. The
-        // wire namespace still governs cookies and tracker params.
-        $ns = \OWA\Core\CoreAPI::appNs();
+        $new = [];
+        // OWA's own API URLs carry no prefix. CoreAPI::NS is on cookies and
+        // tracker params.
         foreach ($params as $k => $v) {
             
             if ($v) {
-                $new[$ns.$k] = $v;
+                $new[$k] = $v;
             }
         }
 
         return http_build_query($new,'', $seperator);
     }
     
-    function getResultSetAsArray() {
-
-        $set = array();
-
-        $set['labels'] = $this->labels;
-        $set['resultsRows'] = $this->resultsRows;
-        $set['count'] = $this->resultsTotal;
-        $set['page'] = $this->page;
-        $set['total_pages'] = $this->total_pages;
-        $set['more'] = $this->more;
-        $set['period'] = $this->getPeriodInfo();
-        return $set;
-    }
-
-    function setLabels($labels) {
+    /**
+     * @param  array<string, string|null> $labels
+     * @return void
+     */
+    public function setLabels($labels) {
 
         $this->labels = $labels;
     }
 
-    function displayPagination() {
-
-
-    }
-
-    function getPeriodInfo() {
-        return $this->periodInfo;
-    }
-
-    function setPeriodInfo($info) {
+    /**
+     * @param  PeriodInfo $info
+     * @return void
+     */
+    public function setPeriodInfo($info) {
         $this->timePeriod = $info;
     }
 
-    function getLabel($key) {
+    /**
+     * @param  string $key
+     * @return string|null|void
+     */
+    public function getLabel($key) {
 
         if (array_key_exists($key, $this->labels)) {
             return $this->labels[$key];
         }
     }
 
-    function getAllLabels() {
 
-        return $this->labels;
-    }
-
-
-    function formatResults( $format ) {
-
-        $formats = array('html' => 'resultSetToHtml',
-                         'json'    =>    'resultSetToJson',
-                         'xml'    =>    'resultSetToXml',
-                         'php'    =>    'resultSetToSerializedPhp',
-                         'csv'    =>    'resultSetToCsv',
-                         'debug' => 'resultSetToDebug');
-
-        if ( array_key_exists( $format, $formats ) ) {
-
-            $method = $formats[ $format ];
-
-            return $this->$method();
-
-        } else {
-
-            \OWA\Core\CoreAPI::debug("Format '$format' is not supported.");
-            return $this;
-        }
-    }
-
-    // @todo move this to a proper xml view
-    function resultSetToXml() {
-
-        $t = new \OWA\Core\Template;
-
-        $t->set_template('resultSetXml.php');
-        $t->set('rs', $this);
-
-        return $t->fetch();
-    }
-
-    //json formatting has been moved to owa_jsonView
-    function resultSetToJson() {
-
-        return $this;
-    }
-
-    function resultSetToDebug() {
-
-        return print_r($this, true);
-    }
-
-    function resultSetToSerializedPhp() {
-        return serialize($this);
-    }
-
-    function resultSetToHtml($class = 'dimensionalResultSet') {
-        $t = new \OWA\Core\Template;
-
-        $t->set_template('resultSetHtml.php');
-        $t->set('rs', $this);
-        $t->set('class', $class);
-
-        return $t->fetch();
-    }
-
-    function getDataRows() {
+    /**
+     * @return array<int, ResultRow>
+     */
+    public function getResultsRows() {
         return $this->resultsRows;
     }
 
-    function getResultsRows() {
-        return $this->resultsRows;
-    }
-
-    function addLinkToRowItem($item_name, $template, $subs) {
-
-
-        foreach ($this->resultsRows as $k => $row) {
-
-            $sub_array = array();
-
-            foreach ($subs as $sub) {
-                $sub_array[] = urlencode($this->resultsRows[$k][$sub]['value']);
-            }
-
-            $this->resultsRows[$k][$item_name]['link'] = vsprintf($template, $sub_array);
-        }
-
-    }
-
-    function getSeries($name) {
-
-        $rows = $this->getDataRows();
-
-        if ($rows) {
-            $series = array();
-            foreach ($rows as $row) {
-                foreach($row as $item) {
-                    if ($item['name'] === $name) {
-                        $series[] = $item['value'];
-                    }
-                }
-            }
-            return $series;
-        } else {
-            return false;
-        }
-    }
-
-    function getAggregateMetric($name) {
+    /**
+     * @param  string $name
+     * @return mixed|void
+     */
+    public function getAggregateMetric($name) {
 
         if ( array_key_exists( $name, $this->aggregates ) ) {
             return $this->aggregates[$name]['value'];
@@ -515,24 +589,46 @@ class PaginatedResultSet {
         }
     }
 
-    function setAggregateMetric($name, $value, $label, $data_type, $formatted_value = '') {
+    /**
+     * @param  string      $name
+     * @param  mixed       $value
+     * @param  string|null $label
+     * @param  string|null $data_type
+     * @param  mixed       $formatted_value
+     * @return void
+     */
+    public function setAggregateMetric($name, $value, $label, $data_type, $formatted_value = '') {
 
-        $this->aggregates[$name] = array('result_type' => 'metric', 'name' => $name, 'value' => $value, 'label' => $label, 'data_type' => $data_type, 'formatted_value' => $formatted_value);
+        $this->aggregates[$name] = ['result_type' => 'metric', 'name' => $name, 'value' => $value, 'label' => $label, 'data_type' => $data_type, 'formatted_value' => $formatted_value];
     }
 
-    function appendRow($row_num, $type, $name, $value, $label, $data_type, $formatted_value = '') {
+    /**
+     * @param  int         $row_num
+     * @param  string      $type      metric or dimension
+     * @param  string      $name
+     * @param  mixed       $value
+     * @param  string|null $label
+     * @param  string|null $data_type
+     * @param  mixed       $formatted_value
+     * @return void
+     */
+    public function appendRow($row_num, $type, $name, $value, $label, $data_type, $formatted_value = '') {
 
-        $this->resultsRows[$row_num][$name] = array(
+        $this->resultsRows[$row_num][$name] = [
             'result_type'         => $type,
             'name'                 => $name,
             'value'             => $value,
             'label'             => $label,
             'data_type'         => $data_type,
             'formatted_value'     => $formatted_value
-        );
+        ];
     }
 
-    function removeMetric($name) {
+    /**
+     * @param  string $name
+     * @return void
+     */
+    public function removeMetric($name) {
 
         if (array_key_exists($name, $this->aggregates)) {
 
@@ -551,24 +647,41 @@ class PaginatedResultSet {
         }
     }
 
-    function createResultSetHash() {
+    /**
+     * The guid: a hash of what the result set holds, by which the grid skips
+     * redrawing a refresh that brought nothing new. Not of the field
+     * catalogue (relatedDimensions, relatedMetrics), which every result set
+     * carries and which is the same for every one of a Property.
+     *
+     * @return void
+     */
+    public function createResultSetHash() {
 
-        $this->guid = md5(serialize($this));
+        $content = get_object_vars( $this );
+        unset( $content['guid'], $content['relatedDimensions'], $content['relatedMetrics'] );
+
+        $this->guid = md5( serialize( $content ) );
     }
 
-    function setRelatedDimensions( $dims = '' ) {
+    /**
+     * @param  RelatedDimensions|'' $dims
+     * @return void
+     */
+    public function setRelatedDimensions( $dims = '' ) {
 
         if ( $dims ) {
             $this->relatedDimensions = $dims;
         }
     }
 
-    function setRelatedMetrics( $metrics = '' ) {
+    /**
+     * @param  RelatedMetrics|'' $metrics
+     * @return void
+     */
+    public function setRelatedMetrics( $metrics = '' ) {
 
         if ( $metrics ) {
             $this->relatedMetrics = $metrics;
         }
     }
 }
-
-?>

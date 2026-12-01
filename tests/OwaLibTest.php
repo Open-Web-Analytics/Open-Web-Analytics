@@ -63,9 +63,8 @@ final class OwaLibTest extends TestCase
     }
 
     /**
-     * An array used to be concatenated into the string, which is a PHP warning
-     * and puts the literal "Array" in the URL as the value. This is what was
-     * reaching the Apache error log from base.updatesApply.
+     * An array value is dropped, not concatenated into the string -- a PHP
+     * warning, and the literal "Array" in the URL as the value.
      */
     public function testNonScalarValuesAreDroppedRatherThanStringified(): void
     {
@@ -102,5 +101,36 @@ final class OwaLibTest extends TestCase
     public function testAnEmptyContainerProducesAnEmptyQuery(): void
     {
         $this->assertSame('', Lib::buildRedirectQuery([], 'owa_'));
+    }
+
+    /**
+     * A directory the web server and the CLI both write to is created 0775,
+     * parents included, whatever the umask.
+     */
+    public function testASharedDirectoryIsGroupWritable(): void
+    {
+        $root = sys_get_temp_dir() . '/owatest-shared-' . bin2hex(random_bytes(4));
+
+        $umask = umask(022);
+
+        try {
+            $this->assertTrue(Lib::makeSharedDir($root . '/a/b/'));
+            $this->assertTrue(Lib::makeSharedDir($root . '/a/b'), 'an existing directory');
+
+            foreach ([$root, $root . '/a', $root . '/a/b'] as $dir) {
+                clearstatcache();
+                $this->assertSame('0775', sprintf('%04o', fileperms($dir) & 0777), $dir);
+            }
+
+            file_put_contents($root . '/file', '');
+            $this->assertFalse(Lib::makeSharedDir($root . '/file/c'), 'a parent that is a file');
+
+        } finally {
+            umask($umask);
+            @unlink($root . '/file');
+            @rmdir($root . '/a/b');
+            @rmdir($root . '/a');
+            @rmdir($root);
+        }
     }
 }

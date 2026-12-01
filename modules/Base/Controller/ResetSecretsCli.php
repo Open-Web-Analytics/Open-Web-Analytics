@@ -1,34 +1,22 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Reset Secret keys Command Line Interface (CLI) Controller
- *
- * @author      Peter Adams <peter@openwebanalytics.com>
  */
 class ResetSecretsCli extends \OWA\Core\Controller\Cli {
 
-    /** It writes the keys and salts, so it runs while they are unusable. */
-    protected $requires_secrets = false;
+    /** What a rotation ends, said on success and in usage(). */
+    const ENDS = 'This ends signed-in sessions, application passwords and the revoke links in their e-mails (OWA_AUTH_*), and outstanding nonces and overlay links (OWA_NONCE_*): a form on a page already open must be reloaded. Password reset and invitation links keep working.';
 
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
+
+        return [
+            'description' => 'Replaces OWA_NONCE_KEY, OWA_NONCE_SALT, OWA_AUTH_KEY and OWA_AUTH_SALT in owa-config.php with new random values; changes nothing unless each is defined exactly once. ' . self::ENDS . ' OWA_SECRET is never changed: it names this server\'s private files.',
+            'arguments'   => [],
+        ];
+    }
     /**
      *  constructor.
      * @param $params
@@ -43,94 +31,30 @@ class ResetSecretsCli extends \OWA\Core\Controller\Cli {
      *
      */
     public function action() {
-        
+
         // The same setting the loader and the installer use, so this rewrites
         // the file the install is actually running on.
-        $config_file = \OWA\Core\CoreAPI::getSetting( 'base', 'config_file' );
-        $temp_file   = $config_file . '.tmp';
-        
-        // make this check a validator
-        if ( file_exists( $config_file ) ) {
-	        
-	        // clear out a prior tmp file
-	        if ( file_exists( $temp_file ) ) {
-		        
-		        unlink( $temp_file );
-	        }
-	        
-	        // load current config into memory
-	        $current_config = file( $config_file );
-	        
-	        // create new config file
-	        $new_config = fopen( $temp_file, 'w');
-	        
-	      
-	        $mod = false;
-	        
-	        $secrets = [
-		        'OWA_NONCE_KEY',
-		        'OWA_NONCE_SALT',
-		        'OWA_AUTH_KEY',
-		        'OWA_AUTH_SALT'
-	        ];
-	        
-	        // loop throug hthe current config line by line
-	        foreach ( $current_config as $line_num => $line ) {
-	        	
-	        	$test = substr( $line, 8, 12 );
-	        	
-	        	// replaced flag
-				$replaced = false;
-	        	
-	        	// loop through secrets
-	        	foreach ( $secrets as $secret ) {
-		        	
-		        	if ( $test === substr( $secret, 0, 12 ) ) {
-			        	// write new line
-			        	fwrite( $new_config, sprintf( "define('%s', '%s' ); \n", $secret, \OWA\Core\CoreAPI::secureRandomString(64) ) );	
-	                    
-	                    $replaced = true;
-	                    $mod = true;
-	                    //skip the restof the loop as we already found the match
-	                    continue;
-	                    
-		        	}
-		        	
-	        	}
-	        	
-	        	if ( ! $replaced )	{
-		        	
-		        	fwrite( $new_config, $line);
-		        	
-	        	}        	
-	        }
-	        
-	        fclose( $new_config );
-	        // make sure the new file is read/exec able
-			chmod( $temp_file, 0750 );
-			
-			// if there was a mod makde to the config then make it the new config file.
-			if ( $mod ) {
-				
-			  rename( $temp_file, $config_file );
-			  \OWA\Core\CoreAPI::notice( "Secrets updated successfully." );
-			
-			} else {
-				// else blow away any tmp file created.
-				unlink( $temp_file );
-			
-			}
-	        
-	    } else {
-		    
-		    \OWA\Core\CoreAPI::debug( "Config file doesn't exist." );
-	    }
+        $config_file = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'config_file' );
+
+        $result = \OWA\Module\Base\Classes\ConfigSecrets::rotate( $config_file );
+
+        if ( $result['error'] !== null ) {
+
+            return $this->fail( $result['error'] );
+        }
+
+        foreach ( $result['warnings'] as $warning ) {
+
+            \OWA\Core\CoreAPI::notice( $warning );
+        }
+
+        \OWA\Core\CoreAPI::notice( sprintf( 'Rotated %s in %s. %s',
+            implode( ', ', \OWA\Module\Base\Classes\ConfigSecrets::NAMES ), $result['path'], self::ENDS ) );
     }
 
     public function errorAction() {
-	    
-        $this->setView('base.resetSecretsCli');
-        $this->set('msgs', $this->getParam('validation_errors'));
+
+        \OWA\Core\Controller\Cli::reportInvalidArguments( $this->data['validation_errors'] ?? [] );
     }
 
 }

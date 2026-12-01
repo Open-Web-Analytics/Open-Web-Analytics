@@ -7,17 +7,16 @@ require_once __DIR__ . '/bootstrap_owa.php';
 /**
  * Navigation links point at reports by id, and only one of them is current.
  *
- * A nav `ref` used to be an action name, and "is this the page I am on" was
- * `ref === params['do']`. Routing every report through one action breaks that
- * test in the worst available way: it does not stop matching, it starts
- * matching EVERYTHING, so the whole Reports menu highlights at once.
+ * Every report routes through one action, so "is this the page I am on" as
+ * `ref === params['do']` would not stop matching -- it would match
+ * EVERYTHING, and the whole Reports menu would highlight at once.
  *
  * These pin the pair -- what a ref resolves to, and which one is current.
  */
 final class ReportNavigationLinkTest extends TestCase
 {
     /** Base nav entries that are not reports, and so route to their own action. */
-    private const NOT_REPORTS = array( 'base.customReports' );
+    private const NOT_REPORTS = [ 'base.customReports' ];
 
     private function template(): object
     {
@@ -27,24 +26,24 @@ final class ReportNavigationLinkTest extends TestCase
     public function testAReportRefCarriesItsId(): void
     {
         $params = $this->template()->navLinkParams(
-            array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'pages' ) ) );
+            [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'pages' ] ] );
 
         $this->assertSame(
-            array( 'do' => 'base.report', 'reportId' => 'pages' ), $params );
+            [ 'do' => 'base.report', 'reportId' => 'pages' ], $params );
     }
 
     /** A plain action ref still means what it always meant. */
     public function testAPlainRefIsStillAnAction(): void
     {
-        $this->assertSame( array( 'do' => 'base.optionsGeneral' ),
-            $this->template()->navLinkParams( array( 'ref' => 'base.optionsGeneral' ) ) );
+        $this->assertSame( [ 'do' => 'base.optionsGeneral' ],
+            $this->template()->navLinkParams( [ 'ref' => 'base.optionsGeneral' ] ) );
     }
 
     public function testTheCurrentReportIsCurrent(): void
     {
         $this->assertTrue( $this->template()->navLinkIsCurrent(
-            array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'pages' ) ),
-            array( 'do' => 'base.report', 'reportId' => 'pages' ) ) );
+            [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'pages' ] ],
+            [ 'do' => 'base.report', 'reportId' => 'pages' ] ) );
     }
 
     /**
@@ -54,23 +53,23 @@ final class ReportNavigationLinkTest extends TestCase
     public function testADifferentReportIsNotCurrent(): void
     {
         $this->assertFalse( $this->template()->navLinkIsCurrent(
-            array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'entry-pages' ) ),
-            array( 'do' => 'base.report', 'reportId' => 'pages' ) ),
+            [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'entry-pages' ] ],
+            [ 'do' => 'base.report', 'reportId' => 'pages' ] ),
             'matching on the action alone makes every report link current at once' );
     }
 
     /** Only one entry in a realistic menu is current, not several. */
     public function testExactlyOneLinkInAMenuIsCurrent(): void
     {
-        $menu = array(
-            array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'pages' ) ),
-            array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'entry-pages' ) ),
-            array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'exit-pages' ) ),
-            array( 'ref' => 'base.optionsGeneral' ),
-        );
+        $menu = [
+            [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'pages' ] ],
+            [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'entry-pages' ] ],
+            [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'exit-pages' ] ],
+            [ 'ref' => 'base.optionsGeneral' ],
+        ];
 
         $t = $this->template();
-        $here = array( 'do' => 'base.report', 'reportId' => 'entry-pages' );
+        $here = [ 'do' => 'base.report', 'reportId' => 'entry-pages' ];
 
         $current = array_filter( $menu, function ( $l ) use ( $t, $here ) {
             return $t->navLinkIsCurrent( $l, $here );
@@ -86,10 +85,10 @@ final class ReportNavigationLinkTest extends TestCase
         $t = $this->template();
 
         $this->assertFalse( $t->navLinkIsCurrent(
-            array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'pages' ) ),
-            array( 'do' => 'base.optionsGeneral' ) ) );
+            [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'pages' ] ],
+            [ 'do' => 'base.optionsGeneral' ] ) );
 
-        $this->assertFalse( $t->navLinkIsCurrent( array( 'ref' => '' ), array( 'do' => '' ) ),
+        $this->assertFalse( $t->navLinkIsCurrent( [ 'ref' => '' ], [ 'do' => '' ] ),
             'an empty ref must not match an empty request' );
     }
 
@@ -109,16 +108,14 @@ final class ReportNavigationLinkTest extends TestCase
 
         $this->assertNotEmpty( $registered, 'no reports registered, so this proves nothing' );
 
-        $offenders = array();
+        $offenders = [];
 
         $files = array_merge(
-            (array) glob( OWA_DIR . 'modules/*/templates/*.php' ),
-            (array) glob( OWA_DIR . 'modules/*/Controller/*.php' ),
-            (array) glob( OWA_DIR . 'modules/Base/reports/*.json' ),
-            // The e2e specs navigate to these URLs for real. Leaving them out
-            // is how a swept tree still broke six browser tests: the scan said
-            // no link named a controller action while tests/e2e/ held eleven.
-            (array) glob( OWA_DIR . 'tests/e2e/*.js' )
+            (array) glob( \OWA\Core\Env::root() . '/modules/*/templates/*.php' ),
+            (array) glob( \OWA\Core\Env::root() . '/modules/*/Controller/*.php' ),
+            (array) glob( \OWA\Core\Env::root() . '/modules/Base/reports/*.json' ),
+            // The e2e specs navigate to these URLs for real, so they are scanned too.
+            (array) glob( \OWA\Core\Env::root() . '/tests/e2e/*.js' )
         );
 
         foreach ( $files as $file ) {
@@ -149,7 +146,7 @@ final class ReportNavigationLinkTest extends TestCase
             }
         }
 
-        $this->assertSame( array(), $offenders,
+        $this->assertSame( [], $offenders,
             "these links still point at a report controller action instead of a report id:\n"
             . implode( "\n", $offenders ) );
     }
@@ -200,7 +197,7 @@ final class ReportNavigationLinkTest extends TestCase
         $user->setAuthStatus( true );
 
         $template = $this->template();
-        $offenders = array();
+        $offenders = [];
         $count = 0;
 
         foreach ( $this->flattenNav() as $link ) {
@@ -241,7 +238,7 @@ final class ReportNavigationLinkTest extends TestCase
         $this->assertGreaterThan( 20, $count,
             'too few Base nav links found for this to be checking anything' );
 
-        $this->assertSame( array(), $offenders,
+        $this->assertSame( [], $offenders,
             "these nav links still name a report controller action:\n" . implode( "\n", $offenders ) );
     }
 
@@ -260,9 +257,9 @@ final class ReportNavigationLinkTest extends TestCase
 
         $template = $this->template();
 
-        foreach ( array( 'entry-pages', 'pages', 'browsers' ) as $id ) {
+        foreach ( [ 'entry-pages', 'pages', 'browsers' ] as $id ) {
 
-            $here    = array( 'do' => 'base.report', 'reportId' => $id );
+            $here    = [ 'do' => 'base.report', 'reportId' => $id ];
             $current = 0;
 
             foreach ( $this->flattenNav() as $link ) {
@@ -277,24 +274,12 @@ final class ReportNavigationLinkTest extends TestCase
         }
     }
 
-    /** Every nav link in the Reports group, subgroup entries included. */
-    /** Any registered site: the nav only renders for one. */
-    private function anySiteId(): string
-    {
-        $db = \OWA\Core\CoreAPI::dbSingleton();
-
-        $row = $db->get_row( 'SELECT site_id FROM owa_site LIMIT 1' );
-
-        if ( ! $row ) {
-            $this->markTestSkipped( 'the nav renders only for a site, and none is registered' );
-        }
-
-        return (string) ( (array) $row )['site_id'];
-    }
-
+    /**
+     * Every nav link in the Reports group, subgroup entries included.
+     */
     private function flattenNav(): array
     {
-        $flat = array();
+        $flat = [];
 
         foreach ( (array) \OWA\Core\CoreAPI::getGroupNavigation( 'Reports' ) as $link ) {
 
@@ -304,7 +289,7 @@ final class ReportNavigationLinkTest extends TestCase
 
             $flat[] = $link;
 
-            foreach ( (array) ( $link['subgroup'] ?? array() ) as $sub ) {
+            foreach ( (array) ( $link['subgroup'] ?? [] ) as $sub ) {
 
                 if ( isset( $sub['ref'] ) ) {
                     $flat[] = $sub;
@@ -320,27 +305,14 @@ final class ReportNavigationLinkTest extends TestCase
     // ------------------------------------------------------------------
 
     /**
-     * The nav menu is handed the whole request, not just its action.
-     *
-     * THE BUG THIS EXISTS FOR
+     * The rail is handed the whole request, not just its action.
      *
      * navLinkIsCurrent() compares every key of a link's ref, and a report link
-     * is {do: base.report, reportId: pages}. makeNavigationMenu() was building
-     * the params it compares against as array('do' => $current_action) -- one
-     * key -- so `reportId` was never present and NO report link was ever
-     * current.
-     *
-     * That read as two unrelated-looking bugs. Nothing highlighted, because
-     * nothing matched; and the left nav collapsed on every page load, because
-     * .owa_admin_nav_subgroup is display:none in CSS and the only thing that
-     * opens a group is the script looking for .owa_current -- which was never
-     * there.
-     *
-     * It worked before the conversion for the reason it broke after: a link was
-     * a single action name, so comparing the action alone was comparing the
-     * whole ref.
+     * is {do: base.report, reportId: pages}. Params holding only the action
+     * never contain `reportId`, so NO report link would be current: nothing
+     * highlighted, and the menu collapsed on every page load.
      */
-    public function testTheNavIsGivenTheWholeRequestNotJustTheAction(): void
+    public function testTheRailIsGivenTheWholeRequestNotJustTheAction(): void
     {
         if ( ! owa_test_db_available() ) {
             $this->markTestSkipped( 'building the nav loads modules and the current user' );
@@ -350,20 +322,24 @@ final class ReportNavigationLinkTest extends TestCase
         $user->setRole( 'admin' );
         $user->setAuthStatus( true );
 
-        $siteId = $this->anySiteId();
-        $nav    = (array) \OWA\Core\CoreAPI::getGroupNavigation( 'Reports' );
+        $nav = (array) \OWA\Core\CoreAPI::getGroupNavigation( 'Reports' );
 
         if ( ! $nav ) {
             $this->markTestSkipped( 'no reporting navigation is registered' );
         }
 
-        $html = $this->template()->makeNavigationMenu(
-            $nav, $siteId, array( 'do' => 'base.report', 'reportId' => 'pages' ) );
+        $rail = $this->template()->navRail(
+            $nav, 'some-property', [ 'do' => 'base.report', 'reportId' => 'pages' ] );
 
-        $this->assertNotFalse( $html, 'the nav did not render' );
+        $current = array_values( array_filter( $rail, function ( $s ) { return $s['current']; } ) );
 
-        $this->assertStringContainsString( 'owa_current', (string) $html,
-            'no nav link was marked current, so the menu renders collapsed and unhighlighted' );
+        $this->assertCount( 1, $current, 'exactly one section is current' );
+        $this->assertSame( 'Content', $current[0]['label'] );
+
+        $marked = array_values( array_filter( $current[0]['items'], function ( $i ) { return $i['current']; } ) );
+
+        $this->assertCount( 1, $marked, 'exactly one report in the column is current' );
+        $this->assertSame( 'Pages', $marked[0]['label'] );
     }
 
     /**
@@ -377,47 +353,21 @@ final class ReportNavigationLinkTest extends TestCase
     {
         $template = $this->template();
 
-        $link = array( 'ref' => array( 'do' => 'base.report', 'reportId' => 'pages' ) );
+        $link = [ 'ref' => [ 'do' => 'base.report', 'reportId' => 'pages' ] ];
 
         $this->assertFalse(
-            $template->navLinkIsCurrent( $link, array( 'do' => 'base.report' ) ),
+            $template->navLinkIsCurrent( $link, [ 'do' => 'base.report' ] ),
             'the action alone must not make a report link current -- every report shares it' );
 
         $this->assertTrue(
             $template->navLinkIsCurrent( $link,
-                array( 'do' => 'base.report', 'reportId' => 'pages' ) ),
+                [ 'do' => 'base.report', 'reportId' => 'pages' ] ),
             'the full request must' );
 
         $this->assertFalse(
             $template->navLinkIsCurrent( $link,
-                array( 'do' => 'base.report', 'reportId' => 'entry-pages' ) ),
+                [ 'do' => 'base.report', 'reportId' => 'entry-pages' ] ),
             'a different report must not' );
-    }
-
-    /**
-     * A string is still accepted, because that is what this took for fifteen
-     * years and a third-party template may still pass one.
-     */
-    public function testAStringIsStillAcceptedAsTheCurrentRequest(): void
-    {
-        if ( ! owa_test_db_available() ) {
-            $this->markTestSkipped( 'building the nav loads modules and the current user' );
-        }
-
-        $user = \OWA\Core\CoreAPI::getCurrentUser();
-        $user->setRole( 'admin' );
-        $user->setAuthStatus( true );
-
-        $siteId = $this->anySiteId();
-        $nav    = (array) \OWA\Core\CoreAPI::getGroupNavigation( 'Reports' );
-
-        if ( ! $nav ) {
-            $this->markTestSkipped( 'no reporting navigation is registered' );
-        }
-
-        $this->assertNotFalse(
-            $this->template()->makeNavigationMenu( $nav, $siteId, 'base.report' ),
-            'passing an action string must still render a menu' );
     }
 
     // ------------------------------------------------------------------
@@ -425,27 +375,19 @@ final class ReportNavigationLinkTest extends TestCase
     // ------------------------------------------------------------------
 
     /**
-     * The eight reports the overview's links widget used to list.
-     *
-     * Written out rather than read back from the widget, because the widget is
-     * GONE -- reading it would make the test pass by finding nothing. This is
-     * the list that has to remain reachable, so this is where it is recorded.
+     * The eight e-commerce reports that have to remain reachable, written out:
+     * there is no widget to read them from, and reading nothing would pass.
      */
-    private const ECOMMERCE_REPORTS = array(
-        'products',
-        'product-skus',
-        'product-categories',
-        'visits-to-purchase',
-        'days-to-purchase',
+    private const ECOMMERCE_REPORTS = [
         'avg-order-value',
         'revenue',
         'ecommerce-conversion-rate',
-    );
+    ];
 
     /** @return array reportId => anchortext, for the Ecommerce subgroup */
     private function ecommerceNav(): array
     {
-        $out = array();
+        $out = [];
 
         foreach ( (array) \OWA\Core\CoreAPI::getGroupNavigation( 'Reports' ) as $link ) {
 
@@ -453,7 +395,7 @@ final class ReportNavigationLinkTest extends TestCase
                 continue;
             }
 
-            foreach ( (array) ( $link['subgroup'] ?? array() ) as $sub ) {
+            foreach ( (array) ( $link['subgroup'] ?? [] ) as $sub ) {
 
                 $params = $this->template()->navLinkParams( $sub );
 
@@ -467,11 +409,8 @@ final class ReportNavigationLinkTest extends TestCase
     }
 
     /**
-     * Removing the links widget must not make a report unreachable.
-     *
-     * The overview carried a report-links widget listing eight reports while
-     * the nav -- the thing built for moving between reports -- showed four of
-     * them. The widget is gone and all eight are in the menu.
+     * Every e-commerce report is reachable from the nav, the thing built for
+     * moving between reports.
      */
     public function testEveryEcommerceReportIsInTheNav(): void
     {
@@ -489,16 +428,16 @@ final class ReportNavigationLinkTest extends TestCase
 
         $missing = array_diff( self::ECOMMERCE_REPORTS, array_keys( $nav ) );
 
-        $this->assertSame( array(), $missing,
+        $this->assertSame( [], $missing,
             "These e-commerce reports are no longer reachable from the nav:\n  "
             . implode( "\n  ", $missing ) );
     }
 
-    /** ...and the overview no longer carries the widget they came from. */
+    /** ...and the overview carries no report-links widget. */
     public function testTheEcommerceOverviewHasNoReportLinksWidget(): void
     {
         $definition = json_decode( (string) file_get_contents(
-            OWA_DIR . 'modules/Base/reports/ecommerce.json' ), true );
+            \OWA\Core\Env::root() . '/modules/Base/reports/ecommerce.json' ), true );
 
         $this->assertIsArray( $definition );
 
@@ -530,12 +469,21 @@ final class ReportNavigationLinkTest extends TestCase
 
         $nav = $this->ecommerceNav();
 
-        foreach ( array( 'product-categories', 'ecommerce-conversion-rate', 'products' ) as $id ) {
+        /*
+         * The one of the three still shipped. This also named product-categories
+         * and products after both were retired: each read compared null with
+         * null, passed, and raised a warning about the missing file.
+         */
+        foreach ( [ 'ecommerce-conversion-rate' ] as $id ) {
 
-            $definition = json_decode( (string) file_get_contents(
-                OWA_DIR . 'modules/Base/reports/' . $id . '.json' ), true );
+            $file = \OWA\Core\Env::root() . '/modules/Base/reports/' . $id . '.json';
 
-            $this->assertSame( $nav[ $id ] ?? null, $definition['title'] ?? null,
+            $this->assertFileExists( $file, "'$id' is listed as remaining but has no definition" );
+
+            $definition = json_decode( (string) file_get_contents( $file ), true );
+
+            $this->assertNotEmpty( $definition['title'] ?? null, "'$id' has no title to compare with" );
+            $this->assertSame( $definition['title'], $nav[ $id ] ?? null,
                 "the nav calls '$id' something other than the report does" );
         }
     }

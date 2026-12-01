@@ -19,7 +19,7 @@ import { OwaEvent } from '../../modules/Base/src/tracker/OwaEvent.js';
  * getUrlAnchorValue returns the raw fragment.
  *
  * setPageTitle / setPageType / setUserName just trim and stash a global event
- * property. pause/restart flip `active`; isPausedBySibling reflects the shared
+ * property. pause/restart flip `active`.
  */
 
 function setDocumentDomain(domain) {
@@ -44,7 +44,6 @@ function newTracker(options) {
 
 beforeEach(() => {
     setDocumentDomain('cv.example');
-    OWA.setSetting('ns', 'owa_');
     OWA.setSetting('cookie_domain', '.cv.example');
     OWA.setSetting('hashCookiesToDomain', false);
     OWA.setSetting('loggerPause', false);
@@ -83,6 +82,19 @@ describe('getUrlParam', () => {
 
         expect(t.getUrlParam('nope')).toBe(false);
     });
+
+    /*
+     * A malformed escape made decodeURI throw out of every caller. The raw text
+     * is kept instead, and the other parameters still parse.
+     */
+    test('a malformed escape does not throw, and keeps the raw text', () => {
+        setUrl('/p?bad=%E0%A4&owa_state=abc123');
+        const t = newTracker();
+
+        expect(() => t.getUrlParam('bad')).not.toThrow();
+        expect(t.getUrlParam('bad')).toBe('%E0%A4');
+        expect(t.getUrlParam('owa_state')).toBe('abc123');
+    });
 });
 
 describe('getUrlAnchorValue / getAnchorParam', () => {
@@ -113,11 +125,9 @@ describe('getUrlAnchorValue / getAnchorParam', () => {
 describe('page-property convenience setters', () => {
 
     /*
-     * These used to write a global event property, private to the tracker that
-     * was called. A page title is a fact about the PAGE and an identified user
-     * is a fact about the VISITOR -- neither is a fact about one tracker -- so a
-     * site that called the setter once had only one of the trackers on the page
-     * reporting it.
+     * A page title is a fact about the PAGE and an identified user is a fact
+     * about the VISITOR -- neither is a fact about one tracker -- so a site
+     * that calls the setter once has every tracker on the page report it.
      */
 
     test('setPageTitle trims and stores it page-scoped', () => {
@@ -128,36 +138,46 @@ describe('page-property convenience setters', () => {
         expect(t.getGlobalEventProperty('page_title')).toBeFalsy();
     });
 
-    test('setPageType trims and stores it page-scoped', () => {
+    test('setPageType sets the content group, which is what 2.0 reports a page type as', () => {
         const t = newTracker();
         t.setPageType('  article ');
 
-        expect(OWA.getState('d', 'page_type')).toBe('article');
+        expect(t.getGlobalEventProperty('content_group')).toBe('article');
+        expect(OWA.getState('d', 'page_type')).toBeFalsy();
     });
 
-    test('setUserName trims and stores it visitor-scoped', () => {
-        // An identified user outlives the page and the session. Note this now
-        // reaches the visitor COOKIE, which a global event property never did.
+    test('setUserName trims and stores it page-scoped, under the vps_ prefix', () => {
+        /*
+         * It wrote the visitor COOKIE, on the reasoning that an identified user
+         * outlives the page and the session. A display name is temporal -- it
+         * changes, and a different person signs in on the same browser -- so a
+         * cookie holding it outlives its own meaning.
+         *
+         * The page store is persist:'never', so nothing is written to disk, and
+         * the vps_ prefix routes the value to the visitor store at INGEST, where
+         * it is recorded with when it was set.
+         */
         const t = newTracker();
-        t.setUserName(' bob ');
+        t.setUserName(' colleague ');
 
-        expect(OWA.getState('v', 'user_name')).toBe('bob');
+        expect(OWA.getState('d', 'vps_user_name')).toBe('colleague');
+        expect(OWA.getState('v', 'user_name')).toBeFalsy();
     });
 
     test('a second tracker on the page reports what the first one was told', () => {
         // The reason for the move, stated as a test.
         const first = newTracker();
         first.setPageTitle('Pricing');
-        first.setPageType('landing');
-        first.setUserName('bob');
+        first.setUserName('colleague');
 
         const second = newTracker();
         const event = new OwaEvent();
         second.addGlobalPropertiesToEvent(event);
 
         expect(event.get('page_title')).toBe('Pricing');
-        expect(event.get('page_type')).toBe('landing');
-        expect(event.get('user_name')).toBe('bob');
+        // Prefixed now: user_name is a custom USER property, and the page store
+        // is what keeps it shared across trackers without a cookie.
+        expect(event.get('vps_user_name')).toBe('colleague');
     });
 
     test('the page store overrides the DOM, which is the base layer', () => {
@@ -176,7 +196,7 @@ describe('page-property convenience setters', () => {
     });
 });
 
-describe('lifecycle: pause / restart / isPausedBySibling', () => {
+describe('lifecycle: pause / restart', () => {
 
     test('pause deactivates and restart reactivates the tracker', () => {
         const t = newTracker();
@@ -189,23 +209,13 @@ describe('lifecycle: pause / restart / isPausedBySibling', () => {
         expect(t.active).toBe(true);
     });
 
-    test('isPausedBySibling reflects the shared loggerPause setting', () => {
-        const t = newTracker();
-        expect(t.isPausedBySibling()).toBeFalsy();
-
-        OWA.setSetting('loggerPause', true);
-        expect(t.isPausedBySibling()).toBe(true);
-    });
 });
 
 describe('state-derived properties are collected onto each event', () => {
 
     /*
-     * These were derived once in manageState() and cached as global event
-     * properties on the tracker. The cache was never wrong -- every branch that
-     * set it wrote the same value to the store -- but it was a private second
-     * copy of something the stores already own and every tracker on the page
-     * shares.
+     * These are read from the stores, which own them and which every
+     * tracker on the page shares.
      */
 
     test('visitor identity and counters come off the stores', () => {
@@ -297,5 +307,150 @@ describe('manageState one-shot guard', () => {
 
         // Guard held: the pipeline was skipped, sentinel untouched.
         expect(OWA.getState('v', 'vid')).toBe('SENTINEL');
+    });
+});
+
+describe('page-scoped values and page views an SPA sends itself', () => {
+
+    /*
+     * trackRouteChanges() ends the page title, type and content group as a route
+     * is left. A site that sends its own page views has no such moment, so a
+     * page view to another URL ends any of them not set again since the last
+     * one.
+     */
+    function views(t) {
+        const sent = [];
+        t.logEvent = (p) => { if (p.event_type === 'page_view') sent.push({ ...p }); };
+        return sent;
+    }
+
+    test('a page view to another URL does not carry the last page\'s title or group', () => {
+        document.title = 'Document title';
+        const t = newTracker();
+        const sent = views(t);
+
+        t.setPageTitle('Route A');
+        t.setContentGroup('blog');
+        t.trackPageView('https://cv.example/a');
+        t.trackPageView('https://cv.example/b');
+
+        expect(sent[0].page_title).toBe('Route A');
+        expect(sent[0].content_group).toBe('blog');
+        expect(sent[1].page_title).toBe('Document title');
+        expect(sent[1].content_group).toBeUndefined();
+    });
+
+    test('a page type set with the deprecated setPageType() is the content group, and page_type is not sent', () => {
+        const t = newTracker();
+        const sent = views(t);
+
+        t.setPageType('article');
+        t.trackPageView('https://cv.example/a');
+
+        expect(sent[0].content_group).toBe('article');
+        expect(sent[0]).not.toHaveProperty('page_type');
+    });
+
+    test('a value set between the two page views is the new page\'s', () => {
+        const t = newTracker();
+        const sent = views(t);
+
+        t.setPageTitle('Route A');
+        t.trackPageView('https://cv.example/a');
+        t.setPageTitle('Route B');
+        t.trackPageView('https://cv.example/b');
+
+        expect(sent[1].page_title).toBe('Route B');
+    });
+
+    test('a second page view of the same URL keeps them', () => {
+        const t = newTracker();
+        const sent = views(t);
+
+        t.setPageType('product');
+        t.trackPageView('https://cv.example/a');
+        t.trackPageView('https://cv.example/a');
+
+        expect(sent[1].content_group).toBe('product');
+    });
+
+    test('a title one tracker sets for the new page reaches every tracker\'s page view', () => {
+        const one = newTracker();
+        const two = new OWATracker({ cookie_domain_set: true, cookie_domain: '.cv.example' });
+        two.setSiteId('misc-site-two');
+        const sentOne = views(one);
+        const sentTwo = views(two);
+
+        one.setPageTitle('Route A');
+        one.trackPageView('https://cv.example/a');
+        two.trackPageView('https://cv.example/a');
+
+        one.setPageTitle('Route B');
+        one.trackPageView('https://cv.example/b');
+        two.trackPageView('https://cv.example/b');
+
+        expect(sentOne[1].page_title).toBe('Route B');
+        expect(sentTwo[1].page_title).toBe('Route B');
+    });
+});
+
+describe('consent state and user id on the beacon', () => {
+
+    let beacons;
+    let OrigImage;
+
+    beforeEach(() => {
+        window.owa_baseUrl = 'https://owa.example.test/';
+        beacons = [];
+        OrigImage = global.Image;
+        global.Image = class { set src(v) { beacons.push(v); } };
+    });
+
+    afterEach(() => {
+        global.Image = OrigImage;
+        delete window.owa_baseUrl;
+    });
+
+    function nextBeacon(t) {
+        t.trackPageView('https://cv.example/p');
+        return new URLSearchParams(beacons[beacons.length - 1].split('?')[1]);
+    }
+
+    test('setConsentState trims and lower-cases granted onto the next beacon', () => {
+        const t = newTracker();
+
+        t.setConsentState(' Granted ');
+
+        expect(nextBeacon(t).get('v_cs')).toBe('granted');
+    });
+
+    test('a consent state other than granted or denied is not sent', () => {
+        const t = newTracker();
+
+        t.setConsentState('maybe');
+        t.setConsentState(undefined);
+
+        expect(nextBeacon(t).has('v_cs')).toBe(false);
+    });
+
+    test('a consent state other than granted or denied keeps the earlier one', () => {
+        const t = newTracker();
+        t.setConsentState('denied');
+
+        t.setConsentState('maybe');
+        t.setConsentState(undefined);
+
+        expect(nextBeacon(t).get('v_cs')).toBe('denied');
+    });
+
+    test.each(['', null, undefined])('setUserId(%p) clears the id from the beacon and the visitor store', (value) => {
+        const t = newTracker();
+        t.setUserId('person-1');
+        expect(nextBeacon(t).get('u_id')).toBe('person-1');
+
+        t.setUserId(value);
+
+        expect(nextBeacon(t).has('u_id')).toBe(false);
+        expect(OWA.getState('v', 'user_id')).toBeFalsy();
     });
 });

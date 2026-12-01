@@ -2,29 +2,30 @@
 
 namespace OWA\Module\Base\View;
 
+/**
+ * @phpstan-import-type Row from \OWA\Core\Db
+ */
 class PropertyAccess extends \OWA\Core\View {
 
-    function render() {
+    /**
+     * @return void
+     */
+    public function render() {
 
-        $this->t->set( 'page_title', 'Property Access Management' );
+        $this->t->set( 'page_title', \OWA\Core\CoreAPI::t( 'Property Access Management' ) );
         $this->body->set_template( 'property_access.php' );
-        $this->body->set( 'site', $this->get( 'site' ) );
-        $this->body->set( 'siteId', $this->get( 'siteId' ) );
+        $this->body->set( 'property', $this->get( 'property' ) );
+        $this->body->set( 'propertyId', $this->get( 'propertyId' ) );
 
         /*
-         * The template asks the ENTITY which users are assigned -- the grant
-         * rows are a relation, not a column, so the property bag cannot answer
-         * it. Without this the form rendered every checkbox unchecked, and
-         * submitting it would have revoked everyone, because the submit
-         * replaces the whole grant set.
+         * Who is granted, decided at the Property (PropertyGrants). Without it
+         * the form rendered every checkbox unchecked, and submitting it would
+         * have revoked everyone shown.
          */
-        $siteEntity = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
-        $siteEntity->getByColumn( 'site_id', $this->get( 'siteId' ) );
-
-        $this->body->set( 'siteEntity', $siteEntity );
+        $this->body->set( 'grantedUserIds', array_map( 'intval', (array) $this->get( 'grantedUserIds' ) ) );
 
         /*
-         * Always an edit: this screen only exists for a site that already
+         * Always an edit: this screen only exists for a Property that already
          * exists. The flag is the site page's, which served add and edit from
          * one template.
          */
@@ -32,20 +33,18 @@ class PropertyAccess extends \OWA\Core\View {
         $this->body->set( 'users', $this->getAllUserRows() );
     }
 
-    /*
+    /**
      * Every user, because the form REPLACES the whole grant set: a user missing
-     * from the rendered list is a user revoked on submit. Same query the site
-     * profile view used when this form lived on that page -- hardcoded table
-     * name and all, kept identical so the split changed no behaviour.
+     * from the rendered list is a user revoked on submit.
+     *
+     * @return list<Row>|null null for no rows
      */
     private function getAllUserRows() {
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
-        $db->selectFrom( 'owa_user' );
+        $db->selectFrom( \OWA\Core\CoreAPI::entityFactory( 'base.user' )->getTableName() );
         $db->selectColumn( '*' );
 
         return $db->getAllRows();
     }
 }
-
-?>

@@ -2,59 +2,35 @@
 
 namespace OWA\Core;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
 /**
  * Decides whether the process was started from a shell rather than by a web
  * request.
  *
  * cli.php answers this before it loads anything, because a CLI front script
  * reached over HTTP would run commands with the privileges of whoever asked.
- * The SAPI name settles it in the ordinary case, but not in every case, which
- * is why this is more than a one-line comparison:
+ * The SAPI name settles it in the ordinary case, but not in every case:
  *
  * A host that ships no `php` binary runs scripts as `php-cgi script.php args`.
  * The SAPI is then a CGI one even though the invocation is a genuine shell
- * invocation, so a SAPI test alone would refuse to run at all there. The
- * historical answer was to accept argc as a second signal -- if arguments were
- * counted, something must have passed them on a command line.
+ * invocation, so a SAPI test alone would refuse to run at all there.
  *
- * That inference does not hold. Whether argc is populated is governed by the
+ * argc is no second signal: whether it is populated is governed by the
  * `register_argc_argv` ini setting, and under a CGI SAPI it can be filled in
- * from the request rather than from a command line. So argc says "arguments
- * exist", never "a shell provided them", and on an installation whose ini
- * differs from the one the author had in mind, the second signal answers yes
- * for a request that is not a shell invocation at all.
- *
- * The fix is to stop asking argc to carry meaning it does not have, and to
- * check for the request environment directly: REQUEST_METHOD is set for every
- * request a web SAPI serves and by nothing a shell does. Ordering matters --
- * the SAPI test comes first, so a real CLI run is never refused because the
- * surrounding shell happened to export REQUEST_METHOD into its environment,
- * which the CLI SAPI copies into $_SERVER.
+ * from the request. So this checks for the request environment directly:
+ * REQUEST_METHOD is set for every request a web SAPI serves and by nothing a
+ * shell does. Ordering matters -- the SAPI test comes first, so a real CLI run
+ * is never refused because the surrounding shell happened to export
+ * REQUEST_METHOD into its environment, which the CLI SAPI copies into $_SERVER.
  *
  * Deliberately dependency-free, so cli.php can require it before it has loaded
  * anything else and still decide with the whole rule rather than a copy of it.
- *
- * @since owa 1.12.1
  */
 final class CliInvocation {
 
     /**
-     * @param string $sapi   php_sapi_name()
-     * @param array  $server $_SERVER
+     * @param  string $sapi   php_sapi_name()
+     * @param  array<mixed> $server $_SERVER
+     * @return bool
      */
     public static function detect( $sapi, array $server ) {
 
@@ -76,5 +52,31 @@ final class CliInvocation {
         return isset( $server['argc'] )
             && is_numeric( $server['argc'] )
             && $server['argc'] > 0;
+    }
+
+    /**
+     * Why cli.php must not run, as root, or null when it may.
+     *
+     * Every run includes PHP the web server's user may have been able to
+     * write (modules, overrides), and as root any of it would control the
+     * whole server. So root is refused, as WP-CLI refuses it, unless asked
+     * for with --allow-root or OWA_CLI_ALLOW_ROOT set to something true.
+     * Asked before anything loads, the updater included.
+     *
+     * @param  int          $euid  posix_geteuid(), or -1 where it is unknown
+     * @param  list<string> $argv  $_SERVER['argv']
+     * @param  string|false $allow getenv( 'OWA_CLI_ALLOW_ROOT' )
+     * @param  string       $owner the name of the user OWA's files belong to
+     * @return string|null
+     */
+    public static function rootRefusal( $euid, array $argv, $allow, $owner ) {
+
+        if ( $euid !== 0 || in_array( '--allow-root', $argv, true ) || ( $allow !== false && $allow !== '' && $allow !== '0' ) ) {
+
+            return null;
+        }
+
+        return sprintf( "cli.php is running as root, so any code OWA loads would control the whole server. Run it as the user OWA's files belong to%s, or add --allow-root to run as root anyway.",
+            $owner !== '' && $owner !== 'root' ? sprintf( ', for example: sudo -u %s php cli.php ...', $owner ) : '' );
     }
 }

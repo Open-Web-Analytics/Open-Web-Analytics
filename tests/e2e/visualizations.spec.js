@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, adminLogin } = require('./fixtures');
+const { pickField, selectCondition } = require('./field-chooser.js');
 
 /**
  * Visualizations: the fork for things that COMPUTE rather than configure.
@@ -9,14 +10,23 @@ const { FIXTURE, adminLogin } = require('./fixtures');
  * no arrangement of metrics and dimensions expresses -- which is exactly why
  * goal-funnel kept a controller when 62 of 64 reports became JSON.
  *
- * They share a table and every screen around it, because ownership, access
- * control, editable titles and delete are identical. They are listed separately
- * because the controls are not.
+ * They share a table, every screen around it, and one roster, where the Type
+ * column tells them apart.
  */
 
 async function gotoAction(page, doName, extra = '') {
     await page.goto(`?owa_do=${doName}${extra}`, { waitUntil: 'networkidle' });
 }
+
+/*
+ * A step is an event and conditions on it. A new one is a page_view with a
+ * page_path condition, so typing a page is typing into its first condition's
+ * value. The blank step Add a step copies sits in a <template>, which no
+ * locator reaches.
+ */
+const stepRows = (page) => page.locator('#owa_funnelSteps > .owa_funnelStep');
+const pathField = (page, i) => stepRows(page).nth(i).locator('.owa_funnelConditionValue').first();
+const pathFields = (page) => page.locator('#owa_funnelSteps > .owa_funnelStep .owa_funnelConditionValue');
 
 test.describe('visualizations', () => {
 
@@ -24,33 +34,29 @@ test.describe('visualizations', () => {
         await adminLogin(page);
     });
 
-    test('build one, render it, and find it in its own nav group', async ({ page }) => {
+    test('build one, render it, and find it under Custom Reports', async ({ page }) => {
         const name = 'E2E Funnel ' + Date.now();
 
         await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
 
         /*
-         * The kind was answered before this screen opened, so it is STATED
-         * here, not asked again -- and it is posted, so an unchanged edit
-         * cannot quietly fall back to the default and change what computes the
-         * row.
+         * The kind was answered before this screen opened, so it is not asked
+         * again -- and it is posted, so an unchanged edit cannot quietly fall
+         * back to the default and change what computes the row.
          */
-        await expect(page.locator('.owa_statedValue')).toContainText('Funnel');
         await expect(page.locator('input[type="hidden"][name="visualizationType"]'))
             .toHaveValue('funnel');
 
         await page.fill('input[name="name"]', name);
-        await page.locator('input[name="stepName[]"]').first().fill('Docs');
-        await page.locator('input[name="stepPath[]"]').first().fill('/docs');
+        await pathField(page, 0).fill('/docs');
 
-        // Steps are a repeatable list, sharing the report builder's row markup.
-        await page.locator('#owa_goalEventFunnel .constraintAddButton').first().click();
-        await page.locator('input[name="stepName[]"]').nth(1).fill('Thanks');
-        await page.locator('input[name="stepPath[]"]').nth(1).fill('/thanks');
+        await page.click('#owa_funnelAddStep');
+        await expect(pathField(page, 1)).toBeFocused();
+        await pathField(page, 1).fill('/thanks');
 
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
-            page.locator('input[value="Save Visualization"]').click(),
+            page.click('#owa_visualizationSubmit'),
         ]);
 
         /*
@@ -65,81 +71,87 @@ test.describe('visualizations', () => {
          */
         expect(page.url()).toContain('reportId=custom-');
 
-        // It computed: both steps drawn, in order, from its own definition.
+        // It computed: both steps drawn, in order, from its own definition,
+        // each named for its page.
         await expect(page.locator('body')).toContainText(name);
-        await expect(page.locator('body')).toContainText('Docs');
-        await expect(page.locator('body')).toContainText('Thanks');
+        await expect(page.locator('body')).toContainText('/docs');
+        await expect(page.locator('body')).toContainText('/thanks');
 
-        // Its own nav group, NOT under Custom Reports. The group is a topmenu
-        // item whose subgroup holds the links.
-        const vizGroup = page.locator('.owa_admin_nav_topmenu', { hasText: 'Visualizations' });
-        await expect(vizGroup).toHaveCount(1);
-        await expect(vizGroup).toContainText(name);
-
-        // And it is a DIFFERENT group from Custom Reports, which is the whole
-        // point of the separation.
+        // Under Custom Reports: the section is current on a funnel too.
+        await expect(page.locator('.owa_rail .owa_railItem.is-current')).toHaveText('Custom Reports');
         await expect(
-            page.locator('.owa_admin_nav_topmenu', { hasText: 'Custom Reports' })
-        ).toHaveCount(1);
+            page.locator('.owa_rail').getByRole('link', { name: 'Visualizations', exact: true })
+        ).toHaveCount(0);
 
-        // --- the roster lists it, and nothing else does ------------------------
-        await gotoAction(page, 'base.visualizations', `&owa_siteId=${FIXTURE.siteId}`);
+        // --- the one roster lists it, as a Funnel -------------------------------
+        await gotoAction(page, 'base.customReports', `&owa_siteId=${FIXTURE.siteId}`);
 
-        const row = page.locator('table.management tbody tr', { hasText: name });
+        const row = page.locator('table.owa_customReportRoster tbody tr', { hasText: name });
         await expect(row).toHaveCount(1);
+        await expect(row.locator('td.owa_rosterType')).toHaveText('Funnel');
 
         /*
          * And no edit link in the row. Editing is the pencil on the thing
-         * itself, which is where it acts on something the reader is looking at;
-         * a second way in from the roster made every row carry two links to two
-         * screens and an empty cell for anyone who may not edit.
+         * itself, which is where it acts on something the reader is looking at.
          */
         await expect(row.locator('a[href*="visualizationEdit"]')).toHaveCount(0);
 
-        await gotoAction(page, 'base.customReports', `&owa_siteId=${FIXTURE.siteId}`);
+        // The base.visualizations address opens the same list.
+        await gotoAction(page, 'base.visualizations', `&owa_siteId=${FIXTURE.siteId}`);
         await expect(
-            page.locator('table.management tbody tr', { hasText: name }),
-            'a visualization appeared in the Custom Reports roster'
-        ).toHaveCount(0);
+            page.locator('table.owa_customReportRoster tbody tr', { hasText: name })
+        ).toHaveCount(1);
     });
 
     /**
-     * WHICH KIND, before the builder opens.
-     *
-     * The same question in the same shape as the widget builder's type chooser,
-     * because the kind decides what the builder then asks for. There is only a
-     * funnel today and it is still asked: a single hardcoded kind would not
-     * need naming, and asking is what makes the second one cost a row in
-     * VISUALIZATION_TYPES rather than a new screen.
+     * WHAT TO MAKE, before a builder opens: + New asks Report or Funnel, in a
+     * modal, because the kind decides what the builder then asks for.
      */
-    test('the New button asks which kind, in a modal', async ({ page }) => {
-        await gotoAction(page, 'base.visualizations', `&owa_siteId=${FIXTURE.siteId}`);
+    test('the New button asks what to make, in a modal', async ({ page }) => {
+        await gotoAction(page, 'base.customReports', `&owa_siteId=${FIXTURE.siteId}`);
 
-        const dialog = page.locator('#visualizationTypeDialog');
+        const dialog = page.locator('#customReportNewDialog');
 
         // Behind the button: it is not on the page until asked for.
         await expect(dialog).toBeHidden();
 
-        await page.locator('.owa_newVisualization').first().click();
-        await expect(dialog).toBeVisible();
+        const newButton = page.getByRole('link', { name: 'New', exact: true });
+        const modal = page.getByRole('dialog', { name: 'What do you want to make?' });
 
-        // One kind, and it is the funnel.
+        // Escape and the X both put it away, focus back on New.
+        await newButton.click();
+        await expect(modal).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(modal).toBeHidden();
+        await expect(newButton).toBeFocused();
+
+        await newButton.click();
+        await modal.getByRole('button', { name: 'Close' }).click();
+        await expect(modal).toBeHidden();
+        await expect(newButton).toBeFocused();
+
+        await newButton.click();
+        await expect(dialog).toBeVisible();
+        await expect(modal).toBeVisible();
+
         const tiles = dialog.locator('.owa_typeChoice');
-        await expect(tiles).toHaveCount(1);
-        await expect(tiles.first()).toContainText('Funnel');
+        await expect(tiles).toHaveCount(2);
+        await expect(tiles.nth(0)).toContainText('Report');
+        await expect(tiles.nth(1)).toContainText('Funnel');
+        await expect(tiles.nth(0)).toHaveAttribute('href', /do=base\.customReportEdit/);
 
         /*
-         * Still a real link. With no JavaScript the modal never opens and the
-         * New button opens the builder directly, so picking a kind has to be a
+         * Still real links. With no JavaScript the modal never opens and New
+         * opens the report builder directly, so picking a kind has to be a
          * navigation rather than something only script can do.
          */
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
-            tiles.first().click(),
+            tiles.nth(1).click(),
         ]);
 
         expect(page.url()).toContain('visualizationType=funnel');
-        await expect(page.locator('input[name="stepName[]"]').first()).toBeVisible();
+        await expect(pathField(page, 0)).toBeVisible();
     });
 
     /**
@@ -170,16 +182,15 @@ test.describe('visualizations', () => {
     });
 
     /**
-     * A step is a PATH. The counting matches on the path alone, so a full web
-     * address matches nothing and every stage reports zero. Refused rather than
-     * silently trimmed.
+     * A page step's path is a PATH. page_path holds no scheme or host, so a
+     * full web address matches nothing and every stage reports zero. Refused
+     * rather than silently trimmed.
      */
     test('a step given a full web address is refused', async ({ page }) => {
         await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
 
         await page.fill('input[name="name"]', 'E2E Bad Step');
-        await page.locator('input[name="stepName[]"]').first().fill('Basket');
-        await page.locator('input[name="stepPath[]"]').first().fill('https://example.test/basket');
+        await pathField(page, 0).fill('https://example.test/basket');
 
         // Caught in the form, on the same rule the save applies.
         await expect(page.locator('#owa_visualizationSubmit')).toBeDisabled();
@@ -193,32 +204,27 @@ test.describe('visualizations', () => {
         ]);
 
         await expect(page.locator('input[name="name"]')).toHaveValue('E2E Bad Step');
-        await expect(page.locator('.validation_error').filter({ hasText: 'page PATH' }))
+        await expect(page.locator('.validation_error').filter({ hasText: 'not a full URL' }))
             .toHaveCount(1);
     });
 
     /**
      * AN ERROR ABOUT STEP 2 WAS WRITTEN AND NEVER SHOWN.
      *
-     * The template rendered three hardcoded keys -- stepPath1, stepName1,
-     * stepGoalEvent1 -- and validate() writes one per step number. So a problem
-     * with any step but the first refused the save and then appeared nowhere:
-     * the author got the form back, unchanged, with no reason on it.
-     *
-     * Driven past the button, because the form now stops this before it is
-     * posted; what is under test is the server's answer and where it is shown.
+     * The template rendered three hardcoded keys and validate() writes one per
+     * step number, so a problem with any step but the first refused the save
+     * and then appeared nowhere. Driven past the button, because the form now
+     * stops this before it is posted; what is under test is the server's
+     * answer and where it is shown.
      */
     test('an error about a later step is shown, not swallowed', async ({ page }) => {
         await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
 
         await page.fill('input[name="name"]', 'E2E Second Step');
-        await page.locator('input[name="stepName[]"]').first().fill('One');
-        await page.locator('input[name="stepPath[]"]').first().fill('/one');
+        await pathField(page, 0).fill('/one');
 
-        await page.locator('#owa_goalEventFunnel .constraintAddButton').first().click();
-
-        // A second step with a name and no path.
-        await page.locator('input[name="stepName[]"]').nth(1).fill('Two');
+        await page.click('#owa_funnelAddStep');
+        await pathField(page, 1).fill('https://example.test/two');
 
         await expect(page.locator('#owa_visualizationSubmit')).toBeDisabled();
         await expect(page.locator('#owa_visualizationBlocker')).toContainText('Step 2');
@@ -229,17 +235,16 @@ test.describe('visualizations', () => {
                 document.forms.owa_visualization)),
         ]);
 
-        // The message names the step it is about, and the work is still there.
-        await expect(page.locator('.validation_error').filter({ hasText: 'Step 2 needs a path' }))
-            .toHaveCount(1);
-        await expect(page.locator('input[name="stepName[]"]').nth(1)).toHaveValue('Two');
+        // The message is on the step it is about, and the work is still there.
+        const second = stepRows(page).nth(1);
+
+        await expect(second.locator('.validation_error')).toContainText('Step 2: enter a path');
+        await expect(second.locator('.owa_funnelConditionValue').first()).toHaveValue('https://example.test/two');
     });
 
     /**
-     * Save waits for the same rules the server applies, and says which one.
-     *
-     * The form used to offer Save from the moment it opened, so the first
-     * answer to an empty funnel was a round trip.
+     * Save waits for the same rules the server applies, and says which one,
+     * so an empty funnel is answered without a round trip.
      */
     test('save waits for a name and a complete step', async ({ page }) => {
         await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
@@ -254,75 +259,52 @@ test.describe('visualizations', () => {
         await page.fill('input[name="name"]', 'E2E Gate ' + Date.now());
         await expect(page.locator('#owa_visualizationBlocker')).toContainText('at least one step');
 
-        await page.locator('input[name="stepName[]"]').first().fill('Basket');
-        await expect(page.locator('#owa_visualizationBlocker')).toContainText('no path');
-
-        await page.locator('input[name="stepPath[]"]').first().fill('/basket');
+        await pathField(page, 0).fill('/basket');
 
         await expect(page.locator('#owa_visualizationSubmit')).toBeEnabled();
         await expect(page.locator('#owa_visualizationBlocker')).toBeHidden();
     });
 
     /**
-     * A STEP CAN BE A GOAL EVENT, AND IT MEANS THE SAME THING.
+     * A STEP IS AN EVENT AND ITS CONDITIONS, written in the step.
      *
-     * A funnel step is a condition; a goal event is a condition somebody named.
-     * So naming one in a step has to count exactly what writing its conditions
-     * into the step by hand would count -- and the fixture is built so that can
-     * be checked rather than asserted: the seeded goal event's condition is
-     * page_uri exactly /docs, and the seeded funnel's last step is the path
-     * /docs. Two ways of saying one thing.
+     * The fixture funnel's last step is the page /docs. Written here as a
+     * page_view whose page path matches the regex ^/docs$, it is the same
+     * condition said another way, so the two funnels count the same.
      *
-     * Building the second one HERE rather than seeding it, because that also
-     * proves the builder stores a goal-event step in a shape the counting
-     * reads -- which is where the last four bugs in this feature were.
+     * Built here rather than seeded, because that also proves the builder
+     * stores an event step with its operator in a shape the counting reads.
      */
-    test('a goal event step counts what its conditions count', async ({ page }) => {
-        const name = 'E2E Goal Step Funnel ' + Date.now();
+    test('an event step counts what its conditions count', async ({ page }) => {
+        const name = 'E2E Event Step Funnel ' + Date.now();
 
         await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
 
         await page.fill('input[name="name"]', name);
 
-        // Two path steps, then a third naming the goal event.
-        await page.locator('input[name="stepName[]"]').first().fill('Home');
-        await page.locator('input[name="stepPath[]"]').first().fill('/');
+        // There is no Page/Event switch: every step is an event, a page_view to start.
+        await expect(page.locator('select[name="stepKind[]"]')).toHaveCount(0);
+        await expect(stepRows(page).first().locator('.owa_funnelStepEvent')).toHaveValue('page_view');
 
-        await page.locator('#owa_goalEventFunnel .constraintAddButton').first().click();
-        await page.locator('input[name="stepName[]"]').nth(1).fill('Pricing');
-        await page.locator('input[name="stepPath[]"]').nth(1).fill('/pricing');
+        await pathField(page, 0).fill('/');
 
-        await page.locator('#owa_goalEventFunnel .constraintRow').nth(1)
-            .locator('.constraintAddButton').click();
+        await page.click('#owa_funnelAddStep');
+        await pathField(page, 1).fill('/pricing');
 
-        const third = page.locator('#owa_goalEventFunnel .constraintRow').nth(2);
+        await page.click('#owa_funnelAddStep');
 
-        await third.locator('input[name="stepName[]"]').fill('Signed up');
-        await third.locator('select[name="stepKind[]"]').selectOption('goal_event');
+        const third = stepRows(page).nth(2);
 
-        // The picker offers this Property's goal events, and the fixture's is
-        // one of them.
-        const goalPicker = third.locator('select[name="stepGoalEventId[]"]');
-        await expect(goalPicker).toBeVisible();
-        /*
-         * By the id behind the label, not by the label -- selectOption takes a
-         * literal label, and the option carries an "(inactive)" suffix when it
-         * has one, so a label match is a thing that breaks on a fixture change
-         * rather than on a real one.
-         */
-        const goalValue = await goalPicker.locator('option', { hasText: FIXTURE.goal.name })
-            .first().getAttribute('value');
+        await third.locator('.owa_funnelConditionOperator').first().selectOption('regex');
+        await third.locator('.owa_funnelConditionValue').first().fill('^/docs$');
 
-        expect(goalValue, 'the fixture goal event is not offered as a step').toBeTruthy();
-
-        await goalPicker.selectOption(goalValue);
-
-        // The path field is not asked for once the kind is a goal event.
-        await expect(third.locator('input[name="stepPath[]"]')).toBeHidden();
+        // Each step's conditions are named by its position, for the save to tell them apart.
+        await expect(third.locator('.owa_funnelConditionValue').first())
+            .toHaveAttribute('name', /stepConditionValue\[2\]\[\]$/);
 
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
-            page.locator('input[value="Save Visualization"]').click(),
+            page.click('#owa_visualizationSubmit'),
         ]);
 
         await page.waitForSelector('.owa_funnelChart', { timeout: 20_000 });
@@ -331,91 +313,237 @@ test.describe('visualizations', () => {
             .map((c) => parseInt(c.trim(), 10));
 
         expect(mine).toHaveLength(3);
+        expect(mine[2], 'the event step counted nobody').toBeGreaterThan(0);
 
-        // It computed something, rather than a goal-event step quietly matching
-        // nothing -- which is what every wrong version of this looked like.
-        expect(mine[2], 'the goal event step counted nobody').toBeGreaterThan(0);
+        // The chart says what the step matches.
+        await expect(page.locator('.owa_funnelStepColumn').nth(2).locator('.funnelStepPath'))
+            .toHaveText('page_view where Page path matches regex ^/docs$');
 
-        // --- and it is the SAME funnel as the path version ---------------------
-        await gotoAction(page, 'base.visualizations', `&owa_siteId=${FIXTURE.siteId}`);
+        // --- and it is the SAME funnel as the page version ---------------------
+        await gotoAction(page, 'base.customReports', `&owa_siteId=${FIXTURE.siteId}`);
 
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
-            page.locator('table.management tbody tr', { hasText: FIXTURE.funnelVisualization.name })
-                .locator('a').first().click(),
+            page.locator('table.owa_customReportRoster tbody tr', { hasText: FIXTURE.funnelVisualization.name })
+                .locator('td.owa_rosterName a').click(),
         ]);
 
         await page.waitForSelector('.owa_funnelChart', { timeout: 20_000 });
 
-        const byPath = (await page.locator('.funnelStepCount').allTextContents())
+        const byPage = (await page.locator('.funnelStepCount').allTextContents())
             .map((c) => parseInt(c.trim(), 10));
 
-        expect(mine,
-            'naming the goal event counts something different from writing its condition out'
-        ).toEqual(byPath);
+        expect(mine, 'the regex step counts something different from the page it says').toEqual(byPage);
     });
 
     /**
-     * A goal event the funnel cannot count against is refused AT THE BUILDER.
-     *
-     * A goal event may test any tracking property; a funnel step is matched
-     * against the page, because that is what the funnel's query joins. Told
-     * here, the author can choose another; told at render time, they have saved
-     * something that refuses to draw every time it is opened.
-     *
-     * Skipped when the fixture Property has no such goal event -- the fixture's
-     * own is on page_uri, which compiles.
+     * A condition the save refuses is said on the step it is about, and the
+     * step comes back as it was typed. A regex that does not compile would
+     * match nothing, for ever; the form does not check it, the save does.
      */
-    test('a goal event a funnel cannot count is refused when it is chosen', async ({ page }) => {
-        await gotoAction(page, 'base.goalEventEdit', `&owa_siteId=${FIXTURE.siteId}`);
-
-        const name = 'E2E Unfunnelable ' + Date.now();
-
-        await page.fill('input[name="name"]', name);
-
-        // A condition on something that is not the page. `medium` is a real
-        // tracking property and a real dimension -- it is simply not one the
-        // funnel's join can reach.
-        const property = page.locator('select[name="conditionProperty[]"]');
-
-        if (await property.locator('option[value="medium"]').count() === 0) {
-            test.skip(true, 'this install offers no non-page condition property');
-        }
-
-        await property.selectOption('medium');
-        await page.fill('input[name="conditionValue[]"]', 'organic-search');
-
-        await Promise.all([
-            page.waitForNavigation({ waitUntil: 'networkidle' }),
-            page.locator('input[value="Save Goal Event"]').click(),
-        ]);
-
-        // Now try to use it as a funnel step.
+    test('a condition the save refuses is shown on its step', async ({ page }) => {
         await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
 
         await page.fill('input[name="name"]', 'E2E Refused Step');
 
-        const row = page.locator('#owa_goalEventFunnel .constraintRow').first();
+        const row = stepRows(page).first();
 
-        await row.locator('input[name="stepName[]"]').fill('Nope');
-        await row.locator('select[name="stepKind[]"]').selectOption('goal_event');
-        const picker = row.locator('select[name="stepGoalEventId[]"]');
-        const value = await picker.locator('option', { hasText: name }).first()
-            .getAttribute('value');
-
-        expect(value, 'the goal event just created is not offered as a step').toBeTruthy();
-
-        await picker.selectOption(value);
+        await row.locator('.owa_funnelConditionOperator').first().selectOption('regex');
+        await row.locator('.owa_funnelConditionValue').first().fill('([');
 
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
-            page.locator('input[value="Save Visualization"]').click(),
+            page.click('#owa_visualizationSubmit'),
         ]);
 
-        // Back on the form, saying which property is the problem -- not saved
-        // and not silently counting the conditions it COULD express, which
-        // would report a wider number than the goal event means.
         await expect(page.locator('input[name="name"]')).toHaveValue('E2E Refused Step');
-        await expect(page.locator('body')).toContainText('medium');
+        await expect(stepRows(page).first().locator('.validation_error'))
+            .toContainText('Step 1: the regular expression is not valid.');
+        await expect(stepRows(page).first().locator('.owa_funnelConditionOperator').first()).toHaveValue('regex');
+        await expect(pathField(page, 0)).toHaveValue('([');
+    });
+
+    /**
+     * The builder's own screen: no report title, the name is the header with
+     * Shared and Cancel / Save beside it, and Cancel goes back to the list.
+     */
+    test('the funnel builder header holds the name, Shared, Cancel and Save', async ({ page }) => {
+        await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
+
+        await expect(page.locator('.owa_reportHead')).toHaveCount(0);
+
+        const head = page.locator('.owa_editorHead');
+
+        await expect(head.locator('label[for="owa_funnelName"]')).toHaveText('Funnel name');
+        await expect(head.locator('#owa_funnelShared')).toHaveAttribute('role', 'switch');
+        await expect(head.locator('#owa_visualizationSubmit')).toHaveValue('Save funnel');
+        expect(await head.locator('#owa_funnelCancel').getAttribute('href')).toContain('customReports');
+    });
+
+    /**
+     * THE PREVIEW: the funnel counted as it stands, from the steps on the
+     * screen, before it is saved -- the same counting the saved funnel does,
+     * so the fixture funnel's steps preview as it draws.
+     */
+    test('the preview counts the steps on the screen, and follows them', async ({ page }) => {
+        await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
+
+        const preview = page.locator('#owa_funnelPreview');
+
+        await expect(preview).toContainText('Add a step');
+
+        const steps = FIXTURE.funnelVisualization.steps;
+
+        for (let i = 0; i < steps.length; i++) {
+            if (i > 0) {
+                await page.click('#owa_funnelAddStep');
+            }
+            await pathField(page, i).fill(steps[i].path);
+        }
+
+        const rows = preview.locator('.owa_funnelPreviewStep');
+
+        await expect(rows).toHaveCount(steps.length, { timeout: 20_000 });
+
+        // Named for their pages, since no name was given.
+        await expect(rows.locator('.owa_funnelPreviewName'))
+            .toHaveText(steps.map((s, i) => `${i + 1} ${s.path}`));
+
+        const counts = async () => (await rows.locator('.owa_funnelPreviewCount b').allInnerTexts())
+            .map((t) => parseInt(t.replace(/,/g, ''), 10));
+
+        const before = await counts();
+
+        expect(before[0]).toBeGreaterThan(0);
+        await expect(rows.nth(1)).toContainText('continued');
+        await expect(preview.locator('.owa_funnelPreviewSummary')).toContainText('of sessions that reached /');
+
+        // The first bar is the whole; the rest are against it.
+        await expect(rows.first().locator('.owa_funnelPreviewFill')).toHaveAttribute('style', /width: 100(\.0)?%/);
+
+        // A step that matches nothing counts nobody, and the preview follows.
+        await pathFields(page).last().fill('/no-such-page');
+
+        await expect.poll(async () => (await counts()).slice(-1)[0], { timeout: 20_000 }).toBe(0);
+    });
+
+    /**
+     * Steps move by dragging a handle or with the arrow keys, and the saved
+     * order is the order on the screen. A step keeps its stored name while it
+     * is unchanged, and is named for its page once it is changed.
+     */
+    test('steps move, and keep their names until they change', async ({ page }) => {
+        // Tall enough for all three steps: Playwright scrolls the drop target
+        // into view between pressing the handle and releasing it, and a native
+        // drag does not survive that scroll.
+        await page.setViewportSize({ width: 1280, height: 1400 });
+
+        await gotoAction(page, 'base.customReports', `&owa_siteId=${FIXTURE.siteId}`);
+
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('table.owa_customReportRoster tbody tr', { hasText: FIXTURE.funnelVisualization.name })
+                .locator('td.owa_rosterName a').click(),
+        ]);
+
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('.owa_reportTitle a[href*="visualizationEdit"]').click(),
+        ]);
+
+        // A copy, so the fixture funnel itself is not changed.
+        const name = 'E2E Moved Funnel ' + Date.now();
+        await page.fill('input[name="name"]', name);
+        await page.evaluate(() => {
+            document.querySelector('input[name="visualizationId"]').value = '';
+        });
+
+        const paths = () => pathFields(page).evaluateAll((els) => els.map((e) => e.value));
+        const names = () => page.locator('input[name="stepName[]"]').evaluateAll((els) => els.map((e) => e.value));
+
+        const fixture = FIXTURE.funnelVisualization.steps;
+
+        expect(await paths()).toEqual(fixture.map((s) => s.path));
+        expect(await names()).toEqual(fixture.map((s) => s.name));
+
+        // The last step dragged onto the first takes its place...
+        const handle = (i) => stepRows(page).nth(i).locator('.owa_builderMove');
+
+        await handle(2).dragTo(stepRows(page).nth(0));
+        expect(await paths()).toEqual([fixture[2].path, fixture[0].path, fixture[1].path]);
+
+        // ...and the arrow keys move it back.
+        await handle(0).focus();
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowDown');
+        expect(await paths()).toEqual(fixture.map((s) => s.path));
+        await expect(handle(2)).toBeFocused();
+        await expect(page.locator('.owa_funnelStepNumber')).toHaveText(['1', '2', '3']);
+
+        // Changing a step drops its stored name.
+        await pathField(page, 1).fill('/pricing/plans');
+        expect((await names())[1]).toBe('');
+
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.click('#owa_visualizationSubmit'),
+        ]);
+
+        await page.waitForSelector('.owa_funnelChart', { timeout: 20_000 });
+
+        await expect(page.locator('body')).toContainText(fixture[0].name);
+        await expect(page.locator('body')).toContainText('/pricing/plans');
+        await expect(page.locator('body')).not.toContainText(fixture[1].name);
+    });
+
+    /**
+     * A FUNNEL CAN CARRY ITS OWN FILTER, which applies to every step and is
+     * said on the funnel. Built with the same pills as a widget's filter.
+     */
+    test("a funnel's filter is saved, counted and stated", async ({ page }) => {
+        const name = 'E2E Filtered Funnel ' + Date.now();
+
+        await gotoAction(page, 'base.visualizationEdit', `&owa_siteId=${FIXTURE.siteId}`);
+
+        await page.fill('input[name="name"]', name);
+        await pathField(page, 0).fill('/');
+
+        await page.click('#owa_funnelAddFilter');
+
+        await pickField(page, page.locator('#owa_funnelFilterDimension'), 'pagePath');
+        await selectCondition(page.locator('#owa_funnelFilterOperator'), 'contains');
+        await page.fill('#owa_funnelFilterValue', '/');
+
+        // Save waits while the filter is half done.
+        await expect(page.locator('#owa_visualizationSubmit')).toBeDisabled();
+        await expect(page.locator('#owa_visualizationBlocker')).toContainText('Add the filter');
+
+        await page.click('#owa_funnelFilterAdd');
+
+        await expect(page.locator('#owa_funnelFilters .owa_filterPill')).toContainText('contains');
+        await expect(page.locator('#owa_funnelConstraints')).toHaveValue('[{"dimension":"pagePath","operator":"=@","value":"/"}]');
+        await expect(page.locator('#owa_visualizationSubmit')).toBeEnabled();
+
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.click('#owa_visualizationSubmit'),
+        ]);
+
+        await page.waitForSelector('.owa_funnelChart', { timeout: 20_000 });
+
+        await expect(page.locator('.owa_funnelSavedFilter')).toContainText('contains /');
+
+        const counts = (await page.locator('.funnelStepCount').allTextContents())
+            .map((c) => parseInt(c.trim(), 10));
+
+        expect(counts[0], 'every session viewed a page, so the filter keeps them').toBeGreaterThan(0);
+
+        // ...and it comes back as a pill.
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('.owa_reportTitle a[href*="visualizationEdit"]').click(),
+        ]);
+
+        await expect(page.locator('#owa_funnelFilters .owa_filterPill')).toHaveCount(1);
     });
 });

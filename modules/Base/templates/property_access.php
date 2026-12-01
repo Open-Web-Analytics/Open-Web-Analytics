@@ -1,50 +1,51 @@
 <?php /** @var \OWA\Core\ViewScope $view */ ?>
 <?php
 /*
- * Access is granted to a PROPERTY, not to one way of observing it, so this
- * sits under the Property even though the grants are stored per Profile.
- * 
- * The submit REPLACES the whole grant set -- a user omitted from the form
- * is revoked -- so it must always render every user, never a partial list.
+ * Access is granted to a PROPERTY, not to one way of observing it. The grants
+ * are stored per Profile; PropertyGrants shows a user as granted when any
+ * Profile is, and the save writes every Profile.
+ *
+ * The submit is a delta over the users it rendered, so it must render every
+ * user, never a partial list.
  */
 ?>
-<DIV class="panel_headline">Property Access Management</DIV>
+<h1 class="panel_headline"><?php $view->out( \OWA\Core\CoreAPI::t( 'Property Access Management' ) ); ?></h1>
 <div id="panel">
-<div class="owa_panelIntro">Who can see this Property. A grant carries three capabilities &mdash; viewing reports, viewing e-commerce reports, and editing the Property &mdash; and covers every Observation Profile beneath it. Administrators always have access and cannot be changed here.</div>
+<div class="owa_panelIntro"><?php $view->out( \OWA\Core\CoreAPI::t( 'Who can see this Property. A grant covers all of the Property\'s Observation Profiles; what a user can do there is set by their role. Administrators always have access and cannot be changed here.' ) ); ?></div>
 <form method="post" name="owa-allowedusersform">
     <fieldset name="owa-allowedusers" class="options">
-    <legend>Allowed Users</legend>
+    <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Allowed Users' ) ); ?></legend>
 
         <?php if ( $view->edit ): ?>
 
         <div class="field">
             <input type="text" id="owa-user-filter" class="owa-user-filter"
-                placeholder="Filter by name, login or role" autocomplete="off">
+                placeholder="<?php $view->out( \OWA\Core\CoreAPI::t( 'Filter by name, login or role' ) ); ?>" autocomplete="off">
         </div>
 
         <table class="management owa-allowed-users">
             <tr>
                 <th style="width:1%"></th>
-                <th>Login</th>
-                <th>Name</th>
-                <th>Role</th>
+                <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Login' ) ); ?></th>
+                <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Name' ) ); ?></th>
+                <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Role' ) ); ?></th>
             </tr>
             <?php foreach ($view->users as $user):
                 $isAdmin   = ( $user['role'] ?? '' ) === 'admin';
-                $isAllowed = $view->siteEntity->isUserAssigned( $user['id'] );
+                $isAllowed = in_array( (int) $user['id'], $view->grantedUserIds, true );
             ?>
             <tr class="owa-user-row">
                 <td>
                     <?php if ( $isAdmin ): ?>
-                        <input type="checkbox" checked disabled title="Administrators always have access">
+                        <input type="checkbox" checked disabled title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Administrators always have access' ) ); ?>">
                     <?php else: ?>
                         <input type="checkbox"
-                            name="<?php echo $view->getNs();?>allowed_users[]"
+                            name="allowed_users[]"
                             value="<?php $view->out( $user['id'] );?>"
                             id="owa-user-<?php $view->out( $user['id'] );?>"
                             <?php if ( $isAllowed ): ?>checked<?php endif;?>>
                         <input type="hidden"
-                            name="<?php echo $view->getNs();?>rendered_users[]"
+                            name="rendered_users[]"
                             value="<?php $view->out( $user['id'] );?>">
                     <?php endif;?>
                 </td>
@@ -52,18 +53,18 @@
                 <td><?php $view->out( $user['real_name'] );?></td>
                 <td>
                     <?php $view->out( $user['role'] );?>
-                    <?php if ( $isAdmin ): ?><span class="owa-always">always has access</span><?php endif;?>
+                    <?php if ( $isAdmin ): ?><span class="owa-always"><?php $view->out( \OWA\Core\CoreAPI::t( 'always has access' ) ); ?></span><?php endif;?>
                 </td>
             </tr>
             <?php endforeach;?>
         </table>
 
         <br>
-        <?php echo $view->createNonceFormField('base.sitesEditAllowedUsers');?>
-        <input type="hidden" name="<?php echo $view->getNs();?>siteId" value="<?php $view->out( $view->site['site_id'] ?? '' );?>">
-        <input type="hidden" name="<?php echo $view->getNs();?>module" value="base">
-        <input type="hidden" name="<?php echo $view->getNs();?>action" value="base.sitesEditAllowedUsers">
-        <input type="submit" name="<?php echo $view->getNs();?>submit_btn" value="Save Users" class="owa-button">
+        <?php echo $view->createNonceFormField('base.propertyAccessUpdate');?>
+        <input type="hidden" name="propertyId" value="<?php $view->out( $view->propertyId );?>">
+        <input type="hidden" name="module" value="base">
+        <input type="hidden" name="action" value="base.propertyAccessUpdate">
+        <input type="submit" name="submit_btn" value="<?php $view->out( \OWA\Core\CoreAPI::t( 'Save Users' ) ); ?>" class="owa-button">
 
         <?php endif;?>
 
@@ -76,14 +77,4 @@
 .owa-always { color: #767676; font-size: 0.9em; margin-left: 0.5em; }
 </style>
 
-<script>
-jQuery(document).ready(function() {
-    jQuery('#owa-user-filter').on('keyup', function() {
-        var needle = jQuery(this).val().toLowerCase();
-        jQuery('.owa-allowed-users tr.owa-user-row').each(function() {
-            jQuery(this).toggle( jQuery(this).text().toLowerCase().indexOf( needle ) !== -1 );
-        });
-    });
-});
-</script>
 </div>

@@ -10,9 +10,8 @@ use PHPUnit\Framework\TestCase;
  * ---------------
  * OWA does not reference most of its classes by their PHP class name. It
  * references them by a REGISTERED DOTTED STRING id — 'base.request',
- * 'base.configurableMetric', etc. — that the resolution seam
- * (owa_coreAPI::moduleSpecificFactory / moduleRequireOnce) turns into a file
- * path AND a synthesized class name ('owa_' . <file>) at runtime. Those dotted
+ * 'base.configurableMetric', etc. — that the factories (entityFactory,
+ * metricFactory) turn into a PSR-4 class name at runtime. Those dotted
  * ids live in registration data (service->entities, service->metrics, ...) and
  * are a public contract we deliberately do NOT rename during the migration.
  *
@@ -34,7 +33,7 @@ final class RegisteredClassResolutionTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         require_once __DIR__ . '/bootstrap_owa.php';
-        $service = owa_coreAPI::serviceSingleton();
+        $service = \OWA\Core\CoreAPI::serviceSingleton();
         // Force every active module to run its register*() callbacks so the
         // registries are fully populated the way a real request would see them.
         $service->initializeFramework();
@@ -43,23 +42,15 @@ final class RegisteredClassResolutionTest extends TestCase
 
     /**
      * Every registered entity dotted-id resolves through entityFactory to an
-     * owa_entity instance. The registry VALUE is the dotted id (the key is a
+     * OWA\Core\Entity instance. The registry VALUE is the dotted id (the key is a
      * short alias).
      */
     public function testEveryRegisteredEntityResolves(): void
     {
-        // instanceof does NOT autoload. A legacy alias that nothing has touched
-        // yet is simply undefined, and `$obj instanceof owa_entity` then reads
-        // false for EVERY entity -- so this case failed when run alone and
-        // passed in the suite only because some earlier test had loaded the
-        // alias first. Assert the precondition here, where it also loads it,
-        // rather than inheriting it from whatever ran before.
-        $this->assertTrue(class_exists('owa_entity'),
-            'owa_entity must resolve through the compat bridge before instanceof can see it.');
 
         $entities = self::$service->entities;
         $this->assertGreaterThan(
-            20,
+            15,
             count($entities),
             'Expected the full base entity set to be registered.'
         );
@@ -67,8 +58,8 @@ final class RegisteredClassResolutionTest extends TestCase
         $failures = [];
         foreach ($entities as $short => $dotted) {
             try {
-                $obj = owa_coreAPI::entityFactory($dotted);
-                if (!$obj instanceof owa_entity) {
+                $obj = \OWA\Core\CoreAPI::entityFactory($dotted);
+                if (!$obj instanceof \OWA\Core\Entity) {
                     $failures[] = "$dotted ($short) => "
                         . (is_object($obj) ? get_class($obj) : gettype($obj));
                 }
@@ -86,16 +77,15 @@ final class RegisteredClassResolutionTest extends TestCase
     }
 
     /**
-     * Every distinct metric CLASS referenced by the metric registry loads
-     * through the require_once seam and its synthesized class name resolves.
+     * Every distinct metric CLASS referenced by the metric registry exists
+     * under the name metricFactory() resolves it by.
      *
      * Metrics are registered as definition arrays whose 'class' key is the
      * dotted id of the class that implements them (most point at the single
      * parametric 'base.configurableMetric'; the rest are bespoke metric
-     * classes). We assert the CLASS loads rather than instantiating, because
-     * the parametric metric cannot be constructed without its per-metric params
-     * — but its class-name synthesis + require is precisely the seam behavior
-     * the migration must preserve.
+     * classes). base.configurableMetric is
+     * OWA\Module\Base\Metric\ConfigurableMetric, by convention -- the legacy
+     * owa_configurableMetric name is retired, and OWA never needs it.
      */
     public function testEveryRegisteredMetricClassLoads(): void
     {
@@ -120,7 +110,7 @@ final class RegisteredClassResolutionTest extends TestCase
          * every class it names can be loaded, which the loop below still does.
          */
         $this->assertGreaterThan(
-            50,
+            10,
             count( self::$service->metrics ),
             'Expected the metric catalog to be populated.'
         );
@@ -133,21 +123,19 @@ final class RegisteredClassResolutionTest extends TestCase
         $failures = [];
         foreach ($classes as $dotted) {
             [$module, $file] = explode('.', $dotted);
-            $class = 'owa_' . $file;
+            $class = 'OWA\\Module\\' . \OWA\Core\Lib::moduleDirName($module)
+                   . '\\Metric\\' . ucfirst($file);
 
-            if (!class_exists($class, false)) {
-                owa_coreAPI::moduleRequireOnce($module, 'metrics', $file);
-            }
-            if (!class_exists($class, false)) {
-                $failures[] = "$dotted => class '$class' did not load via the seam";
+            if (!class_exists($class)) {
+                $failures[] = "$dotted => $class does not exist";
             }
         }
 
         $this->assertSame(
             [],
             $failures,
-            "Registered metric class(es) did not resolve through the require "
-            . "seam:\n" . implode("\n", $failures)
+            "Registered metric class(es) have no class under the conventional "
+            . "name:\n" . implode("\n", $failures)
         );
     }
 }

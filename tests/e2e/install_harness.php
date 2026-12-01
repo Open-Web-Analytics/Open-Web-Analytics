@@ -9,7 +9,7 @@
  *   1. DB connection comes ONLY from define()d OWA_DB_* constants in
  *      owa-config.php -- there is no getenv() seam (settings.php applyConfigConstants).
  *   2. owa_settings::createConfigFile() hard-codes its target as
- *      OWA_DIR.'owa-config.php' AND refuses to overwrite an existing one. The CLI
+ *      the root's owa-config.php AND refuses to overwrite an existing one. The CLI
  *      installer additionally REQUIRES the config file to already exist.
  *
  * So an install test has no side-by-side option: it must physically move the
@@ -58,14 +58,17 @@ const INSTALL_ADMIN_EMAIL = 'owa-e2e-install-admin@example.test';
 const INSTALL_SITE_PROTOCOL = 'https://';
 const INSTALL_SITE_DOMAIN   = 'owa-e2e-install.example.test';
 
-// The CLI installer takes user_id + email_address + domain and sets the admin
-// password = OWA_DB_PASSWORD of its config. Distinct id so the two paths don't
-// collide even if they ever shared a DB.
+// cmd=core-install takes user_id + email_address + domain, and the admin's
+// password on standard input (--password-stdin). Distinct id so the two paths
+// don't collide even if they ever shared a DB.
 const INSTALLCLI_ADMIN_ID = 'owa-e2e-installcli-admin@example.test';
 const INSTALLCLI_DOMAIN   = 'owa-e2e-installcli.example.test';
 
 // Filenames (all resolved against the repo root at runtime).
 const CONFIG_FILE  = 'owa-config.php';
+// Databases the create-a-database run made (owa_org_<id>): recorded so teardown
+// drops them and the guards accept them. Outside the checkout.
+define('CREATED_DBS_FILE', sys_get_temp_dir() . '/owa-e2e-install-created-dbs.txt');
 const BACKUP_FILE  = 'owa-config.php.e2e-install-bak';
 
 // -----------------------------------------------------------------------------
@@ -112,6 +115,11 @@ switch ($cmd) {
     // asserting a value the CLI path never writes.
     case 'assert-web':out(assertInstalled($repoRoot, SCRATCH_DB_WEB, INSTALL_ADMIN_ID, 'web', 'Europe/London')); break;
     case 'assert-cli':out(assertInstalled($repoRoot, SCRATCH_DB_CLI, INSTALLCLI_ADMIN_ID, 'cli', null)); break;
+    // The create-a-database run: clear the first wizard's config, record the
+    // database the wizard will create, then check it like the first.
+    case 'unconfig':  out(unconfig($repoRoot));                 break;
+    case 'record-created': out(recordCreated($argv[2] ?? ''));  break;
+    case 'assert-created': out(assertCreated($repoRoot, $argv[2] ?? '')); break;
     case 'restore':   out(restore($repoRoot));                  break;
     case 'doctor':    out(doctor($repoRoot));                   break;
     case 'info':      out(info());                              break;
@@ -203,7 +211,7 @@ function connectServer(array $creds)
 /** Backtick-safe identifier guard: scratch DB names are fixed sentinels, but assert anyway. */
 function assertScratchName(string $db): void
 {
-    if ($db !== SCRATCH_DB_WEB && $db !== SCRATCH_DB_CLI) {
+    if ($db !== SCRATCH_DB_WEB && $db !== SCRATCH_DB_CLI && !in_array($db, createdDbs(), true)) {
         fail("Refusing to operate on non-scratch database '$db'.");
     }
     if (!preg_match('/^[a-z0-9_]+$/', $db)) {
@@ -309,14 +317,14 @@ function stash(string $repoRoot): array
 
 /**
  * WRITECLI: write a scratch owa-config.php pointing at SCRATCH_DB_CLI, for the
- * CLI install path (cli.php cmd=install REQUIRES a pre-existing config file; it
- * does not write one). Reuses the live RDS host/user/password + generates fresh
+ * CLI install path (cli.php cmd=core-install REQUIRES a pre-existing config file;
+ * it does not write one). Reuses the live RDS host/user/password + generates fresh
  * random keys/salts (mirrors what createConfigFile would do). Must be called
  * while the live config is stashed (i.e. after `stash`, before the CLI spec) and
  * removed again before the web spec runs -- the web wizard needs NO config file.
  *
- * NOTE: the CLI installer sets the admin password = OWA_DB_PASSWORD, so the
- * assert step matches on the admin USER existing, not on a known password.
+ * NOTE: the assert step matches on the admin USER existing, not on a known
+ * password.
  */
 function writeCliConfig(string $repoRoot): array
 {
@@ -356,6 +364,7 @@ function writeCliConfig(string $repoRoot): array
         "yournoncesaltgoeshere"  => $rand(),
         "yourauthkeygoeshere"    => $rand(),
         "yourauthsaltgoeshere"   => $rand(),
+        "yoursecretgoeshere"     => $rand(),
         "http://domain/path/to/owa/" => $publicUrl,
     ];
     $out = '';
@@ -395,6 +404,68 @@ function webForm(string $repoRoot): array
         'db_password'=> $creds['password'],
         'public_url' => $creds['public_url'] ?: 'https://test.openwebanalytics.com/owa/',
     ];
+}
+
+/** Databases the create-a-database run recorded. */
+function createdDbs(): array
+{
+    if (!is_file(CREATED_DBS_FILE)) {
+        return [];
+    }
+    return array_values(array_filter(array_map('trim', (array) file(CREATED_DBS_FILE)),
+        fn ($n) => (bool) preg_match('/^owa_org_[1-9][0-9]{0,18}$/', $n)));
+}
+
+/** Record the name the wizard shows for a database it will create, before it creates it. */
+function recordCreated(string $name): array
+{
+    if (!preg_match('/^owa_org_[1-9][0-9]{0,18}$/', $name)) {
+        fail("record-created: '$name' is not a name the installer gives a database.");
+    }
+    file_put_contents(CREATED_DBS_FILE, $name . "\n", FILE_APPEND);
+    return ['status' => 'recorded', 'db' => $name];
+}
+
+/**
+ * UNCONFIG: remove the config the first wizard run wrote, so the wizard runs
+ * again. Only one that points at the web scratch database: never the live one.
+ */
+function unconfig(string $repoRoot): array
+{
+    $config = $repoRoot . CONFIG_FILE;
+    if (!inEnvMode() && !file_exists($repoRoot . BACKUP_FILE)) {
+        fail('unconfig: no backup present -- stash must run first.');
+    }
+    if (file_exists($config)) {
+        if (!preg_match("/define\(\s*'OWA_DB_NAME',\s*'" . SCRATCH_DB_WEB . "'/", (string) file_get_contents($config))) {
+            fail('unconfig: ' . CONFIG_FILE . ' does not point at the web scratch database; refusing to remove it.');
+        }
+        @unlink($config);
+    }
+    return ['status' => 'unconfigured'];
+}
+
+/** The created database got a working install, and its Organization took the id in its name. */
+function assertCreated(string $repoRoot, string $db): array
+{
+    $result = assertInstalled($repoRoot, $db, INSTALL_ADMIN_ID, 'web', 'Europe/London');
+
+    $creds = liveDbCreds($repoRoot);
+    $m = connectServer($creds);
+    mysqli_select_db($m, $db);
+    $r = mysqli_query($m, 'SELECT id FROM owa_organization');
+    $ids = [];
+    while ($r && ($row = mysqli_fetch_assoc($r))) {
+        $ids[] = (string) $row['id'];
+    }
+    $cs = mysqli_fetch_assoc(mysqli_query($m, "SELECT DEFAULT_CHARACTER_SET_NAME c FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$db'"));
+    mysqli_close($m);
+
+    $result['organization_ids'] = $ids;
+    $result['organization_named_by_db'] = $ids === [substr($db, strlen('owa_org_'))];
+    $result['charset'] = $cs['c'] ?? null;
+
+    return $result;
 }
 
 /**
@@ -470,7 +541,13 @@ function assertInstalled(string $repoRoot, string $db, string $expectedAdminId, 
     }
 
     // 1. Core tables exist.
-    foreach (['owa_user', 'owa_site', 'owa_configuration'] as $t) {
+    //
+    // owa_setting, not owa_configuration: Update043 unpacked the settings blob
+    // into install-scope rows and retired that table, and a fresh install must
+    // not create it -- Settings reads its presence as "the blob is still the
+    // store of record", so an installer that created it would put a new install
+    // into the migration window it is supposed to be past.
+    foreach (['owa_user', 'owa_site', 'owa_setting'] as $t) {
         $r = mysqli_query($m, "SHOW TABLES LIKE '" . mysqli_real_escape_string($m, $t) . "'");
         $checks["table_$t"] = ($r && mysqli_num_rows($r) > 0);
     }
@@ -494,17 +571,41 @@ function assertInstalled(string $repoRoot, string $db, string $expectedAdminId, 
         }
     }
 
-    // 4. install_complete flag serialized into owa_configuration.
-    $checks['install_complete'] = false;
-    if ($checks['table_owa_configuration']) {
-        $r = mysqli_query($m, "SELECT settings FROM owa_configuration ORDER BY id DESC LIMIT 1");
+    // 3b. The first Profile's tracking bundle, queued for the scheduler.
+    $checks['bundle_queued'] = false;
+    $q = mysqli_query($m, "SHOW TABLES LIKE 'owa_job_queue'");
+    if ($checks['table_owa_site'] && $q && mysqli_num_rows($q) > 0) {
+        $r = mysqli_query($m, "SELECT COUNT(*) AS c FROM owa_job_queue j JOIN owa_site s
+            ON j.dedupe_key = CONCAT('publish-trackers:', s.site_id)
+            WHERE j.command = 'publish-trackers' AND j.status = 'pending'");
         if ($r && ($row = mysqli_fetch_assoc($r))) {
-            // Settings are a serialized PHP blob; a loose contains check avoids
-            // coupling to the exact nesting while still proving the flag is set.
-            $blob = (string) $row['settings'];
-            $checks['install_complete'] =
-                (strpos($blob, 'install_complete') !== false)
-                && (bool) preg_match('/install_complete[^;]*;b:1/', $blob);
+            $checks['bundle_queued'] = ((int) $row['c'] > 0);
+        }
+    }
+
+    // 4. install_complete flag stored as an install-scope setting row.
+    $checks['install_complete'] = false;
+    $checks['no_legacy_blob_table'] = false;
+    if ($checks['table_owa_setting']) {
+
+        /*
+         * A fresh install has no owa_configuration at all. Asserted rather than
+         * assumed: if the installer started creating it again, every other
+         * check here would still pass and the install would quietly boot off
+         * the legacy path.
+         */
+        $r = mysqli_query($m, "SHOW TABLES LIKE 'owa_configuration'");
+        $checks['no_legacy_blob_table'] = !($r && mysqli_num_rows($r) > 0);
+
+        $r = mysqli_query($m, "SELECT value FROM owa_setting
+            WHERE scope_type = 'install' AND module = 'base' AND name = 'install_complete'
+            LIMIT 1");
+        if ($r && ($row = mysqli_fetch_assoc($r))) {
+            // One serialized value per row now. Still matched loosely rather
+            // than compared exactly, so a change of storable type here does not
+            // read as a failed install.
+            $blob = (string) $row['value'];
+            $checks['install_complete'] = (bool) preg_match('/^b:1/', $blob);
 
             /*
              * 4b. The timezone the wizard was given is the one that got stored.
@@ -519,8 +620,18 @@ function assertInstalled(string $repoRoot, string $db, string $expectedAdminId, 
              */
             if ( $expectedTimezone !== null ) {
 
-                $checks['timezone_stored'] =
-                    (bool) preg_match('/timezone[^;]*;s:\d+:"' . preg_quote($expectedTimezone, '/') . '"/', $blob);
+                $checks['timezone_stored'] = false;
+
+                $tz = mysqli_query($m, "SELECT value FROM owa_setting
+                    WHERE scope_type = 'install' AND module = 'base' AND name = 'timezone'
+                    LIMIT 1");
+
+                if ($tz && ($tzrow = mysqli_fetch_assoc($tz))) {
+
+                    $checks['timezone_stored'] = (bool) preg_match(
+                        '/^s:\d+:"' . preg_quote($expectedTimezone, '/') . '"/',
+                        (string) $tzrow['value']);
+                }
             }
         }
     }
@@ -533,14 +644,13 @@ function assertInstalled(string $repoRoot, string $db, string $expectedAdminId, 
     // still passes, and the installation simply has no retention story. It
     // would surface much later, as a DELETE nobody can afford to run.
     //
-    // Asserted on owa_request as the representative fact table: it is the one
-    // every installation writes to first.
-    $checks['request_partitioned'] = false;
-    $checks['request_has_lead']    = false;
+    // Asserted on owa_event_raw: every tracked event is written there first.
+    $checks['raw_partitioned'] = false;
+    $checks['raw_has_lead']    = false;
 
     $r = mysqli_query($m, "SELECT PARTITION_NAME, PARTITION_DESCRIPTION
         FROM information_schema.PARTITIONS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'owa_request'
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'owa_event_raw'
           AND PARTITION_NAME IS NOT NULL");
 
     if ($r) {
@@ -558,14 +668,14 @@ function assertInstalled(string $repoRoot, string $db, string $expectedAdminId, 
         // Partitioned at all, and with somewhere for a write past the last
         // boundary to go -- without the catch-all, tracking stops dead the day
         // the range runs out.
-        $checks['request_partitioned'] = ($bounds && $catchAll);
+        $checks['raw_partitioned'] = ($bounds && $catchAll);
 
         // And covering future periods, not just today. A single current period
         // would mean everything from next month landing in the catch-all,
         // where no retention cutoff can ever reach it.
         if ($bounds) {
             sort($bounds);
-            $checks['request_has_lead'] = (end($bounds) > date('Ymd', strtotime('+60 days')));
+            $checks['raw_has_lead'] = (end($bounds) > date('Ymd', strtotime('+60 days')));
         }
     }
 
@@ -597,7 +707,7 @@ function restore(string $repoRoot): array
     try {
         $creds = liveDbCreds($repoRoot);
         $m = connectServer($creds);
-        foreach ([SCRATCH_DB_WEB, SCRATCH_DB_CLI] as $db) {
+        foreach (array_merge([SCRATCH_DB_WEB, SCRATCH_DB_CLI], createdDbs()) as $db) {
             assertScratchName($db);
             if (mysqli_query($m, "DROP DATABASE IF EXISTS `$db`")) {
                 $done["dropped_$db"] = true;
@@ -606,6 +716,7 @@ function restore(string $repoRoot): array
             }
         }
         mysqli_close($m);
+        @unlink(CREATED_DBS_FILE);
     } catch (\Throwable $e) {
         $done['drop_dbs'] = 'skip: ' . $e->getMessage();
     }

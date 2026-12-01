@@ -3,24 +3,21 @@
 use PHPUnit\Framework\TestCase;
 
 /**
- * "Load every class" smoke test — the keystone of the namespace-migration
- * safety net (Phase 6, stage 0).
+ * "Load every class" smoke test.
  *
  * WHY THIS EXISTS
  * ---------------
- * OWA loads its ~340 classes by hand-rolled factories + require_once against
- * an explicit FILE PATH (owa_coreAPI::moduleFactory / owa_lib::factory /
- * moduleRequireOnce). When a class file is missing, mis-named, or its class
- * symbol doesn't match what the factory synthesizes, the failure is SILENT at
- * load time — moduleRequireOnce just debug-logs and returns false — and only
+ * OWA builds most of its ~340 classes through factories that derive a PSR-4
+ * class name from a module and a directory (\OWA\Core\CoreAPI::moduleFactory,
+ * \OWA\Core\Lib::factory). When a class file is missing, mis-named, or its
+ * class symbol doesn't match what the factory derives, the failure only
  * surfaces as a runtime "class not found" on whatever report page or CLI
- * command happens to touch that class. The existing unit + e2e suites walk
+ * command happens to touch that class. The unit and e2e suites walk
  * only a fraction of those paths, so a dropped/renamed class can sail through.
  *
  * This test converts that silent failure into a deterministic, pre-flight one:
  * it discovers EVERY OWA-owned class file, requires it, and asserts that every
- * class/interface/trait the file declares actually resolves. During the
- * namespace migration this is the net that catches:
+ * class/interface/trait the file declares actually resolves. It catches:
  *   - a multi-class file split that dropped or mis-placed a class,
  *   - a filename that no longer matches its class short-name (PSR-4 breakage),
  *   - a class_alias bridge that wasn't declared for a renamed class.
@@ -102,6 +99,30 @@ final class ClassLoadSmokeTest extends TestCase
     }
 
     /**
+     * A class file prints nothing when it loads.
+     *
+     * Text outside the PHP tags is output on every include -- a second `?>` at
+     * the end of CustomDimensionListCli.php printed one into every process that
+     * autoloaded it. Read statically, because most of these files are already
+     * loaded by the bootstrap and a require_once now would print nothing.
+     */
+    public function testNoClassFilePrintsOnLoad(): void
+    {
+        $printing = [];
+
+        foreach (array_keys($this->discoverClassFiles()) as $path) {
+            foreach (token_get_all((string) file_get_contents($path)) as $token) {
+                if (is_array($token) && $token[0] === T_INLINE_HTML && trim($token[1]) !== '') {
+                    $printing[] = $this->rel($path) . ': ' . json_encode(substr(trim($token[1]), 0, 40));
+                    break;
+                }
+            }
+        }
+
+        $this->assertSame([], $printing, "Class file(s) print text when loaded:\n" . implode("\n", $printing));
+    }
+
+    /**
      * Discover OWA-owned class files: any *.php that declares a class,
      * interface, or trait, excluding vendored/third-party trees, tests, build
      * output, and the front-controller/bootstrap entry points (which are not
@@ -118,10 +139,11 @@ final class ClassLoadSmokeTest extends TestCase
             '/includes/MaxMind',        // vendored MaxMind reader, already namespaced
             '/public/',                 // build output
             'owa-config',               // install-generated config
+            '/.claude/',                // agent worktrees: whole other checkouts of OWA
         ];
         $skipBasenames = [
             'owa_env.php', 'owa.php', 'index.php', 'install.php',
-            'cli.php', 'queue.php', 'log.php', 'blank.php',
+            'cli.php', 'log.php', 'blank.php',
         ];
 
         $files = [];

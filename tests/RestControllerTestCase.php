@@ -2,6 +2,8 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PropertyFixtures.php';
+
 /**
  * Shared base for the documented REST API endpoint tests
  * (routes registered in modules/base/module.php:563-569).
@@ -13,11 +15,8 @@ use PHPUnit\Framework\TestCase;
  * (e.g. owa_usersRestView drops password/temp_passkey), so a controller-only
  * assertion would miss a view-level disclosure.
  *
- * Authentication is simulated exactly as owa_auth::authByApiKey() does on
- * success (loadNewUserByObject + setAuthStatus(true)); OWA_REST_DEBUG is
- * defined so api-key auth would skip the request-signature check if a test
- * ever exercises the real auth layer. No HTTP is involved, so no signature
- * needs forging.
+ * Authentication is simulated as a successful sign-in leaves it
+ * (loadNewUserByObject + setAuthStatus(true)). No HTTP is involved.
  *
  * Cleanup: every fixture row (users, sites, site_user relations) is removed
  * in tearDown regardless of assertion outcome. Tests skip cleanly when the
@@ -28,16 +27,18 @@ abstract class RestControllerTestCase extends TestCase
     /** @var string unique per-test suffix so repeat/parallel runs never collide */
     protected $tok;
 
+    /** @var mixed the request_type before this class set it to rest */
+    private static $priorRequestType = null;
+
     /** @var array<int, array{entity:string, value:mixed, col:string}> rows to delete */
     private $cleanup = [];
 
     public static function setUpBeforeClass(): void
     {
-        if (!defined('OWA_REST_DEBUG')) {
-            // Skip the api-key request-signature check if the real auth layer
-            // is ever exercised. Harmless for the current controller-driven tests.
-            define('OWA_REST_DEBUG', true);
-        }
+        // Read before the bootstrap below, which itself boots OWA as a REST request.
+        self::$priorRequestType = class_exists(\OWA\Core\CoreAPI::class, false)
+            ? \OWA\Core\CoreAPI::getSetting('base', 'request_type')
+            : null;
 
         if (!defined('OWA_TEST_REST_BOOTSTRAPPED')) {
             define('OWA_TEST_REST_BOOTSTRAPPED', true);
@@ -52,18 +53,23 @@ abstract class RestControllerTestCase extends TestCase
             require_once($owa_root . 'owa.php');
 
             $GLOBALS['owa_test_rest_instance'] = new owa([
-                'instance_role' => 'rest_api',
+                'request_type' => 'rest',
             ]);
         }
 
-        owa_coreAPI::setSetting('base', 'request_mode', 'rest_api');
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'rest');
 
-        // The new-account email observer fires when POST /users creates a user.
-        // The default derived mailer-from ("owa@localhost") is rejected by
-        // PHPMailer (no dot in the domain), which would abort the request path
-        // with an exception unrelated to what we're testing. Pin a valid,
-        // clearly non-deliverable from-address for the test process.
-        owa_coreAPI::setSetting('base', 'mailer-from', 'owa@owatest.example.com');
+        // The new-account email observer fires when POST /users creates a
+        // user. Its mail goes to a closed local SMTP port, never an MTA, and
+        // fails there; the From is a valid, non-deliverable address.
+        require_once __DIR__ . '/fixtures/mail_to_nowhere.php';
+        owa_test_mail_to_nowhere();
+    }
+
+    /** Put back for the test classes that run after this one. */
+    public static function tearDownAfterClass(): void
+    {
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', self::$priorRequestType ?? \OWA\Core\RequestType::UI);
     }
 
     protected function setUp(): void
@@ -81,7 +87,13 @@ abstract class RestControllerTestCase extends TestCase
         // Delete in LIFO order so relations go before the rows they reference.
         foreach (array_reverse($this->cleanup) as $row) {
             try {
-                owa_coreAPI::entityFactory($row['entity'])->delete($row['value'], $row['col']);
+                // A Property goes with its Profiles and its cube.
+                if ($row['entity'] === 'base.property' && $row['col'] === 'id') {
+                    owa_test_remove_property($row['value']);
+                    continue;
+                }
+
+                \OWA\Core\CoreAPI::entityFactory($row['entity'])->delete($row['value'], $row['col']);
             } catch (\Throwable $ex) {
                 // best-effort
             }
@@ -95,14 +107,14 @@ abstract class RestControllerTestCase extends TestCase
     // ---------------------------------------------------------------------
 
     /**
-     * Create a user with the given role. Returns [id, user_id, api_key].
+     * Create a user with the given role. Returns [id, user_id].
      *
-     * @return array{id:mixed, user_id:string, api_key:string}
+     * @return array{id:mixed, user_id:string}
      */
     protected function makeUser(string $role, string $label = 'u'): array
     {
         $user_id = $role . '-' . $label . '-' . $this->tok . '@owatest.example.com';
-        $u = owa_coreAPI::entityFactory('base.user');
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
         $u->createNewUser($user_id, $role, 'pw' . $this->tok, $user_id, 'OWA Test ' . $role);
         $u->load($user_id, 'user_id');
         $this->assertNotEmpty($u->get('id'), "Failed to create {$role} user fixture.");
@@ -112,7 +124,6 @@ abstract class RestControllerTestCase extends TestCase
         return [
             'id'      => $u->get('id'),
             'user_id' => $user_id,
-            'api_key' => $u->get('api_key'),
         ];
     }
 
@@ -124,7 +135,7 @@ abstract class RestControllerTestCase extends TestCase
     protected function makeSite(string $label = 's'): array
     {
         $domain = 'https://owatest-' . $label . '-' . $this->tok . '.example.com';
-        $sm = owa_coreAPI::supportClassFactory('base', 'siteManager');
+        $sm = \OWA\Core\CoreAPI::supportClassFactory('base', 'siteManager');
         $site = $sm->createNewSite($domain, 'OWA Test Site ' . $label . ' ' . $this->tok);
         $this->assertNotEmpty($site, 'Failed to create site fixture.');
 
@@ -172,16 +183,16 @@ abstract class RestControllerTestCase extends TestCase
      * Authenticate the current request as a freshly created user of $role.
      * Returns the fixture array from makeUser().
      *
-     * @return array{id:mixed, user_id:string, api_key:string}
+     * @return array{id:mixed, user_id:string}
      */
     protected function authenticateAs(string $role): array
     {
         $fixture = $this->makeUser($role, 'auth');
 
-        $entity = owa_coreAPI::entityFactory('base.user');
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.user');
         $entity->load($fixture['id'], 'id');
 
-        $cu = owa_coreAPI::getCurrentUser();
+        $cu = \OWA\Core\CoreAPI::getCurrentUser();
         $cu->loadNewUserByObject($entity);
         $cu->setAuthStatus(true);
 
@@ -190,11 +201,11 @@ abstract class RestControllerTestCase extends TestCase
 
     protected function resetCurrentUser(): void
     {
-        $anon = owa_coreAPI::entityFactory('base.user');
+        $anon = \OWA\Core\CoreAPI::entityFactory('base.user');
         $anon->set('user_id', '');
         $anon->set('role', 'everyone');
 
-        $cu = owa_coreAPI::getCurrentUser();
+        $cu = \OWA\Core\CoreAPI::getCurrentUser();
         $cu->loadNewUserByObject($anon);
 
         // Force the authenticated flag off (setAuthStatus has no "false" path,
@@ -202,7 +213,6 @@ abstract class RestControllerTestCase extends TestCase
         $ref = new \ReflectionObject($cu);
         if ($ref->hasProperty('is_authenticated')) {
             $p = $ref->getProperty('is_authenticated');
-            $p->setAccessible(true);
             $p->setValue($cu, false);
         }
     }
@@ -220,19 +230,52 @@ abstract class RestControllerTestCase extends TestCase
      */
     protected function runControllerData(string $class, string $controllerFile, array $params): array
     {
-        // Controllers autoload by name (compat bridge + Composer PSR-4); only fall
-        // back to an explicit require if the class is somehow not yet defined. The
-        // legacy 'controllers/<file>.php' path no longer exists post-PSR-4, so this
-        // require must stay guarded.
+        // Controllers autoload by name (compat bridge + Composer PSR-4); the require
+        // is only a fallback for a class not yet defined, so it stays guarded.
         if (!class_exists($class)) {
             $path = ($controllerFile[0] === '/')
                 ? $controllerFile
-                : OWA_BASE_MODULE_DIR . 'controllers/' . $controllerFile;
+                : \OWA\Core\Env::modulesDir() . 'Base/controllers/' . $controllerFile;
             require_once($path);
         }
         $ctrl = new $class($params);
-        $data = $ctrl->doAction();
+
+        // A Controller\Rest takes the method its route registers it under, and a
+        // v2 write a JSON body: the request is given them, as the router's would be.
+        $request = \OWA\Core\CoreAPI::serviceSingleton()->request;
+        $was     = [$request->request_type, $request->server];
+
+        if ($ctrl instanceof \OWA\Core\Controller\Rest) {
+            $request->request_type = self::registeredMethod($class);
+            $request->server       = array_merge((array) $request->server, ['CONTENT_TYPE' => $ctrl instanceof \OWA\Core\Controller\Rest\V2
+                ? 'application/json' : 'application/x-www-form-urlencoded']);
+        }
+
+        try {
+            $data = $ctrl->doAction();
+        } finally {
+            [$request->request_type, $request->server] = $was;
+        }
+
         return is_array($data) ? $data : [];
+    }
+
+    /** The method a REST route registers the class under. */
+    protected static function registeredMethod(string $class): string
+    {
+        foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->getAllRestApiRoutes() as $versions) {
+            foreach ((array) $versions as $routes) {
+                foreach ((array) $routes as $methods) {
+                    foreach ((array) $methods as $method => $route) {
+                        if (is_a($class, (string) ($route['class_name'] ?? ''), true)) {
+                            return (string) $method;
+                        }
+                    }
+                }
+            }
+        }
+
+        return 'GET';
     }
 
     /**
@@ -240,8 +283,9 @@ abstract class RestControllerTestCase extends TestCase
      * and return the decoded response array:
      *   ['status' => int, 'json' => array, 'raw' => string, 'data' => mixed]
      *
-     * 'json' is the decoded top-level envelope (requestId/httpResponse/error/data),
-     * 'data' is the payload (json['data']).
+     * 'json' is the decoded top-level envelope (requestId/httpResponse/error/data,
+     * or data/error), 'data' is the payload (json['data']). 'status' is the
+     * v1 envelope's, else the response's.
      */
     protected function callEndpoint(string $class, string $controllerFile, array $params): array
     {
@@ -250,7 +294,7 @@ abstract class RestControllerTestCase extends TestCase
         $raw = '';
         if (!empty($data['view'])) {
             ob_start();
-            $returned = owa_coreAPI::displayView($data);
+            $returned = \OWA\Core\CoreAPI::displayView($data);
             $captured = ob_get_clean();
             $raw = ($returned !== null && $returned !== '') ? $returned : $captured;
         }
@@ -258,7 +302,7 @@ abstract class RestControllerTestCase extends TestCase
         $json = json_decode($raw, true);
 
         return [
-            'status'    => is_array($json) ? ($json['httpResponse']['status_code'] ?? null) : null,
+            'status'    => is_array($json) ? ($json['httpResponse']['status_code'] ?? \OWA\Core\Response::current()->status()) : null,
             'json'      => is_array($json) ? $json : [],
             'raw'       => $raw,
             'data'      => is_array($json) ? ($json['data'] ?? null) : null,
@@ -285,6 +329,18 @@ abstract class RestControllerTestCase extends TestCase
     }
 
     /**
+     * Assert the REST envelope: its four members in order, this status code,
+     * no errors, and the payload under data.
+     */
+    protected function assertEnvelope(array $resp, int $status): void
+    {
+        $this->assertSame(['requestId', 'httpResponse', 'error', 'data'], array_keys($resp['json']));
+        $this->assertSame(['status_code' => $status], $resp['json']['httpResponse']);
+        $this->assertSame([], $resp['json']['error']);
+        $this->assertSame($status, $resp['status']);
+    }
+
+    /**
      * Assert a substring (case-insensitive) does NOT appear anywhere in the raw
      * JSON body -- used to prove a secret column value is not disclosed.
      */
@@ -295,7 +351,7 @@ abstract class RestControllerTestCase extends TestCase
 
     protected function countSiteUserRows($siteNumericId): int
     {
-        $db = owa_coreAPI::dbSingleton();
+        $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->selectFrom('owa_site_user');
         $db->selectColumn('*');
         $db->where('site_id', $siteNumericId);
@@ -305,7 +361,7 @@ abstract class RestControllerTestCase extends TestCase
 
     protected function userExists(string $user_id): bool
     {
-        $u = owa_coreAPI::entityFactory('base.user');
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
         $u->load($user_id, 'user_id');
         return !empty($u->get('id'));
     }
@@ -313,7 +369,7 @@ abstract class RestControllerTestCase extends TestCase
     private function dbAvailable(): bool
     {
         try {
-            $db = owa_coreAPI::dbSingleton();
+            $db = \OWA\Core\CoreAPI::dbSingleton();
             $row = $db->get_row('SELECT 1 AS ok');
             return is_array($row) && isset($row['ok']) && $row['ok'] == 1;
         } catch (\Throwable $e) {

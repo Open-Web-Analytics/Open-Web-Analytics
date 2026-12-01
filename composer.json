@@ -17,6 +17,7 @@
     ],
     "config": {
         "sort-packages": true,
+        "process-timeout": 0,
         "platform": {
             "php": "8.2.0"
         },
@@ -31,23 +32,31 @@
     "autoload": {
         "psr-4": {
             "OWA\\Core\\": "Core/",
-            "OWA\\Module\\": "modules/"
+            "OWA\\Module\\": "modules/",
+            "OWA\\Extension\\": "extensions/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "OWA\\PHPStan\\": "tests/phpstan/"
         }
     },
     "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^10.5"
     },
     "scripts": {
         "lint": "find . -name '*.php' -not -path './vendor/*' -not -path './node_modules/*' -print0 | xargs -0 -n1 php -l",
-        "phpstan": "phpstan analyse --memory-limit=1G",
-        "phpstan:migration": "phpstan analyse -c phpstan-migration.neon --memory-limit=1G",
-        "phpstan:templates": "phpstan analyse -c phpstan-templates.neon --memory-limit=1G",
+        "phpstan": "phpstan analyse -c phpstan.neon --memory-limit=1G",
+        "cs": "php-cs-fixer check --diff --sequential --show-progress=none",
+        "cs:fix": "php-cs-fixer fix --sequential",
         "test": "phpunit",
         "test:isolation": "bash tests/tools/isolation_sweep.sh",
         "test:scratch": "bash tests/tools/scratch_db_run.sh",
         "test:configless": "bash tests/tools/configless_run.sh",
-        "test:upgrade": "bash tests/tools/upgrade_cycle_run.sh"
+        "test:upgrade": "bash tests/tools/upgrade_cycle_run.sh",
+        "pre-autoload-dump": "Aws\\Script\\Composer\\Composer::removeUnusedServices"
     },
     "extra": {
         "merge-plugin": {
@@ -60,6 +69,9 @@
             "merge-extra": false,
             "merge-extra-deep": false,
             "merge-scripts": true
-        }
+        },
+        "aws/aws-sdk-php": [
+            "Sqs"
+        ]
     }
 }

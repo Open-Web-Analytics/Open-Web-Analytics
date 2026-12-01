@@ -1,61 +1,208 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2008 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Time Period Class
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2008 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * @phpstan-type PeriodInfo array{period: string|null, startDate: int|string|null, endDate: int|string|null, startTime: int|string|false|null, endTime: int|string|false|null, label: string|null, currentHour: int, axisEndDate: int|string|null}
+ * @phpstan-type DateDifference array{YearsSince: float|int, MonthsSince: float|int, DaysSince: float|int, HoursSince: float|int, MinutesSince: float|int, SecondsSince: int, NiceString: string, NiceString2: string}
  */
 
 
 class TimePeriod {
 
-    var $period;
-    var $startDate;
-    var $endDate;
-    var $label;
-    var $diff_years;
-    var $diff_months;
-    var $diff_days;
-    var $is_default_period = false;
+    /** @var string|null the period's name */
+    public $period;
+    /** @var \OWA\Module\Base\Classes\Date */
+    public $startDate;
+    /** @var \OWA\Module\Base\Classes\Date */
+    public $endDate;
+    /** @var string|null */
+    public $label;
+    /** @var float|int|null */
+    public $diff_years;
+    /** @var float|int|null */
+    public $diff_months;
+    /** @var float|int|null */
+    public $diff_days;
+    /** @var bool */
+    public $is_default_period = false;
 
-    /** The timestamp a relative period is counted from; null is the clock. */
-    var $now = null;
+    /** @var int|null The timestamp a relative period is counted from; null is the clock. */
+    public $now = null;
 
-    function __construct() {
+    public function __construct() {
 
-        //parent::__construct();
-
-        $this->startDate = \OWA\Core\CoreAPI::supportClassFactory('base', 'date');
-        $this->endDate = \OWA\Core\CoreAPI::supportClassFactory('base', 'date');
+        $this->startDate = new \OWA\Module\Base\Classes\Date();
+        $this->endDate = new \OWA\Module\Base\Classes\Date();
     }
 
-    function getDefaultReportingPeriod() {
+    /**
+     * Periods the picker no longer offers.
+     *
+     * Comparison covers them: "Same month last year" is This month compared to
+     * the previous year. A request naming one is treated as naming no
+     * period, so an old bookmark opens on the default period rather than an
+     * error page.
+     */
+    const RETIRED_PERIODS = [ 'same_day_last_week', 'same_week_last_year', 'same_month_last_year' ];
 
-        return \OWA\Core\CoreAPI::getSetting( 'base', 'default_reporting_period' );
+    /** The period used when the default_reporting_period setting names one that is not offered. */
+    const FALLBACK_PERIOD = 'last_seven_days';
+
+    /**
+     * The comparisons the picker offers, keyed by the `compare` request value,
+     * in its order; the first is what Compare starts on. `date_range` is a
+     * comparison with its own compareStartDate and compareEndDate, the way
+     * `period=date_range` is.
+     */
+    const COMPARE_PERIODS = [
+        'previous_period'     => 'Previous period',
+        'previous_period_dow' => 'Previous period (same weekdays)',
+        'previous_year'       => 'Previous year',
+        'previous_year_dow'   => 'Previous year (same weekdays)',
+    ];
+
+    /**
+     * @param  mixed $period
+     * @return bool
+     */
+    public static function isRetired( $period ) {
+
+        return in_array( (string) $period, self::RETIRED_PERIODS, true );
+    }
+
+    /**
+     * @return string
+     */
+    public function getDefaultReportingPeriod() {
+
+        $period = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'default_reporting_period' );
+
+        return $this->isValid( $period ) && $period !== 'date_range' ? $period : self::FALLBACK_PERIOD;
+    }
+
+    /**
+     * Every value `compare` may take.
+     *
+     * @return array<int, string>
+     */
+    public static function getValidComparePeriods() {
+
+        return array_merge( array_keys( self::COMPARE_PERIODS ), [ 'date_range' ] );
+    }
+
+    /**
+     * The dates a comparison covers, for a period from $start to $end.
+     *
+     * Plain calendar arithmetic on yyyymmdd dates, done in UTC so no clock
+     * change can move a day. The picker does the same arithmetic in the
+     * browser to preview the range; tests/fixtures/compare-ranges.json holds
+     * cases both are tested against.
+     *
+     * - previous_period: the same number of days, immediately before. A range
+     *   of whole calendar months -- a month, a quarter, a year -- steps back
+     *   whole months instead: November against October, not the 30 days
+     *   before November.
+     * - previous_period_dow: moved back by the length rounded up to whole
+     *   weeks, so each day lines up with the same weekday.
+     * - previous_year: the same dates a year earlier; 29 February becomes the
+     *   28th.
+     * - previous_year_dow: 364 days earlier, the same weekdays.
+     *
+     * @param string $key   a key of COMPARE_PERIODS
+     * @param string $start yyyymmdd
+     * @param string $end   yyyymmdd
+     * @return array{0: string, 1: string}|null [start, end] as yyyymmdd, or null for an unknown key
+     */
+    public static function compareRange( $key, $start, $end ) {
+
+        $utc = new \DateTimeZone( 'UTC' );
+        $s   = \DateTimeImmutable::createFromFormat( '!Ymd', (string) $start, $utc );
+        $e   = \DateTimeImmutable::createFromFormat( '!Ymd', (string) $end, $utc );
+
+        if ( ! $s || ! $e ) {
+
+            return null;
+        }
+
+        $days = (int) $s->diff( $e )->days + 1;
+
+        switch ( $key ) {
+
+            case 'previous_period':
+
+                if ( $s->format( 'j' ) === '1' && $e->format( 'j' ) === $e->format( 't' ) ) {
+
+                    $months = ( (int) $e->format( 'Y' ) * 12 + (int) $e->format( 'n' ) )
+                        - ( (int) $s->format( 'Y' ) * 12 + (int) $s->format( 'n' ) ) + 1;
+
+                    return [
+                        $s->modify( "-$months months" )->format( 'Ymd' ),
+                        $e->modify( 'first day of this month' )->modify( "-$months months" )->format( 'Ymt' ),
+                    ];
+                }
+
+                $back = $days;
+                break;
+
+            case 'previous_period_dow':
+                $back = (int) ceil( $days / 7 ) * 7;
+                break;
+
+            case 'previous_year_dow':
+                $back = 364;
+                break;
+
+            case 'previous_year':
+                $year = function ( \DateTimeImmutable $d ) use ( $utc ) {
+                    $y = (int) $d->format( 'Y' ) - 1;
+                    $m = (int) $d->format( 'n' );
+                    $last = (int) ( new \DateTimeImmutable( sprintf( '%04d-%02d-01', $y, $m ), $utc ) )->format( 't' );
+                    return sprintf( '%04d%02d%02d', $y, $m, min( (int) $d->format( 'j' ), $last ) );
+                };
+                return [ $year( $s ), $year( $e ) ];
+
+            default:
+                return null;
+        }
+
+        return [
+            $s->modify( "-$back days" )->format( 'Ymd' ),
+            $e->modify( "-$back days" )->format( 'Ymd' ),
+        ];
+    }
+
+    /**
+     * The predefined periods with the dates each covers now, in the order the
+     * picker lists them. The picker shows these dates before anything is
+     * applied, and they are cut here, in the installation's timezone, so the
+     * browser never has to work out what today is.
+     *
+     * @return array<int, array{key: string, label: string, startDate: string, endDate: string}>
+     */
+    public function getPresets() {
+
+        $out = [];
+
+        foreach ( $this->getPeriodLabels() as $key => $p ) {
+
+            $tp = new self();
+            $tp->now = $this->now;
+            $tp->set( $key );
+
+            $out[] = [
+                'key'       => $key,
+                'label'     => $p['label'],
+                'startDate' => $tp->getStartDate()->getYyyymmdd(),
+                'endDate'   => $tp->getEndDate()->getYyyymmdd(),
+                // What a comparison is worked out over (getCompareFromMap()).
+                'axisEndDate' => $tp->getAxisEndDate(),
+            ];
+        }
+
+        return $out;
     }
 
     /**
@@ -69,10 +216,13 @@ class TimePeriod {
      *
      * An absent date reads as '' rather than false so it stays a string all the
      * way to sscanf(). Both are empty(), so the branching below is unchanged.
+     *
+     * @param  mixed $map request parameters; anything but an array is none
+     * @return array<string, mixed>
      */
     private static function normalizeMap( $map ) {
 
-        $keys = array(
+        $keys = [
             'period'    => '',
             'startDate' => '',
             'endDate'   => '',
@@ -81,7 +231,7 @@ class TimePeriod {
             // null, which that signature accepts, and not ''.
             'startTime' => null,
             'endTime'   => null
-        );
+        ];
 
         return array_merge( $keys, array_intersect_key( (array) $map, $keys ) );
     }
@@ -105,7 +255,7 @@ class TimePeriod {
      * Static and free of settings so both the web and REST paths can ask
      * before building anything, and so it holds without a database.
      *
-     * @param array $map request parameters
+     * @param array<string, mixed> $map request parameters
      * @return string a user-facing reason, or '' when the map is usable
      */
     public static function getRangeError( $map ) {
@@ -125,40 +275,118 @@ class TimePeriod {
 
         if ( $start === '' && $end === '' ) {
 
-            return 'A date range needs a start date and an end date.';
+            return \OWA\Core\CoreAPI::t( 'A date range needs a start date and an end date.' );
         }
 
         if ( $start === '' ) {
 
-            return 'A date range needs a start date. An end date on its own does not describe a range.';
+            return \OWA\Core\CoreAPI::t( 'A date range needs a start date. An end date on its own does not describe a range.' );
         }
 
         if ( $end === '' ) {
 
-            return 'A date range needs an end date. A start date on its own does not describe a range.';
+            return \OWA\Core\CoreAPI::t( 'A date range needs an end date. A start date on its own does not describe a range.' );
         }
 
         // Both bounds are compared as yyyymmdd, where string order and
         // chronological order agree -- but only for eight digits. Anything else
         // would make the comparison below meaningless rather than false.
-        foreach ( array( 'start date' => $start, 'end date' => $end ) as $label => $value ) {
+        if ( ! preg_match( '/^\d{8}$/', $start ) ) {
 
-            if ( ! preg_match( '/^\d{8}$/', $value ) ) {
+            return sprintf( \OWA\Core\CoreAPI::t( 'The start date "%s" is not a date. Dates are yyyymmdd.' ),
+                $start );
+        }
 
-                return sprintf( 'The %s "%s" is not a date. Dates are yyyymmdd.',
-                    $label, htmlspecialchars( $value, ENT_QUOTES ) );
-            }
+        if ( ! preg_match( '/^\d{8}$/', $end ) ) {
+
+            return sprintf( \OWA\Core\CoreAPI::t( 'The end date "%s" is not a date. Dates are yyyymmdd.' ),
+                $end );
         }
 
         if ( $start > $end ) {
 
-            return sprintf( 'The start date (%s) is after the end date (%s).', $start, $end );
+            return sprintf( \OWA\Core\CoreAPI::t( 'The start date (%1$s) is after the end date (%2$s).' ), $start, $end );
         }
 
         return '';
     }
 
-    function setFromMap( $map ) {
+    /**
+     * Why a request's comparison is not usable, or '' if it is (or there is none).
+     *
+     * `compare` names one of COMPARE_PERIODS, or `date_range` with
+     * compareStartDate and compareEndDate. Two compare dates and no `compare`
+     * mean date_range, as two dates and no `period` do.
+     *
+     * @param array<string, mixed> $map request parameters
+     * @return string a user-facing reason, or ''
+     */
+    public static function getCompareError( $map ) {
+
+        $map     = (array) $map;
+        $compare = trim( (string) ( $map['compare'] ?? '' ) );
+        $start   = trim( (string) ( $map['compareStartDate'] ?? '' ) );
+        $end     = trim( (string) ( $map['compareEndDate'] ?? '' ) );
+
+        if ( $compare === '' && $start === '' && $end === '' ) {
+
+            return '';
+        }
+
+        if ( $compare !== '' && $compare !== 'date_range' ) {
+
+            return in_array( $compare, self::getValidComparePeriods(), true ) ? ''
+                : sprintf( \OWA\Core\CoreAPI::t( '"%s" is not a comparison.' ), $compare );
+        }
+
+        $error = self::getRangeError( [ 'period' => 'date_range', 'startDate' => $start, 'endDate' => $end ] );
+
+        return $error === '' ? '' : sprintf( \OWA\Core\CoreAPI::t( 'Compared to: %s' ), $error );
+    }
+
+    /**
+     * The comparison a request asks for, resolved against this period's dates.
+     *
+     * @param array<string, mixed> $map request parameters
+     * @return array{compare: string, startDate: string, endDate: string}|null null when there is none
+     */
+    public function getCompareFromMap( $map ) {
+
+        $map = (array) $map;
+
+        if ( self::getCompareError( $map ) !== '' ) {
+
+            return null;
+        }
+
+        $compare = trim( (string) ( $map['compare'] ?? '' ) );
+        $start   = trim( (string) ( $map['compareStartDate'] ?? '' ) );
+
+        if ( $compare === '' && $start === '' ) {
+
+            return null;
+        }
+
+        if ( $compare === '' || $compare === 'date_range' ) {
+
+            return [ 'compare' => 'date_range', 'startDate' => $start, 'endDate' => trim( (string) $map['compareEndDate'] ) ];
+        }
+
+        /*
+         * Over the axis, not the days so far: "this week" on a Sunday is
+         * compared to the whole week before, "this month" to the whole month
+         * before (getAxisEndDate()).
+         */
+        $r = self::compareRange( $compare, $this->startDate->getYyyymmdd(), $this->getAxisEndDate() );
+
+        return $r ? [ 'compare' => $compare, 'startDate' => $r[0], 'endDate' => $r[1] ] : null;
+    }
+
+    /**
+     * @param  array<string, mixed>|null $map request parameters
+     * @return void
+     */
+    public function setFromMap( $map ) {
 
         $map = self::normalizeMap( $map );
 
@@ -198,14 +426,11 @@ class TimePeriod {
 
     }
 
-    // checks to see if the period value passsed is valid.
     /**
      * Every period a request may name.
      *
-     * One list, because there were two: this class accepted the picker's labels
-     * plus date_range, while the REST controller built its own from the labels
-     * alone. The same request was therefore valid over the web and rejected
-     * over the API -- `period=date_range` -- for no reason anyone chose.
+     * One list, read by this class and the REST controller, so a request is
+     * valid over the web and over the API alike.
      *
      * date_range belongs here and not in getPeriodLabels() because that list is
      * the DROPDOWN: a custom range is not an entry in it, it is what the
@@ -217,7 +442,7 @@ class TimePeriod {
      *
      * @return array<int, string>
      */
-    function getValidPeriods() {
+    public function getValidPeriods() {
 
         $valid = array_keys( $this->getPeriodLabels() );
         $valid[] = 'date_range';
@@ -225,17 +450,29 @@ class TimePeriod {
         return $valid;
     }
 
-    function isValid( $value ) {
+    /**
+     * @param  mixed $value
+     * @return bool
+     */
+    public function isValid( $value ) {
 
         return in_array( $value, $this->getValidPeriods(), true );
     }
 
-    function isDefaultPeriod() {
+    /**
+     * @return bool
+     */
+    public function isDefaultPeriod() {
 
         return $this->is_default_period;
     }
 
-    function set($value = '', $map = array()) {
+    /**
+     * @param  string|null $value a period name
+     * @param  array<string, mixed>|false|null $map startDate and endDate, or startTime and endTime
+     * @return void
+     */
+    public function set($value = '', $map = []) {
 
         $this->period = $value;
         $this->_setDates($map);
@@ -243,81 +480,95 @@ class TimePeriod {
         $this->_setDifferences();
     }
 
-    function getStartDate() {
+    /**
+     * @return \OWA\Module\Base\Classes\Date
+     */
+    public function getStartDate() {
         return $this->startDate;
     }
 
-    function getEndDate() {
+    /**
+     * @return \OWA\Module\Base\Classes\Date
+     */
+    public function getEndDate() {
         return $this->endDate;
     }
 
-    function getLabel() {
+    /**
+     * @return string|null
+     */
+    public function getLabel() {
         return $this->label;
     }
 
-    function get() {
+    /**
+     * @return string|null
+     */
+    public function get() {
         return $this->period;
     }
 
-    function _setLabel($value = '') {
+    /**
+     * @param  string|null $value unused: the label is the dates'
+     * @return void
+     */
+    public function _setLabel($value = '') {
 
         $this->label = $this->startDate->getLabel() . ' - ' . $this->endDate->getLabel();
     }
 
     /**
-     * Array of Reporting Periods
+     * The predefined periods, in the order the picker offers them: each one's
+     * label, and the days it covers.
      *
-     * @return array
+     * @return array<string, array{label: string, covers: string}>
      */
-    function getPeriodLabels() {
+    public function getPeriodLabels() {
 
-        return array(
+        return [
 
-                    'today'                 => array('label' => 'Today'),
-                    'yesterday'             => array('label' => 'Yesterday'),
-                    'this_week'             => array('label' => 'This Week'),
-                    'this_month'             => array('label' => 'This Month'),
-                    'this_year'             => array('label' => 'This Year'),
-                    'last_week'              => array('label' => 'Last Week'),
-                    'last_month'             => array('label' => 'Last Month'),
-                    'last_year'             => array('label' => 'Last Year'),
-                    //'last_half_hour'         => array('label' => 'The Last 30 Minutes'),
-                    //'last_hour'             => array('label' => 'Last Hour'),
-                    //'last_24_hours'         => array('label' => 'Last 24 Hours'),
-                    'last_seven_days'         => array('label' => 'Last Seven Days'),
-                    'last_thirty_days'         => array('label' => 'Last Thirty Days'),
-                    'same_day_last_week'     => array('label' => 'Same Day last Week'),
-                    'same_week_last_year'     => array('label' => 'Same Week Last Year'),
-                    'same_month_last_year'     => array('label' => 'Same Month Last Year'),
-                    //'date_range'             => array('label' => 'Date Range')
-                    //'time_range'            => array('label' => 'Time Range')
-        );
+                    'today'            => ['label' => \OWA\Core\CoreAPI::t( 'Today' ), 'covers' => 'Today'],
+                    'yesterday'        => ['label' => \OWA\Core\CoreAPI::t( 'Yesterday' ), 'covers' => 'Yesterday'],
+                    'this_week'        => ['label' => \OWA\Core\CoreAPI::t( 'This week (Sun – Sat)' ), 'covers' => 'Sunday to Saturday of the current week'],
+                    'last_seven_days'  => ['label' => \OWA\Core\CoreAPI::t( 'Last 7 days' ), 'covers' => 'Today and the six days before it'],
+                    'last_week'        => ['label' => \OWA\Core\CoreAPI::t( 'Last week (Sun – Sat)' ), 'covers' => 'Sunday to Saturday of the previous week'],
+                    'last_28_days'     => ['label' => \OWA\Core\CoreAPI::t( 'Last 28 days' ), 'covers' => 'Today and the 27 days before it'],
+                    'last_thirty_days' => ['label' => \OWA\Core\CoreAPI::t( 'Last 30 days' ), 'covers' => 'Today and the 29 days before it'],
+                    'this_month'       => ['label' => \OWA\Core\CoreAPI::t( 'This month' ), 'covers' => 'The current calendar month'],
+                    'last_month'       => ['label' => \OWA\Core\CoreAPI::t( 'Last month' ), 'covers' => 'The previous calendar month'],
+                    'last_90_days'     => ['label' => \OWA\Core\CoreAPI::t( 'Last 90 days' ), 'covers' => 'Today and the 89 days before it'],
+                    'quarter_to_date'  => ['label' => \OWA\Core\CoreAPI::t( 'This quarter' ), 'covers' => 'The current calendar quarter'],
+                    'this_year'        => ['label' => \OWA\Core\CoreAPI::t( 'This year' ), 'covers' => 'The current calendar year'],
+                    'last_year'        => ['label' => \OWA\Core\CoreAPI::t( 'Last calendar year' ), 'covers' => 'The previous calendar year'],
+        ];
 
     }
 
-    function _setDates($map = array()) {
+    /**
+     * @param  array<string, mixed>|false|null $map as set() takes it
+     * @return void
+     */
+    public function _setDates($map = []) {
 
         // set() reaches here without going through setFromMap, so normalize again.
         $map = self::normalizeMap( $map );
 
         $time_now = \OWA\Core\Lib::time_now( $this->now );
-        $nowDate = \OWA\Core\CoreAPI::supportClassFactory('base', 'date');
-        $nowDate->set($time_now['timestamp'], 'timestamp');
         $start = '';
         $end = '';
 
         /*
          * The start (00:00:00) or end (23:59:59) of the day $offset days from
-         * today, $years from this year. Counted in calendar days by mktime(),
+         * today. Counted in calendar days by mktime(),
          * never in seconds: a day is 23 or 25 hours long when the clocks
          * change, and 7 x 86400 seconds back from the end of today is a
          * different date on those nights.
          */
-        $day = function ( $offset, $end = false, $years = 0 ) use ( $time_now ) {
+        $day = function ( $offset, $end = false ) use ( $time_now ) {
 
             return $end
-                ? mktime( 23, 59, 59, $time_now['month'], $time_now['day'] + $offset, $time_now['year'] + $years )
-                : mktime( 0, 0, 0, $time_now['month'], $time_now['day'] + $offset, $time_now['year'] + $years );
+                ? mktime( 23, 59, 59, $time_now['month'], $time_now['day'] + $offset, $time_now['year'] )
+                : mktime( 0, 0, 0, $time_now['month'], $time_now['day'] + $offset, $time_now['year'] );
         };
 
         switch ($this->period) {
@@ -348,19 +599,39 @@ class TimePeriod {
                 $end = $day( 0, true );
                 break;
 
+            /*
+             * The "this ..." periods end TODAY, not on the last day of the
+             * week, month or year: the days after today have no data, and a
+             * trend drew them as a flat line at zero.
+             */
             case "this_week":
                 $start = $day( - $time_now['dayofweek'] );
-                $end = $day( 6 - $time_now['dayofweek'], true );
+                $end = $day( 0, true );
                 break;
 
             case "this_month":
                 $start = mktime(0, 0, 0, $time_now['month'], 1 , $time_now['year']);
-                $end = mktime(23, 59, 59, $time_now['month'], $nowDate->get('num_days_in_month'), $time_now['year']);
+                $end = $day( 0, true );
                 break;
 
             case "this_year":
                 $start = mktime(0, 0, 0, 1, 1, $time_now['year']);
-                $end = mktime(23, 59, 59, 12, 31, $time_now['year']);
+                $end = $day( 0, true );
+                break;
+
+            case "quarter_to_date":
+                $start = mktime(0, 0, 0, (int) ( floor( ( $time_now['month'] - 1 ) / 3 ) * 3 ) + 1, 1, $time_now['year']);
+                $end = $day( 0, true );
+                break;
+
+            case "last_28_days":
+                $start = $day( -27 );
+                $end = $day( 0, true );
+                break;
+
+            case "last_90_days":
+                $start = $day( -89 );
+                $end = $day( 0, true );
                 break;
 
             case "yesterday":
@@ -376,7 +647,7 @@ class TimePeriod {
             case "last_month":
                 $month =  $time_now['month'] - 1;
                 $start = mktime(0, 0, 0, $month, 1, $time_now['year']);
-                $last = \OWA\Core\CoreAPI::supportClassFactory('base', 'date');
+                $last = new \OWA\Module\Base\Classes\Date();
                 $last->set($start, 'timestamp');
                 $end = mktime(23, 59, 59, $last->get('month'), $last->get('num_days_in_month'), $last->get('year'));
                 break;
@@ -387,42 +658,14 @@ class TimePeriod {
                 $end = mktime(23, 59, 59, 12, 31, $year);
                 break;
 
-            case "same_day_last_week":
-                $start = $day( -7 );
-                $end = $day( -7, true );
-                break;
-            ///
-            case "same_month_last_year":
-                $year = $time_now['year'] - 1;
-                $month = $time_now['month'];
-                $start = mktime(0, 0, 0, $month, 1, $year);
-                $last = \OWA\Core\CoreAPI::supportClassFactory('base', 'date');
-                $last->set($start, 'timestamp');
-                $end = mktime(23, 59, 59, $month, $last->get('num_days_in_month'), $year);
-                break;
-            
-            case "same_week_last_year":
-                $start = $day( - $time_now['dayofweek'], false, -1 );
-                $end = $day( 6 - $time_now['dayofweek'], true, -1 );
-                break;
 
             /*
-             * "all_time" is gone. It set the start to 1 January 1969 and the
-             * end to now, which is a full scan of every fact table on the
-             * installation -- across every partition, by construction, since
-             * the range cannot be pruned to any of them.
+             * No "all_time": a range from 1969 to now is a full scan of every fact table,
+             * across every partition, since it cannot be pruned to any of them.
              *
-             * It was already unreachable through the normal path: isValid() is
-             * built from the picker's labels plus date_range, so a request for
-             * it silently became the default reporting period. Removing the
-             * case makes that refusal honest instead of accidental, and stops
-             * set() -- which has no such guard -- from being able to ask for it
-             * directly.
-             *
-             * The sub-hour periods (last_hour, last_half_hour, last_24_hours)
-             * remain implemented and unoffered. They need bound pruning that
-             * works at finer than day granularity before they would be
-             * anything but expensive, and nothing needs them today.
+             * The sub-hour periods (last_hour, last_half_hour, last_24_hours) are
+             * implemented and unoffered. They need bound pruning that works at finer than
+             * day granularity before they would be anything but expensive.
              */
 
             case "last_thirty_days":
@@ -449,26 +692,39 @@ class TimePeriod {
                 $end = mktime(23, 59, 59, $month, $day, $year);
                 break;
 
+            /*
+             * A period with no dates, refused as ReportController and
+             * the report queries refuse a request naming it. set() reaches here
+             * unchecked; setFromMap() has already put the default in its place.
+             */
+            default:
+
+                throw new \InvalidArgumentException( sprintf(
+                    \OWA\Core\CoreAPI::t( '"%s" is not a reporting period.' ), (string) $this->period ) );
         }
 
         $this->startDate->set($start, 'timestamp');
         $this->endDate->set($end, 'timestamp');
     }
 
-    function getPeriodProperties() {
+    /**
+     * @return array{period: string|null, startDate: int|string|null, endDate: int|string|null}
+     */
+    public function getPeriodProperties() {
 
-        $period_params = array();
+        $period_params = [];
         $period_params['period'] = $this->get();
         $period_params['startDate'] = $this->startDate->getYyyymmdd();
         $period_params['endDate'] = $this->endDate->getYyyymmdd();
-        //$period_params['startTime'] = $this->startDate->getTimestamp();
-        //$period_params['endTime'] = $this->endDate->getTimestamp();
         return $period_params;
     }
 
-    function getAllInfo() {
+    /**
+     * @return PeriodInfo
+     */
+    public function getAllInfo() {
 
-        $info = array();
+        $info = [];
         $info['period'] = $this->get();
         $info['startDate'] = $this->startDate->getYyyymmdd();
         $info['endDate'] = $this->endDate->getYyyymmdd();
@@ -476,10 +732,52 @@ class TimePeriod {
         $info['endTime'] = $this->endDate->getTimestamp();
         $info['label'] = $this->getLabel();
 
+        // The hour it is now, as dateHour spells it and in the zone it reads
+        // in, so a trend by hour of today stops at the hour it has reached.
+        $info['currentHour'] = (int) date( 'YmdH' );
+
+        $info['axisEndDate'] = $this->getAxisEndDate();
+
         return $info;
     }
 
-    function _setDifferences() {
+    /**
+     * The last day a trend's x axis runs to, as yyyymmdd.
+     *
+     * The week, month, quarter or year a "this ..." period is part of ends
+     * after today, and the axis runs to its last day while the line stops at
+     * today. Every other period's axis ends on its end date.
+     *
+     * @return int|string|null
+     */
+    public function getAxisEndDate() {
+
+        $start = $this->startDate->getTimestamp();
+
+        list( $y, $m, $d ) = array_map( 'intval', explode( ' ', date( 'Y n j', $start ) ) );
+
+        switch ( $this->period ) {
+
+            case 'this_week':
+                return date( 'Ymd', mktime( 0, 0, 0, $m, $d + 6, $y ) );
+
+            case 'this_month':
+                return date( 'Ymd', mktime( 0, 0, 0, $m + 1, 0, $y ) );
+
+            case 'quarter_to_date':
+                return date( 'Ymd', mktime( 0, 0, 0, $m + 3, 0, $y ) );
+
+            case 'this_year':
+                return date( 'Ymd', mktime( 0, 0, 0, 12, 31, $y ) );
+        }
+
+        return $this->endDate->getYyyymmdd();
+    }
+
+    /**
+     * @return void
+     */
+    public function _setDifferences() {
 
         // calc years diff
         $start = $this->startDate->getYyyymmdd();
@@ -491,48 +789,52 @@ class TimePeriod {
         $this->diff_days = $diff['DaysSince'];
     }
 
-    function getMonthsDifference() {
+    /**
+     * @return float|int|null
+     */
+    public function getMonthsDifference() {
 
         return $this->diff_months;
     }
 
-    function getYearsDifference() {
+    /**
+     * @return float|int|null
+     */
+    public function getYearsDifference() {
 
         return $this->diff_years;
     }
 
-    function getDaysDifference() {
+    /**
+     * @return float|int|null
+     */
+    public function getDaysDifference() {
 
         return $this->diff_days;
     }
 
-    // Function used to take two date strings, and returns an associative array
-    // with different formats for the difference between the dates.
-    // based on function by: tchapin at gmail dot com
-    // --------------------
-    // Variables:
-    // StartDateString (String - MM/DD/YYYY)
-    // EndDateString (String - MM/DD/YYYY)
-    // --------------------
-    // Example: $DateDiffAry = GetDateDifference('01/09/2008', '02/11/2009');
-    // print_r($DateDiffAry);
-    // --------------------
-    // Returns Something Like:
-    /*
-    Array
-    (
-        [YearsSince] => 1.0931506849315
-        [MonthsSince] => 13.117808219178
-        [DaysSince] => 399
-        [HoursSince] => 9576
-        [MinutesSince] => 574560
-        [SecondsSince] => 34473600
-        [NiceString] => 1 year, 1 month, and 2 days
-        [NiceString2] => Years: 1, Months: 1, Days: 2
-    )
-    */
-    function getDateDifference($StartDateString=NULL, $EndDateString=NULL) {
-        $ReturnArray = array();
+    /**
+     * The difference between two dates in several units, and as text.
+     *
+     * Based on a function by tchapin at gmail dot com.
+     *
+     * getDateDifference('20080109', '20090211') returns:
+     *
+     *     [YearsSince] => 1.0931506849315
+     *     [MonthsSince] => 13.117808219178
+     *     [DaysSince] => 399
+     *     [HoursSince] => 9576
+     *     [MinutesSince] => 574560
+     *     [SecondsSince] => 34473600
+     *     [NiceString] => 1 year, 1 month, and 2 days
+     *     [NiceString2] => Years: 1, Months: 1, Days: 2
+     *
+     * @param  int|string|null $StartDateString yyyymmdd
+     * @param  int|string|null $EndDateString   yyyymmdd
+     * @return DateDifference
+     */
+    public function getDateDifference($StartDateString=NULL, $EndDateString=NULL) {
+        $ReturnArray = [];
         
         $SDSplit = sscanf($StartDateString,'%4d%2d%2d');
         $StartDate = mktime(0,0,0,$SDSplit[1],$SDSplit[2],$SDSplit[0]);
@@ -549,12 +851,12 @@ class TimePeriod {
         $ReturnArray['MinutesSince'] = $DateDifference/60;
         $ReturnArray['SecondsSince'] = $DateDifference;
 
-        $y1 = date("Y", $StartDate);
-        $m1 = date("m", $StartDate);
-        $d1 = date("d", $StartDate);
-        $y2 = date("Y", $EndDate);
-        $m2 = date("m", $EndDate);
-        $d2 = date("d", $EndDate);
+        $y1 = idate("Y", $StartDate);
+        $m1 = idate("m", $StartDate);
+        $d1 = idate("d", $StartDate);
+        $y2 = idate("Y", $EndDate);
+        $m2 = idate("m", $EndDate);
+        $d2 = idate("d", $EndDate);
         
         $diff = '';
         $diff2 = '';
@@ -570,7 +872,6 @@ class TimePeriod {
             $daysInMonth = date("t",$StartDate);
             if ($d<0) {$m--;$d=$daysInMonth+$d;}
             if ($m<0) {$y--;$m=12+$m;}
-            $daysInMonth = date("t",$m2);
             
             // Nicestring ("1 year, 1 month, and 5 days")
             if ($y>0) $diff .= $y==1 ? "1 year" : "$y years";
@@ -593,5 +894,3 @@ class TimePeriod {
         return $ReturnArray;
     }
 }
-
-?>

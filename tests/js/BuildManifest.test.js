@@ -4,7 +4,7 @@ const path = require('path');
 /**
  * Per-module asset build registration.
  *
- * The webpack build no longer hardcodes its products. Each module declares what it
+ * The webpack build does not hardcode its products. Each module declares what it
  * builds in a build.manifest.json in its own directory, and webpack.config.js
  * DISCOVERS them by scanning modules/*.build.manifest.json -- the direct analogue of
  * how root composer.json merges modules/*.composer.json via
@@ -42,9 +42,30 @@ describe('per-module build manifest discovery', () => {
     test('every declared package is well-formed and its inputs exist', () => {
         for (const { module, manifest } of manifests) {
             const moduleDir = path.join(modulesDir, module);
-            expect(Array.isArray(manifest.packages)).toBe(true);
 
-            for (const pkg of manifest.packages) {
+            // A manifest builds packages, contributes to another's, or both.
+            expect(Array.isArray(manifest.packages)
+                || typeof manifest.contributes === 'object'
+                || typeof manifest.contributes_lazy === 'object').toBe(true);
+
+            for (const [target, files] of Object.entries(manifest.contributes || {})) {
+                expect(typeof target).toBe('string');
+                for (const file of files) {
+                    expect(fs.existsSync(path.join(moduleDir, file))).toBe(true);
+                }
+            }
+
+            // A lazy plugin names its chunk, its entry (which must exist) and its commands.
+            for (const specs of Object.values(manifest.contributes_lazy || {})) {
+                for (const spec of specs) {
+                    expect(typeof spec.name).toBe('string');
+                    expect(spec.chunk).toMatch(/^[A-Za-z0-9._-]+$/);
+                    expect(fs.existsSync(path.join(moduleDir, spec.entry))).toBe(true);
+                    expect(Array.isArray(spec.methods)).toBe(true);
+                }
+            }
+
+            for (const pkg of manifest.packages || []) {
                 expect(typeof pkg.name).toBe('string');
                 expect(['js', 'css']).toContain(pkg.type);
                 expect(typeof pkg.outputDir).toBe('string');
@@ -80,7 +101,7 @@ describe('per-module build manifest discovery', () => {
         expect(Array.isArray(configs)).toBe(true);
 
         const expectedNames = manifests.flatMap(({ module, manifest }) =>
-            manifest.packages.map((p) => `${module}:${p.name}`)
+            (manifest.packages || []).map((p) => `${module}:${p.name}`)
         ).sort();
         const actualNames = configs.map((c) => c.name).sort();
         expect(actualNames).toEqual(expectedNames);
@@ -91,16 +112,16 @@ describe('per-module build manifest discovery', () => {
         const byName = Object.fromEntries(configs.map((c) => [c.name, c]));
 
         for (const { module, manifest } of manifests) {
-            for (const pkg of manifest.packages) {
+            for (const pkg of manifest.packages || []) {
                 const cfg = byName[`${module}:${pkg.name}`];
                 expect(cfg).toBeDefined();
                 // The package name IS the emitted filename (keeps PHP paths stable).
                 expect(Object.keys(cfg.entry)).toEqual([pkg.name]);
 
                 if (pkg.type === 'js') {
-                    // No ProvidePlugin anywhere anymore (Phase 4): the reporting entry
-                    // publishes jQuery on window itself via its first import, so neither
-                    // JS product injects jQuery at the config level.
+                    // No ProvidePlugin: the reporting entry publishes jQuery on window itself
+                    // via its first import, so neither JS product injects jQuery at the config
+                    // level.
                     const hasProvide = (cfg.plugins || []).some(
                         (p) => p && p.constructor && p.constructor.name === 'ProvidePlugin'
                     );

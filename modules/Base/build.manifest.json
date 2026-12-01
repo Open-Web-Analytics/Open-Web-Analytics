@@ -4,6 +4,8 @@
             "name": "owa.tracker.js",
             "type": "js",
             "entry": "src/tracker/tracker-dom.js",
+            "pluginApi": { "path": "src/tracker/Tracker.js", "export": "OWATracker" },
+            "bundleManifest": "build/owa.tracker.manifest.json",
             "outputDir": "../../public/base/dist",
             "splitVendors": "owa.vendors",
             "licence": "src/tracker/LICENSE.txt"
@@ -11,7 +13,7 @@
         {
             "name": "owa.reporting-combined-min.js",
             "type": "js",
-            "entry": "src/reporting/v1/reporting-entry.js",
+            "entry": "src/reporting/reporting-entry.js",
             "outputDir": "../../public/base/dist",
             "splitVendors": false
         },
@@ -20,12 +22,11 @@
             "type": "css",
             "outputDir": "../../public/base/css",
             "files": [
-                "css/jquery-ui.css",
-                "css/ui.jqgrid.css",
-                "css/chosen.css",
                 "css/owa.css",
                 "css/owa.admin.css",
-                "css/owa.report.css"
+                "css/owa.report.css",
+                "css/owa.grid.css",
+                "css/owa.shell.css"
             ],
             "copy": [
                 {

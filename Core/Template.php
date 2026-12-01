@@ -1,64 +1,57 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * OWA Wrapper for template class
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * @phpstan-type LinkParams array<string, scalar|null>
+ * @phpstan-type CallerParams array{module?: string, link_state?: array<string, mixed>, keep_state?: bool|list<string>, view?: string, subview?: string}
+ * @phpstan-type RailItem array{label: string, href: string, current: bool, heading?: string, icon?: string}
+ * @phpstan-type RailSection array{id: string, label: string, icon: string, href: string, current: bool, items: list<RailItem>, foot: bool}
+ * @phpstan-type SettingsEntry array{label: string, do: string, params?: array<string, scalar|null>, capability?: string, current_for?: list<string>}
+ * @phpstan-type SettingsItem array{label: string, href: string, current: bool}
  */
 
 class Template extends TemplateEngine {
 
+    /** Where OWA's documentation is: the project's wiki (makeWikiLink()). */
+    const DOCS_URL = 'https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki';
+
     /**
      * Configuration
      *
-     * @var array
+     * @var array<string, mixed> the base module's settings, each of its own type
      */
-    var $config;
+    public $config;
 
-    var $theme_template_dir;
+    /** @var string */
+    public $module_template_dir;
 
-    var $module_local_template_dir;
+    /** @var \OWA\Module\Base\Classes\Error */
+    public $e;
 
-    var $module_template_dir;
+    /** @var mixed nothing in OWA sets or reads it */
+    public $period;
 
-    var $e;
-
-    var $period;
-
-    var $time_now;
+    /** @var array<string, string|int> Lib::time_now() when the template was made */
+    public $time_now;
 
     /**
      * Params passed by calling caller
      *
-     * @var array
+     * link_state is the request's params as they arrived (View::_setLinkState()).
+     *
+     * @var CallerParams
      */
-    var $caller_params;
+    public $caller_params;
 
-    function __construct( $module = null, $caller_params = array() ) {
+    /**
+     * @param string|null  $module        the module whose templates are looked up, read only
+     *                                    when $caller_params names one; else base
+     * @param CallerParams $caller_params
+     */
+    public function __construct( $module = null, $caller_params = [] ) {
 
         $this->caller_params = $caller_params;
 
@@ -77,21 +70,24 @@ class Template extends TemplateEngine {
         $this->time_now = \OWA\Core\Lib::time_now();
     }
 
-    function _setTemplateDir($module) {
+    /**
+     * @param  string|null $module
+     * @return void
+     */
+    public function _setTemplateDir($module) {
 
         // set module template dir (on-disk module dir is PascalCase; PSR-4)
-        $this->module_template_dir = OWA_DIR.'modules'.'/' . \OWA\Core\Lib::moduleDirName( $module ) . '/'.'templates'.'/';
-
-        // set module local template override dir
-        $this->module_local_template_dir = $this->module_template_dir.'local'.'/';
-
-        // set theme template dir
-        $this->theme_template_dir = OWA_THEMES_DIR.$this->config['theme'].'/';
+        $this->module_template_dir = \OWA\Core\Env::moduleDir( $module ) . 'templates/';
 
         return;
     }
 
-    function getTemplatePath($module, $file) {
+    /**
+     * @param  string      $module
+     * @param  string|null $file
+     * @return string|false the template's full path; false when there is none
+     */
+    public function getTemplatePath($module, $file) {
 
         $this->_setTemplateDir($module);
 
@@ -99,21 +95,12 @@ class Template extends TemplateEngine {
             \OWA\Core\CoreAPI::error('No template file was specified.');
             return false;
         } else {
-            // check module's local modification template Directory
-            if (file_exists($this->module_local_template_dir.$file)) {
-                $fullfile = $this->module_local_template_dir.$file;
-
-            // check theme's template Directory
-            } elseif(file_exists($this->theme_template_dir.$file)) {
-                $fullfile = $this->theme_template_dir.$file;
-
-            // check module's template directory
-            } elseif(file_exists($this->module_template_dir.$file)) {
+            if (file_exists($this->module_template_dir.$file)) {
                 $fullfile = $this->module_template_dir.$file;
 
             // throw error
             } else {
-                $this->e->err(sprintf('%s was not found in any template directory.', $file));
+                \OWA\Core\CoreAPI::error(sprintf('%s was not found in any template directory.', $file));
                 return false;
             }
             return $fullfile;
@@ -126,9 +113,10 @@ class Template extends TemplateEngine {
     /**
      * Set the template file
      * @depricated
-     * @param string $file
+     * @param  string|null $file
+     * @return bool whether the file was found
      */
-    function set_template($file = null) {
+    public function set_template($file = null) {
 
         if (!$file):
             \OWA\Core\CoreAPI::error('No template file was specified.');
@@ -146,21 +134,12 @@ class Template extends TemplateEngine {
                 return false;
             }
 
-            // check module's local modification template Directory
-            if (file_exists($this->module_local_template_dir.$file)):
-                $this->file = $this->module_local_template_dir.$file;
-
-            // check theme's template Directory
-            elseif(file_exists($this->theme_template_dir.$file)):
-                $this->file = $this->theme_template_dir.$file;
-
-            // check module's template directory
-            elseif(file_exists($this->module_template_dir.$file)):
+            if (file_exists($this->module_template_dir.$file)):
                 $this->file = $this->module_template_dir.$file;
 
             // throw error
             else:
-                $this->e->err(sprintf('%s was not found in any template directory.', $file));
+                \OWA\Core\CoreAPI::error(sprintf('%s was not found in any template directory.', $file));
                 return false;
             endif;
 
@@ -173,6 +152,9 @@ class Template extends TemplateEngine {
      * and any character outside [A-Za-z0-9._-]. This neutralizes payloads
      * that rely on quoted-printable escapes, angle brackets, question marks,
      * or backticks surviving into an error-log line.
+     *
+     * @param  mixed  $file a template name as configured: anything but a string is ''
+     * @return string
      */
     public static function sanitizeTemplateName( $file ) {
 
@@ -185,8 +167,13 @@ class Template extends TemplateEngine {
 
         return (string) $file;
     }
-    
-    function setTemplateFile($module, $file) {
+
+    /**
+     * @param  string $module
+     * @param  string $file
+     * @return void
+     */
+    public function setTemplateFile($module, $file) {
 
         //choose file
         $filepath = $this->getTemplatePath($module, $file);
@@ -204,170 +191,42 @@ class Template extends TemplateEngine {
      * @param string $trailing
      * @return string
      */
-    function truncate ($str, $length=10, $trailing='...')  {
+    public function truncate ($str, $length=10, $trailing='...')  {
 
       return \OWA\Core\Lib::truncate ($str, $length, $trailing);
     }
 
-    function get_month_label($month) {
-
-        return \OWA\Core\Lib::get_month_label($month);
-    }
-
-    /**
-     * Chooses the right icon based on browser type
-     *
-     * @param mixed $browser_type
-     * @return unknown
-     */
-    function choose_browser_icon($browser_type) {
-	    if(is_null($browser_type)){
-		    $browser_type = 'null';
-	    }
-		
-		$bicons = [
-			
-			'chrome'				=> 'fab fa-chrome',
-			'safari'				=> 'fab fa-safari',
-			'firefox'				=> 'fab fa-firefox-browser',
-			'internet explorer'		=> 'fab fa-internet-explorer',
-			'ie'					=> 'fab fa-internet-explorer',
-			'opera'					=> 'fab fa-opera',
-			'edge'					=> 'fab fa-edge'
-		];
-		
-		foreach ( $bicons as $k => $v ) {
-			
-			if ( strpos(strtolower($browser_type), $k) !== false ) {
-				
-				return $bicons[ $k ];
-			}
-		}
-		
-		return 'fas fa-window-maximize';
-		
-    }
-
-    function getBrowserIcon($browser_family, $size = '128x128', $module = 'base') {
-
-        if ($browser_family) {
-            $browser_family = strtolower($browser_family);
-        }
 
 
-        // FS existence check uses the PascalCase on-disk dir; the makeImageLink
-        // args stay lowercase 'base/...' (they resolve against public/, not modules/).
-        if (file_exists(OWA_MODULES_DIR.\OWA\Core\Lib::moduleDirName($module).'/i/browsers/'.$size.'/'.$browser_family.'.png')) {
-            return $this->makeImageLink('base/i/browsers/'.$size.'/'.$browser_family.'.png');
-        } else {
-            return $this->makeImageLink('base/i/browsers/'.$size.'/default.png');
-        }
-    }
 
 
-    function makeLinkQueryString($query_params) {
-
-        $new_query_params = array();
-
-        //Load params passed by caller
-        if (!empty($this->caller_params)):
-            foreach ($this->caller_params as $name => $value) {
-                if (!empty($value)):
-                    $new_query_params[$name] = $value;
-                endif;
-            }
-        endif;
-
-        // Load overrides
-        if (!empty($query_params)):
-            foreach ($query_params as $name => $value) {
-                if (!empty($value)):
-                    $new_query_params[$name] = $value;
-                endif;
-            }
-        endif;
-
-        // Construct GET request
-        if (!empty($new_query_params)):
-            foreach ($new_query_params as $name => $value) {
-                if (!empty($value)):
-                    $get .= $name . "=" . $value . "&";
-                endif;
-            }
-        endif;
-
-        return $get;
-
-    }
     
-    function displayNavigationMenu( $menu_name, $addState = true, $options = [] ) {
-        
-        if ( $menu_name ) {
-            
-            $defaults = [
-                
-                'class'                 => 'navigation',
-                'container_element'     => 'nav'
-            ];
-            
-            $options = \OWA\Core\Lib::setDefaultParams( $defaults, $options );
-            
-            $nav = \OWA\Core\CoreAPI::getGroupNavigation( $menu_name );
-            
-            if ( $nav ) {
-                
-                $items = $this->makeNavigation( $nav, $menu_name . '_menu', $class );
-                
-                $menu = sprintf( '<%s class="%s">%s</%s>', $options['container_element'], $options['class'], $items, $options['container_element'] );
-                
-                $this->out( $menu, false );
-                
-            } else {
-                
-                $this->out('There is no menu by that name.');
-            }
-            
-            $this->out( $menu );
-        }
-    }
-
-    /**
-     * Makes navigation links by checking whether or not the view
-     * that is rendering the template is not the view being refered to in the link.
-     *
-     * @param array navigation array
-     */
     /**
      * The link parameters a navigation entry points at.
      *
-     * A `ref` was always a bare action name, which stopped being enough when
-     * every report started sharing one: `base.report` identifies the
-     * dispatcher, not the report. A ref may now be the whole parameter map
-     * instead -- array('do' => 'base.report', 'reportId' => 'pages') -- and a
-     * plain string still means what it always meant.
+     * A `ref` is a bare action name, or the whole parameter map --
+     * array('do' => 'base.report', 'reportId' => 'pages') -- since every
+     * report shares `base.report`, which identifies the dispatcher, not the
+     * report.
      *
-     * @param array $link a nav link struct
-     * @return array parameters for makeLink()
+     * @param array<string, mixed> $link a nav link struct: ref, anchortext, priviledge, ...
+     * @return array<string, mixed> parameters for makeLink(): a ref given as a map is returned as given
      */
     public function navLinkParams( $link ) {
 
         $ref = isset( $link['ref'] ) ? $link['ref'] : '';
 
-        return is_array( $ref ) ? $ref : array( 'do' => $ref );
+        return is_array( $ref ) ? $ref : [ 'do' => $ref ];
     }
 
     /**
      * Whether a navigation entry is the page being looked at.
      *
-     * Comparing `ref` against params['do'] used to be enough. It is not any
-     * more: every report answers to do=base.report, so that test now says yes
-     * to EVERY report link at once and the whole Reports menu highlights.
-     *
      * Every parameter the ref names has to match, which for a report means the
-     * reportId as well as the action.
+     * reportId as well as the action: every report answers to do=base.report.
      *
-     * @param array $link a nav link struct
-     * @param array $params the current request parameters
+     * @param array<string, mixed> $link a nav link struct: ref, anchortext, priviledge, ...
+     * @param array<string, mixed> $params the current request parameters
      * @return bool
      */
     public function navLinkIsCurrent( $link, $params ) {
@@ -390,91 +249,21 @@ class Template extends TemplateEngine {
         return true;
     }
 
-    function makeNavigation($nav, $id = '', $class = '', $li_template = '<LI class="%s"><a href="%s">%s</a></LI>', $li_class = '') {
 
-        $ul = sprintf('<UL id="%s" class="%s">', $id, $class);
 
-        if ( ! empty( $nav ) ) {
 
-            $navigation = $ul;
-
-            foreach($nav as $k => $v) {
-
-                $navigation .= sprintf($li_template, $li_class, $this->makeLink($this->navLinkParams($v), true), $v['anchortext']);
-            }
-
-            $navigation .= '</UL>';
-
-            return $navigation;
-        }
-    }
-
-    function makeTwoLevelNav($links) {
-        
-        $navigation = '<UL id="report_top_level_nav_ul">';
-
-        foreach($links as $k => $v) {
-
-            if (!empty($v['subgroup'])):
-                $sub_nav = $this->makeNavigation($v['subgroup']);
-
-                $navigation .= sprintf('<LI class="drawer"><H2 class="nav_header"><a href="%s">%s</a></H2>%s</LI>',
-                                                $this->makeLink($this->navLinkParams($v), true),
-                                                $v['anchortext'], $sub_nav);
-            else:
-
-                $navigation .= sprintf('<LI class="drawer"><H2 class="nav_header"><a href="%s">%s</a></H2></LI>',
-                                                $this->makeLink($this->navLinkParams($v), true),
-                                                $v['anchortext']);
-
-            endif;
-
-        }
-
-        $navigation .= '</UL>';
-
-        return $navigation;
-
-    }
-
-    function daysAgo($time) {
-
-        $now = mktime(23, 59, 59, $this->time_now['month'], $this->time_now['day'], $this->time_now['year']);
-
-        $days = round(($now - $time) / (3600*24));
-
-        switch ($days) {
-
-            case 1:
-                return $days . " day ago";
-
-            default:
-                return $days . " days ago";
-        }
-
-    }
 
     /**
-     * @depricated
-     * @todo remove
-     */
-    function getAuthStatus() {
-
-
-        $auth = &\OWA\Core\Auth::get_instance();
-        return $auth->auth_status;
-    }
-
-    function makeWikiLink( $page ) {
-
-        return sprintf( '%s/%s', $this->config['wiki_url'], $page );
-    }
-
-    /**
-     * Returns Namespace value to template
+     * A page of OWA's documentation: DOCS_URL/<page>, such as v2-Home.
      *
+     * @param  string $page the wiki page's name
      * @return string
      */
+    public function makeWikiLink( $page ) {
+
+        return self::DOCS_URL . '/' . rawurlencode( (string) $page );
+    }
+
     /**
      * The config-file constant governing a setting, or '' if none is.
      *
@@ -489,19 +278,21 @@ class Template extends TemplateEngine {
      * @param string $key
      * @return string
      */
-    function configFileConstantFor( $module, $key ) {
+    public function configFileConstantFor( $module, $key ) {
 
         return \OWA\Core\CoreAPI::configSingleton()->configFileConstantFor( $module, $key );
     }
 
-    function getNs() {
+    /**
+     * @param  LinkParams $params
+     * @param  bool       $add_state
+     * @param  string     $format    query, cookie or json
+     * @param  bool       $namespace not read
+     * @return string|false false when json_encode() fails
+     */
+    public function makeParamString($params = [], $add_state = false, $format = 'query', $namespace = true) {
 
-        return \OWA\Core\CoreAPI::appNs();
-    }
-
-    function makeParamString($params = array(), $add_state = false, $format = 'query', $namespace = true) {
-
-        $all_params = array();
+        $all_params = [];
 
         // merge in state params
         if ($add_state) {
@@ -509,6 +300,8 @@ class Template extends TemplateEngine {
         }
         //merge in params
         $all_params = array_merge($all_params, $params);
+
+        $string = '';
 
         switch($format) {
 
@@ -522,7 +315,7 @@ class Template extends TemplateEngine {
 
                 foreach ($all_params as $n => $v) {
 
-                    $get .= $this->getNs().$n.'='.$v;
+                    $get .= $n.'='.$v;
 
                     $i++;
 
@@ -552,9 +345,14 @@ class Template extends TemplateEngine {
 
     }
 
-    function getAllStateParams() {
+    /**
+     * The link state, then the period's properties when a timePeriod is set.
+     *
+     * @return array<string, mixed> name => value, the link state as the request carried it
+     */
+    public function getAllStateParams() {
 
-        $all_params = array();
+        $all_params = [];
 
         if (!empty($this->caller_params['link_state'])) {
             $all_params = array_merge($all_params, $this->caller_params['link_state']);
@@ -565,58 +363,132 @@ class Template extends TemplateEngine {
 
         if (!empty($period)) {
             $all_params = array_merge($all_params, $period->getPeriodProperties());
-            //print_r($all_params);
         }
 
         return $all_params;
     }
     
-    function getLinkStateParam( $key ) {
-	 
-	    $params = $this->getAllStateParams();
-	    
-	    if (array_key_exists($key, $params)) {
-		    
-		   return $params[ $key ];		
-	    }
 
+
+    /**
+     * Link parameters URL-encoded, names and values: a value carrying & = + #
+     * or % stays one parameter and reads back as given. The value `%s` is left
+     * as it is: a link template's placeholder, which the reporting JavaScript
+     * fills with an encoded value (a grid's column link).
+     *
+     * @param  array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private static function encodedParams( array $params ) {
+
+        $encoded = [];
+
+        foreach ( $params as $n => $v ) {
+
+            $encoded[ rawurlencode( (string) $n ) ] = is_scalar( $v ) && (string) $v !== '%s'
+                ? rawurlencode( (string) $v ) : $v;
+        }
+
+        return $encoded;
     }
 
+    /**
+     * The URL an Ajax action (Core\Controller\Ajax) is posted to: the action
+     * alone. Not a link: the screen's kept state (keepStateInLinks()) is not
+     * added, since an Ajax action refuses a parameter it does not declare and
+     * takes its input from the JSON body.
+     *
+     * @param  string $action e.g. base.myAppPasswordCreateAjax
+     * @return string
+     */
+    public function makeAjaxLink( $action ) {
+
+        return $this->makeLink( [ 'do' => (string) $action ], [] );
+    }
+
+    /**
+     * A report widget's query, as OWA.reportQuery holds it: the widget's
+     * parameters over the link state $add_state asks for, as makeLink()
+     * merges them, without the route (do, module, version, format). The
+     * filters stay the constraints string, as on a link.
+     *
+     * @param  array<string, mixed> $params
+     * @param  bool|list<string>    $add_state true for all of the link state, or its keys to add
+     * @return array<string, mixed>
+     */
+    public function reportQuery( $params, $add_state = false ) {
+
+        $state = $add_state ? $this->getAllStateParams() : [];
+
+        if ( is_array( $add_state ) ) {
+
+            $state = array_intersect_key( $state, array_flip( $add_state ) );
+        }
+
+        $query = array_merge( $state, array_filter( (array) $params ) );
+
+        unset( $query['do'], $query['module'], $query['version'], $query['format'], $query['nonce'] );
+
+        return array_filter( $query, static fn ( $v ) => $v !== null && $v !== '' && $v !== false );
+    }
+
+    /**
+     * The nonce an Ajax action (Controller\Ajax) takes from the signed-in
+     * user: the request's `nonce`.
+     *
+     * @param  string $action <module>.<name>Ajax
+     * @return string
+     */
+    public function ajaxNonce( $action ) {
+
+        return \OWA\Core\CoreAPI::createNonce( (string) $action );
+    }
 
     /**
      * Makes Links, adds state to links optionaly.
      *
      * @param array $params
-     * @param boolean $add_state
+     * On a screen that keeps state in its links (View::keepStateInLinks()),
+     * a link asking for none gets those keys.
+     *
+     * @param LinkParams $params
+     * @param bool|list<string> $add_state true for all of the link state, or the
+     *                                    keys of it to add (array( 'propertyId' ))
+     * @param string $url  the base URL; main_url when empty
+     * @param bool   $xml  whether to escape the link for XML
+     * @param bool   $add_nonce
      * @return string
      */
-    function makeLink($params = array(), $add_state = false, $url = '', $xml = false, $add_nonce = false) {
+    public function makeLink($params = [], $add_state = false, $url = '', $xml = false, $add_nonce = false) {
 
-        $all_params = array();
+        $all_params = [];
+
+        if ( $add_state === false && ! empty( $this->caller_params['keep_state'] ) ) {
+
+            $add_state = $this->caller_params['keep_state'];
+        }
 
         //Loads link state passed by caller
-        if ($add_state == true) {
-            if (!empty($this->caller_params['link_state'])) {
-                $all_params = array_merge($all_params, $this->caller_params['link_state']);
+        if ($add_state) {
+
+            $state = $this->getAllStateParams();
+
+            if (is_array($add_state)) {
+                $state = array_intersect_key($state, array_flip($add_state));
             }
 
-            // add in period properties if available
-            $period = $this->get('timePeriod');
-
-            if (!empty($period)) {
-                $all_params = array_merge($all_params, $period->getPeriodProperties());
-
-            }
+            $all_params = array_merge($all_params, self::encodedParams($state));
         }
 
         // Load overrides
         if (!empty($params)) {
             $params = array_filter($params);
-            $all_params = array_merge($all_params, $params);
+            $all_params = array_merge($all_params, self::encodedParams($params));
         }
 
         // add nonce if called for
         if ($add_nonce) {
+            $action = '';
             if ( array_key_exists('do', $all_params) ) {
                 $action = $all_params['do'];
             } elseif ( array_key_exists('action', $all_params) ) {
@@ -636,7 +508,7 @@ class Template extends TemplateEngine {
 
             foreach ($all_params as $n => $v) {
 
-                $get .= $this->getNs().\OWA\Module\Base\Classes\Sanitize::escapeForDisplay($n).'='.\OWA\Module\Base\Classes\Sanitize::escapeForDisplay($v);
+                $get .= \OWA\Module\Base\Classes\Sanitize::escapeForDisplay($n).'='.\OWA\Module\Base\Classes\Sanitize::escapeForDisplay($v);
 
                 $i++;
 
@@ -660,15 +532,26 @@ class Template extends TemplateEngine {
 
     }
 
-    function escapeForXml($string) {
+    /**
+     * @param  string $string
+     * @return string
+     */
+    public function escapeForXml($string) {
 
-        $string = str_replace(array('&', '"', "'", '<', '>' ), array('&amp;' , '&quot;', '&apos;' , '&lt;' , '&gt;'), $string);
+        $string = str_replace(['&', '"', "'", '<', '>' ], ['&amp;' , '&quot;', '&apos;' , '&lt;' , '&gt;'], $string);
         // removes non-ascii chars
         $string = \OWA\Core\Lib::escapeNonAsciiChars($string);
         return $string;
     }
 
-    function makeAbsoluteLink($params = array(), $add_state = false, $url = '', $xml = false) {
+    /**
+     * @param  LinkParams        $params
+     * @param  bool|list<string> $add_state
+     * @param  string            $url  the base URL; main_absolute_url when empty
+     * @param  bool              $xml
+     * @return string
+     */
+    public function makeAbsoluteLink($params = [], $add_state = false, $url = '', $xml = false) {
 
         if (empty($url)):
             $url = $this->config['main_absolute_url'];
@@ -678,25 +561,14 @@ class Template extends TemplateEngine {
 
     }
     
-    function getApiKey() {
-	    
-		return \OWA\Core\CoreAPI::getCurrentUserApiKey();
-    }
-
     /**
-     * An API link for the heatmap overlay or the domstream player.
+     * An API link for an overlay: the heatmap, or a module's.
      *
-     * These two are the only cross-origin API consumers: they run on the
-     * *tracked* site and call back to the OWA origin. They used to be built
-     * with makeApiLink( ..., $add_apiKey = true ), which put the signed-in
-     * user's long-lived apiKey into a URL that the tracker then wrote to a
-     * cookie on the tracked site's own domain -- readable by every other script
-     * on that page, and re-sent to that site on every subsequent request.
-     *
-     * They now carry a token scoped to one endpoint and one resource that
-     * expires in minutes, so what leaks is worth almost nothing. No signature:
-     * request signing exists to make a long-lived key survivable in a URL, and
-     * there is no longer a long-lived key here.
+     * These are the only cross-origin API consumers: they run on the *tracked*
+     * site and call back to the OWA origin, so the URL is readable by every
+     * other script on that page. They carry a token scoped to one endpoint and
+     * one resource that expires in minutes, so what leaks is worth almost
+     * nothing. No signature: there is no long-lived key here to protect.
      *
      * **The full API URL must be built here and handed to the overlay. Do not
      * be tempted to send only the token and let the tracker derive the URL.**
@@ -704,12 +576,12 @@ class Template extends TemplateEngine {
      * It looks redundant -- the token already names its action and resource,
      * and the tracker has a base URL -- but the tracker's base URL is where it
      * *logs*, which need not be where reporting lives. OWA supports split
-     * deployment deliberately: setEndpoint(), setLoggerEndpoint() and
-     * setApiEndpoint() are independently settable, the RemoteQueue module
-     * exists so a node can receive events somewhere other than the reporting
-     * install, and OWA_USE_STATIC_CONFIG_ONLY exists for a logging-only node
-     * that never touches the reporting database. The admin interface can be on
-     * an entirely different domain from the collector.
+     * deployment deliberately: setEndpoint() and setLoggerEndpoint() are
+     * independently settable, and OWA_SERVER_ROLE splits
+     * an install across servers: a collector receives beacons and queues them
+     * on SQS for the full server to drain, and never touches the reporting database.
+     * The admin interface can be on an entirely different domain from the
+     * collector.
      *
      * The reporting origin is the only party that knows where reporting lives,
      * and it is already the party minting this link, so the API URL and the
@@ -717,86 +589,60 @@ class Template extends TemplateEngine {
      * single-box install and fails silently on exactly the deployments that
      * most need it right, by fetching from a host that never answers.
      *
-     * @param    array    $params        the API request params
+     * **The token holds the resource as the API will READ it back**: the
+     * value as given, which makeLink() encodes once and PHP decodes once. The
+     * heatmap passes `constraints` as pagePath==/pricing, and the request
+     * arrives as pagePath==/pricing.
+     *
+     * @param    LinkParams $params      the API request params
      * @param    string    $resourceKey    which param names the resource
      * @return    string
      */
-    function makeOverlayApiLink( $params, $resourceKey ) {
+    public function makeOverlayApiLink( $params, $resourceKey ) {
 
         $cu = \OWA\Core\CoreAPI::getCurrentUser();
 
-        /*
-         * Over the resource as the API will READ it back: the link carries the
-         * value as given and PHP decodes the query string once. The heatmap
-         * encodes its page path into `constraints` (pagePath==%2Fpricing), the
-         * request arrived as pagePath==/pricing, and no token matched -- every
-         * heatmap's data was refused with a 401 and the overlay drew nothing.
-         */
-        parse_str( 'resource=' . (string) $params[ $resourceKey ], $as_read );
+        // What the link will carry for each scoped key: its own value, else
+        // the state makeLink() adds below.
+        $state = $this->getAllStateParams();
+        $scope = [];
+
+        foreach ( \OWA\Core\OverlayToken::SCOPE as $key ) {
+
+            $scope[ $key ] = (string) ( $params[ $key ] ?? $state[ $key ] ?? '' );
+        }
 
         $params['overlayToken'] = \OWA\Core\OverlayToken::mint(
             $cu->getUserData('user_id'),
             $params['do'],
             $resourceKey,
-            (string) ( $as_read['resource'] ?? '' )
+            (string) $params[ $resourceKey ],
+            \OWA\Core\OverlayToken::DEFAULT_TTL,
+            $scope
         );
 
         // add_state MUST be true. It is what carries siteId and the reporting
-        // period onto the link, and both overlay call sites used
-        // makeApiLink( $params, true, true ) before this method existed.
+        // period onto the link.
         //
-        // Dropping it fails asymmetrically, which is why it is worth a comment:
-        // the player's controller declares siteId required and answers a clean
-        // 422, but the heatmap's reports route does not, so it returns 200 for a
-        // query with no site filter and a defaulted period -- the wrong clicks,
-        // reported as success. Only the cross-origin e2e caught that half.
+        // Dropping it fails asymmetrically: the player's controller declares siteId
+        // required and answers a clean 422, but the heatmap's reports route does not,
+        // so it would return 200 for a query with no site filter and a defaulted
+        // period -- the wrong clicks, reported as success.
         return $this->makeLink( $params, true, $this->config['rest_api_url'] );
     }
 
-    function makeApiLink($params = array(), $add_state = false, $add_apiKey = false) {
-
-        $url = $this->config['rest_api_url'];
-        
-        if ( $add_apiKey ) {
-	        
-	        $params['apiKey'] = $this->getApiKey();
-            
-        } else {
-            
-            $params['nonce'] = \OWA\Core\CoreAPI::createRestApiNonce( $params['version'], $params['module'], $params['do'] );
-        }
-      
-        $link = $this->makeLink($params, $add_state, $url);
-        
-        if ( $add_apiKey ) {
-	     	
-	    	return $this->signRequestUrl( $link, $this->getApiKey() );
-	    	
-	    } else {
-        
-        	return $link;
-        }
-    }
-    
-    function signRequestUrl( $url, $apiKey ) {
-	    
-	    return \OWA\Core\CoreAPI::signRequestUrl( $url, $apiKey );
-    }
-
-
-    function makeImageLink($path, $absolute = false) {
+    /**
+     * @param  string $path     under the public/ asset tree
+     * @param  bool   $absolute not read: the assets URL is absolute
+     * @return string
+     */
+    public function makeImageLink($path, $absolute = false) {
 
         // Server-rendered images live in the public/ asset tree (the build copies
         // base/i/ -> public/base/i/), NOT the module source tree -- modules_url is
-        // denied by the deny-all .htaccess. images_url/images_absolute_url both
-        // resolve to public/ (settings.php setupPaths()).
-        if ($absolute === true) {
-            $url = \OWA\Core\CoreAPI::getSetting('base', 'images_absolute_url');
-        } else {
-            $url = \OWA\Core\CoreAPI::getSetting('base', 'images_url');
-        }
-
-        return $url.$path;
+        // denied by the deny-all .htaccess. Absolute or not, it is the assets
+        // URL (Settings::assetsUrl(), OWA_ASSETS_URL), which is absolute.
+        return \OWA\Core\CoreAPI::configSingleton()->assetsUrl().$path;
 
     }
 
@@ -817,14 +663,26 @@ class Template extends TemplateEngine {
      */
     public static function assetsAreBuilt() {
 
-        static $built = null;
+        if ( self::$assets_built === null ) {
 
-        if ( $built === null ) {
-
-            $built = is_dir( OWA_DIR . 'public/base/dist' );
+            self::$assets_built = is_dir( \OWA\Core\Env::root() . '/public/base/dist' );
         }
 
-        return $built;
+        return self::$assets_built;
+    }
+
+    /** @var bool|null what assetsAreBuilt() found */
+    private static $assets_built = null;
+
+    /**
+     * Forget what assetsAreBuilt() found. CoreAPI::forgetSingletons() calls
+     * this.
+     *
+     * @return void
+     */
+    public static function forgetAssetsBuilt() {
+
+        self::$assets_built = null;
     }
 
     /**
@@ -839,7 +697,7 @@ class Template extends TemplateEngine {
      * @param bool $absolute
      * @return string|false
      */
-    function makeImageLinkIfPresent( $path, $absolute = false ) {
+    public function makeImageLinkIfPresent( $path, $absolute = false ) {
 
         if ( ! $path || ! self::assetsAreBuilt() ) {
 
@@ -850,7 +708,7 @@ class Template extends TemplateEngine {
 
         if ( ! $public_path ) {
 
-            $public_path = OWA_DIR . 'public/';
+            $public_path = \OWA\Core\Env::root() . '/public/';
         }
 
         $file = rtrim( $public_path, '/' ) . '/' . ltrim( $path, '/' );
@@ -863,97 +721,51 @@ class Template extends TemplateEngine {
         return $this->makeImageLink( $path, $absolute );
     }
 
-    function includeTemplate($file) {
-
-        $this->set_template($file);
-        include($this->file);
-        return;
-
-    }
-
-    function setTemplate($file) {
+    /**
+     * @param  string      $file
+     * @return string|null the template's full path; the one set before when $file is not found
+     */
+    public function setTemplate($file) {
 
         $this->set_template($file);
         return $this->file;
 
     }
 
-    function getWidget($do, $params = array(), $wrapper = true, $add_state = true) {
-
-        $final_params = array();
-
-        if (empty($params)):
-            $params = array();
-        endif;
-
-        $params['do'] = $do;
-
-        if ($wrapper === true):
-            $params['initial_view'] = true;
-            $params['wrapper'] = true;
-        elseif ($wrapper === 'inpage'):
-            $params['initial_view'] = true;
-            $params['wrapper'] = 'inpage';
-        else:
-            $params['wrapper'] = false;
-        endif;
-
-        // add state params into request params
-        //
-        // The key is checked, not just $add_state. A caller asking for state on
-        // a template that was never given any read an undefined key -- and
-        // array_merge()'s second argument being null is a TypeError on PHP 8,
-        // so this was a fatal waiting for the first such caller, not a notice.
-        if ($add_state === true && ! empty($this->caller_params['link_state'])):
-            $final_params = array_merge($final_params, $this->caller_params['link_state']);
-        endif;
-
-        // apply overides made via the template
-        $final_params = array_merge($final_params, array_filter($params));
-
-        return \OWA\Core\CoreAPI::performAction($do, $final_params);
-    }
 
     /**
      * A JS object literal, for embedding in a <script> block.
      *
-     * Both callers do exactly that -- report.php assigns the result to
-     * OWA.items[...].properties, and report_widgets.php passes it to
-     * addLinkToColumn() -- and report.php's input is $view->params, which is
-     * URL-controlled.
+     * report.php assigns the result to OWA.items[...].properties, and its
+     * input is $view->params, which is URL-controlled. report_widgets.php reads
+     * it back into a widget's description, as the values a grid's column link
+     * is given (owa.reportWidgets.js passes them to addLinkToColumn()).
      *
-     * It used to be assembled by string concatenation and escaped with
-     * Sanitize::escapeForDisplay(), which is htmlentities(): an HTML escape
-     * applied to a JavaScript context. HTML escaping answers the wrong question
-     * here. It leaves a backslash untouched, and a backslash is precisely what a
-     * JS string literal treats as an escape, so the closing quote a value was
-     * meant to sit inside is not reliably the one that ends it.
-     *
-     * json_encode() is the right tool and needs no reasoning about which
-     * characters matter. The HEX flags additionally emit <, >, &, ' and " as
+     * json_encode(), not an HTML escape: htmlentities() leaves a backslash
+     * untouched, and a backslash is precisely what a JS string literal treats as
+     * an escape. The HEX flags additionally emit <, >, &, ' and " as
      * \uXXXX, which is what makes the result safe to embed inline -- '</script>'
      * inside a value cannot close the block.
      *
-     * Three behaviours are preserved deliberately:
+     * Deliberately:
      *
-     *   - values are strings, as they have always been. Letting json_encode
-     *     infer types would hand the JS a number or a bool where it has always
-     *     had a string.
+     *   - values are strings. Letting json_encode infer types would hand the JS
+     *     a number or a bool where it expects a string.
      *   - entities are decoded first. Some values are stored HTML-encoded, and
-     *     the true value is what the JS should receive; escapeForDisplay() did
-     *     this too, by decoding before re-encoding.
-     *   - FORCE_OBJECT, because one caller passes a list. (array) on its
-     *     valueColumns yields integer keys, which emitted `0: "x"` before and
-     *     must stay an object rather than becoming a JS array.
+     *     the true value is what the JS should receive.
+     *   - FORCE_OBJECT, because one caller passes a list: (array) on its
+     *     valueColumns yields integer keys, and the result must be an object
+     *     rather than a JS array.
      *
-     * One bug goes with it: an empty array used to return '}' on its own, since
-     * substr('{', 0, -2) is ''. It now returns '{}'.
+     * @param  array<mixed> $array values of any type: an object by its
+     *                             toString(), an array as 'Array'
+     * @return string|false false when json_encode() fails
      */
-    function makeJson($array) {
+    public function makeJson($array) {
 
         $reserved_words = \OWA\Core\CoreAPI::getSetting('base', 'reserved_words');
 
-        $properties = array();
+        $properties = [];
 
         foreach ( (array) $array as $k => $v ) {
 
@@ -964,10 +776,8 @@ class Template extends TemplateEngine {
 
             if ( is_array( $v ) ) {
 
-                // Stringified before this change too, via sprintf's %s. Kept
-                // rather than serialised, because a caller that has always been
-                // handed the word "Array" should not silently start receiving a
-                // structure.
+                // Stringified rather than serialised: a caller expecting a string is
+                // handed the word "Array", not a structure.
                 $v = 'Array';
             }
 
@@ -983,54 +793,26 @@ class Template extends TemplateEngine {
             JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_FORCE_OBJECT );
     }
 
-    function headerActions() {
+    /**
+     * @return void
+     */
+    public function headerActions() {
 
         return;
     }
 
-    function footerActions() {
 
-        return;
-    }
 
-    function makePagination($pagination, $map = array(), $add_state = true, $template = '') {
-
-        $pages = '';
-        //print_r($pagination);
-        if ($pagination['max_page_num'] > 1) {
-
-            $pages = '<div class="owa_pagination"><UL>';
-
-            for ($i = 1; $i <= $pagination['max_page_num'];$i++) {
-
-                if ($pagination['page_num'] != $i) {
-                    $new_map = array();
-                    $new_map = $map;
-                    $new_map['page'] = $i;
-                    $link = sprintf('<LI class="owa_reportPaginationControl"><a href="%s">%s</a></LI>',
-                                                        $this->makeLink($new_map, $add_state),
-                                                        $i);
-
-                } else {
-
-                    $link = sprintf('<LI class="owa_reportPaginationControl">%s</LI>', $i);
-                }
-
-                $pages .= $link;
-            }
-
-            $pages .= '</UL></div>';
-            $pages .= '<div style="clear:both;"></div>';
-        }
-
-        return $pages;
-    }
-
-    function makePaginationFromResultSet($pagination, $map = array(), $add_state = true, $template = '') {
+    /**
+     * @param  object{page: int, total_pages: int} $pagination
+     * @param  LinkParams        $map       each page's link params, page aside
+     * @param  bool|list<string> $add_state
+     * @param  string            $template  not read
+     * @return string HTML; '' for one page
+     */
+    public function makePaginationFromResultSet($pagination, $map = [], $add_state = true, $template = '') {
 
         $pages = '';
-        //print_r($pagination);
-        //print $pagination->total_pages;
 
         if ($pagination->total_pages > 1) {
 
@@ -1040,7 +822,7 @@ class Template extends TemplateEngine {
 
                 if ($pagination->page != $i) {
 
-                    $new_map = array();
+                    $new_map = [];
 
                     if (is_array($map)) {
                         $new_map = array_merge($map, $new_map);
@@ -1069,7 +851,11 @@ class Template extends TemplateEngine {
         return $pages;
     }
 
-    function get($name) {
+    /**
+     * @param  string $name
+     * @return mixed  a view var, any type; false when it is not set
+     */
+    public function get($name) {
 
         if (array_key_exists($name, $this->vars)) {
             return $this->vars[$name];
@@ -1079,7 +865,12 @@ class Template extends TemplateEngine {
 
     }
 
-    function getValue( $key, $var) {
+    /**
+     * @param  int|string $key
+     * @param  mixed      $var  only an array is looked in
+     * @return mixed      $var[$key], any type; null when it is not there
+     */
+    public function getValue( $key, $var) {
 
         if ( isset( $var ) && is_array( $var ) ) {
             if ( array_key_exists( $key, $var) ) {
@@ -1088,195 +879,375 @@ class Template extends TemplateEngine {
         }
     }
 
-    function substituteValue($string, $var_name) {
 
-        $value = $this->get($var_name);
+    /**
+     * The rail: one entry per report section, then Settings at its foot.
+     *
+     * Each entry carries its own reports as `items`, which are the column
+     * beside the rail when the section is current and the flyout when it is
+     * not. A section with no reports under it (Dashboard, Realtime) has none,
+     * and opens no column.
+     *
+     * The section's own report heads its items, as "Overview" unless the
+     * section names it (overview_label). An item pointing where the section
+     * itself does is dropped, so it is not listed twice. An item may carry a
+     * `heading`, which reportColumn() groups it under, and an `icon_class`.
+     *
+     * A section with `keeps_column` has its column even when nothing is under
+     * it yet (Custom Reports, before anything is a favorite). One with
+     * `current_for` is also current on those screens: each is a set of params
+     * that must all match, and a value ending in `*` matches by its prefix.
+     *
+     * @param array<array<string, mixed>> $nav the Reports navigation group: nav link structs
+     * @param string|null $propertyId the Property every report link is of
+     * @param array<string, mixed> $params the request's params, to mark what is current
+     * @param bool   $inSettings whether this screen is a settings screen
+     * @return list<RailSection>
+     */
+    public function navRail( $nav, $propertyId, $params = [], $inSettings = false ) {
 
-        if ($value) {
+        $user  = $this->getCurrentUser();
+        $state = $propertyId !== '' && $propertyId !== null ? [ 'propertyId' => $propertyId ] : [];
+        $rail  = [];
 
-            return sprintf($string,$value);
-        } else {
-            
-            return '';
+        foreach ( (array) $nav as $key => $section ) {
+
+            if ( ! self::mayOpenRailLink( $user, $section['priviledge'] ?? '', $propertyId ) ) {
+
+                continue;
+            }
+
+            $own   = $this->navLinkParams( $section );
+            $items = [];
+
+            if ( ! empty( $section['subgroup'] ) || ! empty( $section['keeps_column'] ) ) {
+
+                $items[] = [
+                    'label'   => (string) ( $section['overview_label'] ?? \OWA\Core\CoreAPI::t( 'Overview' ) ),
+                    'href'    => $this->makeLink( array_merge( $state, $own ), true ),
+                    'current' => ! $inSettings && $this->navLinkIsCurrent( $section, $params ),
+                ];
+
+                foreach ( (array) ( $section['subgroup'] ?? [] ) as $link ) {
+
+                    if ( $this->navLinkParams( $link ) == $own
+                         || ! self::mayOpenRailLink( $user, $link['priviledge'] ?? '', $propertyId ) ) {
+
+                        continue;
+                    }
+
+                    $items[] = [
+                        'label'   => strip_tags( (string) $link['anchortext'] ),
+                        'href'    => $this->makeLink( array_merge( $state, $this->navLinkParams( $link ) ), true ),
+                        'current' => ! $inSettings && $this->navLinkIsCurrent( $link, $params ),
+                        'heading' => (string) ( $link['heading'] ?? '' ),
+                        'icon'    => trim( (string) ( $link['icon_class'] ?? '' ) ),
+                    ];
+                }
+            }
+
+            $current = ! $inSettings
+                && ( $this->navLinkIsCurrent( $section, $params ) || $this->navIsCurrentFor( $section, $params ) );
+
+            foreach ( $items as $item ) {
+
+                $current = $current || $item['current'];
+            }
+
+            $rail[] = [
+                'id'      => (string) $key,
+                'label'   => strip_tags( (string) $section['anchortext'] ),
+                'icon'    => trim( (string) ( $section['icon_class'] ?? '' ) ) ?: \OWA\Core\Module::DEFAULT_NAV_ICON,
+                'href'    => $this->makeLink( array_merge( $state, $own ), true ),
+                'current' => $current,
+                'items'   => $items,
+                'foot'    => false,
+            ];
         }
+
+        /*
+         * Settings, at the foot. Everyone signed in has a settings screen of
+         * their own (My preferences), so the gear is there for every reader and
+         * opens the first screen they may use.
+         */
+        if ( $user->isCapable( 'view_site_list' ) ) {
+
+            $rail[] = [
+                'id'      => 'settings',
+                'label'   => \OWA\Core\CoreAPI::t( 'Settings' ),
+                'icon'    => 'fas fa-cog',
+                // With the Property and the period, so the settings screens are
+                // of the one being looked at and the way back keeps the period.
+                'href'    => $this->makeLink( [
+                    'do' => $user->isCapable( 'edit_settings' ) ? 'base.optionsGeneral' : 'base.myProfile' ],
+                    \OWA\Core\Controller::reportState() ),
+                'current' => (bool) $inSettings,
+                'items'   => [],
+                'foot'    => true,
+            ];
+        }
+
+        return $rail;
     }
 
     /**
-     * @param array        $links
-     * @param string       $currentSiteId
-     * @param array|string $current  the request's params, or just its action
+     * Whether the user may open a rail link, a report of the Property: its
+     * capability on that Property (ServiceUser::isCapableOnProperty()), as
+     * PropertyScopedAccess asks it. With no Property, the capability alone. A
+     * link that names no capability is shown.
+     *
+     * @param \OWA\Module\Base\Classes\ServiceUser $user
+     * @param string      $capability
+     * @param string|null $propertyId
+     * @return bool
      */
-    function makeNavigationMenu($links, $currentSiteId, $current = '') {
+    private static function mayOpenRailLink( $user, $capability, $propertyId ) {
 
-        if (!empty($links) && !empty($currentSiteId)) {
+        if ( (string) $propertyId === '' ) {
 
-            /*
-             * The WHOLE request, not just its action.
-             *
-             * Every report answers to do=base.report now, so the action alone no
-             * longer says which report is being looked at -- navLinkIsCurrent
-             * compares a link's full ref, and a report link carries a reportId
-             * the action cannot supply. Passing only the action meant no report
-             * link was ever current, which read as two separate bugs: nothing
-             * highlighted, and the left nav collapsing on every page load
-             * (.owa_admin_nav_subgroup is display:none until the script opens
-             * the group holding .owa_current, and there was never one).
-             *
-             * A string is still accepted, because that is what this took for
-             * fifteen years and a third-party template may still pass one.
-             */
-            $params = is_array( $current ) ? $current : array( 'do' => $current );
+            return (bool) $user->isCapable( $capability );
+        }
 
-            $t = new \OWA\Core\Template;
-            $t->set('links', $links);
-            $t->set('currentSiteId', $currentSiteId);
-			$t->set('params', $params);
-            // Only when there is some: the nav is built on screens that carry no
-            // link state, and propagating an absent key is an undefined-key
-            // warning -- which CI treats as a failure.
-            if ( isset( $this->caller_params['link_state'] ) ) {
+        return (bool) $user->isCapableOnProperty( $capability, (string) $propertyId );
+    }
 
-                $t->caller_params['link_state'] = $this->caller_params['link_state'];
+    /**
+     * Whether the request is one of the screens a section also answers for.
+     *
+     * @param array<string, mixed> $section a nav section, with `current_for` param sets
+     * @param array<string, mixed> $params  the request's params
+     * @return bool
+     */
+    private function navIsCurrentFor( $section, $params ) {
+
+        foreach ( (array) ( $section['current_for'] ?? [] ) as $wanted ) {
+
+            $matches = (bool) $wanted;
+
+            foreach ( (array) $wanted as $key => $value ) {
+
+                $value = (string) $value;
+                $have  = (string) ( $params[ $key ] ?? '' );
+
+                if ( substr( $value, -1 ) === '*'
+                    ? strpos( $have, substr( $value, 0, -1 ) ) !== 0
+                    : $have !== $value ) {
+
+                    $matches = false;
+                    break;
+                }
             }
 
-            $t->set_template('report_nav.php');
-            return $t->fetch();
-        } else {
+            if ( $matches ) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The column beside the rail on a report screen: the current section's
+     * pages, or null when it has none.
+     *
+     * Items sharing a `heading` are one group, in the order they come.
+     *
+     * @param list<RailSection> $rail as navRail() returns it
+     * @return array{title: string, groups: list<array{heading: string, items: list<RailItem>}>}|null
+     */
+    public static function reportColumn( $rail ) {
+
+        foreach ( (array) $rail as $section ) {
+
+            if ( $section['current'] && $section['items'] ) {
+
+                $groups = [];
+
+                foreach ( $section['items'] as $item ) {
+
+                    $heading = (string) ( $item['heading'] ?? '' );
+                    $last    = count( $groups ) - 1;
+
+                    if ( $last < 0 || $groups[ $last ]['heading'] !== $heading ) {
+
+                        $groups[] = [ 'heading' => $heading, 'items' => [] ];
+                        $last++;
+                    }
+
+                    $groups[ $last ]['items'][] = $item;
+                }
+
+                return [
+                    'title'  => $section['label'],
+                    'groups' => $groups,
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The settings column: the hierarchy nav's groups, headed by level.
+     *
+     * The keys of the hierarchy nav are what modules register into, so they
+     * stay as they are; this is where they get the headings people read.
+     * 'Observation Profile' is not a group of the column: its pages are the
+     * tabs of the Profile's own page (profileTabs()).
+     *
+     * An entry is current when the request is its action with its params, or
+     * one of the actions it also answers for (`current_for`) -- a Profile's
+     * entry is current on every one of its tabs.
+     *
+     * Every entry links with the Property in the link state, so the next
+     * screen is of the same one; an entry naming its own keeps that.
+     *
+     * @param array<string, list<SettingsEntry>> $hierarchyNav as Controller::getHierarchyNav() returns it
+     * @param array<string, mixed> $params the request's params
+     * @return list<array{heading: string, items: list<SettingsItem>}>
+     */
+    public function settingsColumn( $hierarchyNav, $params = [] ) {
+
+        $headings = [
+            'My Preferences' => \OWA\Core\CoreAPI::t( 'My preferences' ),
+            'Instance'       => \OWA\Core\CoreAPI::t( 'Server configuration' ),
+            'Organization'   => \OWA\Core\CoreAPI::t( 'Organization' ),
+            'Property'       => \OWA\Core\CoreAPI::t( 'Property' ),
+            'Profiles'       => \OWA\Core\CoreAPI::t( 'Profiles' ),
+        ];
+
+        $user    = $this->getCurrentUser();
+        $groups  = [];
+
+        foreach ( (array) $hierarchyNav as $key => $entries ) {
+
+            if ( $key === 'Observation Profile' ) {
+
+                continue;
+            }
+
+            $items = [];
+
+            foreach ( (array) $entries as $entry ) {
+
+                if ( ! empty( $entry['capability'] ) && ! $user->isCapable( $entry['capability'] ) ) {
+
+                    continue;
+                }
+
+                $items[] = [
+                    'label'   => (string) $entry['label'],
+                    'href'    => $this->makeLink( array_merge( [ 'do' => $entry['do'] ], (array) ( $entry['params'] ?? [] ) ),
+                        \OWA\Core\Controller::reportState() ),
+                    'current' => self::settingsEntryIsCurrent( $entry, $params ),
+                ];
+            }
+
+            if ( $items ) {
+
+                $groups[] = [ 'heading' => $headings[ $key ] ?? (string) $key, 'items' => $items ];
+            }
+        }
+
+        /*
+         * One mark at most. Two entries can claim the same request -- Add
+         * profile and a Profile's Details are both base.sitesProfile -- and the
+         * first that matches is the one the reader is on.
+         */
+        $marked = false;
+
+        foreach ( $groups as $g => $group ) {
+
+            foreach ( $group['items'] as $i => $item ) {
+
+                if ( $item['current'] && $marked ) {
+
+                    $groups[ $g ]['items'][ $i ]['current'] = false;
+                }
+
+                $marked = $marked || $item['current'];
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
+     * The tabs of a Profile's page: the hierarchy nav's 'Observation Profile'
+     * group, on a screen that is one of them. Empty anywhere else.
+     *
+     * @param array<string, list<SettingsEntry>> $hierarchyNav
+     * @param array<string, mixed> $params
+     * @return list<SettingsItem>
+     */
+    public function profileTabs( $hierarchyNav, $params = [] ) {
+
+        $entries = (array) ( $hierarchyNav['Observation Profile'] ?? [] );
+        $user    = $this->getCurrentUser();
+        $tabs    = [];
+        $onOne   = false;
+
+        foreach ( $entries as $entry ) {
+
+            if ( ! empty( $entry['capability'] ) && ! $user->isCapable( $entry['capability'] ) ) {
+
+                continue;
+            }
+
+            $current = ( $params['do'] ?? '' ) === $entry['do'];
+            $onOne   = $onOne || $current;
+
+            // A module's registered tab names no Profile; it is this one's.
+            $linkParams = (array) ( $entry['params'] ?? [] );
+
+            if ( ! isset( $linkParams['siteId'] ) && ! empty( $params['siteId'] ) ) {
+
+                $linkParams['siteId'] = $params['siteId'];
+            }
+
+            $tabs[] = [
+                'label'   => (string) $entry['label'],
+                'href'    => $this->makeLink( array_merge( [ 'do' => $entry['do'] ], $linkParams ) ),
+                'current' => $current,
+            ];
+        }
+
+        return $onOne ? $tabs : [];
+    }
+
+    /**
+     * Whether a settings nav entry is the screen being looked at.
+     *
+     * Its action, or one it also answers for, and every param it names --
+     * `edit` aside, which says how the screen is opened rather than which
+     * thing it is about.
+     *
+     * @param SettingsEntry $entry  a hierarchy nav entry
+     * @param array<string, mixed> $params the request's params
+     * @return bool
+     */
+    public static function settingsEntryIsCurrent( $entry, $params ) {
+
+        $do = (string) ( $params['do'] ?? '' );
+
+        if ( $do !== $entry['do'] && ! in_array( $do, (array) ( $entry['current_for'] ?? [] ), true ) ) {
 
             return false;
         }
 
-    }
+        $wanted = (array) ( $entry['params'] ?? [] );
+        unset( $wanted['edit'] );
 
-    function displaySparkline($id, $data, $width = '100px', $height = '35px') {
+        foreach ( $wanted as $key => $value ) {
 
-        if (!empty($data)) {
+            if ( (string) ( $params[ $key ] ?? '' ) !== (string) $value ) {
 
-            $data_string = implode(',', $data);
-
-            $t = new \OWA\Core\Template;
-            $t->set('dom_id', $id.'Sparkline');
-            $t->set('data', $data_string);
-            $t->set('width', $width);
-            $t->set('height', $height);
-            $t->set_template('sparkline_dom.php');
-            return $t->fetch();
-
-        } else {
-
-            return false;
-        }
-    }
-
-    function displaySeriesAsSparkline($name, $result_set_obj, $id = '') {
-
-        if (!$id) {
-            $id = rand();
+                return false;
+            }
         }
 
-        $series = $result_set_obj->getSeries($name);
-
-        if ($series) {
-            echo $this->displaySparkline($id, $series);
-        }
-    }
-
-    function makeTable($labels, $data, $table_class = '', $table_id = '', $is_sortable = true) {
-
-        $t = new \OWA\Core\Template;
-
-        if (!empty($table_id)) {
-            $id = rand();
-        }
-
-        $t->set('table_id', $id.'Table');
-        $t->set('data', $data);
-        $t->set('labels', $labels);
-        $t->set('class', $table_class);
-        if ($is_sortable === true) {
-            $t->set('sort_table_class', 'tablesorter');
-        }
-
-        $t->set_template('generic_table.php');
-
-        return $t->fetch();
-
-    }
-
-    function subTemplate($template_name = '', $map = array(), $linkstate = array()) {
-
-        $t = new \OWA\Core\Template;
-
-        $t->set_template($template_name);
-
-        foreach ($map as $k => $v) {
-
-            $t->set($k, $v);
-        }
-
-        return $t->fetch();
-
-    }
-
-    function formatNumber($num, $decimal_places) {
-
-        return number_format($num, $decimal_places,'.',',');
-    }
-
-    function getAvatarImage($email) {
-
-        if (false != $email && $email !== '(not set)') {
-            return sprintf("https://www.gravatar.com/avatar/%s?s=30", md5($email));
-        }
-    }
-
-    function displayMetricInfobox($params = array()) {
-
-        $t = new \OWA\Core\Template;
-
-        if (!empty($dom_id)) {
-            $dom_id = rand();
-        }
-        $params['do'] = 'getResultSet';
-        $count = \OWA\Core\CoreAPI::executeApiCommand($params);
-        $params['period'] = 'last_thirty_days';
-        $params['dimensions'] = 'date';
-        $trend = \OWA\Core\CoreAPI::executeApiCommand($params);
-        $t->set('metric_name', $params['metrics']);
-        $t->set('dom_id', $dom_id);
-        $t->set('count', $count);
-        $t->set('trend', $trend);
-        $t->set_template('metricInfobox.php');
-
-        return $t->fetch();
-
-    }
-
-    public function renderKpiInfobox($number, $label, $link = '', $class = '') {
-
-        $t = new \OWA\Core\Template;
-        $t->set_template( 'kpiInfobox.php' );
-        $t->set( 'number', $number );
-        $t->set( 'label', $label );
-
-        if ($link) {
-            $t->set( 'link', $link );
-        }
-
-        if ($class) {
-            $t->set( 'class', $class );
-        }
-
-        echo $t->fetch();
-
-    }
-
-    function renderDimension($template, $properties) {
-
-        $t = new \OWA\Core\Template;
-        $t->set('properties', $properties);
-        $t->set_template($template);
-        return $t->fetch();
+        return true;
     }
 
     /**
@@ -1285,36 +1256,105 @@ class Template extends TemplateEngine {
      * @param     string    $action the action that the nonce should be tied to.
      * @return    string The html fragment
      */
-    function createNonceFormField($action) {
+    public function createNonceFormField($action) {
 
         return sprintf(
-                '<input type="hidden" name="%snonce" value="%s">',
-                $this->getNs(),
+                '<input type="hidden" name="nonce" value="%s">',
                 \OWA\Core\CoreAPI::createNonce($action));
     }
 
-    function makeNonceLink() {
 
+    /**
+     * Code to copy, in a box with a copy button: the tracking tag and anything
+     * else a person is told to paste somewhere.
+     *
+     * Scrolls sideways rather than wrapping, so what is copied is exactly what
+     * is shown, and never widens the page. The button is wired by
+     * owa.copy.js; without it the code is still selectable.
+     *
+     * @param string $code     shown and copied as-is (escaped for display)
+     * @param string $language the label in the box's top bar
+     * @return string HTML
+     */
+    public function codeBlock( $code, $language = 'HTML' ) {
+
+        $e = function ( $s ) { return htmlspecialchars( (string) $s, ENT_QUOTES, 'UTF-8' ); };
+
+        return '<div class="owa-codeBlock">'
+             . '<div class="owa-codeBlock__bar">'
+             . '<span class="owa-codeBlock__language">' . $e( $language ) . '</span>'
+             . '<button type="button" class="owa-codeBlock__copy" data-owa-copy aria-label="' . $e( \OWA\Core\CoreAPI::t( 'Copy to clipboard' ) ) . '">'
+             . '<i class="far fa-copy" aria-hidden="true"></i><span class="owa-codeBlock__copyLabel">' . $e( \OWA\Core\CoreAPI::t( 'Copy' ) ) . '</span>'
+             . '</button>'
+             . '</div>'
+             . '<pre class="owa-codeBlock__code"><code>' . $e( trim( (string) $code, "\r\n" ) ) . '</code></pre>'
+             . '</div>';
     }
 
     /**
      * Outputs data into the template
      *
-     * @param    string    $output        The String to be output into the template
+     * @param    mixed   $output     the value to print, any type: escape() makes
+     *                               it a string; unsanitized it is echoed as is
      * @param    bool    $sanitize    Flag that will sanitize the output for display
+     * @param    bool    $decode_special_entities whether an escaped & is printed as &
+     * @return   void
      */
-    function out($output, $sanitize = true, $decode_special_entities = false) {
+    public function out($output, $sanitize = true, $decode_special_entities = false) {
 
         if ( $sanitize ) {
-            $output = \OWA\Module\Base\Classes\Sanitize::escapeForDisplay($output);
+            $output = $this->escape($output);
 
             if ( $decode_special_entities ) {
-                $output = strtr($output, array('&amp;'  => '&'));
+                $output = strtr($output, ['&amp;'  => '&']);
             }
 
         }
 
         echo $output;
+    }
+
+    /**
+     * A value escaped for HTML, text or attribute, as out() prints it. The one
+     * escape templates use; out() is this, echoed.
+     *
+     * @param mixed $value
+     * @return string
+     */
+    public static function escape( $value ) {
+
+        return (string) \OWA\Module\Base\Classes\Sanitize::escapeForDisplay( $value );
+    }
+
+    /**
+     * A value as JSON that is safe inside a <script> element or an attribute:
+     * < > & ' " are written as \u escapes, so no value can close the element
+     * or the attribute. $flags adds to those (JSON_FORCE_OBJECT, ...).
+     *
+     * @param mixed $value
+     * @param int   $flags
+     * @return string|false
+     */
+    public static function scriptJson( $value, $flags = 0 ) {
+
+        return json_encode( $value, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | (int) $flags );
+    }
+
+    /**
+     * Outputs a translated sentence with markup in it: the sentence escaped as
+     * out() escapes, each placeholder filled with markup as given.
+     *
+     *   $view->outMarkup( \OWA\Core\CoreAPI::t( 'Send it in the %s header.' ), '<code>Authorization</code>' );
+     *
+     * The markup is not escaped: escape any value in it.
+     *
+     * @param string $text      the sentence, from CoreAPI::t() or tn()
+     * @param string ...$markup HTML for its placeholders, in order
+     * @return void
+     */
+    public function outMarkup( $text, ...$markup ) {
+
+        echo vsprintf( $this->escape( (string) $text ), array_map( 'strval', $markup ) );
     }
 
     /**
@@ -1334,11 +1374,12 @@ class Template extends TemplateEngine {
      *
      * @param string $url  the URL to emit
      * @param bool   $echo when true (default) echo the value, else return it
+     * @return string the value, escaped
      */
-    function safeHref( $url, $echo = true ) {
+    public function safeHref( $url, $echo = true ) {
 
         $safe = \OWA\Module\Base\Classes\Sanitize::sanitizeHref( $url );
-        $safe = \OWA\Module\Base\Classes\Sanitize::escapeForDisplay( $safe );
+        $safe = $this->escape( $safe );
 
         if ( $echo ) {
             echo $safe;
@@ -1347,35 +1388,13 @@ class Template extends TemplateEngine {
         return $safe;
     }
 
-    function formatCurrency($value) {
-        return \OWA\Core\Lib::formatCurrency( $value, \OWA\Core\CoreAPI::getSetting( 'base', 'currencyLocal' ), \OWA\Core\CoreAPI::getSetting( 'base', 'currencyISO3' ) );
-    }
-
-    function getCurrentUser() {
+    /**
+     * @return \OWA\Module\Base\Classes\ServiceUser
+     */
+    public function getCurrentUser() {
 
         return \OWA\Core\CoreAPI::getCurrentUser();
     }
 
-    public function getSiteThumbnail( $domain, $width = '200' ) {
 
-        echo sprintf('<img src="https://s.wordpress.com/mshots/v1/%s?w=%s" width="%s">', urlencode($domain .'/'), $width, $width );
-    }
-
-    /**
-     * Checks is a display value is set.
-     */
-    public function isValueSet( $string ) {
-
-        if ($string === '(not set)' || empty( $string ) ) {
-
-            return false;
-
-        } else {
-
-            return true;
-        }
-    }
 }
-
-
-?>

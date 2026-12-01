@@ -1,33 +1,8 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2008 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Service User Class
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2008 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 
@@ -36,15 +11,16 @@ class ServiceUser extends \OWA\Core\Base {
      * @var \OWA\Module\Base\Entity\User
      */
     public $user;
-    var $capabilities = array();
-    var $preferences = array();
-    var $is_authenticated = false;
-    public $assignedSites = array();
-    private $isInitialized = false;
-    private $isAssignedSitesListLoaded = false;
+    /** @var array<mixed> the role's capabilities */
+    public $capabilities = [];
+    /** @var mixed getPreferences()'s answer, false */
+    public $preferences = [];
+    /** @var bool */
+    public $is_authenticated = false;
+    /** @var array<\OWA\Module\Base\Entity\Site> site_id => the Profile */
+    public $assignedSites = [];
 
-    function __construct() {
-        //parent::__construct();
+    public function __construct() {
         // create empty user entity
         $this->user = \OWA\Core\CoreAPI::entityFactory('base.user');
         // set default role
@@ -55,22 +31,17 @@ class ServiceUser extends \OWA\Core\Base {
      * Loads Current user based on user_id
      * This method should only used if the user is authenticated.
      *
-     * @param $user_id    string    the user_id
+     * @param string $user_id the user_id
+     * @return void
      * @depricated
      */
-    function load( $user_id = '' ) {
+    public function load( $user_id = '' ) {
 
         if (! $user_id ) {
 
-            // if there is no user_id and role is everyone
-            // procead with loading sites and
-            //if ( $this->isAnonymousUser() ) {
-            //    return $this->initInternalProperties();
-            //} else {
                 throw new \Exception('No valid userid given!');
-            //}
         }
-		 
+         
         // if there is a user_id load the user object and other properties.
         $this->user->load($user_id, 'user_id');
         $this->initInternalProperties();
@@ -80,21 +51,27 @@ class ServiceUser extends \OWA\Core\Base {
      * Loads the current user from an owa_user object
      * owa_auth uses this after the user is authenticated
      *
-     * @param $user_obj    object    \owa_user object
+     * @param \OWA\Module\Base\Entity\User $user_obj
+     * @return void
      */
-    function loadNewUserByObject($user_obj) {
-	    
+    public function loadNewUserByObject($user_obj) {
+        
         $this->user = $user_obj;
         $this->initInternalProperties();
     }
 
+    /**
+     * @return void
+     */
     private function initInternalProperties() {
         $this->loadRelatedUserData();
         $this->loadAssignedSites();
-        $this->setInitialized();
     }
 
-    function loadRelatedUserData() {
+    /**
+     * @return void
+     */
+    public function loadRelatedUserData() {
         $this->capabilities = $this->getCapabilities($this->user->get('role'));
         $this->preferences = $this->getPreferences($this->user->get('user_id'));
 
@@ -102,160 +79,195 @@ class ServiceUser extends \OWA\Core\Base {
     /**
      * gets allowed capabilities for the user role
      * @param mixed $role
+     * @return mixed the role's entry in the capabilities setting; array() for a role it does not name
      */
-    function getCapabilities($role) {
+    public function getCapabilities($role) {
         return \OWA\Core\CoreAPI::getCapabilities( $role );
     }
 
-    function getPreferences($user_id) {
+    /**
+     * @param  mixed $user_id
+     * @return false there are none
+     */
+    public function getPreferences($user_id) {
         return false;
     }
 
-    function getRole() {
+    /**
+     * @return mixed
+     */
+    public function getRole() {
         return $this->user->get('role');
     }
     
-    function getApiKey() {
-	    
-	    return $this->user->get('api_key');
-    }
-
     /**
      * Sets role and related capabilities
      *
-     * @param    $value    string    the user's role
+     * @param    string $value the user's role
+     * @return   void
      */
-    function setRole($value) {
+    public function setRole($value) {
 
         $this->user->set('role', $value);
         $this->capabilities = $this->getCapabilities($value);
     }
 
-    function setUserData($name, $value) {
+    /**
+     * @param  string $name  a column of the user entity
+     * @param  mixed  $value
+     * @return void
+     */
+    public function setUserData($name, $value) {
 
         $this->user->set($name, $value);
     }
 
-    function getUserData($name) {
+    /**
+     * @param  string $name a column of the user entity
+     * @return mixed
+     */
+    public function getUserData($name) {
 
         return $this->user->get($name);
     }
 
     /**
-     * Checks if user has a partciular capability
+     * Whether the user's role holds a capability: one the everyone role
+     * holds, any for an administrator, else the role's own list. No
+     * Property is asked about; canAccessProperty() answers that.
      *
-     * @param string     $cap
-     * @param integer     $siteId    only needed if capability requires site access. you need to pass site_id (not id) field
-     * @return boolean
+     * @param  string $cap
+     * @return bool   true for no capability
      */
-    function isCapable($cap, $siteId = null) {
-        \OWA\Core\CoreAPI::debug("Checking if user is capable of: ".$cap);
+    public function isCapable( $cap ) {
 
-        // is this capability assigned to everyone?
-        // is this the global admin user?
-        // was no capability passed?
-        // if so, the user can see and do everything
-        if ( \OWA\Core\CoreAPI::isEveryoneCapable( $cap ) || $this->user->isAdmin() || empty($cap)) {
-            \OWA\Core\CoreAPI::debug('No capability passed or user is an admin and capable of everything.');
+        if ( empty( $cap ) || \OWA\Core\CoreAPI::isEveryoneCapable( $cap ) || $this->user->isAdmin() ) {
+
             return true;
         }
 
-        // is this user's role capable?
-        if (!in_array($cap, $this->capabilities)) {
-            \OWA\Core\CoreAPI::debug('capability does not exist for this role. user is not capable');
+        return in_array( $cap, (array) $this->capabilities );
+    }
+
+    /**
+     * Whether the Property is on the user's access list: every Property for
+     * an administrator, else a Property one of whose live Profiles the user
+     * was granted (withSiblingProfiles()).
+     *
+     * @param  string|int|null $propertyId
+     * @return bool   false for no Property
+     */
+    public function canAccessProperty( $propertyId ) {
+
+        $propertyId = (string) $propertyId;
+
+        if ( $propertyId === '' || $propertyId === '0' ) {
+
             return false;
         }
 
-        // Does capability also require site access?
-        if ( $this->isSiteAccessRequiredForCapability( $cap ) ) {
-            \OWA\Core\CoreAPI::debug('Site access required for this capability.');
-            if ( ! $this->isSiteAccessible( $siteId ) ) {
-                \OWA\Core\CoreAPI::debug('Site is not accessible for this user.');
-                return false;
-            } else {
-                \OWA\Core\CoreAPI::debug('Site is accessible for this user.');
+        if ( $this->user->isAdmin() ) {
+
+            return true;
+        }
+
+        foreach ( $this->assignedSites as $site ) {
+
+            if ( (string) $site->get( 'property_id' ) === $propertyId ) {
+
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /**
-     * Checks to see if the Capability requires
-     * user to pass site access control check
+     * Whether the user holds a capability on a Property: the role holds it
+     * (isCapable()) and the Property is on the user's access list
+     * (canAccessProperty()). A capability the everyone role holds is held on
+     * every Property, signed in or not.
      *
-     * @param    $capability    string    the name of the capability (e.g. 'view_reports')
-     * @return    boolean
+     * @param  string          $cap
+     * @param  string|int|null $propertyId
+     * @return bool
      */
-    function isSiteAccessRequiredForCapability( $capability ) {
+    public function isCapableOnProperty( $cap, $propertyId ) {
 
-        $capabilitiesThatRequireSiteAccess = \OWA\Core\CoreAPI::getSetting('base', 'capabilitiesThatRequireSiteAccess');
-        if (is_array($capabilitiesThatRequireSiteAccess) && in_array($capability, $capabilitiesThatRequireSiteAccess)) {
-            return true;
+        if ( ! $this->isCapable( $cap ) ) {
+
+            return false;
         }
+
+        return ( ! empty( $cap ) && \OWA\Core\CoreAPI::isEveryoneCapable( $cap ) )
+            || $this->canAccessProperty( $propertyId );
     }
 
     /**
-     * Checks to see if the a site is accessible to a user
+     * Whether a Profile is on the user's access list: any Profile for an
+     * administrator, else one granted or a live sibling of one granted.
      *
-     * @param    string    $siteId    the siteId of the site in question
-     * @return    boolean
+     * @param  string|int|false|null $siteId the Profile's site_id
+     * @return bool   false for no siteId
      */
-    function isSiteAccessible( $siteId ) {
+    public function isSiteAccessible( $siteId ) {
 
-        if ( is_null($siteId) ) {
-            throw new \InvalidArgumentException('Cannot tell if site is accessible to user without a siteId (none given).');
+        if ( $siteId === null || $siteId === false || (string) $siteId === '' ) {
+
+            return false;
         }
 
         if ( $this->user->isAdmin() ) {
+
             return true;
         }
 
-        if ( ! $this->isAssignedSitesListLoaded ) {
-            //$this->loadAssignedSites();
-        }
-
-        if ( isset( $this->assignedSites[ $siteId ] ) ) {
-            \OWA\Core\CoreAPI::debug("Site ID: $siteId in accessible list for this user.");
-            return true;
-        } else {
-            \OWA\Core\CoreAPI::debug("Site ID: $siteId is not in accessible list for this user.");
-        }
+        return isset( $this->assignedSites[ (string) $siteId ] );
     }
 
-    // mark the user as authenticated and populate their capabilities
-    function setAuthStatus($bool) {
-        $this->is_authenticated = true;
+    /**
+     * Mark the user as authenticated, or not.
+     *
+     * @param  bool $bool whether the user is authenticated
+     * @return void
+     */
+    public function setAuthStatus($bool) {
+        $this->is_authenticated = ( $bool === true );
     }
 
-    function isAuthenticated() {
+    /**
+     * @return bool
+     */
+    public function isAuthenticated() {
         return $this->is_authenticated;
     }
 
 
     /**
      * Loads internal $this->assignedSites member
+     *
+     * @return void
      */
     private function loadAssignedSites() {
         \OWA\Core\CoreAPI::debug('loading assigned sites');
         
         try {
-	        
-		    if ( ! $this->user->get( 'id' ) ) {
-	             throw new \Exception('no user object loaded!');
-	        }
-	        
+            
+            if ( ! $this->user->get( 'id' ) ) {
+                 throw new \Exception('no user object loaded!');
+            }
+            
         }
         
         catch( \Exception $e ) {
-			
-			\OWA\Core\CoreAPI::debug('Handled exception: '. $e->getMessage() );
-	        
+            
+            \OWA\Core\CoreAPI::debug('Handled exception: '. $e->getMessage() );
+            
         }
 
-        $site_ids = array();
+        $site_ids = [];
         $db = \OWA\Core\CoreAPI::dbSingleton();
-        $db->selectFrom( 'owa_site_user' );
+        $db->selectFrom( \OWA\Core\CoreAPI::entityFactory( 'base.site_user' )->getTableName() );
         $db->selectColumn( '*' );
         $db->where( 'user_id', $this->user->get('id') );
         $site_ids = $db->getAllRows();
@@ -267,62 +279,34 @@ class ServiceUser extends \OWA\Core\Base {
         $this->setAllowedSitesList($site_ids);
     }
 
-    public function setInitialized() {
-	    
-        $this->isInitialized = true;
-    }
-
     /**
-     * Grant this user the sites matching a list of domains.
-     *
-     * Resolves each domain with a lookup. It used to COMPUTE the key instead --
-     * generateId( generateSiteId( $domain ) ) -- which worked only while a
-     * site's identity was md5 of its domain. Identifiers are now minted, so a
-     * computed key would name a site that does not exist, and this would grant
-     * access to nothing while appearing to succeed.
-     *
-     * Nothing calls this. It is corrected rather than removed because it is a
-     * public method that could be called from a module, and a permission helper
-     * that silently resolves to the wrong sites is worse than one that is
-     * merely unused. A domain with no site is skipped, so an unknown domain
-     * grants nothing rather than granting something arbitrary.
+     * @param  mixed $site_ids the user's owa_site_user rows, as the allowed_sites_list filter left them
+     * @return void
      */
-    public function loadAssignedSitesByDomain($domains) {
-
-        if ( $domains ) {
-            $site_ids = array();
-
-            foreach ($domains as $domain) {
-
-                $site = \OWA\Core\CoreAPI::entityFactory('base.site');
-                $site->load( $domain, 'domain' );
-
-                if ( $site->wasPersisted() ) {
-
-                    $site_ids[] = array('site_id' => $site->get('id') );
-                }
-            }
-
-            $this->setAllowedSitesList($site_ids);
-        }
-    }
-
     private function setAllowedSitesList($site_ids) {
 
-        $list = array();
+        $list = [];
 
         if ( ! empty($site_ids) ) {
+
+            // Every granted Profile in one query, rather than a load each.
+            $rows = self::siteRowsById( array_column( (array) $site_ids, 'site_id' ) );
+
             foreach ($site_ids as $row) {
+
                 $siteEntity = \OWA\Core\CoreAPI::entityFactory('base.site');
-                $siteEntity->load($row['site_id']);
+
+                if ( isset( $rows[ (string) $row['site_id'] ] ) ) {
+
+                    $siteEntity->hydrate( $rows[ (string) $row['site_id'] ] );
+                }
 
                 /*
                  * Archived Profiles drop out here, which also settles
-                 * AUTHORISATION and not just listing: isSiteAllowed() reads
-                 * this map, so an archived Profile cannot be reported on by
-                 * URL either. The grant row is deliberately left in place --
-                 * archiving keeps what hangs off a Profile so a restore brings
-                 * its access back with it.
+                 * AUTHORISATION and not just listing: canAccessProperty() and
+                 * isSiteAccessible() read this map, so an archived Profile
+                 * cannot be reported on by URL either. The grant row is left in place: archiving keeps
+                 * what hangs off a Profile.
                  */
                 if ( $siteEntity->isArchived() ) {
 
@@ -333,36 +317,168 @@ class ServiceUser extends \OWA\Core\Base {
             }
         }
 
-        $this->assignedSites = $list;
-        $this->isAssignedSitesListLoaded = true;
+        $this->assignedSites = self::withSiblingProfiles( $list );
     }
 
+    /**
+     * owa_site rows by id, as id => row. An id with no row is left out.
+     *
+     * @param  list<mixed> $ids owa_site.id values
+     * @return array<string, array<string, scalar|null>>
+     */
+    private static function siteRowsById( array $ids ) {
+
+        $ids = array_values( array_unique( array_filter( array_map( 'strval', $ids ), 'ctype_digit' ) ) );
+
+        if ( ! $ids ) {
+
+            return [];
+        }
+
+        $rows = (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf( 'SELECT * FROM %s WHERE id IN (%s)',
+            \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName(), \OWA\Core\Db::placeholders( count( $ids ) ) ), $ids );
+
+        $out = [];
+
+        foreach ( $rows as $row ) {
+
+            $out[ (string) $row['id'] ] = (array) $row;
+        }
+
+        return $out;
+    }
+
+    /**
+     * A grant on any Profile of a Property is a grant on the Property.
+     *
+     * Reports are of a Property, so a grant cannot stop at one of its Profiles:
+     * the cube holds them all. Grants are still stored per Profile, and an
+     * upgrade can leave the Profiles of one Property granted to different
+     * users -- 1.x sites sharing a domain become Profiles of one Property -- so
+     * the widening happens here, where access is read, rather than in the rows.
+     *
+     * Archived siblings stay out for the reason the loop above gives.
+     *
+     * @param  array<\OWA\Module\Base\Entity\Site> $list site_id => Site entity
+     * @return array<\OWA\Module\Base\Entity\Site>       the same, plus every live sibling Profile
+     */
+    public static function withSiblingProfiles( array $list ) {
+
+        $property_ids = [];
+
+        foreach ( $list as $site ) {
+
+            $property_id = (string) $site->get( 'property_id' );
+
+            if ( ctype_digit( $property_id ) && $property_id !== '0' ) {
+
+                $property_ids[ $property_id ] = true;
+            }
+        }
+
+        if ( ! $property_ids ) {
+
+            return $list;
+        }
+
+        $db   = \OWA\Core\CoreAPI::dbSingleton();
+        $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+
+        $rows = (array) $db->get_results( sprintf( 'SELECT * FROM %s WHERE property_id IN (%s)',
+            $site->getTableName(), implode( ', ', array_keys( $property_ids ) ) ) );
+
+        foreach ( $rows as $row ) {
+
+            if ( isset( $list[ $row['site_id'] ] ) ) {
+
+                continue;
+            }
+
+            $sibling = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+            $sibling->hydrate( (array) $row );
+
+            if ( $sibling->isArchived() ) {
+
+                continue;
+            }
+
+            $list[ $row['site_id'] ] = $sibling;
+        }
+
+        return $list;
+    }
+
+    /**
+     * A Profile of the Property this user may see, or '' when there is none.
+     *
+     * Any Profile of a Property grants the Property (withSiblingProfiles()),
+     * so which one is returned is immaterial.
+     *
+     * @param  string $propertyId
+     * @return string
+     */
+    public function siteIdForProperty( $propertyId ) {
+
+        if ( (string) $propertyId === '' ) {
+
+            return '';
+        }
+
+        $sites = $this->assignedSites;
+
+        // An administrator is assigned nothing and may see every Profile.
+        if ( $this->isAdmin() ) {
+
+            $ids = \OWA\Module\Base\Classes\Cube\Cubes::siteIds( $propertyId );
+
+            return $ids ? (string) $ids[0] : '';
+        }
+
+        foreach ( $sites as $site_id => $site ) {
+
+            if ( (string) $site->get( 'property_id' ) === (string) $propertyId ) {
+
+                return (string) $site_id;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @return array<\OWA\Module\Base\Entity\Site> site_id => the Profile
+     */
     public function getAssignedSites() {
 
         return $this->assignedSites;
     }
 
 
+    /**
+     * @return bool
+     */
     public function isOWAAdmin() {
 
         return $this->user->isOWAAdmin();
     }
 
+    /**
+     * @return bool
+     */
     public function isAdmin() {
 
         return $this->user->isAdmin();
     }
 
+    /**
+     * @return true|void
+     */
     public function isAnonymousUser() {
 
         if ( ! $this->user->get('user_id') || $this->getRole() === 'everyone') {
-	        
+            
             return true;
             
         }
     }
 }
-
-
-
-?>

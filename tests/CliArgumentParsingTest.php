@@ -9,10 +9,8 @@ use PHPUnit\Framework\TestCase;
  * value want different shapes. Nobody writes `dry-run=0` -- they leave it off --
  * so a switch has to mean true by its presence. Values still need `key=value`.
  *
- * The third form exists only for compatibility. `--force=1` used to store a
- * parameter whose NAME was literally `--force`, dashes included, because the
- * parser kept whatever sat left of the '='. UpdatesApplyCli read it back that
- * way. Anything relying on that now reads the undashed name.
+ * The third form, `--force=1`, exists only for compatibility, and stores the
+ * undashed name.
  */
 final class CliArgumentParsingTest extends TestCase
 {
@@ -36,8 +34,8 @@ final class CliArgumentParsingTest extends TestCase
         );
 
         $this->assertSame(
-            ['cmd' => 'update', 'listpending' => true, 'force' => true],
-            $this->parse(['cmd=update', '--listpending', '--force'])
+            ['cmd' => 'core-update-schema', 'listpending' => true, 'force' => true],
+            $this->parse(['cmd=core-update-schema', '--listpending', '--force'])
         );
     }
 
@@ -45,13 +43,13 @@ final class CliArgumentParsingTest extends TestCase
     public function testValuesInBothSpellings()
     {
         $this->assertSame(
-            ['cmd' => 'partition-rotate', 'keep' => '24'],
-            $this->parse(['cmd=partition-rotate', 'keep=24'])
+            ['cmd' => 'partition-rotate', 'raw-months' => '24'],
+            $this->parse(['cmd=partition-rotate', 'raw-months=24'])
         );
 
         $this->assertSame(
-            ['cmd' => 'partition-rotate', 'keep' => '24'],
-            $this->parse(['cmd=partition-rotate', '--keep=24'])
+            ['cmd' => 'partition-rotate', 'raw-months' => '24'],
+            $this->parse(['cmd=partition-rotate', '--raw-months=24'])
         );
     }
 
@@ -63,7 +61,7 @@ final class CliArgumentParsingTest extends TestCase
     {
         foreach ([['--force'], ['--force=1'], ['force=1']] as $spelling) {
 
-            $parsed = $this->parse(array_merge(['cmd=update'], $spelling));
+            $parsed = $this->parse(array_merge(['cmd=core-update-schema'], $spelling));
 
             $this->assertArrayHasKey('force', $parsed, implode(' ', $spelling) . ' should set force');
             $this->assertArrayNotHasKey('--force', $parsed, 'the dashes must not survive into the name');
@@ -88,7 +86,7 @@ final class CliArgumentParsingTest extends TestCase
     {
         foreach (['bogus', '-x', '--', '=novalue'] as $bad) {
 
-            $result = $this->parse(['cmd=update', $bad]);
+            $result = $this->parse(['cmd=core-update-schema', $bad]);
 
             $this->assertIsString($result, var_export($bad, true) . ' should be refused');
             $this->assertStringContainsString('key=value', $result, 'the message should name the accepted forms');

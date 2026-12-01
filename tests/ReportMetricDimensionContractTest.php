@@ -8,22 +8,14 @@ use PHPUnit\Framework\TestCase;
  *
  * WHY THIS EXISTS
  * ---------------
- * Three bugs of this shape were found by hand in one sitting, all silent:
+ * A report whose sort does not resolve renders perfectly and shows nothing,
+ * which is indistinguishable from a site with no data -- no non-200, no
+ * exception, no log line -- and on an install where the feature is off, nobody
+ * is looking anyway.
  *
- *   ReportProducts          sort='actions'              -> grid returned no rows
- *   report_ecommerce.php    sort='transactionsRevenue-' -> jqGrid threw on null
- *                           (template since deleted; the report is JSON now)
- *   ReportCampaigns         read the wrong setting      -> columns missing
- *
- * None of them produced a non-200, an exception, or a log line. A report with an
- * unresolvable sort renders perfectly and shows nothing, which is
- * indistinguishable from a site with no data -- and on an install where the
- * feature is off, nobody is looking anyway. The only reason they surfaced was a
- * test that asserted on report CONTENT.
- *
- * A name being registered is not enough on its own: 'actions' IS a real metric,
- * it is simply not one ReportProducts queries. So sort is checked against the
- * report's own metric/dimension list, which is what makes it resolvable.
+ * A name being registered is not enough on its own: a metric can be real and
+ * still not one the report queries. So sort is checked against the report's
+ * own metric/dimension list, which is what makes it resolvable.
  *
  * WHAT THIS CANNOT SEE
  * --------------------
@@ -45,21 +37,15 @@ final class ReportMetricDimensionContractTest extends TestCase
     {
         require_once __DIR__ . '/bootstrap_owa.php';
 
-        $svc = owa_coreAPI::serviceSingleton();
+        $svc = \OWA\Core\CoreAPI::serviceSingleton();
 
         self::$metrics = array_keys($svc->metrics);
 
-        // Denormalized dimensions live in a separate registry keyed by name then
-        // entity -- getDimension() alone does not see them, which is why
-        // productName looks unregistered if you only check the flat map.
-        self::$dimensions = array_values(array_unique(array_merge(
-            array_keys($svc->dimensions),
-            array_keys($svc->denormalizedDimensions)
-        )));
+        self::$dimensions = array_keys($svc->denormalizedDimensions);
     }
 
     /**
-     * A report definition: one controller, or one makeApiLink(array(...)) block
+     * A report definition: one controller, or one reportQuery(array(...)) block
      * in a template. Returns [label, metrics|null, dimensions|null, sort|null,
      * trendChartMetric|null] with null meaning "not a literal here".
      *
@@ -86,7 +72,7 @@ final class ReportMetricDimensionContractTest extends TestCase
 
             $blocks = [$src];
             if (strpos($label, '/templates/') !== false) {
-                $blocks = preg_match_all('/makeApiLink\(\s*array\((.*?)\)\s*,/s', $src, $m)
+                $blocks = preg_match_all('/reportQuery\(\s*\[(.*?)\]\s*,/s', $src, $m)
                     ? $m[1]
                     : [];
             }
@@ -94,8 +80,8 @@ final class ReportMetricDimensionContractTest extends TestCase
             foreach ($blocks as $block) {
                 $grab = static function (string $key) use ($block): ?string {
                     // ':' as well as ',' and '=>', so a JSON definition's
-                    // "metrics": "pageViews,visits" is read the same way the
-                    // controller's set('metrics', 'pageViews,visits') was.
+                    // "metrics": "pageViews,sessions" is read the same way the
+                    // controller's set('metrics', 'pageViews,sessions') was.
                     $re = '/[\'"]' . $key . '[\'"]\s*(?:,|=>|:)\s*[\'"]([^\'"]*)[\'"]/';
                     return preg_match($re, $block, $mm) ? $mm[1] : null;
                 };
@@ -252,7 +238,7 @@ final class ReportMetricDimensionContractTest extends TestCase
          * Two names per report is the conservative claim: every report names
          * at least one metric and one dimension.
          */
-        $reports = glob(OWA_DIR . 'modules/*/reports/*.json');
+        $reports = glob(\OWA\Core\Env::root() . '/modules/*/reports/*.json');
 
         $this->assertGreaterThanOrEqual(count($reports), count($scopes),
             'fewer scopes than report definitions -- scope discovery has stopped '
@@ -270,5 +256,113 @@ final class ReportMetricDimensionContractTest extends TestCase
             . "%d scopes build metrics at runtime and are not sort-checked\n",
             $checked, count($scopes), $dynamic
         ));
+    }
+
+    /**
+     * Every constraint in a JSON definition names a registered dimension or
+     * metric, at the report level and inside every widget.
+     *
+     * The query refuses an unknown constraint name, so a stale one does not
+     * narrow the report: it empties it. `campaign!=null`, `ad!=null` and
+     * `medium==organic-search` survived the v2 rename this way on the
+     * campaigns, ads and keywords reports. The scope reader above takes only
+     * the first match of each key per file, so it never saw them.
+     */
+    public function testEveryConstraintNamesSomethingRegistered(): void
+    {
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
+        $bad = [];
+        $seen = 0;
+
+        foreach (glob(\OWA\Core\Env::root() . '/modules/*/reports/*.json') as $file) {
+
+            $label = str_replace(\OWA\Core\Env::root() . '/', '', $file);
+
+            foreach ($this->constraintNames(json_decode(file_get_contents($file), true), $rsm) as $name) {
+                $seen++;
+                if (!in_array($name, self::$dimensions, true) && !in_array($name, self::$metrics, true)) {
+                    $bad[] = "$label: constraint '$name'";
+                }
+            }
+        }
+
+        $this->assertGreaterThan(10, $seen, 'no constraints were read, so this would pass vacuously');
+
+        $this->assertSame([], $bad,
+            "Reports constrained on a name that is not a registered dimension or metric:\n"
+            . implode("\n", $bad));
+    }
+
+    /** @return string[] every constraint name anywhere in a decoded definition */
+    private function constraintNames($node, $rsm): array
+    {
+        if (!is_array($node)) {
+            return [];
+        }
+
+        $out = [];
+
+        foreach ($node as $key => $value) {
+
+            if ($key === 'constraints' && is_string($value)) {
+                foreach ($rsm->parseConstraintsString($value) as $c) {
+                    $out[] = $c['name'];
+                }
+            } elseif ($key === 'constraints' && is_array($value)) {
+                foreach ($value as $c) {
+                    $out[] = (string) ($c['dimension'] ?? $c['name'] ?? '');
+                }
+            } else {
+                $out = array_merge($out, $this->constraintNames($value, $rsm));
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * No definition asks for "is set" with `!=null`.
+     *
+     * Db renders a negating operator null-tolerantly -- `( col != ? OR col IS
+     * NULL )` -- so `!=null` compares against the string "null" and keeps every
+     * unset row. The campaigns and ads reports listed "(not set)" as their
+     * largest row that way. "Has a value" is `!=(not set)`, or `notEmpty` in
+     * the array form.
+     */
+    public function testNoConstraintUsesNotEqualsNullForIsSet(): void
+    {
+        $bad = [];
+
+        foreach (glob(\OWA\Core\Env::root() . '/modules/*/reports/*.json') as $file) {
+
+            $json = json_decode(file_get_contents($file), true);
+
+            array_walk_recursive($json, function ($value, $key) use (&$bad, $file) {
+                if ($key === 'constraints' && is_string($value) && preg_match('/!=null(,|$)/i', $value)) {
+                    $bad[] = str_replace(\OWA\Core\Env::root() . '/', '', $file) . ": $value";
+                }
+            });
+
+            $walk = function ($node) use (&$walk, &$bad, $file) {
+                if (!is_array($node)) {
+                    return;
+                }
+                foreach ($node as $key => $value) {
+                    if ($key === 'constraints' && is_array($value)) {
+                        foreach ($value as $c) {
+                            if (($c['operator'] ?? '') === '!=' && strtolower((string) ($c['value'] ?? '')) === 'null') {
+                                $bad[] = str_replace(\OWA\Core\Env::root() . '/', '', $file) . ': ' . $c['dimension'] . '!=null';
+                            }
+                        }
+                    } else {
+                        $walk($value);
+                    }
+                }
+            };
+            $walk($json);
+        }
+
+        $this->assertSame([], $bad,
+            "`!=null` keeps unset rows; use `!=(not set)` or `notEmpty` for \"has a value\":\n" . implode("\n", $bad));
     }
 }

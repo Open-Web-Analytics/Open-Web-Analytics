@@ -1,30 +1,33 @@
 // @ts-check
 /**
- * The click and action reports, drawn from clicks and actions that were
- * actually recorded.
+ * The click reports, drawn from clicks that were actually recorded.
  *
- * WHAT THIS COVERS THAT NOTHING DID
- *
- * Until the fixture grew clicks and actions, these reports had no data to draw
- * and no test that looked at them.
- *
- * The heatmap was NOT in the same position, and it is worth being exact about
- * that: overlay_e2e_helper.php seeds clicks and overlay-cross-origin.spec.js
- * asserts the overlay's own query comes back non-empty. That path was covered.
- * What was not covered was every OTHER way these clicks are counted -- by
- * element, by page, by tag, by class -- and the action metrics entirely.
- *
- * The arithmetic lives in ClickAndActionMetricsTest, which asks the reporting
- * stack for these metrics by name against its own site. This file is about the
- * other half: that the REPORTS put those numbers on a screen.
+ * The heatmap's query is covered elsewhere (overlay_e2e_helper.php seeds clicks
+ * and overlay-cross-origin.spec.js asserts it); this covers every OTHER way
+ * these clicks are counted -- by element, by page, by tag, by class.
  *
  * The fixture is asymmetric on purpose -- 6 clicks, 5 on one element, 4 on one
- * page, 3 at one coordinate, and three action metrics that must answer 4, 2 and
- * 22 -- so an assertion cannot pass by landing on a number that is right for
- * another reason.
+ * page, 3 at one coordinate -- so an assertion cannot pass by landing on a
+ * number that is right for another reason.
+ *
+ * Every report here is ALSO constrained on eventName==click. Without it a
+ * grid grouping by domElementId folds every page view, marker and purchase into
+ * one bucket at NULL, and eventCount for that bucket is every other event on the
+ * site.
  */
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openConfiguredReport } = require('./fixtures');
+
+/**
+ * Each grid row as its dimensions and its last figure, run together without
+ * whitespace: the row number and the share beside the figure are left out.
+ */
+function rowText(rows) {
+    return rows.evaluateAll((trs) => trs.map((tr) =>
+        ([...tr.querySelectorAll('td.owa_gridDim')].map((td) => td.textContent).join('')
+        + (tr.querySelector('td:last-child').firstChild || { textContent: '' }).textContent)
+            .replace(/\s+/g, '')));
+}
 
 test.describe('the click reports draw recorded clicks', () => {
 
@@ -45,10 +48,10 @@ test.describe('the click reports draw recorded clicks', () => {
     test('the Clicks report splits clicks by page and element', async ({ page }) => {
         await openConfiguredReport(page, { reportId: 'clicks' });
 
-        const rows = page.locator('tr.jqgrow');
+        const rows = page.locator('tr.owa_gridRow');
         await expect(rows.first()).toBeVisible({ timeout: 20_000 });
 
-        const cells = (await rows.allTextContents()).map((r) => r.replace(/\s+/g, ''));
+        const cells = await rowText(rows);
 
         // Each row is page + element + count, run together once whitespace goes.
         expect(cells).toEqual(expect.arrayContaining([
@@ -72,8 +75,8 @@ test.describe('the click reports draw recorded clicks', () => {
      * The per-page detail: four clicks on '/', two on '/pricing'.
      *
      * This report takes a pagePath, so it is the one that answers "what was
-     * clicked on THIS page" -- and its headline states the number, which is the
-     * metric rendered as prose rather than as a grid cell.
+     * clicked on THIS page". Its element grid counts per element, and its rows
+     * add up to the page's clicks.
      */
     test('the per-page click report counts that page only', async ({ page }) => {
         await openConfiguredReport(page, {
@@ -81,18 +84,15 @@ test.describe('the click reports draw recorded clicks', () => {
             params: { pagePath: '/' },
         });
 
-        await expect(page.locator('.ui-jqgrid').first()).toBeVisible({ timeout: 20_000 });
+        await expect(page.locator('.owa_gridTable').first()).toBeVisible({ timeout: 20_000 });
 
-        const body = (await page.locator('body').textContent()).replace(/\s+/g, ' ');
-
-        expect(body, "the headline does not state this page's click count")
-            .toContain(`There were ${FIXTURE.clicks.byPage['/']} dom clicks`);
+        expect(await clicksInGrid(page), "the element grid does not add up to this page's clicks")
+            .toBe(FIXTURE.clicks.byPage['/']);
 
         // Both elements clicked on '/', and NOT the one clicked only elsewhere
         // -- /pricing's clicks were on buy-btn, which is also on '/', so the
         // discriminator is the count rather than the name.
-        const rows = (await page.locator('tr.jqgrow').allTextContents())
-            .map((r) => r.replace(/\s+/g, ''));
+        const rows = await rowText(page.locator('tr.owa_gridRow'));
 
         expect(rows).toEqual(expect.arrayContaining(['buy-btn3', 'nav-home1']));
     });
@@ -104,65 +104,20 @@ test.describe('the click reports draw recorded clicks', () => {
             params: { pagePath: '/pricing' },
         });
 
-        const body = (await page.locator('body').textContent()).replace(/\s+/g, ' ');
+        await expect(page.locator('.owa_gridTable').first()).toBeVisible({ timeout: 20_000 });
 
-        expect(body).toContain(`There were ${FIXTURE.clicks.byPage['/pricing']} dom clicks`);
-    });
-});
-
-test.describe('the action reports draw recorded actions', () => {
-
-    test.beforeEach(async ({ page }) => {
-        await login(page);
+        expect(await clicksInGrid(page)).toBe(FIXTURE.clicks.byPage['/pricing']);
     });
 
     /**
-     * The three action metrics answer three different questions, and the report
-     * shows all three: 4 actions, 2 distinct names, 22 of value.
-     *
-     * That they DISAGREE is the assertion. A report that showed 4, 4 and 4
-     * would look perfectly reasonable and would mean two of the three metrics
-     * were answering someone else's question.
+     * The clicks the "Dom IDs" grid counts: each row ends in its count. The first
+     * grid on the page, so the other breakdowns of the same clicks are not added
+     * in again.
      */
-    test('the Actions report shows counts, unique names and value', async ({ page }) => {
-        await openConfiguredReport(page, { reportId: 'action-tracking' });
-
-        await expect(page.locator('.owa_reportSectionContent').first())
-            .toBeVisible({ timeout: 20_000 });
-
-        const body = await page.locator('body').textContent();
-
-        expect(body, 'the action names are missing').toContain('submit');
-        expect(body, 'the action groups are missing').toContain('signup');
-
-        /*
-         * The value total. 22 is the only one of the three numbers that cannot
-         * arise from a miscount of the other two, which is why it is the one
-         * asserted exactly.
-         */
-        expect(body).toContain(String(FIXTURE.actions.value));
-    });
-
-    /** Grouped by group: signup 3, commerce 1 -- the same four, split. */
-    test('actions group by their action group', async ({ page }) => {
-        await openConfiguredReport(page, { reportId: 'action-groups' });
-
-        await expect(page.locator('.ui-jqgrid').first()).toBeVisible({ timeout: 20_000 });
-
-        const rows = page.locator('tr.jqgrow');
-        await expect(rows.first()).toBeVisible({ timeout: 20_000 });
-
-        const text = (await rows.allTextContents()).join(' | ');
-
-        for (const group of Object.keys(FIXTURE.actions.byGroup)) {
-            expect(text, `the ${group} group is missing from the grid`).toContain(group);
-        }
-
-        /*
-         * LOWERCASE, because the handler normalises on the way in. Seeded as
-         * 'Signup'; a capitalised row would mean two spellings of one group
-         * become two rows.
-         */
-        expect(text).not.toContain('Signup');
-    });
+    // The last column's figure on each row, without the share beside it.
+    async function clicksInGrid(page) {
+        const counts = await page.locator('#topDomIds tr.owa_gridRow td:last-child')
+            .evaluateAll((tds) => tds.map((td) => td.firstChild ? td.firstChild.textContent : ''));
+        return counts.reduce((sum, c) => sum + (Number(c.replace(/[^\d]/g, '')) || 0), 0);
+    }
 });

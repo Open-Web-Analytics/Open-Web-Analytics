@@ -1,122 +1,218 @@
 <?php
 namespace OWA\Module\Domstream;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2016 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
- * Remote Queue Module
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2016 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.6.1
+ * Domstream: recordings of what a visitor's pointer, scroll, clicks and key
+ * presses did on a page, and their playback.
+ *
+ * Everything the server knows about recordings is here, and only while the
+ * module is active: the `domstream` tracking event (routed to
+ * domstream.processEvent by name), its two tables and their updates, the
+ * report, the playback endpoint and the nav entries. The recorder and the
+ * player are this module's source, compiled into the tracker bundle by its
+ * build manifest.
+ *
+ * Key presses are recorded as THAT a key was pressed in a field -- never
+ * which key.
+ *
+ *
+ * @phpstan-import-type Definition from \OWA\Module\Base\Classes\TrackingEventHelpers
+ * @phpstan-import-type Config from \OWA\Module\Base\Classes\TrackerBundle
  */
-
 class Module extends \OWA\Core\Module {
 
-    /**
-     * Register this module's actions against their controllers.
-     *
-     * See Base\Module::registerActions() -- registration keeps
-     * CoreAPI::performAction() on the safe branch instead of reconstructing a
-     * class name and filesystem path from the request's own 'do' param.
+    const NAME = 'domstream';
+
+    const ENTITIES = [ 'domstream_chunk', 'domstream_payload' ];
+
+    /*
+     * Declared, not set in the constructor, so cmd=version-info reads it
+     * without constructing the module (Core\VersionInfo).
      */
-    function registerActions() {
+    public $required_schema_version = 3;
 
-        // NOTE: registerAction() prefixes $file with OWA_BASE_MODULE_DIR, which is
-        // hardcoded to modules/Base/ -- so a non-Base module cannot express a
-        // correct path through it. Pass none: the class name is the PSR-4 name,
-        // so Composer autoloads it and simpleFactory() short-circuits on
-        // class_exists() before the path is ever consulted.
-        //
-        // Not changing that prefix here on purpose: third-party modules calling
-        // registerAction() today are passing Base-relative paths, and switching
-        // it to $this->path would break them silently. registerRestApiRoute() is
-        // the module-aware equivalent if this ever needs revisiting.
-        $this->registerAction( 'domstream.domstreamsRest',
-            'OWA\\Module\\Domstream\\Controller\\DomstreamsRestController',
-            '' );
-    }
+    /** The event name the recorder sends: dispatched as tracking.domstream. */
+    const EVENT_NAME = 'domstream';
 
-    function __construct() {
+    /**
+     * The setting that turns on each feature this module adds to a Profile's
+     * tracking bundle, as TrackerBundle::FEATURE_SETTINGS does for Base's.
+     */
+    const FEATURE_SETTINGS = [
+        'record' => 'trackDomStream',
+    ];
 
-        $this->name = 'domstream';
+    public function __construct() {
+
         $this->display_name = 'Domstream';
         $this->group = 'logging';
         $this->author = 'Peter Adams';
-        $this->version = '1.0';
-        $this->description = 'Logs the users mouse and other DOM movements.';
+        $this->version = '2.0';
+        $this->description = 'Records the pointer, scroll, clicks and key presses on a page, for playback.';
         $this->config_required = false;
-        $this->required_schema_version = 1;
 
-        // register named queues
+        parent::__construct();
 
-        return parent::__construct();
+        $this->registerTrackingProperties( 'regular', self::trackingProperties() );
     }
 
-    function registerFilters() {
+    /**
+     * The fields a chunk carries beyond what every event does.
+     *
+     * Registered so log.php's allowlist admits them: it passes only registered
+     * client properties, and the tracker's common ones (site, visitor, session,
+     * page) are Base's. Scoped to this event; none is a column of the event
+     * table, since a chunk is never stored as an event.
+     *
+     * @return array<string, Definition> property name => definition
+     */
+    public static function trackingProperties() {
 
-        // adds tracking cmd to js tracker.
-        if ( \OWA\Core\CoreAPI::getSetting( 'domstream', 'is_active' ) ) {
+        $properties = [];
 
-            $this->registerFilter('tracker_tag_cmds', $this, 'addToTracker', 99);
+        foreach ( [
+            'recording_id'  => 'string',
+            'seq'           => 'integer',
+            'page_view_seq' => 'integer',
+            'offset_ms'     => 'integer',
+            'duration_ms'   => 'integer',
+            'viewport_w'    => 'integer',
+            'viewport_h'    => 'integer',
+            'samples'       => 'json',
+        ] as $name => $type ) {
+
+            $properties[ $name ] = [
+                'set_by'    => 'client',
+                'from'      => [ $name ],
+                'events'    => [ self::EVENT_NAME ],
+                'data_type' => $type,
+                'required'  => false,
+                'callbacks' => [],
+            ];
         }
+
+        return $properties;
+    }
+
+    public function registerActions() {
+
+        // Its tag settings, beside Base's on every Tracking Tag screen.
+        $this->registerSettingsFieldSet( [
+            'id'       => 'trackingTag',
+            'group'    => 'tracking_tag',
+            'legend'   => \OWA\Core\CoreAPI::t( 'Page interaction recording' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Pointer movement, clicks and key presses, recorded so a visit can be played back.' ),
+            'settings' => [ 'record', 'sample_rate' ],
+        ] );
+
+        $this->registerAction( 'domstream.processEvent',
+            'OWA\\Module\\Domstream\\Controller\\ProcessEvent' );
+        $this->registerAction( 'domstream.reportDomstreams',
+            'OWA\\Module\\Domstream\\Controller\\ReportDomstreams' );
+        $this->registerAction( 'domstream.playerLauncher',
+            'OWA\\Module\\Domstream\\Controller\\PlayerLauncher' );
+    }
+
+    /** A chunk goes to this module's processor, never to Base's. */
+    public function _registerEventProcessors() {
+
+        $this->addTrackingEventProcessor( self::EVENT_NAME, 'domstream.processEvent' );
+    }
+
+    public function registerFilters() {
+
+        $this->registerFilter( 'tracker_bundle_config', $this, 'addToBundle', 99 );
+        $this->registerFilter( 'tracker_feature_labels', $this, 'labelFeatures', 10 );
+        $this->registerFilter( 'report_row_actions', $this, 'addRowActions', 10 );
     }
 
     /**
-     * Adds domstream logging to the JS tracker tag.
-      * @return array
-      */
-    function addToTracker( $cmds ) {
-
-        $cmds[] = "owa_cmds.push(['trackDomStream']);";
-
-        return $cmds;
-    }
-
-    /**
-     * Registers Event Handlers with queue queue
+     * A Profile's tracking bundle records when the Profile says so:
+     * the sample rate among its options, trackDomStream among its features, and
+     * the recorder's chunk inlined.
      *
+     * @param  Config $config  options, features, plugins
+     * @param  string $site_id
+     * @return Config
      */
-    function _registerEventHandlers() {
+    public function addToBundle( $config, $site_id = '' ) {
 
-        $this->registerEventHandler('dom.stream', 'domstreamHandlers');
+        $setting = function ( $key ) use ( $site_id ) {
+
+            return \OWA\Core\CoreAPI::getSetting( 'domstream', $key, 'profile', (string) $site_id );
+        };
+
+        $on = array_filter( self::FEATURE_SETTINGS, function ( $command, $key ) use ( $setting ) {
+
+            return (bool) $setting( $key );
+        }, ARRAY_FILTER_USE_BOTH );
+
+        if ( ! $on ) {
+
+            return $config;
+        }
+
+        $config['options'][] = [ 'setDomstreamSampleRate', (int) $setting( 'sample_rate' ) ];
+
+        foreach ( $on as $command ) {
+
+            $config['features'][] = [ $command ];
+        }
+
+        $config['plugins'][] = 'domstream';
+
+        return $config;
+    }
+
+
+    /**
+     * The Tracking Tag screen's name for what addToBundle() turns on.
+     *
+     * @param  array<string, string> $labels command => label
+     * @return array<string, string>
+     */
+    public function labelFeatures( $labels ) {
+
+        $labels['trackDomStream'] = 'Page interaction recording';
+
+        return $labels;
     }
 
     /**
-     * Registers Reports in Main Navigation
+     * A page row's recordings: the Recordings report filtered to its path.
      *
+     * @param  array<array<string, mixed>> $actions name => action, as ConfiguredReport::ROW_ACTIONS
+     * @return array<array<string, mixed>>
      */
-    function registerNavigation() {
+    public function addRowActions( $actions ) {
 
-        $this->addNavigationLinkInSubGroup( 'Content', $this->reportRef( 'domstreams' ), 'Domstreams', 5);
+        $actions['recordings'] = [
+            'label'    => \OWA\Core\CoreAPI::t( 'Recordings' ),
+            'description' => "Recordings, filtered to the page's path.",
+            'reportId' => 'domstreams',
+            'params'   => [ 'pagePath' => 'pagePath' ],
+        ];
+
+        return $actions;
     }
 
-    /**
-     * Register API methods
-     *
-     */
-    function registerApiMethods() {
-		
-		$this->registerRestApiRoute( 'v1', 'domstreams', 'GET', 'OWA\\Module\\Domstream\\Controller\\DomstreamsRestController', 'Controller/DomstreamsRestController.php' );
+    public function registerReports() {
+
+        $this->registerReport( 'domstreams', [
+            'controller'  => 'domstream.reportDomstreams',
+            'description' => 'Session recordings, one row per recording and newest first, with its length and its counts of clicks and key presses.',
+        ] );
+    }
+
+    public function registerNavigation() {
+
+        $this->addNavigationLinkInSubGroup( 'Content', $this->reportRef( 'domstreams' ), \OWA\Core\CoreAPI::t( 'Recordings' ), 7 );
+    }
+
+    public function registerApiMethods() {
+
+        // The recording player's fetch (Core\Controller\Rest\Overlay): not part of the API.
+        $this->registerRestApiRoute( 'overlay', 'recording', 'GET',
+            'OWA\\Module\\Domstream\\Controller\\OverlayRecording' );
     }
 }

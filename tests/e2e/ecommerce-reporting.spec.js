@@ -6,23 +6,22 @@ const { FIXTURE, login, openReport, openReportNoTabs } = require('./fixtures');
  *
  * WHY THIS EXISTS
  * ---------------
- * enableEcommerceReporting is a PER-SITE setting. There is a base setting of the
- * same name which has been false since it was introduced -- it carries a "move
- * to site settings" note -- and reading the wrong one is a silent failure: the
- * report still renders, it just quietly leaves the e-commerce columns out. That
- * is exactly what ReportCampaigns did until this suite was written, and nothing
- * caught it because every page still returned 200.
+ * enableEcommerceReporting is a PER-PROPERTY setting, and the install-wide value
+ * is false. Reading the wrong one is a silent failure: the report still renders,
+ * it just quietly leaves the e-commerce columns out, and every page still
+ * returns 200.
  *
  * WHICH REPORTS GET TABS
  * ----------------------
- * Tabs are a property of the SUBVIEW, not of the setting:
+ * Tabs are a property of the REPORT DEFINITION, not of the setting.
+ * report_widgets.php draws one tab per metric set unless the definition names
+ * its own `metrics`:
  *
- *   base.reportDimension       -> report_dimensionalTrend.php     TABS
- *   base.reportDimensionDetail -> report_dimensionDetail.php      TABS
- *   base.reportSimpleDimensional -> report_dimensionDetailNoTabs.php   none
+ *   browsers.json -- no `metrics`, measured by the sets    TABS
+ *   pages.json    -- `metrics`: pageViews,sessions         none
  *
  * That split is deliberate and is not a bug: the tabbed reports are
- * session-based (Site Usage / e-commerce / goal groups are all per-visit
+ * session-based (Site Usage and e-commerce are per-visit
  * metrics), while the untabbed ones are content-based, where a session tab
  * would be meaningless. These tests pin the split so "fixing" one side of it
  * has to be a deliberate act.
@@ -50,10 +49,9 @@ test.describe('e-commerce reporting', () => {
     test('the e-commerce tab appears on a session-based report when the site has it enabled', async ({ page }) => {
         await openReport(page, { reportId: 'browsers' });
 
-        // Tabs render as <div id="tab_<key>"> -- the label itself is written
-        // into the JS block below them, so the div id is the stable hook.
-        const tabIds = await page.locator('#report-tabs > div[id^="tab_"]').evaluateAll(
-            els => els.map(e => e.id.replace(/^tab_/, ''))
+        // Each tab names its panel, <div id="tab_<key>">: the set's key.
+        const tabIds = await page.getByRole('tab').evaluateAll(
+            els => els.map(e => e.getAttribute('aria-controls').replace(/^tab_/, ''))
         );
 
         expect(tabIds).toContain('site_usage');
@@ -61,12 +59,10 @@ test.describe('e-commerce reporting', () => {
     });
 
     /**
-     * The tab labels come from three places -- two literals in MetricSets and
-     * whatever a site owner typed into a goal group's name -- and one of the
-     * literals is lower case. A row of tabs reading "Site Usage | e-commerce"
-     * shows its seams.
+     * The tab labels are literals in MetricSets. A row of tabs reading
+     * "Site Usage | e-commerce" shows its seams.
      *
-     * Title-casing is a PRESENTATION rule (text-transform on the anchor), which
+     * Title-casing is a PRESENTATION rule (text-transform on the tab), which
      * is why this reads innerText: innerText is the rendered text and reflects
      * text-transform, textContent is the source string and does not. Asserting
      * on textContent here would pass whether the rule existed or not.
@@ -74,20 +70,19 @@ test.describe('e-commerce reporting', () => {
     test('tab labels are title-cased however the label was written', async ({ page }) => {
         await openReport(page, { reportId: 'browsers' });
 
-        const labels = await page.locator('#report-tabs > .report-tabs-nav-list li a')
+        const labels = await page.getByRole('tab')
             .evaluateAll(els => els.map(e => e.innerText.trim()));
 
         expect(labels).toContain('Site Usage');
 
-        // 'e-commerce' as MetricSets writes it; 'E-Commerce' as it must read.
-        expect(labels).toContain('E-Commerce');
+        expect(labels).toContain('Ecommerce');
         expect(labels).not.toContain('e-commerce');
     });
 
     /**
-     * The selected tab is painted the same blue the trend beside it draws its
-     * total in. jQuery-UI's base theme paints an active widget #007fff, and two
-     * blues a few pixels apart read as an accident rather than a choice.
+     * The selected tab is underlined in the same blue the trend beside it draws
+     * its total in. Two blues a few pixels apart read as an accident rather
+     * than a choice.
      *
      * #1874CD is OWA.areaChart's totalColor -- read off the chart rather than
      * written down here, so the two cannot drift apart without this failing.
@@ -102,16 +97,15 @@ test.describe('e-commerce reporting', () => {
         );
         expect(trendBlue.toLowerCase()).toBe('#1874cd');
 
-        const active = page.locator('#report-tabs > .report-tabs-nav-list li.ui-tabs-active');
+        const active = page.getByRole('tab', { selected: true });
         await expect(active).toHaveCount(1);
 
-        const bg = await active.evaluate(el => getComputedStyle(el).backgroundColor);
-        expect(bg).toBe('rgb(24, 116, 205)');
+        // Underlined in that blue, and its label in it too.
+        const rule = await active.evaluate(el => getComputedStyle(el).borderBottomColor);
+        expect(rule).toBe('rgb(24, 116, 205)');
 
-        // White on that blue -- .ui-state-active sets a colour on the LI and the
-        // anchor inside it carries its own, so both have to be said.
-        const fg = await active.locator('a').evaluate(el => getComputedStyle(el).color);
-        expect(fg).toBe('rgb(255, 255, 255)');
+        const fg = await active.evaluate(el => getComputedStyle(el).color);
+        expect(fg).toBe('rgb(24, 116, 205)');
     });
 
     test('the tabbed and untabbed report families stay as they are', async ({ page }) => {
@@ -119,18 +113,16 @@ test.describe('e-commerce reporting', () => {
         await openReport(page, { reportId: 'browsers' });
         await expect(page.locator('#report-tabs > div[id^="tab_"]').first()).toBeAttached();
 
-        // Content-based -> deliberately no tabs (report_dimensionDetailNoTabs).
-        // Uses the no-tabs helper: openReport() waits for #report-tabs.ui-tabs,
-        // a widget these pages never build.
+        // Content-based -> deliberately no tabs (pages.json names its own metrics).
+        // Uses the no-tabs helper: openReport() waits for the tab list, which
+        // these pages never draw.
         await openReportNoTabs(page, { reportId: 'pages' });
         await expect(page.locator('#report-tabs > div[id^="tab_"]')).toHaveCount(0);
     });
 
     test('Campaigns includes e-commerce metrics, which requires reading the SITE setting', async ({ page }) => {
-        // ReportCampaigns used owa_coreAPI::getSetting('base', ...) -- the global
-        // -- so transactions/transactionRevenue were never added to its metric
-        // list no matter how the site was configured. The columns come from the
-        // metrics string, so their absence is the observable symptom.
+        // The columns come from the metrics string, so their absence is the
+        // observable symptom of reading the wrong (install-wide) setting.
         await openReport(page, { reportId: 'campaigns' });
 
         const body = await page.content();
@@ -138,22 +130,11 @@ test.describe('e-commerce reporting', () => {
         expect(body).toContain('transactions');
     });
 
-    test('the Products report returns the seeded line items with correct revenue', async ({ page }) => {
-        await openReportNoTabs(page, { reportId: 'products' });
-
-        const grid = page.locator('.ui-jqgrid');
-        await expect(grid).toBeAttached();
-
-        const text = await page.locator('body').innerText();
-
-        // Both seeded products, and the revenue split between them. Getting the
-        // cents/dollars conversion wrong in either the seeder or the formatter
-        // shows up here as an order-of-magnitude error rather than a near miss.
-        expect(text).toContain('E2E Widget');
-        expect(text).toContain('E2E Gadget');
-        expect(text).toMatch(new RegExp(EXPECTED.widgetRevenue.toFixed(2).replace('.', '\\.')));
-        expect(text).toMatch(new RegExp(EXPECTED.gadgetRevenue.toFixed(2).replace('.', '\\.')));
-    });
+    /*
+     * The Products report is not here: v2 stores a purchase's items as JSON in
+     * params, and item reporting is to be designed separately. There is no
+     * Products report to check until it is.
+     */
 
     test('the Transactions report returns the seeded orders', async ({ page }) => {
         await openReportNoTabs(page, { reportId: 'transactions' });
@@ -173,23 +154,15 @@ test.describe('e-commerce reporting', () => {
         // This report reads commerce totals off the SESSION, not off the fact
         // tables -- SessionCommerceSummaryHandlers rolls them up onto the
         // session row when a transaction arrives. The fixture therefore attaches
-        // its transactions to the sessions seeded for the same day and runs the
-        // SAME owa_coreAPI::summarize() calls the handler uses, so these totals
-        // are the ones the application would have written itself.
+        // its transactions to the sessions seeded for the same day.
         expect(text).toMatch(new RegExp(EXPECTED.totalRevenue.toFixed(2).replace('.', '\\.')));
         expect(text).toContain('Transactions');
-        expect(text).toContain('Revenue Per Visit');
+        expect(text).toContain('Revenue Per Session');
     });
 
-    // Regression test for a real bug this suite found.
-    //
-    // base.reportEcommerce set sort='actions' -- neither a metric it queries nor
-    // a dimension it groups on, and the report has no dimensions at all. The
-    // unresolvable sort came back as a null sortColumn/sortOrder, which
-    // setGridOptions handed to jqGrid, which called .toLowerCase() on it:
-    // "Cannot read properties of null (reading 'toLowerCase')", thrown while
-    // building the grid. The page still rendered, so the only trace was the
-    // browser console -- which nothing was watching.
+    // An unresolvable sort comes back as a null sortColumn/sortOrder, which
+    // throws while building the grid. The page still renders, so the only trace
+    // is the browser console.
     test('no report page raises a browser console error', async ({ page }) => {
         // The dimension-resolution warning that started this work was invisible
         // in the browser -- it only reached the server log. This catches the
@@ -197,7 +170,7 @@ test.describe('e-commerce reporting', () => {
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
 
-        for (const reportId of ['ecommerce', 'products', 'transactions']) {
+        for (const reportId of ['ecommerce', 'transactions']) {
             await openReportNoTabs(page, { reportId });
         }
 
@@ -207,10 +180,8 @@ test.describe('e-commerce reporting', () => {
     /**
      * A money axis is labelled in money, in the install's own currency.
      *
-     * Two things this pins, and the second is why the first was wrong for a
-     * while. Revenue is stored in MINOR units and the chart's formatValue is
-     * what divides it by a hundred -- dropping that call plotted 6300 for
-     * $63.00, which nothing noticed until an axis put a unit on it. And the
+     * Two things this pins. Revenue is stored in MINOR units and the chart's
+     * formatValue is what divides it by a hundred. And the
      * symbol comes from the server's own formatting of the metric: which
      * currency an install uses is a setting the browser cannot see.
      */

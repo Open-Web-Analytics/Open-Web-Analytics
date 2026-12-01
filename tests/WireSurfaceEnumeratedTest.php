@@ -28,27 +28,43 @@ final class WireSurfaceEnumeratedTest extends TestCase
      * holds -- that the name is genuinely still sent and still undeclared --
      * so an exception cannot outlive what justified it.
      */
-    private const NOT_TRACKING_PROPERTIES = array();
+    private const NOT_TRACKING_PROPERTIES = [];
+
+    /** The wire this branch's tracker emits; OWATracker.BEACON_FORMAT_VERSION. */
+    private const CURRENT_BEACON_FORMAT_VERSION = '2';
 
     /** @return array every name the tracker emits, across all event types */
     private function emitted(): array
     {
         $contracts = json_decode(
-            (string) file_get_contents( OWA_DIR . 'tests/fixtures/beacon_contracts.json' ),
+            (string) file_get_contents( \OWA\Core\Env::root() . '/tests/fixtures/beacon_contracts.json' ),
             true );
 
         $this->assertIsArray( $contracts, 'the beacon contract fixture is unreadable' );
 
-        $names = array();
+        /*
+         * VERSION 2 ONLY. The registry is keyed by beacon format version and
+         * each version is a standalone record of what that tracker emitted.
+         * This asks what the CURRENT wire carries, so an older version's
+         * properties are not its business -- they are the compat layer's, and
+         * mixing them in is how a retired property looked like part of the
+         * current vocabulary in the first place.
+         */
+        $current = (array) ( $contracts[ self::CURRENT_BEACON_FORMAT_VERSION ] ?? [] );
 
-        foreach ( $contracts as $event_type => $fields ) {
+        $this->assertNotEmpty( $current,
+            'no contract for beacon format version ' . self::CURRENT_BEACON_FORMAT_VERSION );
+
+        $names = [];
+
+        foreach ( $current as $event_type => $fields ) {
 
             if ( $event_type === '_comment' ) {
 
                 continue;
             }
 
-            $names = array_merge( $names, $fields );
+            $names = array_merge( $names, (array) $fields );
         }
 
         return array_values( array_unique( $names ) );
@@ -62,15 +78,61 @@ final class WireSurfaceEnumeratedTest extends TestCase
             Helpers::serverProperties() );
     }
 
+    /**
+     * A site's own key, admitted by PREFIX rather than by being declared.
+     *
+     * The registry states what v2 calls things; a custom event's parameters are
+     * named by the site, so they cannot be in it -- they carry `ep_` / `epn_` /
+     * `up_` / `upn_` and the endpoint admits them on that. The contract shape for a
+     * site-named custom event therefore contains keys nothing declares, which is
+     * correct rather than an omission.
+     *
+     * Checked with the endpoint's own two constants, so this cannot accept a key
+     * admitRequestParams() would refuse.
+     */
+    private function isCustomKey( string $name ): bool
+    {
+        foreach ( Helpers::CUSTOM_PREFIXES as $prefix ) {
+
+            if ( strpos( $name, $prefix ) !== 0 ) {
+
+                continue;
+            }
+
+            return (bool) preg_match( Helpers::CUSTOM_NAME_PATTERN,
+                substr( $name, strlen( $prefix ) ) );
+        }
+
+        return false;
+    }
+
     public function testEveryPropertyOnTheWireIsDeclared(): void
     {
         $declared = $this->declared();
 
-        $undeclared = array();
+        $undeclared = [];
+
+        /*
+         * A BRIDGED NAME COUNTS AS DECLARED, and it has to.
+         *
+         * The registry is the v2 vocabulary: it declares what v2 CALLS things.
+         * A name the tracker sends under an older or shorter spelling is declared
+         * by its rename -- `nps` for num_prior_sessions, `page_url` for
+         * page_location -- and Compat::apply() puts the current spelling on the
+         * event before any reader. Requiring the registry to declare both would
+         * put every compat spelling back into the v2 vocabulary, which is the
+         * thing the rename map exists to keep out of it.
+         *
+         * The allowlist at log.php already reads it this way, through the same
+         * method, so the two agree about what may arrive.
+         */
+        $bridged = \OWA\Module\Base\Classes\Beacon\Compat::bridgedNames();
 
         foreach ( $this->emitted() as $name ) {
 
             if ( isset( $declared[ $name ] )
+                 || in_array( $name, $bridged, true )
+                 || $this->isCustomKey( $name )
                  || array_key_exists( $name, self::NOT_TRACKING_PROPERTIES ) ) {
 
                 continue;
@@ -80,7 +142,7 @@ final class WireSurfaceEnumeratedTest extends TestCase
         }
 
         $this->assertSame(
-            array(), $undeclared,
+            [], $undeclared,
             "The tracker sends these and nothing declares them:\n  "
             . implode( "\n  ", $undeclared )
             . "\n\nDeclare them in modules/Base/config/tracking_properties.json, or add "
@@ -117,7 +179,7 @@ final class WireSurfaceEnumeratedTest extends TestCase
          * row.
          */
         $this->assertSame(
-            array(), self::NOT_TRACKING_PROPERTIES,
+            [], self::NOT_TRACKING_PROPERTIES,
             'Every property the tracker sends is declared. Adding an exception '
             . 'needs a reason that survives the checks above.' );
     }
@@ -128,60 +190,19 @@ final class WireSurfaceEnumeratedTest extends TestCase
      */
     public function testBothSidesAreActuallyPopulated(): void
     {
-        $this->assertGreaterThan( 40, count( $this->emitted() ),
+        /*
+         * A floor, not a count: the guard is against the FIXTURE not being read,
+         * and the wire is supposed to be able to shrink.
+         */
+        $this->assertGreaterThan( 25, count( $this->emitted() ),
             'Far fewer beacon fields than expected -- the fixture is not being read.' );
 
-        $this->assertGreaterThan( 100, count( $this->declared() ),
+        /*
+         * A floor, not a count: it guards against the config not being read. The
+         * registry holds what v2 CALLS things, without the compat spellings.
+         */
+        $this->assertGreaterThan( 70, count( $this->declared() ),
             'Far fewer declared properties than expected -- the config is not being read.' );
-    }
-    /**
-     * The top-up, for slots the config does not declare.
-     *
-     * The pairs are in the config now, but how MANY of them there are is the
-     * maxCustomVars setting rather than a constant -- FactTable builds its cv
-     * columns from the same setting -- so an install that raises it would have
-     * columns with no property definition. This covers those, and must not
-     * overwrite what the config already says.
-     */
-    public function testTheGeneratedCustomVariablePropertiesKeepTheirShape(): void
-    {
-        $helpers = new Helpers();
-        $max     = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'maxCustomVars' );
-
-        $this->assertGreaterThan( 0, $max, 'maxCustomVars is what bounds the loop.' );
-
-        $generated = $helpers->addCustomVariableProperties( array() );
-
-        $this->assertCount(
-            $max * 2, $generated,
-            'Each slot needs a name and a value property.' );
-
-        /* The config is authoritative: a declared slot is left exactly alone. */
-        $declared = array( 'cv1_name' => array( 'required' => 'untouched' ) );
-
-        $this->assertSame(
-            array( 'required' => 'untouched' ),
-            $helpers->addCustomVariableProperties( $declared )['cv1_name'],
-            'The top-up overwrote a definition the config had already made.' );
-
-        for ( $slot = 1; $slot <= $max; $slot++ ) {
-
-            foreach ( array( 'name', 'value' ) as $half ) {
-
-                $property = $generated[ "cv{$slot}_{$half}" ] ?? null;
-
-                $this->assertIsArray( $property, "cv{$slot}_{$half} is not generated." );
-
-                $this->assertTrue( $property['required'] );
-                $this->assertSame( 'string', $property['data_type'] );
-                $this->assertSame( '(not set)', $property['default_value'],
-                    'An unset slot must read as (not set), not as empty.' );
-                $this->assertContains(
-                    'owa_trackingEventHelpers::lowercaseString', $property['callbacks'],
-                    "cv{$slot}_{$half} is lowercased so the same variable does not "
-                    . 'split into two dimensions by case.' );
-            }
-        }
     }
 
     /** The slot itself must not survive the split, or it would ride on as junk. */
@@ -190,7 +211,7 @@ final class WireSurfaceEnumeratedTest extends TestCase
         $helpers = new Helpers();
         $event   = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'event' );
 
-        $event->setProperties( array( 'cv1' => 'Color=Blue Widget' ) );
+        $event->setProperties( [ 'cv1' => 'Color=Blue Widget' ] );
 
         $helpers->translateCustomVariables( $event );
 
@@ -211,26 +232,22 @@ final class WireSurfaceEnumeratedTest extends TestCase
      */
     public function testTheSplitHalvesCannotBeSetFromTheWire(): void
     {
-        $kept = Helpers::rejectServerOwnedParams( array(
-            'cv1'       => 'Color=Blue',
-            'cv1_name'  => 'forged',
-            'cv1_value' => 'forged',
-            'cv5_name'  => 'forged',
-        ) );
+        // ProcessEvent re-applies only what is neither registered nor server-owned.
+        $owned = Helpers::serverOwnedProperties();
 
-        $this->assertSame(
-            array( 'cv1' => 'Color=Blue' ), $kept,
-            'A request set a custom variable half directly, bypassing the split.' );
+        foreach ( [ 'cv1_name', 'cv1_value', 'cv5_name' ] as $half ) {
+            $this->assertArrayHasKey( $half, $owned,
+                "$half is not server-owned: a request could set it directly, bypassing the split." );
+        }
     }
 
     public function testTheSlotItselfRemainsSettable(): void
     {
         /* The filter must not overreach: the slot IS what the tracker sends. */
-        $slots = array( 'cv1' => 'a=1', 'cv2' => 'b=2', 'cv3' => 'c=3',
-                        'cv4' => 'd=4', 'cv5' => 'e=5' );
+        $owned = Helpers::serverOwnedProperties();
 
-        $this->assertSame(
-            $slots, Helpers::rejectServerOwnedParams( $slots ),
-            'The filter rejected the slots the tracker actually sends.' );
+        foreach ( [ 'cv1', 'cv2', 'cv3', 'cv4', 'cv5' ] as $slot ) {
+            $this->assertArrayNotHasKey( $slot, $owned, "the tracker's $slot slot is treated as server-owned" );
+        }
     }
 }

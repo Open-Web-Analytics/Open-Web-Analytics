@@ -12,9 +12,8 @@ import { CommandQueue } from '../../modules/Base/src/tracker/CommandQueue.js';
 /**
  * Configurable cookie lifetimes, via the stateStoreExpirations option.
  *
- * The tracker used to decide on its own how long its cookies lived -- 364 days
- * for the visitor id, 60 for the campaign store, 364 for the session -- and
- * there was no way to reach those numbers from outside. A year-long identifier
+ * The shipped lifetimes are 364 days for the visitor id and the session. A
+ * year-long identifier
  * is the first thing a "small privacy impact" argument loses on, so an operator
  * needs to be able to shorten it; the install-wide and per-Profile settings emit
  * this command into the snippet to do that.
@@ -29,9 +28,8 @@ import { CommandQueue } from '../../modules/Base/src/tracker/CommandQueue.js';
  *      exception there is somebody else's site broken;
  *   3. the new lifetime is in place BEFORE the first cookie is written. The
  *      snippet pushes this ahead of trackPageView and the queue drains in push
- *      order -- so this holds today, and nothing but a test stops a later
- *      reordering from silently making the first page view of every visit write
- *      the old year.
+ *      order, and nothing but a test stops a later reordering from silently
+ *      making the first page view of every visit write the old year.
  */
 
 /** Capture cookie writes the way the tracker's persist path makes them. */
@@ -69,7 +67,6 @@ function reset() {
 
 beforeEach(() => {
     reset();
-    OWA.setSetting('ns', 'owa_');
     OWA.setSetting('cookie_domain', 'example.com');
 });
 
@@ -91,19 +88,6 @@ describe('the configured lifetime is what the registry answers with', () => {
         tracker.setOption('stateStoreExpirations', { v: 90 });
 
         expect(OWA.state.getExpirationDays('v')).toBe(90);
-    });
-
-    test('the campaign store is configurable too, and the others are left alone', () => {
-
-        const tracker = new OWATracker({ cookie_domain_set: true, site_id: 'exp-site' });
-
-        tracker.setOption('stateStoreExpirations', { c: 14 });
-
-        expect(OWA.state.getExpirationDays('c')).toBe(14);
-        // Naming one store must not disturb another: the snippet only emits the
-        // settings that differ from their default, so the map is routinely
-        // partial.
-        expect(OWA.state.getExpirationDays('v')).toBe(364);
     });
 
     /**
@@ -142,7 +126,6 @@ describe('the configured lifetime is what the registry answers with', () => {
     });
 
     test.each([
-        ['zero', 0],
         ['negative', -30],
         ['fractional', 90.5],
         ['not a number', 'ninety'],
@@ -187,6 +170,58 @@ describe('the configured lifetime is what the registry answers with', () => {
         tracker.setSiteId('other-site');
 
         expect(OWA.state.getExpirationDays('s_other-site')).toBe(30);
+    });
+});
+
+describe('a lifetime of 0 days ends the cookie with the browser', () => {
+
+    test('0 is a configured lifetime, not an absent one', () => {
+
+        const tracker = new OWATracker({ cookie_domain_set: true, site_id: 'exp-site' });
+
+        tracker.setOption('stateStoreExpirations', { v: 0 });
+
+        expect(OWA.state.getExpirationDays('v')).toBe(0);
+    });
+
+    test('the store set to 0 is written with no expiry, and only that store', () => {
+
+        const cookies = captureCookies();
+        const tracker = new OWATracker({ cookie_domain_set: true, site_id: 'exp-site' });
+
+        tracker.setOption('stateStoreExpirations', { v: 0 });
+
+        OWA.setState('v', 'visitor_id', '123', true);
+        OWA.state.persist('v', true);
+
+        const v = persistedWrites(cookies, 'owa_v');
+
+        expect(v[v.length - 1].days).toBe(0);
+
+        // The session store keeps its own lifetime.
+        expect(OWA.state.isSessionOnly(tracker.storeName('s'))).toBe(false);
+        expect(OWA.state.getExpirationDays(tracker.storeName('s'))).toBe(364);
+    });
+
+    test('the deprecated cookiePersistence false still makes every store session-only, and says so', () => {
+
+        const cookies = captureCookies();
+        const debug = jest.spyOn(OWA, 'debug').mockImplementation(() => {});
+        const tracker = new OWATracker({ cookie_domain_set: true, site_id: 'exp-site' });
+
+        tracker.setOption('stateStoreExpirations', { v: 90 });
+        tracker.setOption('cookiePersistence', false);
+
+        OWA.setState('v', 'visitor_id', '123', true);
+        OWA.state.persist('v', true);
+        OWA.state.persist('v', true);
+
+        const v = persistedWrites(cookies, 'owa_v');
+
+        expect(v[v.length - 1].days).toBe(0);
+
+        const notices = debug.mock.calls.filter((c) => String(c[0]).includes('cookiePersistence is deprecated'));
+        expect(notices).toHaveLength(1);
     });
 });
 

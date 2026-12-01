@@ -4,24 +4,20 @@
  *
  * A funnel counts ordered stages over the event stream: a stage counts only
  * those who reached it AFTER the stage before, which no arrangement of metrics
- * and dimensions expresses. That is why it kept a controller when 62 of 64
- * reports became JSON, and why it is a visualization rather than a report.
- *
- * It used to read its stages from a goal's funnel configuration and append one
- * more from the goal's own goal_url -- a stage the report BUILT rather than
- * read, which is exactly the one a key rename silently emptied (the constructor
- * kept saying `url` after the steps started saying `path`, so the last bar
- * constrained on nothing and reported zero). The stages come from the
- * visualization's own definition now, so there is no built stage left to get
- * wrong; the counting assertions below are kept because what they protect --
- * that no stage is constrained on something that matches nothing -- is
- * unchanged.
+ * and dimensions expresses. That is why it has a controller of its own, and
+ * why it is a visualization rather than a report. The stages come from the
+ * visualization's own definition, and the counting assertions below protect
+ * that no stage is constrained on something that matches nothing.
  *
  * So this asserts CONTENT, not that a page rendered: the stage names, their
  * paths, and a non-zero count on every one.
  */
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login } = require('./fixtures');
+const {
+    filterPills, filterForm, pillButton, openFilterForm, fillFilter, offeredDimensions, reloadedBy,
+} = require('./filter-pills');
+const { fieldChooser } = require('./field-chooser.js');
 
 const VIZ = FIXTURE.funnelVisualization;
 
@@ -40,11 +36,11 @@ async function visualizationId(page) {
         return vizId;
     }
 
-    await page.goto(`?owa_do=base.visualizations&owa_siteId=${FIXTURE.siteId}`,
+    await page.goto(`?owa_do=base.customReports&owa_siteId=${FIXTURE.siteId}`,
         { waitUntil: 'networkidle' });
 
     const href = await page
-        .locator('table.management tbody tr', { hasText: VIZ.name })
+        .locator('table.owa_customReportRoster tbody tr', { hasText: VIZ.name })
         .locator('a[href*="reportId=custom-"]').first()
         .getAttribute('href');
 
@@ -53,9 +49,7 @@ async function visualizationId(page) {
      *
      * Report links are built with makeLink(), which writes OWA's own URLs in
      * the app namespace -- empty on this install, so the roster's link says
-     * `reportId=` with no prefix. Reading only the prefixed name returned null,
-     * every test then asked for `owa_reportId=null`, and the funnel that could
-     * not be found looked exactly like a funnel that failed to render.
+     * `reportId=` with no prefix.
      */
     const params = new URL(href, page.url()).searchParams;
 
@@ -78,6 +72,11 @@ async function openFunnel(page, extra = '') {
         { waitUntil: 'networkidle' }
     );
     await page.waitForSelector('.owa_funnelChart', { timeout: 20_000 });
+}
+
+/** Each stage's count, in step order. */
+async function stepCounts(page) {
+    return (await page.locator('[data-ui="funnel:step-count"]').allTextContents()).map((c) => parseInt(c.trim(), 10));
 }
 
 /** The funnel drawn with a given counting scope. */
@@ -107,6 +106,10 @@ test.describe('visualization: funnel', () => {
             await expect(stage.locator('.funnelStepName')).toContainText(step.name);
             await expect(stage.locator('.funnelStepPath')).toHaveText(step.path);
         }
+
+        // Of those who entered, the share who reached the last step.
+        await expect(page.locator('.owa_funnelHeadline')).toContainText('Completion Rate');
+        await expect(page.locator('.owa_funnelHeadline')).not.toContainText('conversion');
     });
 
     /**
@@ -120,19 +123,19 @@ test.describe('visualization: funnel', () => {
         await expect(page.locator('.owa_funnelStepColumn')).toHaveCount(VIZ.steps.length);
     });
 
-    test('every stage counts visitors, so none constrained on nothing', async ({ page }) => {
+    test('every stage counts users, so none constrained on nothing', async ({ page }) => {
         await openFunnel(page);
 
         const counts = await page.locator('.funnelStepCount').allTextContents();
 
         expect(counts.length).toBe(VIZ.steps.length);
-        expect(counts.every((c) => /\d+\s*visitors/.test(c))).toBe(true);
+        expect(counts.every((c) => /\d+\s*users/.test(c))).toBe(true);
 
         // The fixture walks one visitor through every step in order, so every
         // stage MUST count somebody. Zero means a stage is constrained on a
         // path that matches nothing, or the ordering dropped someone who really
         // did go through.
-        expect(counts.some((c) => /^0\s*visitors/.test(c.trim()))).toBe(false);
+        expect(counts.some((c) => /^0\s*users/.test(c.trim()))).toBe(false);
     });
 
     /**
@@ -152,12 +155,31 @@ test.describe('visualization: funnel', () => {
         }
     });
 
+    /** The counting scope is a pair of radios; choosing one reloads the funnel counted that way. */
+    test('choosing Visits or Visitors counts the funnel that way', async ({ page }) => {
+        await openFunnelAs(page, 'visitor');
+
+        const scope = page.getByRole('radiogroup', { name: 'Counting:' });
+
+        await expect(scope.getByRole('radio', { name: 'Visitors' })).toBeChecked();
+
+        const visits = await reloadedBy(page, () => scope.getByText('Visits', { exact: true }).click());
+
+        expect(visits.get('owa_funnelScope')).toBe('session');
+        await expect(scope.getByRole('radio', { name: 'Visits' })).toBeChecked();
+
+        const visitors = await reloadedBy(page, () => scope.getByText('Visitors', { exact: true }).click());
+
+        expect(visitors.get('owa_funnelScope')).toBe('visitor');
+        await expect(scope.getByRole('radio', { name: 'Visitors' })).toBeChecked();
+    });
+
     test('the control bar is for LOOKING, and editing is on the title', async ({ page }) => {
         await openFunnel(page);
 
         // What the bar offers: how you are looking at it.
         await expect(page.locator('#funnelScopeSwitch')).toBeVisible();
-        await expect(page.locator('#funnelFilter')).toBeVisible();
+        await expect(page.getByRole('group', { name: 'Filters' })).toBeVisible();
 
         /*
          * And what it does NOT offer. Changing what the funnel IS is a
@@ -178,89 +200,200 @@ test.describe('visualization: funnel', () => {
     /**
      * Visits and visitors are different questions, and the fixture answers them
      * differently: one visitor completes the funnel across several visits, so
-     * counting visits gives more entrants and a lower conversion rate.
+     * counting visits gives more entrants and a lower completion rate.
      */
     test('the counting scope changes what is counted', async ({ page }) => {
         await openFunnelAs(page, 'visitor');
         const byVisitor = (await page.locator('.funnelStepCount').allTextContents())
             .map((c) => parseInt(c.trim(), 10));
-        await expect(page.locator('.visitorCountLabel').first()).toHaveText('visitors');
+        await expect(page.locator('.visitorCountLabel').first()).toHaveText('users');
 
         await openFunnelAs(page, 'session');
         const bySession = (await page.locator('.funnelStepCount').allTextContents())
             .map((c) => parseInt(c.trim(), 10));
-        await expect(page.locator('.visitorCountLabel').first()).toHaveText('visits');
+        await expect(page.locator('.visitorCountLabel').first()).toHaveText('sessions');
 
         expect(bySession[0]).toBeGreaterThan(byVisitor[0]);
     });
 
     /**
-     * The segment filter: which people the funnel is drawn for.
-     *
-     * It offers what the reporting stack offers, so a name it lists is a name
-     * the segment will actually accept -- a hand-written list would offer names
-     * the query then refuses.
+     * The segment filter: which people the funnel is drawn for. Filter pills,
+     * behind a Filter button; the form starts shut.
      */
-    test('the control bar offers a filter, behind its own toggle', async ({ page }) => {
+    test('the control bar offers a filter, behind its own button', async ({ page }) => {
         await openFunnel(page);
 
-        await expect(page.locator('#funnelFilter .constraintPickerContainer')).toBeVisible();
+        const button = filterPills(page).getByRole('button', { name: 'Filter', exact: true });
 
-        /*
-         * The builder is a DIALOG, so it is no longer inside #funnelFilter --
-         * jQuery UI lifts it to `.owa`. It is addressed by the id it takes from
-         * the element it filters; see the builder_id comment in
-         * owa.resultSetExplorer.js.
-         */
-        const builder = page.locator('#owa_filterBuilder-funnelFilter');
+        await expect(button).toHaveAttribute('aria-expanded', 'false');
+        await expect(filterForm(page)).toBeHidden();
 
-        // Behind a toggle: it starts closed.
-        await expect(builder).toBeHidden();
+        await button.click();
 
-        await page.locator('#funnelFilter .toggle-button').click();
-        await expect(builder).toBeVisible();
+        await expect(filterForm(page)).toBeVisible();
+        await expect(button).toHaveAttribute('aria-expanded', 'true');
     });
 
-    test('the filter offers dimensions the segment accepts', async ({ page }) => {
+    /**
+     * It offers what the reporting stack offers, so a name it lists is a name
+     * the segment will actually accept -- a hand-written list would offer names
+     * the query then refuses. Metrics too: a metric condition picks the people
+     * by their totals.
+     */
+    test('the filter offers dimensions and metrics the segment accepts', async ({ page }) => {
         await openFunnel(page);
 
-        await page.locator('#funnelFilter .toggle-button').click();
+        const { names } = await offeredDimensions(page);
 
-        // Opening the builder already offers one empty constraint row, so this
-        // does not add another -- clicking "add" would give two pickers and
-        // every assertion below would count double.
-        const options = page.locator(
-            '#owa_filterBuilder-funnelFilter .constraintDimensionPicker option');
+        expect(names.length).toBeGreaterThan(10);
+        expect(names).toContain('sessionMedium');
+        expect(names).toContain('pageViews');
+    });
 
-        // A real list, not an empty picker.
-        expect(await options.count()).toBeGreaterThan(10);
+    /**
+     * The segment picks PEOPLE, so the time group is deliberately not offered:
+     * the period already bounds the funnel, and a date in the SEGMENT reads like
+     * "the funnel on that day" while actually meaning "everyone active that day,
+     * counted across the whole period".
+     *
+     * The site group IS offered. A funnel is of a Property, so "the people seen
+     * on this Profile" is a segment worth asking for.
+     */
+    test('the filter offers the Profile but not time dimensions', async ({ page }) => {
+        await openFunnel(page);
 
-        // medium is what the segment is most obviously useful for, and it is one
-        // the funnel's outer query can resolve.
-        expect(await page.locator(
-            '#owa_filterBuilder-funnelFilter .constraintDimensionPicker option[value="medium"]').count())
-            .toBeGreaterThan(0);
+        const { names, groups } = await offeredDimensions(page);
+
+        expect(groups).not.toContain('time');
+        expect(groups.length).toBeGreaterThan(1);
+
+        for (const name of ['date', 'day', 'month', 'year']) {
+            expect(names).not.toContain(name);
+        }
+
+        expect(names).toContain('siteId');
+        expect(names).toContain('sessionMedium');
+    });
+
+    /**
+     * A filter added in the pills reloads the funnel with it as the segment,
+     * keeping the counting scope, and its X takes it off again.
+     */
+    test('a filter added with the pills segments the funnel, and its X removes it', async ({ page }) => {
+        await openFunnelAs(page, 'session');
+
+        const all = await stepCounts(page);
+
+        expect(all[0]).toBeGreaterThan(1);
+
+        await openFilterForm(page);
+        await fillFilter(page, { dimension: 'sessionMedium', condition: 'is', value: 'organic' });
+
+        const added = await reloadedBy(page,
+            () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
+
+        expect(added.get('owa_constraints')).toBe('sessionMedium==organic');
+        expect(added.get('owa_funnelScope')).toBe('session');
+
+        const organic = await stepCounts(page);
+
+        expect(organic[0]).toBeGreaterThan(0);
+        expect(organic[0]).toBeLessThan(all[0]);
+
+        const removed = await reloadedBy(page, () => pillButton(page, 'Remove', 'Medium is organic').click());
+
+        expect(removed.get('owa_constraints')).toBe('');
+        expect(await stepCounts(page)).toEqual(all);
+        await expect(pillButton(page, 'Remove', '')).toHaveCount(0);
+    });
+
+    /**
+     * A filter from the URL comes back as a pill, which can be changed in
+     * place; a second condition adds to the first. A metric condition picks
+     * sessions by their totals.
+     */
+    test('a pill is changed in place, and a second condition narrows it further', async ({ page }) => {
+        await openFunnel(page, '&owa_funnelScope=session&owa_constraints='
+            + encodeURIComponent('sessionMedium==organic'));
+
+        await pillButton(page, 'Change', 'Medium is organic').click();
+
+        const form = filterForm(page);
+
+        await expect(form.getByRole('button', { name: 'Field Medium' })).toBeVisible();
+        await expect(form.getByLabel('Condition', { exact: true })).toHaveValue('==');
+        await expect(form.getByLabel('Value', { exact: true })).toHaveValue('organic');
+
+        await fillFilter(page, { condition: 'is not' });
+
+        const changed = await reloadedBy(page, () => form.getByRole('button', { name: 'Update filter' }).click());
+
+        expect(changed.get('owa_constraints')).toBe('sessionMedium!=organic');
+
+        const notOrganic = await stepCounts(page);
+
+        expect(notOrganic[0]).toBeGreaterThan(0);
+
+        await openFilterForm(page);
+        await fillFilter(page, { dimension: 'pageViews', condition: 'greater than', value: '2' });
+
+        const both = await reloadedBy(page, () => form.getByRole('button', { name: 'Add filter' }).click());
+
+        expect(both.get('owa_constraints')).toBe('sessionMedium!=organic,pageViews>2');
+
+        // The fixture's direct visit that walks the whole funnel has three page views.
+        const longer = await stepCounts(page);
+
+        expect(longer[0]).toBeGreaterThan(0);
+        expect(longer[0]).toBeLessThanOrEqual(notOrganic[0]);
+        await expect(pillButton(page, 'Remove', '')).toHaveCount(2);
+    });
+
+    /**
+     * The two empty tests take no value, and split the sessions between them:
+     * every session either has a medium or has none.
+     */
+    test('the empty tests need no value and split the sessions', async ({ page }) => {
+        await openFunnelAs(page, 'session');
+
+        const all = await stepCounts(page);
+        const counts = {};
+
+        for (const [condition, constraint] of [['has a value', 'sessionMedium!=(not set)'],
+                                               ['is not set', 'sessionMedium==(not set)']]) {
+            await openFunnelAs(page, 'session');
+            await openFilterForm(page);
+            await fillFilter(page, { dimension: 'sessionMedium', condition });
+
+            await expect(filterForm(page).getByLabel('Value', { exact: true })).toBeHidden();
+
+            const params = await reloadedBy(page,
+                () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
+
+            expect(params.get('owa_constraints')).toBe(constraint);
+            counts[condition] = (await stepCounts(page))[0];
+        }
+
+        expect(counts['has a value'] + counts['is not set']).toBe(all[0]);
     });
 
     /**
      * The controls sit on one line.
      *
      * Measured, not asserted from the markup: the scope switch borrows the Live
-     * View control's markup and the filter borrows the grid's constraint
-     * builder, so each arrives with its own styling and its own idea of whether
-     * it is inline. Checking the classes are present would pass while they sat
-     * on three different lines.
+     * View control's markup and the filter is the editors' pills, so each
+     * arrives with its own styling and its own idea of whether it is inline.
      */
     test('the control bar keeps its controls on one line', async ({ page }) => {
         await openFunnel(page);
 
         const boxes = {};
 
-        for (const [name, selector] of Object.entries({
-            scope:  '#funnelScopeSwitch .buttons',
-            filter: '#funnelFilter .toggle-button',
+        for (const [name, control] of Object.entries({
+            scope:  page.getByRole('radiogroup', { name: 'Counting:' }).getByText('Visitors', { exact: true }),
+            filter: filterPills(page).getByRole('button', { name: 'Filter', exact: true }),
         })) {
-            const box = await page.locator(selector).first().boundingBox();
+            const box = await control.first().boundingBox();
             expect(box, `${name} control has no box`).not.toBeNull();
             boxes[name] = box.y + box.height / 2;
         }
@@ -273,56 +406,42 @@ test.describe('visualization: funnel', () => {
             .toBeLessThan(20);
     });
 
-    /**
-     * Opening the filter must not move the controls beside it.
-     *
-     * It was a panel that hung below the bar; it is a dialog now, which cannot
-     * move the bar at all. The assertion is kept rather than deleted because
-     * what it protects is unchanged -- opening a filter must not reflow the
-     * report behind it -- and a dialog is one way of being right about that,
-     * not a reason to stop checking.
-     */
+    /** Opening the filter's form must not move the controls beside it. */
     test('opening the filter does not move the rest of the bar', async ({ page }) => {
         await openFunnel(page);
 
         const before = await page.locator('#funnelScopeSwitch .buttons').boundingBox();
 
-        await page.locator('#funnelFilter .toggle-button').click();
-        await expect(page.locator('#owa_filterBuilder-funnelFilter')).toBeVisible();
+        await openFilterForm(page);
 
         const after = await page.locator('#funnelScopeSwitch .buttons').boundingBox();
 
         expect(Math.abs(after.y - before.y)).toBeLessThan(3);
+        expect(Math.abs(after.x - before.x)).toBeLessThan(3);
     });
 
-    /**
-     * The segment picks PEOPLE, so two groups are deliberately not offered.
-     *
-     * site: the report is already scoped to one, and the site filter in the
-     * report chrome is where that is chosen.
-     *
-     * time: the period already bounds the funnel, and a date in the SEGMENT
-     * reads like "the funnel on that day" while actually meaning "everyone
-     * active that day, counted across the whole period".
+    /*
+     * The field button fills its place in the form, and opens the field
+     * chooser on the group names, styled: fixed to the window, so no box it is
+     * opened from clips it, and over the page.
      */
-    test('the filter does not offer site or time dimensions', async ({ page }) => {
+    test("the filter's field chooser opens styled, on the group names", async ({ page }) => {
         await openFunnel(page);
+        await openFilterForm(page);
 
-        await page.locator('#funnelFilter .toggle-button').click();
+        const button = filterForm(page).locator('[data-ui="filter:dimension"]');
+        const width = (await button.boundingBox())?.width ?? 0;
 
-        const picker = '#owa_filterBuilder-funnelFilter .constraintDimensionPicker';
+        expect(width).toBeGreaterThanOrEqual(150);
 
-        // The groups themselves are gone, not just individual names.
-        await expect(page.locator(`${picker} optgroup[label="site"]`)).toHaveCount(0);
-        await expect(page.locator(`${picker} optgroup[label="time"]`)).toHaveCount(0);
+        await button.click();
 
-        for (const name of ['siteId', 'siteDomain', 'siteName', 'date', 'day', 'month', 'year']) {
-            await expect(page.locator(`${picker} option[value="${name}"]`)).toHaveCount(0);
-        }
+        const chooser = fieldChooser(page);
 
-        // The groups that remain are still there -- this must not empty the picker.
-        expect(await page.locator(`${picker} option[value="medium"]`).count()).toBeGreaterThan(0);
-        expect(await page.locator(`${picker} option`).count()).toBeGreaterThan(10);
+        await expect(chooser).toBeVisible();
+        await expect(chooser.getByRole('option').first()).toBeVisible();
+        expect(await chooser.evaluate((el) => getComputedStyle(el).position)).toBe('fixed');
+        expect((await chooser.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(300);
     });
 
     /**
@@ -332,7 +451,7 @@ test.describe('visualization: funnel', () => {
      */
     test('a segment that matches nobody empties the funnel', async ({ page }) => {
         await openFunnel(page,
-            '&owa_constraints=' + encodeURIComponent('medium==no-such-medium'));
+            '&owa_constraints=' + encodeURIComponent('sessionMedium==no-such-medium'));
 
         const counts = (await page.locator('.funnelStepCount').allTextContents())
             .map((c) => parseInt(c.trim(), 10));
@@ -358,10 +477,10 @@ test.describe('visualization: funnel', () => {
     test('the steps table renders a row per stage', async ({ page }) => {
         await openFunnel(page);
 
-        // jqGrid draws its data rows as tr.jqgrow inside a .ui-jqgrid wrapper.
-        await expect(page.locator('#funnel-steps-grid .ui-jqgrid')).toBeVisible();
+        // The grid draws its data rows as tr.owa_gridRow.
+        await expect(page.locator('#funnel-steps-grid .owa_gridTable')).toBeVisible();
 
-        const rows = page.locator('#funnel-steps-grid tr.jqgrow');
+        const rows = page.locator('#funnel-steps-grid tr.owa_gridRow');
 
         await expect(rows).toHaveCount(VIZ.steps.length);
 
@@ -370,6 +489,6 @@ test.describe('visualization: funnel', () => {
 
         // Computed rows, so the grid must not offer controls that would
         // re-query a result set URL that does not exist.
-        await expect(page.locator('#funnel-steps-grid .constraintPicker')).toHaveCount(0);
+        await expect(page.locator('[data-ui="funnel:steps"]').getByRole('button', { name: /filter/i })).toHaveCount(0);
     });
 });

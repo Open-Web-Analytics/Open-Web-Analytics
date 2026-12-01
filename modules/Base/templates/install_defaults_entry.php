@@ -1,13 +1,12 @@
 <?php /** @var \OWA\Core\ViewScope $view */ ?>
-<h2>Your first Property</h2>
+<h2><?php $view->out( \OWA\Core\CoreAPI::t( 'Your first Property' ) ); ?></h2>
 
-<p class="owa_publicIntro">A Property is the website or application you want to
-track.</p>
+<p class="owa_publicIntro"><?php $view->out( \OWA\Core\CoreAPI::t( 'A Property is the website or application you want to track.' ) ); ?></p>
 <div id="configSettings">
     <form method="POST">
         
         <div class="owa_installField">
-            <label>Property Domain</label>
+            <label for="owa_install_domain"><?php $view->out( \OWA\Core\CoreAPI::t( 'Property Domain' ) ); ?></label>
             <span class="owa_installInput">
                 <?php
                 /*
@@ -30,16 +29,15 @@ track.</p>
                  * line below already had the guard and the rest did not.
                  */
                 ?>
-                <input type="text" size="30" name="<?php echo $view->getNs();?>domain"
+                <input type="text" size="30" name="domain" id="owa_install_domain"
                        placeholder="example.com"
                        value="<?php $view->out( $view->defaults['domain'] ?? '' );?>">
             </span>
-            <span class="owa_installHint">The domain of the website this Property will
-            track (e.g. www.mydomain.com). Subdomains are also acceptable.</span>
+            <span class="owa_installHint"><?php $view->out( \OWA\Core\CoreAPI::t( 'The domain of the website this Property will track (e.g. www.mydomain.com). Subdomains are also acceptable.' ) ); ?></span>
         </div>
 
         <div class="owa_installField">
-            <label>Reporting Timezone</label>
+            <label for="owa_install_timezone"><?php $view->out( \OWA\Core\CoreAPI::t( 'Reporting Timezone' ) ); ?></label>
             <span class="owa_installInput">
                 <?php
                 /*
@@ -56,7 +54,7 @@ track.</p>
                  */
                 $tz_constant = $view->configFileConstantFor( 'base', 'timezone' );
                 ?>
-                <select name="<?php echo $view->getNs();?>timezone"<?php
+                <select name="timezone" id="owa_install_timezone"<?php
                     echo $tz_constant ? ' disabled="disabled"' : ''; ?>>
                 <?php
                 /*
@@ -68,18 +66,11 @@ track.</p>
                  * and nothing records which zone a row was derived under. The
                  * shift can be up to 21 hours. Choosing it once, before any data
                  * exists, is the only time the choice is free.
-                 *
-                 * These two conf files exist only to declare their arrays.
                  */
-                /** @var array<string, array<string>> $timezones */
-                /** @var array<string, string> $countryCode2Name */
-                // require, NOT require_once: these files exist only to assign
-                // $timezones and $countryCode2Name into this scope, so a second
-                // render in the same process would find both undefined and the
-                // page would come out with an empty picker. Re-assigning two
-                // arrays is cheap; silently losing 285 options is not.
-                require(OWA_DIR.'conf/country2Timezones.php');
-                require(OWA_DIR.'conf/countryCodes2Names.php');
+                // require, NOT require_once: a second require_once in the same
+                // process answers true instead of the array.
+                $timezones        = require(\OWA\Core\Env::confDir() . 'country2Timezones.php');
+                $countryCode2Name = require(\OWA\Core\Env::confDir() . 'countryCodes2Names.php');
 
                 // Falls back to the CONFIGURED default, not to empty. 'defaults'
                 // is only populated when this form re-renders after a validation
@@ -95,9 +86,9 @@ track.</p>
 
                     $country_name = isset($countryCode2Name[$country])
                         ? $countryCode2Name[$country]
-                        : 'unknown - '.$country;
+                        : sprintf( \OWA\Core\CoreAPI::t( 'unknown - %s' ), $country );
 
-                    echo sprintf('<optgroup label="%s">', htmlspecialchars($country_name));
+                    echo sprintf('<optgroup label="%s">', $view->escape( $country_name ));
 
                     foreach ( $zones as $value ) {
 
@@ -106,10 +97,10 @@ track.</p>
                         if ( ! $selected_already && $current === $value ) {
                             $selected_already = true;
                             echo sprintf('<option selected="yes" value="%s">%s</option>',
-                                htmlspecialchars($value), htmlspecialchars($display_value));
+                                $view->escape( $value ), $view->escape( $display_value ));
                         } else {
                             echo sprintf('<option value="%s">%s</option>',
-                                htmlspecialchars($value), htmlspecialchars($display_value));
+                                $view->escape( $value ), $view->escape( $display_value ));
                         }
                     }
 
@@ -118,50 +109,54 @@ track.</p>
                 ?>
                 </select>
                 <?php if ( $tz_constant ) { ?>
-                    <input type="hidden" name="<?php echo $view->getNs();?>timezone"
+                    <input type="hidden" name="timezone"
                            value="<?php $view->out( \OWA\Core\CoreAPI::getSetting('base','timezone') ); ?>">
                 <?php } ?>
             </span>
             <?php if ( $tz_constant ) { ?>
-            <span class="owa_installHint">Set by <code><?php $view->out( $tz_constant ); ?></code>
-            in <code>owa-config.php</code>, which overrides any value chosen here. Remove the
-            constant to choose a timezone from this page.</span>
+            <span class="owa_installHint"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'Set by %1$s in %2$s, which overrides any value chosen here. Remove the constant to choose a timezone from this page.' ),
+                '<code>' . $view->escape( (string) $tz_constant ) . '</code>',
+                '<code>owa-config.php</code>' ); ?></span>
             <?php } else { ?>
-            <span class="owa_installHint">Statistics are bucketed into days using this
-            timezone. <strong>Changing it later is not retroactive</strong> &mdash; existing data
-            keeps the day boundaries it was recorded with.</span>
+            <span class="owa_installHint"><?php $view->out( \OWA\Core\CoreAPI::t( 'Statistics are bucketed into days using this timezone.' ) ); ?> <?php $view->outMarkup( \OWA\Core\CoreAPI::t( '%s: existing data keeps the day boundaries it was recorded with.' ), '<strong>' . $view->escape( \OWA\Core\CoreAPI::t( 'Changing it later is not retroactive' ) ) . '</strong>' ); ?></span>
+            <?php } ?>
+            <?php if ( (string) $view->get( 'zone_warning' ) !== '' ) { ?>
+            <span class="owa_installWarning" data-ui="install:zone-warning"><?php $view->out( (string) $view->get( 'zone_warning' ) ); ?></span>
             <?php } ?>
         </div>
 
         <div class="owa_installField">
-            <label>Admin User Name</label>
+            <label for="owa_install_user_id"><?php $view->out( \OWA\Core\CoreAPI::t( 'Admin User Name' ) ); ?></label>
             <span class="owa_installInput">
-                <input type="text"size="30" name="<?php echo $view->getNs();?>user_id" value="<?php $view->out( $view->defaults['user_id'] ?? '' );?>">
+                <input type="text" size="30" name="user_id" id="owa_install_user_id" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="<?php $view->out( $view->defaults['user_id'] ?? '' );?>">
             </span>
-            <span class="owa_installHint">The user name to use for login.</span>
+            <span class="owa_installHint"><?php $view->out( \OWA\Core\CoreAPI::t( 'The user name to use for login.' ) ); ?></span>
         </div>
 
         <div class="owa_installField">
-            <label>Email Address</label>
+            <label for="owa_install_email_address"><?php $view->out( \OWA\Core\CoreAPI::t( 'Email Address' ) ); ?></label>
             <span class="owa_installInput">
-                <input type="text"size="30" name="<?php echo $view->getNs();?>email_address" value="<?php $view->out( $view->defaults['email_address'] ?? '' );?>">
+                <input type="email" size="30" name="email_address" id="owa_install_email_address" autocomplete="email" autocapitalize="none" spellcheck="false" value="<?php $view->out( $view->defaults['email_address'] ?? '' );?>">
             </span>
-            <span class="owa_installHint">Where password resets for this account are sent.</span>
+            <span class="owa_installHint"><?php $view->out( \OWA\Core\CoreAPI::t( 'Where password resets for this account are sent.' ) ); ?></span>
         </div>
         
         <div class="owa_installField">
-            <label>Password</label>
+            <label for="owa_install_password"><?php $view->out( \OWA\Core\CoreAPI::t( 'Password' ) ); ?></label>
             <span class="owa_installInput">
-                <input type="password"size="30" name="<?php echo $view->getNs();?>password" value="">
+                <input type="password" size="30" name="password" id="owa_install_password" autocomplete="new-password" value="">
             </span>
-            <span class="owa_installHint">The password for this account.</span>
+            <span class="owa_installHint"><?php $view->out( \OWA\Core\CoreAPI::t( 'The password for this account.' ) ); ?></span>
+            <?php if ( ! \OWA\Core\Lib::isHttps() ) { ?>
+            <span class="owa_installWarning" data-ui="install:http-warning"><?php $view->out( \OWA\Core\CoreAPI::t( 'This page is not served over HTTPS. The password you enter travels unencrypted.' ) ); ?></span>
+            <?php } ?>
         </div>
                 
         <div class="owa_installActions">
             <?php echo $view->createNonceFormField('base.installBase');?>
-            <input type="hidden" value="base.installBase" name="<?php echo $view->getNs();?>action">
-            <input class="owa-button owa_publicSubmit" type="submit" value="Continue"
-                   name="<?php echo $view->getNs();?>save_button">
+            <input type="hidden" value="base.installBase" name="action">
+            <input class="owa-button owa_publicSubmit" type="submit" value="<?php $view->out( \OWA\Core\CoreAPI::t( 'Continue' ) ); ?>"
+                   name="save_button">
         </div>
         
     </form>

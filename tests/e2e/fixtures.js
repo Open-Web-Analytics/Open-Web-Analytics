@@ -40,6 +40,9 @@ const FIXTURE = {
     // companion-grid specs drive an authored report instead of a shipped shape
     // nobody asked for.
     breakdownReportName: 'E2E Broken Out Trend',
+    // Metric boxes with no chart above them (E2E_BOXES_REPORT_NAME), which
+    // draw sparklines. No shipped report has such a widget.
+    boxesReportName: 'E2E Standalone Boxes',
     othersReportOwner: 'owa-e2e-someone-else@example.test',
 
     // The password-CHANGE fixture user (E2E_PWUSER_* in the seeder). OWA has no
@@ -61,11 +64,14 @@ const FIXTURE = {
 
     pwUserId: 'owa-e2e-pwchange@example.test',
     pwOldPassword: 'e2e-PwChange-Old-1!',
-    pwPasskey: '735512bd84ae1f2635e3e89fb7ecc001',
+    // E2E_PWUSER_KEY in the seeder: a key that expires in 2100.
+    pwPasskey: '735512bd84ae1f2635e3e89fb7ecc001.4102444800',
     // Identifiers the CRUD tests CREATE then delete (mirrors E2E_NEW_* in the
     // seeder, which teardown mops up if a test aborts mid-flow).
     newSiteDomain: 'https://owa-e2e-created.example.test',
     newSiteName: 'OWA E2E Created Site',
+    newPropertyDomain: 'owa-e2e-created-property.example.test',
+    newPropertyName: 'OWA E2E Created Property',
     newUserId: 'owa-e2e-created@example.test',
     // Traffic attribution DERIVED from the referring URLs in the $visits table
     // of seed_reporting_fixtures.php. The seeder sets only session_referer;
@@ -73,31 +79,30 @@ const FIXTURE = {
     // these are the real pipeline's output, not values anyone wrote down.
     //
     // Chosen so each medium has a distinct count and nothing is ambiguous:
-    // organic-search 2, referral 1, direct 1.
+    // organic 2, referral 1, (none) 1; direct is (none).
     traffic: {
         sources: ['google.com', 'bing.com', 'news.ycombinator.com'],
         searchTerms: ['open web analytics', 'owa analytics'],
         refererUrl: 'https://news.ycombinator.com/item?id=e2e',
         refererHost: 'news.ycombinator.com',
-        mediums: { 'organic-search': 2, referral: 1, direct: 1 },
+        mediums: { organic: 2, referral: 1, '(none)': 1 },
     },
     // The goal event seeded by seed_reporting_fixtures.php. It has no funnel:
-    // a funnel is not part of a goal any more, it is a visualization.
+    // a funnel is a visualization.
     goal: {
         number: 1,
-        name: 'E2E Signup Funnel',
+        name: 'E2E_Signup_Funnel',
         destination: '/docs',
     },
     /*
      * The funnel VISUALIZATION, seeded separately and naming nothing about the
      * goal above.
      *
-     * The step paths are ones the pageview fixture already walks, in order, so
+     * Each step is a page_view on the path given here (the seeder writes it as
+     * an event step with a page_path condition). The step paths are ones the
+     * pageview fixture already walks, in order, so
      * every stage counts somebody -- a funnel whose stages are all zero would
-     * render and prove nothing about the counting. `/docs` is an ordinary step
-     * here; it used to be a bar the report appended from the goal's own
-     * goal_url, and appending it was the only stage a key mismatch could
-     * silently empty.
+     * render and prove nothing about the counting.
      *
      * The id is not written down: it is minted by the seeder, so the specs find
      * it by NAME on the roster.
@@ -128,33 +133,14 @@ const FIXTURE = {
         elementClass: 'e2e-clickable',
     },
     /*
-     * The actions seeded by seedActions(). The three metrics answer three
-     * different questions and must give three different numbers:
-     *   actions       4  -- how many happened
-     *   uniqueActions 2  -- how many distinct NAMES (submit, cancel)
-     *   actionsValue 22  -- what they were worth (5 + 5 + 2 + 10)
+     * The recordings seeded by seedDomstreams().
      *
-     * Names, groups and labels are LOWERCASE here because the handler
-     * lowercases them on the way in, which is itself worth pinning.
-     */
-    actions: {
-        total: 4,
-        uniqueNames: 2,
-        value: 22,
-        byGroup: { signup: 3, commerce: 1 },
-        byName: { submit: 3, cancel: 1 },
-        labels: ['form-a', 'cart'],
-    },
-    /*
-     * The DOM recordings seeded by seedDomstreams().
-     *
-     * `a` is stored as THREE rows -- one per flush of the tracker's event queue
-     * -- which is what a real recording is. Each row carries the cumulative
-     * elapsed seconds at the moment it was flushed, so the recording's duration
-     * is the LARGEST of them (95) and not their sum (147) or the first written
-     * (12). Those three numbers are all different on purpose: a fixture where
-     * they agree cannot tell a grouped-and-aggregated list from an ungrouped
-     * one.
+     * `a` is stored as THREE chunks -- one per flush of the recorder -- which
+     * is what a real recording is. They start at 0, 30 and 80 seconds and cover
+     * 12, 10 and 15, so the recording's length is where the last one ends (95),
+     * and not the first chunk's 12, the 37 covered, or the 147 the chunk ends
+     * sum to. Those numbers all differ on purpose: a fixture where they agree
+     * cannot tell a grouped-and-aggregated list from an ungrouped one.
      *
      * The two recordings are attached to visits with different mediums, which
      * is what makes the segment filter testable: filtering to `a.medium` must
@@ -163,22 +149,21 @@ const FIXTURE = {
     domstreams: {
         recordings: 2,
         a: {
-            medium: 'organic-search',
+            medium: 'organic',
             page: '/pricing',
-            duration: 95,
-            durationLabel: '0:01:35',
-            segments: 3,
-            bytes: 600,
-            sizeLabel: '600 B',
+            lengthLabel: '0:01:35',
+            wrongLengthLabels: ['0:00:12', '0:00:37', '0:02:27'],
+            events: 12,
+            clicks: 2,
+            keypresses: 1,
         },
         b: {
             medium: 'referral',
             page: '/',
-            duration: 8,
-            durationLabel: '0:00:08',
-            segments: 1,
-            bytes: 90,
-            sizeLabel: '90 B',
+            lengthLabel: '0:00:08',
+            events: 3,
+            clicks: 0,
+            keypresses: 0,
         },
     },
     // Notifications seeded for the header bell. Dismissing is permanent and
@@ -201,21 +186,20 @@ const FIXTURE = {
         toDismissAndReload: 'E2E Notification Three',
         untouched: 'E2E Notification One',
     },
-    // The always-present optional module the module-activation test toggles.
-    toggleModule: 'hello',
+    // The display name of the optional module the module-activation test
+    // toggles: shipped, schemaless, and activated by no constant.
+    toggleModule: 'Maxmind GeoIP',
 };
 
 /**
  * Log in through the real OWA login form as the given user and land
  * authenticated. Leaves the page on the post-login redirect (base.sites).
  *
- * FIELD NAMES ARE UN-NAMESPACED. Admin form fields are emitted through
- * Template::getNs(), which returns the 'app_ns' setting -- empty since the
- * namespace split, because OWA owns its own admin query string and has nothing
- * to collide with. The wire namespace ('ns', still 'owa_') did not move: it
- * names cookies and tracker params. If app_ns is ever given a value again,
- * every selector in this suite goes stale at once, so the field is checked
- * before it is filled and says so rather than timing out forty times.
+ * FIELD NAMES ARE UN-NAMESPACED: OWA owns its own admin query string and has
+ * nothing to collide with. The prefix owa_ is on cookie names and tracker
+ * params. If the form's names ever gain a prefix, every
+ * selector in this suite goes stale at once, so the field is checked before it
+ * is filled and says so rather than timing out forty times.
  *
  * The ENTRY URL below deliberately keeps the legacy '?owa_do=' spelling. The
  * server accepts both, and this is the one place the suite proves that old
@@ -230,9 +214,8 @@ async function loginAs(page, userId, password) {
             [...document.querySelectorAll('form input[name]')].map((i) => i.name)
         );
         throw new Error(
-            'The login form has no un-namespaced user_id field. The admin form '
-            + 'namespace (base.app_ns) has probably moved; every selector in this '
-            + 'suite assumes it is empty. Fields present: ' + JSON.stringify(names)
+            'The login form has no un-namespaced user_id field. Every selector in '
+            + 'this suite assumes bare field names. Fields present: ' + JSON.stringify(names)
         );
     }
 
@@ -256,10 +239,20 @@ async function adminLogin(page) {
 
 /**
  * Log out through the real logout action and land back on the login form.
- * base.logout clears the auth cookie/session and redirects to base.loginForm.
+ * base.logout without a nonce asks first; its Log out button carries one, and
+ * signs out to base.loginForm. Signed out already, it goes straight there.
  */
 async function logout(page) {
     await page.goto('?owa_do=base.logout', { waitUntil: 'networkidle' });
+
+    const confirm = page.getByRole('button', { name: 'Log out' });
+
+    if (await confirm.count()) {
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            confirm.click(),
+        ]);
+    }
 }
 
 /**
@@ -284,17 +277,17 @@ async function openDashboard(page, { period = 'last_thirty_days' } = {}) {
     );
     // The reporting bundle builds charts/grids/selects from AJAX result sets
     // after load; wait for the load-bearing widgets rather than a blind sleep.
-    await page.waitForSelector('tr.jqgrow', { timeout: 20_000 });
+    await page.waitForSelector('tr.owa_gridRow', { timeout: 20_000 });
 }
 
 /**
- * Navigate to a dimension report page and wait for the jQuery-UI tabs widget
- * to build.
+ * Navigate to a dimension report page and wait for its metric-set tabs to
+ * build.
  *
  * Reports are addressed by id -- owa_do=base.report&owa_reportId=<id> -- not by
- * a per-report action. Most of them no longer HAVE one: they are configuration
- * under modules/Base/reports/, rendered by Core\ConfiguredReport. Unlike the dashboard, these pages render
- * the tabbed report layout (owa.report.createTabs -> #report-tabs.ui-tabs).
+ * a per-report action: they are configuration under modules/Base/reports/, rendered by Core\ConfiguredReport. Unlike the dashboard, these pages render
+ * the tabbed report layout (owa.report.createTabs -> OWA.tabs, a tablist named
+ * Metrics).
  * Defaults to Browser Types -- a plain dimension report needing no extra params.
  */
 async function openReport(page, { reportId = 'browsers', period = 'last_thirty_days' } = {}) {
@@ -302,7 +295,7 @@ async function openReport(page, { reportId = 'browsers', period = 'last_thirty_d
         `?owa_do=base.report&owa_reportId=${reportId}&owa_siteId=${FIXTURE.siteId}&owa_period=${period}`,
         { waitUntil: 'networkidle' }
     );
-    await page.waitForSelector('#report-tabs.ui-tabs', { timeout: 20_000 });
+    await page.getByRole('tablist', { name: 'Metrics' }).waitFor({ timeout: 20_000 });
 }
 
 /**
@@ -310,8 +303,8 @@ async function openReport(page, { reportId = 'browsers', period = 'last_thirty_d
  *
  * The control that gets drawn as tabs is the METRIC SET picker, and it only
  * appears on a report that offers more than one way to measure its dimension.
- * A report declaring its own `metrics` is measured one way, so #report-tabs
- * never gains the .ui-tabs class and openReport() above would time out waiting
+ * A report declaring its own `metrics` is measured one way, so it draws no
+ * tab list and openReport() above would time out waiting
  * for a widget that is never built. That family is content-based (Pages,
  * Products, Transactions...) where a session tab would be meaningless.
  *
@@ -322,7 +315,7 @@ async function openReportNoTabs(page, { reportId, period = 'last_thirty_days' } 
         `?owa_do=base.report&owa_reportId=${reportId}&owa_siteId=${FIXTURE.siteId}&owa_period=${period}`,
         { waitUntil: 'networkidle' }
     );
-    await page.waitForSelector('.ui-jqgrid', { timeout: 20_000 });
+    await page.waitForSelector('.owa_gridTable', { timeout: 20_000 });
 }
 
 /**
@@ -417,9 +410,8 @@ function declaredReportParams(reportId) {
  * Restricted to modules that are ACTIVE. A module registers its reports from
  * registerReports(), which only runs for modules in the active list, so a
  * definition shipped by an inactive one is a file on disk and not a report
- * anybody can open. Sweeping it means waiting twenty seconds for a widget that
- * was never going to be drawn and calling that a rendering failure -- which is
- * what happened the first time the example module shipped one.
+ * anybody can open. Sweeping it would wait twenty seconds for a widget that is
+ * never drawn and call that a rendering failure.
  *
  * base is the only module active on a default install; ACTIVE_MODULES lets a
  * spec that activates another one sweep its reports too.
@@ -456,8 +448,37 @@ function configuredReportIds() {
     return ids.sort();
 }
 
+/**
+ * The orange in the logo, as getComputedStyle() reports it. The UI's accent
+ * (--owa-accent) must be this colour, so the specs read it from the SVG rather
+ * than repeating a value that can drift from it.
+ */
+function logoOrange() {
+    const fs = require('fs');
+    const path = require('path');
+
+    const svg = fs.readFileSync(path.join(__dirname, '..', '..', 'modules', 'Base', 'i', 'owa-logo.svg'), 'utf8');
+    const hex = [...new Set(svg.match(/#[0-9a-f]{6}\b/gi).map((h) => h.toLowerCase()))]
+        .find((h) => parseInt(h.slice(1, 3), 16) > 200 && parseInt(h.slice(5, 7), 16) < 100);
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+    return `rgb(${r}, ${g}, ${b})`;
+}
+
+/**
+ * The element a test names by its data-ui hook, `part:name` -- the locator to
+ * use where a role or label cannot single it out (`ui(page, 'kpi:visits')`,
+ * `ui(page, 'grid-row')`). Styling classes are not locators: they change with
+ * the look.
+ */
+function ui(scope, name) {
+    return scope.locator(`[data-ui="${name}"]`);
+}
+
 module.exports = {
     FIXTURE,
+    ui,
+    logoOrange,
     login,
     loginAs,
     adminLogin,

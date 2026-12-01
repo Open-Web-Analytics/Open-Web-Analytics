@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openConfiguredReport, configuredReportIds } = require('./fixtures');
 
@@ -7,50 +9,24 @@ const { FIXTURE, login, openConfiguredReport, configuredReportIds } = require('.
  * The rest of the suite verifies the JavaScript a report EMITS -- the
  * characterization fixtures record the query URLs, the explorer commands and
  * the load calls, and a test can read them without a browser. None of that
- * proves the emitted script RUNS.
- *
- * That distinction has already cost this project once. base.reportEcommerce
- * set sort='actions', neither a metric it queried nor a dimension it grouped
- * on; the unresolvable sort arrived as a null sortColumn, jqGrid called
- * .toLowerCase() on it, and the grid threw while building. The page still
- * rendered. The only trace was the browser console, which nothing was
- * watching.
- *
- * The reports converted to configuration are exactly where that class of bug
- * would land now, and until this spec existed only five of the fifty-three
- * were ever opened in a browser.
+ * proves the emitted script RUNS: a script that throws while building a grid
+ * still leaves a rendered page, and the only trace is the browser console.
  *
  * Prereq: run `php tests/e2e/seed_reporting_fixtures.php seed` first.
  */
 test.describe('every configured report renders in a browser', () => {
 
     /**
-     * One test, not fifty-three.
-     *
-     * A test per report would give a nicer failure name, but it would also log
-     * in fifty-three times and pay a fresh browser context for each. Sweeping
-     * in one context and COLLECTING the failures gets the same information --
-     * the assertion names every offending report rather than dying on the
-     * first -- for one login.
-     */
-    /**
      * A grid does not offer a picker for a column nobody can see.
      *
      * transactions is grouped by timestamp AND transactionId with timestamp in
-     * excludeColumns -- it is there only so the rows can carry it. The bar drew
-     * a picker for it all the same, so a grid showing one column offered two
-     * pickers and the second named a column that is not in the table.
+     * excludeColumns -- it is there only so the rows can carry it. A picker for
+     * it would name a column that is not in the table.
      *
      * transactions rather than action-group, which has the same shape but takes
      * a parameter: opened with a sentinel it matches nothing and draws no grid
-     * to carry a bar, so it cannot answer this either.
-     *
-     * This has now moved twice, both times because its subject became a
-     * grid-card: first from Top Content, then from Top Referrers. A card draws
-     * no explorer bar at all, so it cannot answer this question -- and the
-     * dashboard no longer has a grid with a hidden dimension on it, which is why
-     * this lives here with the other configured-report checks rather than in the
-     * dashboard spec.
+     * to carry a bar, so it cannot answer this either. A grid-card draws no
+     * explorer bar at all.
      */
     test('a grid with a hidden dimension shows one picker and a plus', async ({ page }) => {
 
@@ -58,8 +34,8 @@ test.describe('every configured report renders in a browser', () => {
         await openConfiguredReport(page, { reportId: 'transactions' });
 
         const bars = await page.locator('.owa_reportGridItem').evaluateAll((els) => els.map((e) => ({
-            slots: e.querySelectorAll('.owa_dimSlot').length,
-            add: e.querySelectorAll('.owa_dimAdd').length,
+            slots: e.querySelectorAll('.owa_gridDimButton').length,
+            add: e.querySelectorAll('.owa_gridDimAdd').length,
         })).filter((r) => r.slots || r.add));
 
         expect(bars.length, 'transactions drew no explorer bar to count pickers on')
@@ -69,12 +45,27 @@ test.describe('every configured report renders in a browser', () => {
         expect(bars[0].add).toBe(1);
     });
 
+    /**
+     * One test, not one per report.
+     *
+     * A test per report would give a nicer failure name, but it would also log
+     * in once per report and pay a fresh browser context for each. Sweeping
+     * in one context and COLLECTING the failures gets the same information --
+     * the assertion names every offending report rather than dying on the
+     * first -- for one login.
+     */
     test('no configured report raises a browser console error', async ({ page }) => {
         test.setTimeout(300_000);
 
         const ids = configuredReportIds();
 
-        expect(ids.length, 'no report definitions were found to sweep').toBeGreaterThan(40);
+        // Every definition Base ships is swept, and there is at least one.
+        const shipped = fs.readdirSync(path.join(__dirname, '..', '..', 'modules', 'Base', 'reports'))
+            .filter((f) => f.endsWith('.json'))
+            .map((f) => f.slice(0, -'.json'.length));
+
+        expect(shipped.length, 'no report definitions were found to sweep').toBeGreaterThan(0);
+        expect(ids).toEqual(expect.arrayContaining(shipped));
 
         await login(page);
 
@@ -106,18 +97,55 @@ test.describe('every configured report renders in a browser', () => {
     });
 
     /**
-     * The widget types that only Traffic uses.
-     *
-     * `pie` and `metric-boxes` were added when traffic became configuration
-     * and are the newest code in the renderer. Traffic is also the only report
-     * whose widgets each constrain to different rows, so it exercises the
-     * per-widget constraint path end to end.
+     * The Forms report constrains on a regular expression,
+     * eventName=~^form_(start|submit)$, the only shipped report that does. The
+     * pattern rides the widgets' queries to base.reportQueryAjax as a
+     * dimension filter, so this watches those requests: each must carry the
+     * pattern intact and come back without an error.
      */
+    test('the Forms report queries through its pattern constraint', async ({ page }) => {
+
+        const queries = [];
+
+        page.on('response', (r) => {
+            const request = r.request();
+
+            if (/[?&](owa_)?do=base\.reportQueryAjax(&|$)/.test(r.url())
+                    && (request.postData() || '').includes('form_(start|submit)')) {
+                queries.push({ body: JSON.parse(request.postData()), response: r });
+            }
+        });
+
+        await login(page);
+        await openConfiguredReport(page, { reportId: 'forms' });
+        await page.waitForLoadState('networkidle');
+
+        expect(queries.length, 'no request carried the Forms constraint').toBeGreaterThan(0);
+
+        for (const q of queries) {
+
+            const asked = JSON.stringify(q.body);
+
+            expect(q.body.dimensionFilters, 'the pattern lost its anchors on the way')
+                .toContainEqual({ dimension: 'eventName', operator: '=~', value: '^form_(start|submit)$' });
+            // The action answers a report query with 200.
+            expect(q.response.ok(), asked).toBe(true);
+
+            const body = await q.response.json();
+
+            expect(body.error, asked).toBeNull();
+            expect(body.data.errors, asked).toEqual([]);
+            expect(body.data.request_errors || [], asked).toEqual([]);
+            // ...and the server read the same pattern the browser sent.
+            expect(body.data.queryParams.constraints).toBe('eventName=~^form_(start|submit)$');
+        }
+    });
+
     /**
-     * The goals report is the first definition whose metrics are DERIVED per
-     * site: the boxes measure one metric per goal the site has configured, so
-     * a static list could not express them. Nothing but a browser against a
-     * seeded goal exercises that resolution end to end.
+     * The goals report measures goal events: the rows ingest adds, named by
+     * the goal event definition and flagged is_goal_event, for events that met
+     * an active definition. The seeded definition is declared before the seeded
+     * page views, so the /docs views add goal events.
      */
     test.describe('the goals report measures the goals this site has', () => {
 
@@ -131,36 +159,42 @@ test.describe('every configured report renders in a browser', () => {
                 .toBeVisible({ timeout: 20_000 });
         });
 
-        test('the Goal Performance panel draws a box for the seeded goal', async ({ page }) => {
-            // The panel exists only because the site has an active goal. On a
-            // site with none the widget is dropped rather than drawn empty,
-            // which is why this asserts a BOX and not merely the container.
-            const box = page.locator('#goalMetrics .owa_metricInfobox').first();
+        /**
+         * A definition's goal events are rows named by it, so the grid is the
+         * event name over the goal event rows, a row per channel that brought
+         * them, with their count and value beside it. The total is the trend's;
+         * the report has no separate count box.
+         */
+        test('the Goal Events grid lists the goal event by name and channel', async ({ page }) => {
+            await expect(page.locator('#goalMetrics')).toHaveCount(0);
 
-            await expect(box).toBeVisible({ timeout: 20_000 });
+            const rows = page.locator('#goal-events tr.owa_gridRow', { hasText: 'E2E_Signup_Funnel' });
 
-            // Labelled by the METRIC, which names the goal -- not by the
-            // panel. A panel measuring one metric per goal that labelled every
-            // box "Goal Performance" would say nothing about which goal.
-            await expect(box).toContainText(FIXTURE.goal.name);
-            await expect(box).not.toContainText('Goal Performance');
-        });
+            await expect(rows.first()).toBeVisible({ timeout: 20_000 });
 
-        test('the panel keeps its own section header', async ({ page }) => {
-            // The header is the widget's, drawn like any other widget's,
-            // because the boxes no longer borrow the title.
-            await expect(page.locator('.owa_reportSectionHeader', { hasText: 'Goal Performance' }).first())
-                .toBeVisible({ timeout: 20_000 });
+            const channels = ['Organic Search', 'Referral', 'Direct', '(unknown)'];
+            let goalEvents = 0;
+
+            // By column, not position: a rank cell leads each row.
+            for (const cells of await rows.evaluateAll((trs) => trs.map((tr) => ({
+                channel: tr.querySelector('td[data-column="attributedChannel"]').innerText.trim(),
+                goalEvents: tr.querySelector('td[data-column="goalEvents"]').firstChild.textContent,
+                hasValue: tr.querySelector('td[data-column="goalValue"]') !== null,
+            })))) {
+                expect(channels, `a goal row's channel: ${cells.channel}`).toContain(cells.channel);
+                expect(cells.hasValue, 'Goal Value sits beside Goal Events').toBe(true);
+                goalEvents += Number(cells.goalEvents.replace(/[^0-9]/g, ''));
+            }
+
+            expect(goalEvents).toBeGreaterThan(0);
         });
 
         /**
          * The way to a funnel is the nav, not a link on this report.
          *
-         * The goals report used to carry a Related Reports widget pointing at
-         * goal-funnel. A funnel is not a report any more -- it is a
-         * visualization, one somebody made, and there is no single one to
-         * point at. So the route is the Visualizations group in the left-hand
-         * nav, which lists the ones that exist.
+         * A funnel is a visualization, one somebody made, and there is no
+         * single one to point at. So the route is Custom Reports in the rail,
+         * whose list holds the funnels that exist.
          *
          * Asserted rather than left as an absence: a reader looking at goal
          * performance and wanting to see the path to it must still have
@@ -173,11 +207,18 @@ test.describe('every configured report renders in a browser', () => {
             ).toHaveCount(0);
 
             await expect(
-                page.locator('.owa_admin_nav_topmenu', { hasText: 'Visualizations' })
+                page.locator('.owa_rail').getByRole('link', { name: 'Custom Reports', exact: true })
             ).toHaveCount(1);
         });
     });
 
+    /**
+     * The widget types that only Traffic uses.
+     *
+     * Traffic is the only report
+     * whose widgets each constrain to different rows, so it exercises the
+     * per-widget constraint path end to end.
+     */
     test.describe('the traffic report draws its widgets', () => {
 
         test.beforeEach(async ({ page }) => {
@@ -194,23 +235,19 @@ test.describe('every configured report renders in a browser', () => {
         });
 
         /**
-         * THREE pies, each into its own container.
+         * TWO share charts, each into its own container.
          *
-         * The report splits its visits three ways -- by medium, by source, by
-         * campaign -- and draws each split as its own chart. Three widgets of
-         * one type on one report is the case that catches a template writing
-         * them all into the first container, or into a container it names from
-         * the type rather than from the widget: the traffic report used to
-         * have three metric-boxes widgets and that is exactly the bug they
-         * were guarding, so the guard follows the shape rather than the type.
-         *
-         * Campaign has no canvas ASSERTED and that is deliberate -- see the
-         * empty-pie test below.
+         * The report splits its visits by channel and by campaign and draws
+         * each split as its own chart. Two widgets of one type on one report
+         * is the case that catches a template writing them all into the first
+         * container, or into a container it names from the type rather than
+         * from the widget.
          */
-        test('each pie draws into its own container', async ({ page }) => {
+        test('each share chart draws into its own container', async ({ page }) => {
+            await expect(page.locator('#traffic-sources-source'), 'the Sources chart repeated Top Sources').toHaveCount(0);
+
             for (const [container, title] of [
-                ['traffic-sources',          'Mediums'],
-                ['traffic-sources-source',   'Sources'],
+                ['traffic-sources',          'Channels'],
                 ['traffic-sources-campaign', 'Campaigns'],
             ]) {
                 const widget = page.locator(`#${container}`).locator('xpath=ancestor::*[contains(@class,"owa_widget-pie")][1]');
@@ -218,48 +255,56 @@ test.describe('every configured report renders in a browser', () => {
                 await expect(widget, `${container} is not in a pie widget`)
                     .toHaveCount(1, { timeout: 20_000 });
 
-                await expect(widget.locator('.owa_reportSectionHeader'))
+                await expect(widget.locator('.owa_reportSectionTitle'))
                     .toHaveText(title);
             }
 
-            // The two the fixture attributes traffic to actually paint.
-            for (const container of ['traffic-sources', 'traffic-sources-source']) {
-                await expect(page.locator(`#${container} canvas`).first(),
-                    `${container} painted no canvas`).toBeVisible({ timeout: 20_000 });
-            }
+            await expect(page.locator('#traffic-sources .owa_shareRow').first(),
+                'traffic-sources drew no rows').toBeVisible({ timeout: 20_000 });
+
+            /*
+             * No fixture visit is tagged with a campaign, so Campaigns has
+             * nothing to draw. An untagged visit's campaign is a placeholder
+             * named for its medium -- (organic), (direct), (referral) -- and
+             * charting those was the Channels chart a second time.
+             */
+            const campaigns = page.locator('#traffic-sources-campaign');
+
+            await expect(campaigns).toContainText(/no data/i, { timeout: 20_000 });
+            await expect(campaigns.locator('.owa_shareRow')).toHaveCount(0);
         });
 
         /**
-         * A pie with nothing to draw says so, rather than drawing nothing.
+         * A share chart with nothing to draw says so, rather than drawing nothing.
          *
-         * The fixture attributes no campaign to any visit, so the campaign pie
-         * is the one shipped widget on a seeded report with an empty result
-         * set. An empty pie that painted a blank canvas -- or an empty panel
-         * with no message at all -- reads as a broken widget rather than as an
-         * answer, and the two are indistinguishable from outside.
+         * Every share chart on the report has rows for the fixture's own
+         * period, so the empty case is the same report over a week with no
+         * traffic at all. An empty panel with no message reads as a broken
+         * widget rather than as an answer.
          */
-        test('a pie with no data says so instead of drawing', async ({ page }) => {
-            const empty = page.locator('#traffic-sources-campaign');
+        test('a share chart with no data says so instead of drawing', async ({ page }) => {
+            const drawn = page.locator('#traffic-sources');
+
+            /*
+             * The fixture's period first, and what stops the rest from passing
+             * on a report where every chart is always empty: this one has rows
+             * and does NOT carry the message.
+             */
+            await expect(drawn.locator('.owa_shareRow').first()).toBeVisible({ timeout: 20_000 });
+            await expect(drawn).not.toContainText(/no data/i);
+
+            await openConfiguredReport(page, {
+                reportId: 'traffic',
+                period: 'date_range',
+                params: { startDate: '20100104', endDate: '20100110' },
+            });
+
+            const empty = page.locator('#traffic-sources');
 
             await expect(empty).toContainText(/no data/i, { timeout: 20_000 });
 
-            /*
-             * ...and no slices to read it against. flot builds its two
-             * canvases either way -- they are just painted blank -- so the
-             * canvas is not the difference. The LEGEND is: one entry per
-             * slice, and an empty pie has none.
-             */
-            await expect(empty.locator('.legend tr')).toHaveCount(0);
-
-            /*
-             * The other half of the same question, and what stops the above
-             * from passing on a report where every pie is empty: the pie next
-             * to it has slices and does NOT carry the message.
-             */
-            const drawn = page.locator('#traffic-sources');
-
-            await expect(drawn.locator('.legend tr').first()).toBeVisible({ timeout: 20_000 });
-            await expect(drawn).not.toContainText(/no data/i);
+            // ...and no rows to read it against.
+            await expect(empty.locator('.owa_shareRow')).toHaveCount(0);
         });
 
         /**
@@ -271,58 +316,52 @@ test.describe('every configured report renders in a browser', () => {
          * rendered" from "the widget rendered the right query".
          */
         test('the entry pages card lists the pages traffic arrived on', async ({ page }) => {
-            await expect(page.locator('#entry-pages tr.jqgrow').first(),
+            await expect(page.locator('#entry-pages tr.owa_gridRow').first(),
                 'entry-pages drew no rows').toBeVisible({ timeout: 20_000 });
 
-            await expect(page.locator('#entry-pages')).toContainText(FIXTURE.pageTitles[0]);
+            /*
+             * By PATH, as the Entry Pages report it opens groups, so a row on
+             * the card is a row there. The cell is compared whole: '/' is in
+             * every path.
+             */
+            const cells = page.locator('#entry-pages tr.owa_gridRow td[data-column="landingPage"]');
+
+            await expect(cells.filter({ hasText: new RegExp('^' + FIXTURE.pagePaths[0] + '$') })).toHaveCount(1);
         });
 
         test('the referring sites card lists the referring host', async ({ page }) => {
-            await expect(page.locator('#referring-sites tr.jqgrow').first(),
+            await expect(page.locator('#referring-sites tr.owa_gridRow').first(),
                 'referring-sites drew no rows').toBeVisible({ timeout: 20_000 });
 
             /*
-             * By SITE, not by page. The old grid on this report groups by
-             * referral page URL and is still here, so a card that had taken
-             * the wrong dimension would show the same host inside a full URL
-             * and read as correct. The cell is compared whole.
-             *
+             * By SITE, not by page. The grid on this report groups by referral page
+             * URL, so a card that had taken the wrong dimension would show the same
+             * host inside a full URL and read as correct. The cell is compared whole.
              */
-            const cells = page.locator('#referring-sites tr.jqgrow td[aria-describedby$="referralWebSite"]');
+            const cells = page.locator('#referring-sites tr.owa_gridRow td[data-column="sessionSource"]');
 
             await expect(cells.filter({ hasText: FIXTURE.traffic.refererHost }))
                 .toHaveCount(1);
 
             /*
-             * ...and it leads to the report about the same thing.
-             *
-             * This link did not exist at first: Referring Web Sites grouped by
-             * referral page URL, so a card of SITES leading there was a link
-             * the report builder itself refuses to offer -- a fuller report
-             * has to be about the dimension the card shows. The report was
-             * repointed at referralWebSite, which is what its nav entry had
-             * always called it, and the link followed.
+             * ...and it leads to the report about the same thing: a fuller report
+             * has to be about the dimension the card shows, so the link goes to the
+             * report grouped by referralWebSite.
              */
             const more = page.locator('#referring-sites')
                 .locator('xpath=ancestor::*[contains(@class,"owa_widget-grid-card")][1]')
-                .locator('.owa_moreLinks a');
+                .locator('[data-ui="card-full-report"]');
 
             await expect(more).toHaveAttribute( 'href', /reportId=referring-sites/ );
         });
 
-        test('the countries card links to the geolocation report', async ({ page }) => {
-            await expect(page.locator('#visitor-countries tr.jqgrow').first(),
-                'visitor-countries drew no rows').toBeVisible({ timeout: 20_000 });
-
-            const more = page.locator('#visitor-countries')
-                .locator('xpath=ancestor::*[contains(@class,"owa_widget-grid-card")][1]')
-                .locator('.owa_moreLinks a');
-
-            await expect(more).toHaveAttribute( 'href', /reportId=geolocation/ );
+        test('countries are on the visitors overview, not here', async ({ page }) => {
+            await expect(page.locator('#entry-pages tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+            await expect(page.locator('#visitor-countries')).toHaveCount(0);
         });
 
         test('the sources grid lists the seeded sources', async ({ page }) => {
-            const grid = page.locator('#top-sources .ui-jqgrid');
+            const grid = page.locator('#top-sources .owa_gridTable');
 
             await expect(grid, 'top-sources built no grid').toHaveCount(1, { timeout: 20_000 });
 
@@ -332,20 +371,11 @@ test.describe('every configured report renders in a browser', () => {
         });
 
         /*
-         * NO referrals test either: Top Referrals was a duplicate of the
-         * dashboard's Top Referrers card and is off this report. Referring Web
-         * Sites, which is what the report keeps, is covered by the grid-card
-         * assertions above.
-         *
-         * NO keywords test and NO related-reports test here any more: Top
-         * Keywords and the links block are off this report.
-         *
-         * Neither property went with them. That a widget's declared constraint
-         * reaches its query is measured on the dashboard, where #top-referers
-         * is constrained to medium==referral and the assertion is its row COUNT
-         * -- of the four seeded visits only the referral may arrive. That a
-         * links block prints its heading once is measured on the goals report,
-         * which still has one.
+         * That a widget's declared constraint reaches its query is measured on
+         * the dashboard, where #top-referers is constrained to medium==referral and
+         * the assertion is its row COUNT -- of the four seeded visits only the
+         * referral may arrive. That a links block prints its heading once is
+         * measured on the goals report.
          */
     });
 });
@@ -353,12 +383,10 @@ test.describe('every configured report renders in a browser', () => {
 /**
  * A widget has a floor.
  *
- * The report grid is twelve tracks of minmax(0, 1fr), and a quarter-width card
- * on a 1280-wide laptop was 213px: twelve tracks and eleven 20px gaps leave
- * 64px a track. It did not overflow -- .owa_reportGridItem sets min-width:0, so
- * the widget shrank and its table scrolled inside it -- which is the worst
- * shape for a layout bug to take. The report looks intact and is unreadable,
- * and nothing in the console says a word.
+ * The report grid is twelve tracks of minmax(0, 1fr), so a quarter-width card on
+ * a 1280-wide laptop would be 213px. It would not overflow -- .owa_reportGridItem
+ * sets min-width:0, so the widget shrinks and its table scrolls inside it: the
+ * report looks intact and is unreadable, and nothing in the console says a word.
  *
  * The floor is held by container queries that promote a widget's SPAN as the
  * container narrows, because a min-width on a grid item cannot hold it: a
@@ -366,8 +394,7 @@ test.describe('every configured report renders in a browser', () => {
  * overflows into its neighbour rather than widening the track.
  *
  * Which makes this a test only a browser can run. The span classes are static
- * and a PHP test can read them; what they RESOLVE to at a given width is the
- * thing that was broken.
+ * and a PHP test can read them; what they RESOLVE to at a given width is not.
  */
 test.describe('the report grid gives every widget a usable width', () => {
 
@@ -440,16 +467,8 @@ test.describe('the report grid gives every widget a usable width', () => {
      * The grid has to still BE a grid inside a tab.
      *
      * On a report rendered per metric set the tab PANEL is the grid -- one
-     * panel per set, each holding that set's widgets -- and jQuery-UI's
-     * `.ui-tabs .ui-tabs-panel { display: block }` is two classes to
-     * `.owa_reportGrid`'s one. It won on every tabbed report: the tracks were
-     * never created and every widget was a full-width block.
-     *
-     * It stayed invisible because every widget on every tabbed report was full
-     * width anyway, so a grid of one column per row looked exactly like the
-     * grid working. The first half-width widget on a tabbed report is what
-     * would have found it, which is a long time to wait for a stylesheet to be
-     * checked.
+     * panel per set, each holding that set's widgets -- so a tab rule that
+     * outranks `.owa_reportGrid` would leave every widget a full-width block.
      */
     test('a tabbed report lays its widgets out on the grid', async ({ page }) => {
         await login(page);
@@ -463,13 +482,9 @@ test.describe('the report grid gives every widget a usable width', () => {
             { waitUntil: 'networkidle' }
         );
 
-        await page.waitForSelector('#report-tabs.ui-tabs', { timeout: 20_000 });
-
-        const panel = page.locator('#report-tabs > div.owa_reportGrid').first();
-        await expect(panel).toBeAttached();
-
         // It is a tab panel...
-        await expect(panel).toHaveClass(/ui-tabs-panel/);
+        const panel = page.getByRole('tabpanel');
+        await expect(panel).toBeVisible({ timeout: 20_000 });
 
         // ...and a grid of twelve tracks, which is the part that was lost.
         const layout = await panel.evaluate(el => ({
@@ -532,7 +547,7 @@ test.describe('the report grid gives every widget a usable width', () => {
         };
 
         // Wide enough for all five: nothing hidden either way, so no arrows.
-        const wide = await carousel(1600);
+        const wide = await carousel(1800);
 
         expect(wide.boxes).toBeGreaterThanOrEqual(4);
         expect(wide.rows, 'the boxes wrapped instead of staying on one line').toBe(1);
@@ -541,7 +556,9 @@ test.describe('the report grid gives every widget a usable width', () => {
         expect(wide.forward, 'a forward arrow with nothing to the right').toBe(false);
 
         // Narrow enough that they do not fit -- same count, still one line.
-        const start = await carousel(1100);
+        // The dashboard's Site Metrics card is full width, so that takes a
+        // phone-sized viewport: 640px overflows and 900px does not.
+        const start = await carousel(640);
 
         expect(start.boxes).toBe(wide.boxes);
         expect(start.rows, 'the boxes wrapped instead of scrolling').toBe(1);
@@ -598,35 +615,20 @@ test.describe('the report grid gives every widget a usable width', () => {
     /**
      * AN EMPTY PERIOD IS A CHART OF ZERO.
      *
-     * It used to replace the whole widget with a line of text and collapse it
-     * to 50px, so a report with no data changed SHAPE and the reader had to
-     * work out whether the chart was missing or the data was.
+     * Drawn as a real trend, with a point per day of the period and every one
+     * of them zero. For a count that IS the answer rather than a stand-in for
+     * one -- and the days come from the period the result set was queried for,
+     * which is the only place they can come from when the rows are empty.
      *
-     * Drawn as a real trend instead, with a point per day of the period and
-     * every one of them zero. For a count that IS the answer rather than a
-     * stand-in for one -- and the days come from the period the result set was
-     * queried for, which is the only place they can come from when the rows are
-     * empty.
-     *
-     * WHICH REPORT IS EMPTY IS A FIXTURE FACT, AND IT MOVED.
-     *
-     * This used the Clicks report, on the grounds that the fixture seeded no
-     * clicks. It seeds six now -- the click reports had no coverage precisely
-     * because nothing produced a click -- so the Clicks report is a chart of
-     * real data and no longer says anything about the empty case.
-     *
-     * Pointed at Feeds instead, which nothing seeds: feedRequests, feedReaders
-     * and feedSubscriptions have no fixture and no handler firing in this
-     * suite. Moved rather than weakened, per the note that used to be here: an
-     * empty-state test whose subject stopped being empty should change subject,
-     * not lower its standards.
+     * The Feeds report is the empty one: feedRequests, feedReaders and
+     * feedSubscriptions have no fixture and no handler firing in this suite.
      */
     test('a trend with no data is drawn as a zero-filled period', async ({ page }) => {
         await login(page);
         await page.setViewportSize({ width: 1500, height: 1200 });
 
         await page.goto(
-            `?owa_do=base.report&owa_reportId=feeds&owa_siteId=${FIXTURE.siteId}`
+            `?owa_do=base.report&owa_reportId=scroll-depth&owa_siteId=${FIXTURE.siteId}`
             + '&owa_period=last_thirty_days',
             { waitUntil: 'networkidle' }
         );
@@ -705,39 +707,39 @@ test.describe('the report grid gives every widget a usable width', () => {
             const card = document.querySelector('.owa_widget-trend-card');
             const chart = card.querySelector('.owa_trendChart');
             const plot = card.querySelector('.owa_areaChart');
+            // The chart element also holds the day/month control's row over the
+            // plot and the legend under it: those are not space the plot left.
+            const outer = (el) => {
+                if (!el) return 0;
+                const cs = getComputedStyle(el);
+                return el.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
+            };
 
             return {
                 card: Math.round(card.getBoundingClientRect().height),
                 chart: Math.round(chart.getBoundingClientRect().height),
                 plot: Math.round(plot.getBoundingClientRect().height),
+                around: Math.round(outer(chart.querySelector('.owa_chartHead')) + outer(chart.querySelector('.owa_chartLegend'))),
             };
         });
 
-        // Comfortably past the 125px default the chart used to draw at.
+        // Comfortably past the 125px default height.
         expect(m.plot, 'the chart is still at its default height').toBeGreaterThan(180);
 
-        // ...and the plot really is filling the space the chart element has.
-        expect(m.chart - m.plot).toBeLessThanOrEqual(12);
+        // ...and the plot really is filling the space the chart element has
+        // under its control row and over its legend.
+        expect(m.chart - m.around - m.plot).toBeLessThanOrEqual(12);
 
         // The chart is the biggest part of the card, which is what "fills" means.
         expect(m.chart).toBeGreaterThan(m.card / 2);
     });
 
     /**
-     * A CARD IS A PANEL, and stays one when the data is thin.
-     *
-     * A card and a pie are bounded things you read at a glance and then follow
-     * to the full report -- so they carry a border, a background and a floor
-     * under their height. A full-width table or trend is not that; it is the
-     * page itself, and a box round it would be a box round everything.
-     *
-     * The FLOOR is the part a fixture cannot fake convincingly, so it is the
-     * part asserted hardest. align-items:stretch already makes a row uniform,
-     * but a row holding only short widgets was still short: the dashboard's
-     * Top Content has four rows in it, and drew a panel barely taller than its
-     * own heading. A card is the same object whether or not the data filled it.
+     * A widget is a section of the page, not a panel: no border, no background
+     * of its own, and its full-report link on its heading's line -- a card's
+     * at its foot, under its rows.
      */
-    test('a card and a pie are panels with a floor under their height', async ({ page }) => {
+    test('widgets are sections, with no panel round them', async ({ page }) => {
         await login(page);
         await page.setViewportSize({ width: 1600, height: 1500 });
 
@@ -747,206 +749,69 @@ test.describe('the report grid gives every widget a usable width', () => {
             { waitUntil: 'networkidle' }
         );
 
-        await page.waitForSelector('.owa_widget-pie canvas', { timeout: 20_000 });
-        await page.waitForTimeout(1200);
+        await page.waitForSelector('.owa_widget-pie .owa_shareChart', { timeout: 20_000 });
 
         const widgets = await page.evaluate(() =>
             [...document.querySelectorAll('.owa_reportGridItem')].map((el) => {
 
                 const cs = getComputedStyle(el);
+                const head = el.querySelector('.owa_reportSectionHeader');
+                const more = el.querySelector('.owa_moreLinks');
+                const body = el.querySelector('.owa_widgetBody');
 
                 return {
                     type: (el.className.match(/owa_widget-([a-z-]+)/) || [])[1] || '',
-                    height: Math.round(el.getBoundingClientRect().height),
                     border: cs.borderTopWidth,
-                    radius: parseInt(cs.borderTopLeftRadius, 10),
-                    padding: parseInt(cs.paddingTop, 10),
                     background: cs.backgroundColor,
+                    // How far the link's middle is from the heading's: 0 on one line.
+                    linkOffset: head && more
+                        ? Math.abs((head.getBoundingClientRect().top + head.getBoundingClientRect().bottom)
+                            - (more.getBoundingClientRect().top + more.getBoundingClientRect().bottom)) / 2
+                        : null,
+                    linkInHead: !! (head && more && head.contains(more)),
+                    linkUnderBody: !! (body && more
+                        && more.getBoundingClientRect().top >= body.getBoundingClientRect().bottom - 1),
                 };
             }));
 
-        const cards = widgets.filter((w) =>
-            ['grid-card', 'trend-card', 'pie'].includes(w.type));
-
-        const plain = widgets.filter((w) => w.type === 'grid');
-
-        // The fixture has to contain both kinds or this proves nothing.
-        expect(cards.length).toBeGreaterThanOrEqual(3);
-        expect(plain.length).toBeGreaterThanOrEqual(1);
-
-        for (const c of cards) {
-
-            expect(c.border, `${c.type} has no border`).toBe('1px');
-            expect(c.radius, `${c.type} has square corners`).toBeGreaterThan(0);
-            expect(c.background, `${c.type} is not explicitly white`).toBe('rgb(255, 255, 255)');
-
-            // Content must not abut the edge.
-            expect(c.padding, `${c.type} has no padding inside its border`)
-                .toBeGreaterThanOrEqual(10);
-
-            expect(c.height, `${c.type} is below the floor`).toBeGreaterThanOrEqual(320);
+        // The fixture has to contain each kind or this proves nothing.
+        for (const type of ['grid', 'grid-card', 'trend-card', 'pie']) {
+            expect(widgets.filter((w) => w.type === type).length, `no ${type} widget`).toBeGreaterThanOrEqual(1);
         }
 
-        // ...and a full-width table is a panel too, so a report reads as a set
-        // of panels rather than two kinds of thing.
-        for (const p of plain) {
-            expect(p.border, 'a grid did not get the panel border').toBe('1px');
-            expect(p.height, 'a grid is below the floor').toBeGreaterThanOrEqual(320);
+        for (const w of widgets) {
+            expect(w.border, `${w.type} has a border`).toBe('0px');
+            expect(w.background, `${w.type} has a background`).toBe('rgba(0, 0, 0, 0)');
         }
 
-        /*
-         * The FOOTER sits on the panel's floor. A panel has a floor under its
-         * height, so a four-row table leaves space below it -- and the pager
-         * and the "View Full Report" link were landing against the last row
-         * with the rest of the panel empty underneath.
-         */
-        const footers = await page.evaluate(() =>
-            [...document.querySelectorAll('.owa_reportGridItem')]
-                .map((el) => {
-                    const more = el.querySelector('.owa_moreLinks');
-                    if (!more) { return null; }
-                    return Math.round(el.getBoundingClientRect().bottom
-                        - more.getBoundingClientRect().bottom);
-                })
-                .filter((g) => g !== null));
+        const linked = widgets.filter((w) => w.linkOffset !== null && w.type !== 'grid-card');
+        const cards = widgets.filter((w) => w.linkOffset !== null && w.type === 'grid-card');
 
-        expect(footers.length).toBeGreaterThanOrEqual(2);
+        expect(linked.length).toBeGreaterThanOrEqual(1);
+        expect(cards.length).toBeGreaterThanOrEqual(1);
 
-        // Within the panel's own padding of the bottom edge.
-        for (const gap of footers) {
-            expect(gap, `a "View Full Report" link is ${gap}px off the floor`)
-                .toBeLessThanOrEqual(20);
+        for (const w of linked) {
+            expect(w.linkInHead, `${w.type}'s full-report link is not in its heading`).toBe(true);
+            expect(w.linkOffset, `${w.type}'s full-report link is off the heading's line`).toBeLessThan(6);
+        }
+
+        for (const w of cards) {
+            expect(w.linkInHead, 'a card\'s full-report link is in its heading').toBe(false);
+            expect(w.linkUnderBody, 'a card\'s full-report link is not under its rows').toBe(true);
         }
     });
 
     /**
-     * EVERY PIE DRAWS THE SAME CIRCLE, whatever width its widget is.
-     *
-     * A pie used to be a SQUARE the size of whatever held it -- the height was
-     * literally the container's width. At a quarter of a row that is a 286px
-     * box; at half a row it is a 619px one, and flot sizes the circle from
-     * min(width, height), so the same pie drew at 174px on the dashboard and
-     * around 446px on Traffic. Two pies, two and a half times apart, with
-     * nothing in the definitions to say so.
-     *
-     * The height is the pie's own option now and is capped at the width, so
-     * min(w, h) is the same number everywhere and so is the circle. The extra
-     * width on a wide widget becomes margin, which is what it should have been.
-     *
-     * Measured off the CANVAS rather than from the element box: the box was
-     * always the same as its container and told you nothing about what was
-     * drawn in it. flot renders pie labels as HTML, so the canvas holds the
-     * circle alone and its filled extent IS the diameter.
+     * A share chart is as wide as its widget, at a third of a row on the
+     * dashboard and a half on Traffic, and a long name is cut short with an
+     * ellipsis rather than pushing the percentage out of the widget.
      */
-    test('a pie draws the same size circle on every report', async ({ page }) => {
-        test.setTimeout(120_000);
-
-        await login(page);
-        await page.setViewportSize({ width: 1600, height: 1400 });
-
-        const circles = async (reportId) => {
-
-            await page.goto(
-                `?owa_do=base.report&owa_reportId=${reportId}&owa_siteId=${FIXTURE.siteId}`
-                + '&owa_period=last_thirty_days',
-                { waitUntil: 'networkidle' }
-            );
-
-            await page.waitForSelector('.owa_pieChart canvas', { timeout: 20_000 });
-            await page.waitForTimeout(1200);
-
-            return page.evaluate(() => [...document.querySelectorAll('.owa_pieChart')].map((holder) => {
-
-                let widest = 0;
-
-                for (const c of holder.querySelectorAll('canvas')) {
-
-                    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-
-                    let minX = 1e9, maxX = -1, n = 0;
-
-                    for (let y = 0; y < c.height; y++) {
-                        for (let x = 0; x < c.width; x++) {
-                            if (d[(y * c.width + x) * 4 + 3] > 20) {
-                                n++;
-                                if (x < minX) { minX = x; }
-                                if (x > maxX) { maxX = x; }
-                            }
-                        }
-                    }
-
-                    // The slice layer, not flot's empty base canvas.
-                    if (n > 500) { widest = Math.max(widest, maxX - minX + 1); }
-                }
-
-                /*
-                 * The WIDGET's width, not the plot's. The plot is a fixed box
-                 * now, so comparing plots would make the "is one of these
-                 * actually wider" guard below compare two equal numbers and
-                 * fail on a report that is set up correctly.
-                 */
-                const item = holder.closest('.owa_reportGridItem');
-
-                return {
-                    widget: Math.round(item.getBoundingClientRect().width),
-                    circle: widest,
-                };
-            }));
-        };
-
-        // The dashboard's two pies are a quarter of a row...
-        const narrow = await circles('dashboard');
-
-        expect(narrow.length).toBe(2);
-
-        /*
-         * ...and Traffic's are a THIRD of one each, in wider containers.
-         *
-         * Two, not three: the report declares a third pie for campaigns, and
-         * the fixture runs none, so that one writes its no-data message and
-         * never builds a plot at all. A pie that drew an empty circle would
-         * turn up here as a third entry with a circle of 0 and fail the
-         * same-size assertion below, which is the right answer.
-         */
-        const wide = await circles('traffic');
-
-        expect(wide.length).toBe(2);
-
-        /*
-         * A quarter of a row against a third of one. Not the 1.5x this used to
-         * ask for -- the pie was half a row when it was the only one -- but
-         * still a real difference, and still enough for the same-circle
-         * assertion below to be about something: at equal widths it would be
-         * comparing a number to itself.
-         */
-        expect(wide[0].widget,
-            'the wide pie is no longer in a wider widget, so this proves nothing')
-            .toBeGreaterThan(narrow[0].widget * 1.2);
-
-        // Same circle in all four, within a pixel of rounding.
-        const all = [...narrow, ...wide].map((p) => p.circle);
-
-        expect(Math.min(...all)).toBeGreaterThan(0);
-        expect(Math.max(...all) - Math.min(...all),
-            `pie circles differ across reports: ${JSON.stringify(all)}`)
-            .toBeLessThanOrEqual(2);
-    });
-
-    /**
-     * The plot area is a FIXED BOX, and the legend fits inside it.
-     *
-     * The slice names sit to the right of the circle, so a plot that tracked
-     * its container would take that room away as the widget narrowed --
-     * squeezing the legend into the pie or off the canvas. A circle and a
-     * legend need what they need; below that the widget scrolls, which is the
-     * answer a table already gets when its columns stop fitting.
-     */
-    test('a pie plot is a fixed box with its legend inside it', async ({ page }) => {
+    test('a share chart fills its widget, its percentages inside it', async ({ page }) => {
         test.setTimeout(120_000);
 
         await login(page);
 
-        const boxes = async (reportId, width) => {
+        const measure = async (reportId, width) => {
 
             await page.setViewportSize({ width, height: 1500 });
 
@@ -956,103 +821,35 @@ test.describe('the report grid gives every widget a usable width', () => {
                 { waitUntil: 'networkidle' }
             );
 
-            await page.waitForSelector('.owa_pieChart canvas', { timeout: 20_000 });
-            await page.waitForTimeout(1000);
+            await page.waitForSelector('.owa_shareChart .owa_shareRow', { timeout: 20_000 });
 
-            return page.evaluate(() => [...document.querySelectorAll('.owa_pieChart')].map((h) => {
+            return page.evaluate(() => [...document.querySelectorAll('.owa_shareChart')].filter((list) => list.querySelector('.owa_shareRow')).map((list) => {
 
-                const plot = h.getBoundingClientRect();
-
-                /*
-                 * The CIRCLE, from the painted canvas -- not the plot element,
-                 * which is the box the circle sits in and says nothing about
-                 * where it actually is.
-                 */
-                let circle = null;
-
-                for (const c of h.querySelectorAll('canvas')) {
-
-                    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-
-                    let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1, n = 0;
-
-                    for (let y = 0; y < c.height; y++) {
-                        for (let x = 0; x < c.width; x++) {
-                            if (d[(y * c.width + x) * 4 + 3] > 20) {
-                                n++;
-                                if (x < x0) { x0 = x; }
-                                if (x > x1) { x1 = x; }
-                                if (y < y0) { y0 = y; }
-                                if (y > y1) { y1 = y; }
-                            }
-                        }
-                    }
-
-                    if (n > 500) {
-                        const r = c.getBoundingClientRect();
-                        circle = { l: r.left + x0, r: r.left + x1, t: r.top + y0, b: r.top + y1 };
-                    }
-                }
-
-                // flot's .legend is a full-width positioned block; the TABLE is
-                // the part with the names in it.
-                const legend = h.querySelector('.legend');
-                const table = legend ? legend.querySelector('table') : null;
-                const t = table ? table.getBoundingClientRect() : null;
+                const item = list.closest('.owa_reportGridItem').getBoundingClientRect();
+                const bar = list.querySelector('.owa_gridBar').getBoundingClientRect();
+                const values = [...list.querySelectorAll('.owa_shareValue')].map((v) => v.getBoundingClientRect());
 
                 return {
-                    plot: { w: Math.round(plot.width), h: Math.round(plot.height) },
-                    hasLegend: !!table,
-                    legendInside: t
-                        ? t.left >= plot.left - 1 && t.right <= plot.right + 1
-                        : null,
-                    overlapsCircle: (circle && t)
-                        ? !(t.left >= circle.r || t.right <= circle.l
-                            || t.top >= circle.b || t.bottom <= circle.t)
-                        : null,
+                    item: Math.round(item.width),
+                    bar: Math.round(bar.width),
+                    valuesInside: values.every((v) => v.right <= item.right + 0.5 && v.width > 0),
                 };
             }));
         };
 
         const seen = [];
 
-        // Two reports, and a widget twice as wide on one of them.
         for (const [reportId, width] of [['dashboard', 1600], ['dashboard', 1000], ['traffic', 1600]]) {
-            seen.push(...await boxes(reportId, width));
+            seen.push(...await measure(reportId, width));
         }
 
-        expect(seen.length).toBeGreaterThanOrEqual(4);
+        // Traffic's Campaigns chart has nothing to draw for the fixture.
+        expect(seen.length).toBe(2 + 2 + 1);
 
-        for (const p of seen) {
-
-            expect(p.hasLegend, 'a pie drew no legend').toBe(true);
-
-            expect(p.legendInside,
-                'the legend is outside the plot area it is drawn in').toBe(true);
-
-            /*
-             * THE ASSERTION THAT MATTERS, and the one this test did not make
-             * at first: inside the plot is not the same as clear of the pie.
-             *
-             * flot positions the circle by MEASURING the legend -- the width of
-             * a background div it prepends, and only prepends when
-             * backgroundOpacity is non-zero -- then shifting the centre by half
-             * of it. That measurement came back as 40px for a legend 119px
-             * wide, so Traffic Sources drew its names across its own pie while
-             * "the legend is inside the plot" stayed true throughout.
-             *
-             * The legend has a reserved column now and the offset is derived
-             * from it, so nothing is measured and nothing can be measured
-             * wrong.
-             */
-            expect(p.overlapsCircle,
-                'the legend is drawn over the pie').toBe(false);
+        for (const c of seen) {
+            expect(Math.abs(c.bar - c.item), `a bar is ${c.bar}px in a ${c.item}px widget`).toBeLessThanOrEqual(1);
+            expect(c.valuesInside, 'a percentage is outside its widget').toBe(true);
         }
-
-        // ...and every plot is the SAME box, whatever holds it.
-        const sizes = [...new Set(seen.map((p) => `${p.plot.w}x${p.plot.h}`))];
-
-        expect(sizes, `pie plots differ in size: ${sizes.join(', ')}`).toHaveLength(1);
     });
 
     /**
@@ -1076,6 +873,10 @@ test.describe('the report grid gives every widget a usable width', () => {
 
         await login(page);
 
+        /*
+         * From 1800: the trend is half a row there, and at 1000 it is promoted
+         * to the whole row, which at 1600 would be a little WIDER than half.
+         */
         const canvasWidth = () => page.evaluate(() => {
             const c = document.querySelector('.owa_areaChart canvas');
             const h = document.querySelector('.owa_areaChart');
@@ -1085,7 +886,7 @@ test.describe('the report grid gives every widget a usable width', () => {
             } : null;
         });
 
-        await page.setViewportSize({ width: 1600, height: 1000 });
+        await page.setViewportSize({ width: 1800, height: 1000 });
 
         await page.goto(
             `?owa_do=base.report&owa_reportId=content&owa_siteId=${FIXTURE.siteId}`
@@ -1105,7 +906,7 @@ test.describe('the report grid gives every widget a usable width', () => {
             .toBeLessThan(wide.canvas);
 
         // ...and back up, which is the half that was broken.
-        await page.setViewportSize({ width: 1600, height: 1000 });
+        await page.setViewportSize({ width: 1800, height: 1000 });
 
         await expect.poll(async () => {
             const m = await canvasWidth();
@@ -1120,40 +921,36 @@ test.describe('the report grid gives every widget a usable width', () => {
         await expect.poll(async () => (await canvasWidth()).canvas, { timeout: 10_000 })
             .toBeLessThan(wide.canvas);
 
-        await page.setViewportSize({ width: 1600, height: 1000 });
+        await page.setViewportSize({ width: 1800, height: 1000 });
 
         await expect.poll(async () => (await canvasWidth()).canvas, { timeout: 10_000 })
             .toBe(wide.canvas);
     });
 
     /**
-     * ...and so does the GRID, which never resized at all.
+     * ...and so does the GRID.
      *
-     * jqGrid's `autowidth` fits the container once, at build time, and never
-     * looks again. A grid built at 1285px stayed 1285px inside a widget that
-     * had become 685px -- it did not overflow the page, because the widget
-     * scrolls, so it simply became a table you had to scroll sideways to read.
-     * That is the "widgets collapse when the window is resized" report.
+     * It is a table at the width of its box, so it follows its widget with no
+     * resize handler of its own: narrower with the window, and back. A table
+     * whose columns need more than the widget has scrolls inside its box.
      */
-    test('a grid is refitted to its widget when the window changes', async ({ page }) => {
+    test('a grid follows its widget when the window changes', async ({ page }) => {
         test.setTimeout(120_000);
 
         await login(page);
 
-        /*
-         * Latest Visits, not the trend's companion grid: Content's trend is a
-         * card now and cannot be broken out, so no shipped report has one. Any
-         * grid answers this question -- it is about jqGrid refitting to its
-         * widget, not about which report it is on.
-         */
         const measure = () => page.evaluate(() => {
-            const w = document.querySelector('#latest-visits');
-            const g = document.querySelector('#latest-visits .ui-jqgrid');
-            return w && g ? {
-                widget: Math.round(w.getBoundingClientRect().width),
-                grid:   Math.round(g.getBoundingClientRect().width),
+            const box = document.querySelector('#latest-visits .owa_gridScroll');
+            const table = box && box.querySelector('.owa_gridTable');
+            return table ? {
+                box:   box.clientWidth,
+                table: Math.round(table.getBoundingClientRect().width),
+                scrolls: box.scrollWidth > box.clientWidth,
             } : null;
         });
+
+        // The table fills its box, or is wider and the box scrolls.
+        const fits = (m) => m.table >= m.box - 1 && (m.table <= m.box + 1 || m.scrolls);
 
         await page.setViewportSize({ width: 1600, height: 1000 });
 
@@ -1163,40 +960,28 @@ test.describe('the report grid gives every widget a usable width', () => {
             { waitUntil: 'networkidle' }
         );
 
-        await page.waitForSelector('#latest-visits tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#latest-visits tr.owa_gridRow', { timeout: 20_000 });
 
         const wide = await measure();
 
-        // Within a couple of pixels of its widget: jqGrid rounds.
-        expect(Math.abs(wide.grid - wide.widget)).toBeLessThan(6);
+        expect(fits(wide), JSON.stringify(wide)).toBe(true);
 
         await page.setViewportSize({ width: 1000, height: 1000 });
 
-        await expect.poll(async () => {
-            const m = await measure();
-            return Math.abs(m.grid - m.widget) < 6;
-        }, { timeout: 10_000 }).toBe(true);
+        await expect.poll(async () => fits(await measure()), { timeout: 10_000 }).toBe(true);
 
         const narrow = await measure();
-        expect(narrow.grid).toBeLessThan(wide.grid);
+        expect(narrow.box).toBeLessThan(wide.box);
 
-        // ...and back, so this is a refit rather than a one-way shrink.
+        // ...and back.
         await page.setViewportSize({ width: 1600, height: 1000 });
 
-        await expect.poll(async () => {
-            const m = await measure();
-            return Math.abs(m.grid - m.widget) < 6;
-        }, { timeout: 10_000 }).toBe(true);
-
-        expect((await measure()).grid).toBeGreaterThan(narrow.grid);
+        await expect.poll(async () => (await measure()).box, { timeout: 10_000 }).toBe(wide.box);
     });
 
     /**
-     * Resizing must not throw.
-     *
-     * flot's resize plugin threw two uncaught TypeErrors on every window
-     * resize, in a bundle where nothing was watching the console. It is gone
-     * now; this is what notices if it -- or anything like it -- comes back.
+     * Resizing must not throw, in a bundle where nothing else watches the
+     * console.
      */
     test('resizing a report raises no console error', async ({ page }) => {
         const errors = [];
@@ -1212,7 +997,7 @@ test.describe('the report grid gives every widget a usable width', () => {
             { waitUntil: 'networkidle' }
         );
 
-        await page.waitForSelector('#latest-visits tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#latest-visits tr.owa_gridRow', { timeout: 20_000 });
 
         for (const width of [1000, 1600, 800, 1600]) {
 
@@ -1233,7 +1018,8 @@ test.describe('the report grid gives every widget a usable width', () => {
     test('a quarter-width widget is promoted once a quarter stops fitting', async ({ page }) => {
         await login(page);
 
-        await page.setViewportSize({ width: 1280, height: 1000 });
+        // The rail and column are 336px.
+        await page.setViewportSize({ width: 1416, height: 1000 });
 
         await page.goto(
             `?owa_do=base.report&owa_reportId=content&owa_siteId=${FIXTURE.siteId}`
@@ -1241,8 +1027,15 @@ test.describe('the report grid gives every widget a usable width', () => {
             { waitUntil: 'networkidle' }
         );
 
-        const card = page.locator('.owa_reportGridItem.owa_span-3').first();
+        /*
+         * No shipped report has a quarter-width card -- every row is full at
+         * twelve columns (ShippedReportLayoutTest) -- but a custom report can. So
+         * a real card is declared a quarter here, and the rule under test is what
+         * it resolves to.
+         */
+        const card = page.locator('.owa_reportGridItem.owa_widget-grid-card').first();
         await expect(card).toBeAttached();
+        await card.evaluate((el) => { el.className = el.className.replace(/owa_span-\d+/, 'owa_span-3'); });
 
         // Declared a quarter...
         await expect(card).toHaveClass(/owa_span-3/);
@@ -1251,4 +1044,157 @@ test.describe('the report grid gives every widget a usable width', () => {
         const span = await card.evaluate(el => getComputedStyle(el).gridColumnStart);
         expect(span).toBe('span 4');
     });
+});
+
+/**
+ * Visitors' cards are in rows of like cardinality: new or returning, device
+ * type and loyalty each have a handful of values, so they share the first row;
+ * countries, browsers and operating systems each have many and share the
+ * second. Each card that has a fuller report links to it.
+ */
+test.describe('the visitors overview', () => {
+
+    test.beforeEach(async ({ page }) => {
+        await login(page);
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await openConfiguredReport(page, { reportId: 'visitors' });
+    });
+
+    test('puts the few-valued cards on one row and the many-valued on the next, each linking to its report', async ({ page }) => {
+        await expect(page.locator('#visitor-types .owa_shareRow').first()).toBeVisible({ timeout: 20_000 });
+
+        const cards = [
+            ['device-types', 'devices'],
+            ['visitor-loyalty', 'visitors-loyalty'],
+            ['visitor-countries', 'geolocation'],
+            ['top-browsers', 'browsers'],
+            ['top-operating-systems', 'os'],
+        ];
+
+        const item = id => page.locator(`#${id}`).locator('xpath=ancestor::*[contains(@class,"owa_reportGridItem")][1]');
+
+        for (const [id, reportId] of cards) {
+            await expect(page.locator(`#${id} tr.owa_gridRow`).first(), `${id} drew no rows`)
+                .toBeVisible({ timeout: 20_000 });
+            await expect(item(id).locator('[data-ui="card-full-report"]')).toHaveAttribute('href', new RegExp(`reportId=${reportId}(&|$)`));
+        }
+
+        // 1440 leaves the grid over 940px, so a third is still a third.
+        const tops = [];
+        for (const id of ['visitor-types', ...cards.map(([c]) => c)]) {
+            tops.push(Math.round((await item(id).boundingBox()).y));
+        }
+
+        expect(new Set(tops.slice(0, 3)).size, 'visitor types, device types and loyalty share a row').toBe(1);
+        expect(new Set(tops.slice(3)).size, 'countries, browsers and operating systems share a row').toBe(1);
+        expect(tops[3]).toBeGreaterThan(tops[0]);
+    });
+});
+
+/**
+ * Content is the trend across the top, then two rows of page lists: pages and
+ * the elements clicked on them, then where sessions started and ended.
+ */
+test.describe('the content overview', () => {
+
+    test('draws the trend full width and the lists in pairs', async ({ page }) => {
+        await login(page);
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await openConfiguredReport(page, { reportId: 'content' });
+
+        const lists = ['top-pages', 'clicked-elements', 'entry-pages', 'exit-pages'];
+
+        for (const id of lists) {
+            await expect(page.locator(`#${id} tr.owa_gridRow`).first(), `${id} drew no rows`)
+                .toBeVisible({ timeout: 20_000 });
+        }
+
+        await expect(page.locator('#top-pagetypes')).toHaveCount(0);
+
+        const box = async id => page.locator(`#${id}`).locator('xpath=ancestor::*[contains(@class,"owa_reportGridItem")][1]').boundingBox();
+        const grid = await page.locator('.owa_reportGrid').boundingBox();
+        const trend = await box('trend-chart');
+
+        expect(Math.round(trend.width)).toBe(Math.round(grid.width));
+
+        const b = await Promise.all(lists.map(box));
+        const y = b.map(r => Math.round(r.y));
+
+        expect(y[0]).toBeGreaterThan(Math.round(trend.y));
+        expect(y[1], 'pages and clicked elements share a row').toBe(y[0]);
+        expect(y[3], 'entry and exit pages share a row').toBe(y[2]);
+        expect(y[2]).toBeGreaterThan(y[0]);
+    });
+});
+
+/** The three reports a dimension had and no report did. */
+test.describe('device, language and screen reports', () => {
+
+    for (const [reportId, heading] of [['devices', 'Device Type'], ['languages', 'Language'], ['screen-resolutions', 'Screen Resolution']]) {
+        test(`${reportId} groups sessions by ${heading}`, async ({ page }) => {
+            await login(page);
+            await openConfiguredReport(page, { reportId });
+
+            const grid = page.locator('.owa_widget-grid:visible').first();
+            await expect(grid.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+            await expect(grid.locator('thead')).toContainText(heading);
+        });
+    }
+
+    test('are in the Visitors menu', async ({ page }) => {
+        await login(page);
+        await openConfiguredReport(page, { reportId: 'visitors' });
+
+        for (const reportId of ['devices', 'languages', 'screen-resolutions']) {
+            await expect(page.locator(`#owa_reportNavRail a[href*="reportId=${reportId}"]`).first()).toHaveCount(1);
+        }
+    });
+});
+
+/**
+ * Campaigns lists campaigns. An untagged session's campaign is a placeholder
+ * named for its medium, and no fixture visit is tagged, so there is nothing
+ * to list.
+ */
+test('the campaigns report lists no placeholder as a campaign', async ({ page }) => {
+    await login(page);
+    await openConfiguredReport(page, { reportId: 'campaigns' });
+
+    const grid = page.locator('.owa_widget-grid:visible').first();
+    await expect(grid).toContainText(/no data/i, { timeout: 20_000 });
+    await expect(grid).not.toContainText(/\((organic|direct|referral)\)/);
+});
+
+/** The e-commerce overview: revenue by channel and the top orders beside it. */
+test('the ecommerce overview cards show revenue by channel and the seeded orders', async ({ page }) => {
+    await login(page);
+    await openConfiguredReport(page, { reportId: 'ecommerce' });
+
+    await expect(page.locator('#revenue-by-channel tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+
+    for (const orderId of ['e2e-order-1001', 'e2e-order-1002']) {
+        await expect(page.locator('#top-orders')).toContainText(orderId);
+    }
+
+    const a = await page.locator('#revenue-by-channel').boundingBox();
+    const b = await page.locator('#top-orders').boundingBox();
+    expect(Math.abs(a.y - b.y), 'the two cards share a row').toBeLessThan(2);
+});
+
+/**
+ * Model Comparison's two tables are full width: at half a row each clipped
+ * its own Revenue column.
+ */
+test('model comparison shows every column of both tables', async ({ page }) => {
+    await login(page);
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await openConfiguredReport(page, { reportId: 'model-comparison' });
+
+    await expect(page.locator('.owa_gridTable tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+
+    const boxes = await page.locator('.owa_gridScroll').evaluateAll((els) => els.map((el) => ({ sw: el.scrollWidth, cw: el.clientWidth })));
+    expect(boxes.length).toBe(2);
+    for (const b of boxes) {
+        expect(b.sw, 'a table scrolls inside its box').toBeLessThanOrEqual(b.cw + 1);
+    }
 });

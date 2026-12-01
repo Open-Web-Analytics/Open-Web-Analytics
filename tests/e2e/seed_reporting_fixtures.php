@@ -21,17 +21,16 @@
  * fixture user on the test schema -- never a production account.
  *
  * The pageview events are fired through the SAME ingestion pipeline the tracker
- * beacon uses (owa_coreAPI::logEvent), mirroring tests/IngestionTestCase.php, so
+ * beacon uses (\OWA\Core\CoreAPI::logEvent), mirroring tests/IngestionTestCase.php, so
  * the seeded data is realistic and lands in the real fact/dimension tables.
  */
 
 // ---- Fixture identifiers (stable contract with the Playwright config) --------
 const E2E_SITE_DOMAIN = 'https://owa-e2e.example.test';
 /*
- * Pinned, not derived. site_id used to be md5( domain ), so the seeder and the
- * specs could each compute it independently and agree. Identifiers are minted
- * now, so the fixture states the one it wants and passes it at creation --
- * fixtureInfo() then hands the same value to the specs.
+ * Pinned, not derived. Identifiers are minted, so the fixture states the
+ * one it wants and passes it at creation -- fixtureInfo() then hands the
+ * same value to the specs.
  */
 const E2E_SITE_ID = 'OWA-e2e-reporting-fixture';
 const E2E_SITE_NAME   = 'OWA E2E Reporting Fixture';
@@ -44,10 +43,9 @@ const E2E_PAGEVIEWS   = 11;                        // number of synthetic pagevi
 /*
  * The referring URLs the four seeded visits arrive from.
  *
- * session_referer is the ONE input the attribution chain derives from --
- * deriveMedium, deriveSource and extractSearchTerm all read it, and the
- * referer/search-term dimension ids are minted off those. Two search engines
- * and one ordinary referral give organic-search 2, referral 1, direct 1.
+ * The cube pass classifies source and medium from the referring host. Two
+ * search engines and one ordinary referral give organic 2, referral 1,
+ * (none) 1.
  *
  * Held here rather than only inside $visits so teardown can delete exactly the
  * referer rows this fixture created.
@@ -58,9 +56,23 @@ const E2E_REFERERS = [
     'https://www.bing.com/search?q=owa+analytics',
 ];
 
-// E-commerce fixture. enableEcommerceReporting is a PER-SITE setting, so the
-// seeder turns it on for the fixture site -- the global base setting of the same
-// name has been false since it was introduced and is not what any report reads.
+/*
+ * Which referrer produces which medium, for the fixtures that need a session OF
+ * a given medium.
+ *
+ * The attribution chain classifies the medium from the referring host, so this is
+ * the fixture's own input paired with what it promises the specs. It exists
+ * because on v2 the medium is a CUBE column and the cube is built after the
+ * fixtures that want one -- see sessionByReferer().
+ */
+const E2E_MEDIUM_REFERERS = [
+    'organic'        => 0,   // google
+    'referral'       => 1,   // news.ycombinator.com
+];
+
+// E-commerce fixture. enableEcommerceReporting is a PER-PROPERTY setting, so
+// the seeder turns it on for the fixture site's Property -- the install-wide
+// value is false.
 // Two transactions with three line items between them: enough for the commerce
 // reports to have rows, and for productName to appear more than once so a
 // grouped dimension is not trivially one row per item.
@@ -122,10 +134,21 @@ const E2E_NOTIFICATIONS = [
  * heatmap has a point of weight 3 beside points of weight 1 and 2, which is
  * the only way to tell a weighted plot from a plot of distinct positions.
  */
+/*
+ * `target` MAKES THE CLICK OUTBOUND. Without it the target is the page itself
+ * plus the element's fragment, so target_host equals host and is_outbound is 0.
+ *
+ * The /pricing row carries one because a fixture where every click is internal
+ * leaves isOutbound with a single bucket, and a dimension with one value cannot
+ * show that it groups. Put on an EXISTING row rather than added as a new one, so
+ * every count the specs assert -- 6 clicks, by_element, by_page, the three
+ * coordinates that share (100,200) -- is unchanged: 2 outbound, 4 internal.
+ */
 const E2E_CLICKS = [
     ['page' => '/',        'id' => 'buy-btn',  'tag' => 'a',      'x' => 100, 'y' => 200, 'n' => 3],
     ['page' => '/',        'id' => 'nav-home', 'tag' => 'a',      'x' => 40,  'y' => 50,  'n' => 1],
-    ['page' => '/pricing', 'id' => 'buy-btn',  'tag' => 'button', 'x' => 300, 'y' => 400, 'n' => 2],
+    ['page' => '/pricing', 'id' => 'buy-btn',  'tag' => 'button', 'x' => 300, 'y' => 400, 'n' => 2,
+        'target' => 'https://checkout.example.org/pay'],
 ];
 
 /*
@@ -148,23 +171,12 @@ const E2E_ACTIONS = [
     ['group' => 'Commerce', 'name' => 'submit', 'label' => 'cart',   'value' => 10, 'n' => 1],
 ];
 
-const E2E_GOAL_NUMBER = 1;
-const E2E_GOAL_NAME   = 'E2E Signup Funnel';
-const E2E_GOAL_GROUP  = '1';
+const E2E_GOAL_NAME   = 'E2E_Signup_Funnel';
 const E2E_GOAL_URL    = '/docs';
 
-// The funnel VISUALIZATION.
-//
-// A funnel used to be configuration -- rows hanging off a goal -- and the goal
-// funnel report read them. It is a visualization now: a custom report of type
-// `visualization`, whose definition holds its own steps. So it is seeded the
-// way a custom report is, not the way a goal is, and nothing about it belongs
-// to the goal event above.
-//
-// The third step is the one the old report APPENDED from the goal's own
-// goal_url. It is an ordinary step here, which is the whole difference: the
-// path being analysed is stated where it is looked at, so there is no longer a
-// stage the report builds rather than reads.
+// The funnel VISUALIZATION: a custom report of type `visualization`, whose
+// definition holds its own steps. So it is seeded the way a custom report is,
+// not the way a goal is, and nothing about it belongs to the goal event above.
 const E2E_FUNNEL_VIZ_NAME  = 'E2E Signup Funnel Visualization';
 const E2E_FUNNEL_VIZ_STEPS = [
     ['name' => 'E2E Step Home',    'path' => '/'],
@@ -199,6 +211,13 @@ const E2E_OTHERS_REPORT_NAME  = 'E2E Owned By Someone Else';
  */
 const E2E_BREAKDOWN_REPORT_NAME = 'E2E Broken Out Trend';
 
+/*
+ * A custom report whose metric boxes have no chart above them, so they draw
+ * sparklines. No shipped report has one: the Goals report's Goal Performance
+ * box was the last.
+ */
+const E2E_BOXES_REPORT_NAME = 'E2E Standalone Boxes';
+
 const E2E_ADMIN_ID    = 'owa-e2e-admin@example.test';
 const E2E_ADMIN_PASS  = 'e2e-Admin-Pass-1!';       // local throwaway fixture creds
 const E2E_ADMIN_ROLE  = 'admin';                   // full edit_* capabilities
@@ -217,7 +236,9 @@ const E2E_ADMIN_NAME  = 'OWA E2E Admin';
 // user's passkey + starting password on every run, so the test is re-runnable.
 const E2E_PWUSER_ID   = 'owa-e2e-pwchange@example.test';
 const E2E_PWUSER_PASS = 'e2e-PwChange-Old-1!';     // known STARTING password
-const E2E_PWUSER_KEY  = '735512bd84ae1f2635e3e89fb7ecc001'; // md5 temp_passkey the test submits
+// The temp_passkey the test submits: 32 hex, a dot, and the time it expires
+// (User::TEMP_PASSKEY_PATTERN). 2100-01-01, so the seeded link never expires.
+const E2E_PWUSER_KEY  = '735512bd84ae1f2635e3e89fb7ecc001.4102444800';
 const E2E_PWUSER_ROLE = 'analyst';
 const E2E_PWUSER_NAME = 'OWA E2E PwChange';
 
@@ -242,12 +263,13 @@ const E2E_PROFILEPW_NAME = 'OWA E2E ProfilePw';
 // keeping the live install clean. Kept in lockstep with tests/e2e/fixtures.js.
 const E2E_NEW_SITE_DOMAIN = 'https://owa-e2e-created.example.test';
 const E2E_NEW_USER_ID     = 'owa-e2e-created@example.test';
+const E2E_NEW_PROPERTY_DOMAIN = 'owa-e2e-created-property.example.test';
 
 // ---- Boot OWA in logger role (same as log.php / the ingestion tests) ---------
 $owa_root = dirname(__DIR__, 2) . '/';
 
 if (!isset($_SERVER['HTTP_USER_AGENT'])) {
-    // Non-robotic UA or logEvent() drops the beacon when log_robots is false.
+    // Non-robotic UA, or the default spam_threshold blocks the beacon.
     $_SERVER['HTTP_USER_AGENT'] =
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
         . '(KHTML, like Gecko) Chrome/120.0 Safari/537.36';
@@ -255,16 +277,9 @@ if (!isset($_SERVER['HTTP_USER_AGENT'])) {
 $_SERVER['REMOTE_ADDR'] = $_SERVER['REMOTE_ADDR'] ?? '203.0.113.10';
 
 require_once($owa_root . 'owa.php');
-new owa(['tracking_mode' => true, 'instance_role' => 'logger']);
-
-// If the live install has new-session announcements enabled (announce_visitors +
-// notice_email), seeding a fixture pageview fires base.new_session and its notify
-// handler sends mail. We deliberately DON'T suppress that: announcements are off
-// by default, so if they're on it's an operator's choice and the seed should
-// behave like any other tracked hit -- including on a localhost install with the
-// shipped 'owa@localhost' mailer-from. owa_mailer now guards an invalid From and
-// never lets a mail failure fatal the request (modules/base/classes/mailer.php),
-// so no override is needed here; the seed exercises that real path.
+require_once(dirname(__DIR__) . '/PropertyFixtures.php');
+require_once(dirname(__DIR__) . '/DomstreamFixtures.php');
+new owa(['tracking_mode' => true, 'request_type' => 'tracking']);
 
 $cmd = $argv[1] ?? 'info';
 
@@ -305,43 +320,45 @@ function seed(): array
 {
     $out = fixtureInfo();
 
+    // 0. Reports a previous run saved and did not get to remove.
+    $out['stale_reports_removed'] = unseedFixtureUsersReports();
+
     // 1. Site. createNewSite() is still idempotent -- it now recognises the
     //    domain by lookup rather than by deriving its identifier -- and the
     //    identifier is pinned so the specs can reference it without a query.
-    $sm = owa_coreAPI::supportClassFactory('base', 'siteManager');
+    $sm = \OWA\Core\CoreAPI::supportClassFactory('base', 'siteManager');
     $sm->createNewSite(E2E_SITE_DOMAIN, E2E_SITE_NAME, '', '', E2E_SITE_ID);
 
     // 2. User with a known password (idempotent: skip if already present).
-    $u = owa_coreAPI::entityFactory('base.user');
+    $u = \OWA\Core\CoreAPI::entityFactory('base.user');
     $u->load(E2E_USER_ID, 'user_id');
     if (!$u->get('id')) {
-        $u = owa_coreAPI::entityFactory('base.user');
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
         $u->createNewUser(E2E_USER_ID, E2E_USER_ROLE, E2E_USER_PASS, E2E_USER_ID, E2E_USER_NAME);
         // reload so we have the persisted internal id for the site grant below.
-        $u = owa_coreAPI::entityFactory('base.user');
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
         $u->load(E2E_USER_ID, 'user_id');
     }
 
     // 2a. Admin user with a known password (idempotent). No site grant needed:
-    //     the admin role's edit_* capabilities are not in
-    //     capabilitiesThatRequireSiteAccess, so the admin-actions suite can log
-    //     in and reach every options/users/sites/modules screen without one.
-    $a = owa_coreAPI::entityFactory('base.user');
+    //     an admin has every Property, so the admin-actions suite can log in
+    //     and reach every options/users/sites/modules screen without one.
+    $a = \OWA\Core\CoreAPI::entityFactory('base.user');
     $a->load(E2E_ADMIN_ID, 'user_id');
     if (!$a->get('id')) {
-        $a = owa_coreAPI::entityFactory('base.user');
+        $a = \OWA\Core\CoreAPI::entityFactory('base.user');
         $a->createNewUser(E2E_ADMIN_ID, E2E_ADMIN_ROLE, E2E_ADMIN_PASS, E2E_ADMIN_ID, E2E_ADMIN_NAME);
     }
 
-    // 2b. Grant the user access to the fixture site. The analyst role's
-    //     view_reports capability is in capabilitiesThatRequireSiteAccess, so
+    // 2b. Grant the user access to the fixture site. Reports need
+    //     view_reports and access to the Property, so
     //     without a base.site_user relation the login succeeds but every report
     //     page is denied. The relation is keyed by INTERNAL ids (not the md5
     //     site_id / user_id string), mirroring siteAddAllowedUserRestController.
-    $s = owa_coreAPI::entityFactory('base.site');
+    $s = \OWA\Core\CoreAPI::entityFactory('base.site');
     $s->load(E2E_SITE_ID, 'site_id');
     if ($u->get('id') && $s->get('id') && !siteUserRelationExists($u->get('id'), $s->get('id'))) {
-        $rel = owa_coreAPI::entityFactory('base.site_user');
+        $rel = \OWA\Core\CoreAPI::entityFactory('base.site_user');
         $rel->set('user_id', $u->get('id'));
         $rel->set('site_id', $s->get('id'));
         $rel->save();
@@ -351,16 +368,16 @@ function seed(): array
     //     the known starting password + known temp_passkey so the password test
     //     is re-runnable (a prior run's successful change rotates both). The
     //     passkey is what the browser submits as owa_k to the real change form.
-    $pw = owa_coreAPI::entityFactory('base.user');
+    $pw = \OWA\Core\CoreAPI::entityFactory('base.user');
     $pw->load(E2E_PWUSER_ID, 'user_id');
     if (!$pw->get('id')) {
-        $pw = owa_coreAPI::entityFactory('base.user');
+        $pw = \OWA\Core\CoreAPI::entityFactory('base.user');
         $pw->createNewUser(E2E_PWUSER_ID, E2E_PWUSER_ROLE, E2E_PWUSER_PASS, E2E_PWUSER_ID, E2E_PWUSER_NAME);
-        $pw = owa_coreAPI::entityFactory('base.user');
+        $pw = \OWA\Core\CoreAPI::entityFactory('base.user');
         $pw->load(E2E_PWUSER_ID, 'user_id');
     }
     if ($pw->get('id')) {
-        $pw->set('password', owa_lib::encryptPassword(E2E_PWUSER_PASS));
+        $pw->set('password', \OWA\Core\Lib::encryptPassword(E2E_PWUSER_PASS));
         $pw->set('temp_passkey', E2E_PWUSER_KEY);
         $pw->update();
     }
@@ -371,17 +388,17 @@ function seed(): array
      *     it, so every run resets it -- but a user of its own, because the two
      *     specs would otherwise take turns invalidating each other's login.
      */
-    $ppw = owa_coreAPI::entityFactory('base.user');
+    $ppw = \OWA\Core\CoreAPI::entityFactory('base.user');
     $ppw->load(E2E_PROFILEPW_ID, 'user_id');
     if (!$ppw->get('id')) {
-        $ppw = owa_coreAPI::entityFactory('base.user');
+        $ppw = \OWA\Core\CoreAPI::entityFactory('base.user');
         $ppw->createNewUser(E2E_PROFILEPW_ID, E2E_PROFILEPW_ROLE, E2E_PROFILEPW_PASS,
             E2E_PROFILEPW_ID, E2E_PROFILEPW_NAME);
-        $ppw = owa_coreAPI::entityFactory('base.user');
+        $ppw = \OWA\Core\CoreAPI::entityFactory('base.user');
         $ppw->load(E2E_PROFILEPW_ID, 'user_id');
     }
     if ($ppw->get('id')) {
-        $ppw->set('password', owa_lib::encryptPassword(E2E_PROFILEPW_PASS));
+        $ppw->set('password', \OWA\Core\Lib::encryptPassword(E2E_PROFILEPW_PASS));
         $ppw->update();
     }
 
@@ -392,10 +409,7 @@ function seed(): array
      *    NOTE THE TRAP: this tops up, it never REWRITES. Once the site has its
      *    full complement, seeding is a no-op and every existing row survives
      *    verbatim -- including rows whose shape came from a since-fixed
-     *    derivation. That is not hypothetical: after is_repeat_visitor's NULL
-     *    bug was fixed, re-seeding left the two pre-fix NULL session rows in
-     *    place, and the fixture looked like it was still producing them. It was
-     *    not producing anything at all.
+     *    derivation.
      *
      *    So: after changing anything that derives a stored property, run
      *    `teardown` before `seed`. A seed alone proves nothing about the new
@@ -408,6 +422,10 @@ function seed(): array
      *    a previous run died midway, and the fixture should be torn down, not
      *    patched up.
      */
+    // The goal is declared BEFORE the page views: goal events are added as each
+    // event is saved, so a definition added afterwards marks nothing already on disk.
+    $out['goal_seeded'] = seedGoal();
+
     $existing = countSiteRequests(E2E_SITE_ID);
     $seeded = 0;
     if ($existing < E2E_PAGEVIEWS) {
@@ -426,23 +444,27 @@ function seed(): array
             : 'resumed a PARTIAL fixture (' . $existing . ' existing); tear down and re-seed for a '
               . 'deterministic set';
     }
-    // 4. E-commerce. The setting is per-site; enabling it is what makes the
-    //    e-commerce tab appear on the session-based reports and lets the
+    // 4. E-commerce. The setting is per Property; enabling it is what makes
+    //    the e-commerce tab appear on the session-based reports and lets the
     //    commerce reports return rows.
-    owa_coreAPI::persistSiteSetting(E2E_SITE_ID, 'enableEcommerceReporting', true);
-    $out['ecommerce_enabled']   = (bool) owa_coreAPI::getSiteSetting(E2E_SITE_ID, 'enableEcommerceReporting');
+    $ecommerce_property = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite(E2E_SITE_ID);
+    \OWA\Core\CoreAPI::setScopedSetting('property', $ecommerce_property, 'base', 'enableEcommerceReporting', true);
+    $out['ecommerce_enabled']   = (bool) \OWA\Core\CoreAPI::getSetting('base', 'enableEcommerceReporting', 'property', $ecommerce_property);
     $out['transactions_seeded'] = seedTransactions();
 
     // 5. Notifications for the header bell.
     $out['notifications_seeded'] = seedNotifications();
 
-    // 6. A goal with a funnel, so the funnel report has stages to draw and the
-    //    goal metric set has a group to appear as.
-    $out['goal_seeded'] = seedGoal();
 
-    // 7. DOM recordings, so the domstreams report has recordings to list --
+    // 7. Recordings, so the recordings report has something to list --
     //    including one stored as several chunks, which is the case its
-    //    aggregates exist for.
+    //    aggregates exist for. The report, its tables and its route are the
+    //    Domstream module's, which a fresh install does not activate.
+    if (!\OWA\Core\CoreAPI::getSetting('domstream', 'is_active')) {
+        \OWA\Core\CoreAPI::installModule('domstream');
+        $out['domstream_module'] = 'installed';
+    }
+
     $out['domstreams_seeded'] = seedDomstreams();
 
     // 8. A custom report owned by a user who never signs in, so a test can open
@@ -451,6 +473,10 @@ function seed(): array
 
     // 9. A custom report with a broken-out trend, for the companion-grid specs.
     $out['breakdown_report_seeded'] = seedBreakdownReport();
+
+    // 9b. A custom report of metric boxes with no chart above them, for the
+    //     sparkline specs.
+    $out['boxes_report_seeded'] = seedBoxesReport();
 
     // 10. The funnel visualization. Separate from the goal above and naming
     //     nothing about it -- a funnel is an analysis of a path now, not part
@@ -462,12 +488,120 @@ function seed(): array
     $out['clicks_seeded']  = seedClicks();
     $out['actions_seeded'] = seedActions();
 
+    // 12. The Property's reporting cube, built from the raw rows the seeding
+    //     above just produced. Without it every v2 dimension resolves to a
+    //     table that does not exist, and a widget reading one draws NOTHING --
+    //     silently, because a cube query that cannot name its table fails
+    //     before it returns rows. The dashboard's Visitor Types pie was the
+    //     first widget to move, and it simply vanished.
+    $out['cube'] = seedCube();
+
     $out['status']            = 'seeded';
     return $out;
 }
 
 /**
- * One stored custom report, owned by a user nobody logs in as.
+ * Build the fixture Property's cube.
+ *
+ * A PROPERTY ALREADY EXISTS -- createNewSite() mints one, because a site is an
+ * Observation Profile (see unseedPropertyIfEmpty). What does not exist is the
+ * TABLE: a cube is created by the build job on a Property's first data, so
+ * this runs one.
+ *
+ * Built from whatever raw rows the seeding produced rather than from seeded
+ * ones of its own, so the cube is derived from the traffic logEvent() ingested.
+ */
+function seedCube(): array
+{
+    $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+    $site->load(E2E_SITE_ID, 'site_id');
+
+    $property_id = (string) $site->get('property_id');
+
+    if (! $property_id) {
+
+        return ['status' => 'no property on the fixture site'];
+    }
+
+    $db  = \OWA\Core\CoreAPI::dbSingleton();
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+
+    $span = $db->get_row(sprintf(
+        "SELECT MIN(yyyymmdd) AS lo, MAX(yyyymmdd) AS hi FROM %s WHERE site_id = '%s'",
+        $raw, $db->prepare(E2E_SITE_ID)));
+
+    if (empty($span['lo'])) {
+
+        return ['status' => 'no raw rows to build from'];
+    }
+
+    $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor($property_id);
+
+    if (! $db->tableExists($table) && ! \OWA\Module\Base\Classes\Cube\Cubes::create($property_id)) {
+
+        return ['status' => 'could not create the cube'];
+    }
+
+    /*
+     * Back to the first seeded day, as a first scheduled build reads back
+     * (CubeRebuildCli::reachBackForFirstBuild). A cube's lead starts on the
+     * first of the current month, so on the 1st the fixture's last thirty days
+     * would otherwise have no partition to land in and the build writes nothing.
+     */
+    $db->extendPartitionsBack($table, (string) $span['lo'],
+        (int) \OWA\Core\CoreAPI::getSetting('base', 'partition_detail_months') ?: \OWA\Core\Db::PARTITION_DETAIL_MONTHS,
+        (int) \OWA\Core\CoreAPI::getSetting('base', 'partition_max_partitions') ?: \OWA\Core\Db::PARTITION_COUNT_LIMIT);
+
+    $builder = new \OWA\Module\Base\Classes\Cube\Builder($property_id);
+    $rows    = 0;
+    $failed  = [];
+
+    foreach ($builder->partitions((int) $span['lo'], (int) $span['hi']) as $partition) {
+
+        $result = $builder->rebuild($partition);
+
+        if (empty($result['ok'])) {
+
+            $failed[] = $partition['name'];
+            continue;
+        }
+
+        $rows += (int) $result['rows'];
+    }
+
+    return [
+        'property'   => $property_id,
+        'days'       => $span['lo'] . '-' . $span['hi'],
+        'rows_built' => $rows,
+        'failed'     => $failed,
+    ];
+}
+
+/**
+ * The Property the fixture reports belong to: the fixture site's. A custom
+ * report is listed and opened on its own Property alone, and the specs report
+ * on this one.
+ */
+function e2eReportProperty(): string
+{
+    return (string) \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite(E2E_SITE_ID);
+}
+
+/**
+ * A fixture report found by name and reused, on the fixture Property.
+ *
+ * A row seeded before reports had a Property was given one by Update081, by
+ * rule, which need not be the fixture site's.
+ */
+function e2eKeepOnReportProperty(string $id): void
+{
+    \OWA\Core\CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET property_id = ? WHERE id = ?',
+        [e2eReportProperty(), $id]);
+}
+
+/**
+ * One stored custom report, owned by a user nobody logs in as, and shared, so
+ * a reader can open it and is still not its editor.
  *
  * Written through CustomReports::save() rather than as a raw row, so it is
  * validated the way a real one is and cannot drift from what the builder
@@ -478,7 +612,7 @@ function seed(): array
  */
 function seedOthersReport(): array
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_custom_report');
     $db->selectColumn('*');
 
@@ -486,12 +620,17 @@ function seedOthersReport(): array
 
         if (($row['name'] ?? '') === E2E_OTHERS_REPORT_NAME) {
 
+            e2eKeepOnReportProperty((string) $row['id']);
+            \OWA\Core\CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET is_shared = 1 WHERE id = ?',
+                [(string) $row['id']]);
+
             return ['id' => $row['id'], 'owner' => $row['user_id'], 'reused' => true];
         }
     }
 
     $result = \OWA\Module\Base\Classes\CustomReports::save([
         'name'       => E2E_OTHERS_REPORT_NAME,
+        'is_shared'  => 1,
         'definition' => [
             'title'   => E2E_OTHERS_REPORT_NAME,
             'widgets' => [[
@@ -506,7 +645,7 @@ function seedOthersReport(): array
                 ],
             ]],
         ],
-    ], E2E_OTHERS_REPORT_OWNER);
+    ], E2E_OTHERS_REPORT_OWNER, e2eReportProperty());
 
     return ['id' => $result['id'] ?? '', 'owner' => E2E_OTHERS_REPORT_OWNER,
             'error' => $result['error'] ?? ''];
@@ -520,13 +659,15 @@ function seedOthersReport(): array
  */
 function seedBreakdownReport(): array
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_custom_report');
     $db->selectColumn('*');
 
     foreach ((array) $db->getAllRows() as $row) {
 
         if (($row['name'] ?? '') === E2E_BREAKDOWN_REPORT_NAME) {
+
+            e2eKeepOnReportProperty((string) $row['id']);
 
             return ['id' => $row['id'], 'reused' => true];
         }
@@ -545,21 +686,82 @@ function seedBreakdownReport(): array
                     // date first is the axis, pagePath second is the breakdown:
                     // a line per page over the filled total, and the grid of
                     // those pages underneath.
-                    'metrics'    => 'visits,pageViews',
+                    'metrics'    => 'sessions,pageViews',
                     'dimensions' => 'date,pagePath',
                     'sort'       => 'date',
                 ],
             ]],
         ],
-    ], E2E_ADMIN_ID);
+    ], E2E_ADMIN_ID, e2eReportProperty());
 
     return ['id' => $result['id'] ?? '', 'error' => $result['error'] ?? ''];
+}
+
+/**
+ * One stored custom report of metric boxes with no chart above them, owned by
+ * the reporter fixture user the dashboard specs sign in as. Idempotent by name.
+ */
+function seedBoxesReport(): array
+{
+    $db = \OWA\Core\CoreAPI::dbSingleton();
+    $db->selectFrom('owa_custom_report');
+    $db->selectColumn('*');
+
+    foreach ((array) $db->getAllRows() as $row) {
+
+        if (($row['name'] ?? '') === E2E_BOXES_REPORT_NAME) {
+
+            e2eKeepOnReportProperty((string) $row['id']);
+
+            return ['id' => $row['id'], 'reused' => true];
+        }
+    }
+
+    $result = \OWA\Module\Base\Classes\CustomReports::save([
+        'name'       => E2E_BOXES_REPORT_NAME,
+        'definition' => [
+            'title'   => E2E_BOXES_REPORT_NAME,
+            'widgets' => [[
+                'type'      => 'metric-boxes',
+                'id'        => 'totals',
+                'container' => 'totals',
+                'title'     => 'Totals',
+                'showTitle' => true,
+                'query'     => [
+                    'metrics' => 'sessions,pageViews',
+                ],
+            ]],
+        ],
+    ], E2E_USER_ID, e2eReportProperty());
+
+    return ['id' => $result['id'] ?? '', 'error' => $result['error'] ?? ''];
+}
+
+/** Remove the standalone-boxes fixture, by name. */
+function unseedBoxesReport(): int
+{
+    $db = \OWA\Core\CoreAPI::dbSingleton();
+    $db->selectFrom('owa_custom_report');
+    $db->selectColumn('*');
+
+    $removed = 0;
+
+    foreach ((array) $db->getAllRows() as $row) {
+
+        if (($row['name'] ?? '') === E2E_BOXES_REPORT_NAME) {
+
+            \OWA\Module\Base\Classes\CustomReports::delete($row['id']);
+            $removed++;
+        }
+    }
+
+    return $removed;
 }
 
 /** Remove the broken-out-trend fixture, by name. */
 function unseedBreakdownReport(): int
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_custom_report');
     $db->selectColumn('*');
 
@@ -577,10 +779,42 @@ function unseedBreakdownReport(): int
     return $removed;
 }
 
+/**
+ * Every custom report a fixture user owns.
+ *
+ * The specs save reports through the builder, named "E2E <label> <time>", and
+ * never delete them. Against the self-host runner's scratch DB that is
+ * harmless, but against an install's own DB each run of custom-reports.spec.js
+ * left about thirty, and the dev install had collected over a thousand. A
+ * report owned by a fixture user is a fixture, so they go by owner. Run by
+ * seed() too, so a run killed before teardown is cleared by the next one.
+ */
+function unseedFixtureUsersReports(): int
+{
+    $removed = 0;
+
+    foreach ([E2E_USER_ID, E2E_OTHERS_REPORT_OWNER, E2E_ADMIN_ID, E2E_PWUSER_ID, E2E_PROFILEPW_ID, E2E_NEW_USER_ID] as $owner) {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->selectFrom('owa_custom_report');
+        $db->selectColumn('id');
+        $db->where('user_id', $owner);
+
+        foreach ((array) $db->getAllRows() as $row) {
+
+            if (\OWA\Module\Base\Classes\CustomReports::delete($row['id'])) {
+                $removed++;
+            }
+        }
+    }
+
+    return $removed;
+}
+
 /** Remove the somebody-else's-report fixture, by name. */
 function unseedOthersReport(): int
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_custom_report');
     $db->selectColumn('*');
 
@@ -599,35 +833,40 @@ function unseedOthersReport(): int
 }
 
 /**
- * DOM recordings for the domstreams report.
+ * Recordings for the recordings report.
  *
- * WHY THE FIRST ONE IS THREE ROWS
+ * WHY THE FIRST ONE IS THREE CHUNKS
  *
- * Because that is what a real recording is. The tracker flushes its event queue
- * on a timer, so one recording is stored as however many rows it took, all
- * sharing a domstream_guid, and each carrying the CUMULATIVE elapsed seconds at
- * the moment it was flushed. A fixture of one row per recording would report
- * the same numbers whether the report grouped and aggregated or not.
+ * Because that is what a real recording is. The recorder flushes on a timer, so
+ * one recording is stored as however many chunks it took, all sharing a
+ * recording_id, each saying where in the recording it starts and how long it
+ * covers. A fixture of one chunk per recording would report the same numbers
+ * whether the report grouped and aggregated or not.
  *
- * The three chunks carry 12, 40 and 95 seconds and are written out of order, so
- * "the last one" and "the largest" are different answers and neither is "the
- * first row". Together they hold 600 bytes of events.
+ * The three chunks start at 0, 30 and 80 seconds and cover 12, 10 and 15, and
+ * are written out of order. The recording's length is where its last chunk
+ * ends -- 95 seconds -- which is neither the first chunk's 12, the covered 37,
+ * nor the 147 the chunk ends sum to.
  *
  * WHY EACH IS ON A DIFFERENT VISIT
  *
  * The segment filter selects VISITS, so the two recordings have to belong to
  * visits that differ in something the filter can name. They are attached to
  * sessions with different mediums, and both mediums are reported back in the
- * fixture info -- a spec that hardcoded "organic-search" would be asserting
+ * fixture info -- a spec that hardcoded "organic" would be asserting
  * against the referer list rather than against what was seeded.
+ *
+ * IDEMPOTENT by construction: the recording id is derived from the visit and
+ * the page, and a chunk's id from the recording and its seq, so a re-seed
+ * stores nothing new.
  *
  * @return array what was seeded, for the fixture info
  */
 function seedDomstreams(): array
 {
     $site_id = E2E_SITE_ID;
-    $db      = owa_coreAPI::dbSingleton();
-    $db->connect();
+
+    DomstreamFixtures::ensure();
 
     /*
      * The visits the two recordings are attached to, chosen BY MEDIUM rather
@@ -638,105 +877,83 @@ function seedDomstreams(): array
      *
      * Both mediums are derived by the attribution chain from the referring URLs
      * in E2E_REFERERS, so they are the real pipeline's output.
+     *
+     * Each chunk: seq => [offset seconds, covered seconds, samples].
      */
     $recordings = [
-        ['medium' => 'organic-search', 'page' => '/pricing', 'chunks' => [12 => 100, 95 => 350, 40 => 150]],
-        ['medium' => 'referral',       'page' => '/',        'chunks' => [8  => 90]],
+        ['medium' => 'organic', 'page' => '/pricing', 'chunks' => [
+            1 => [0,  12, [[0, 'm', 10, 10], [200, 'm', 5, 5], [100, 'c', 15, 15, 'a', 'buy', ''], [900, 's', 300]]],
+            3 => [80, 15, [[0, 's', 600], [300, 'c', 40, 40, 'button', 'send', ''], [50, 'k', 'input', 'email', 'email'],
+                           [50, 'm', 1, 1], [50, 'm', 1, 1]]],
+            2 => [30, 10, [[0, 'm', 20, 20], [400, 'm', -5, 0], [400, 's', 450]]],
+        ]],
+        ['medium' => 'referral', 'page' => '/', 'chunks' => [
+            1 => [0, 8, [[0, 'm', 50, 50], [250, 'm', 10, 0], [250, 's', 120]]],
+        ]],
     ];
 
     $seeded = 0;
     $out    = [];
 
-    foreach ($recordings as $i => $recording) {
+    foreach ($recordings as $recording) {
 
-        $found = $db->get_results(
-            "SELECT id, visitor_id, medium, yyyymmdd FROM owa_session"
-            . " WHERE site_id = '" . $db->prepare($site_id) . "'"
-            . " AND medium = '" . $db->prepare($recording['medium']) . "' LIMIT 1"
-        );
+        /*
+         * The visit this recording hangs off, found by the REFERRER that gives it
+         * the medium the fixture promises.
+         */
+        $index = E2E_MEDIUM_REFERERS[$recording['medium']] ?? null;
 
-        if (!is_array($found) || !$found) {
-            $out[] = ['medium' => $recording['medium'], 'skipped' => 'no visit with this medium'];
+        $session = $index === null
+            ? null : sessionByReferer($site_id, E2E_REFERERS[$index]);
+
+        if (!$session) {
+            $out[] = ['medium' => $recording['medium'],
+                      'skipped' => 'no visit referred by ' . ( $index === null
+                          ? 'an unmapped medium' : E2E_REFERERS[$index] )];
             continue;
         }
 
-        $session = (array) $found[0];
-        $guid    = numericGuid();
-
-        // Idempotent the way the rest of the seeder is: a recording already
-        // present for this page and visit is left alone rather than doubled.
-        $existing = $db->get_results(
-            "SELECT domstream_guid FROM owa_domstream"
-            . " WHERE site_id = '" . $db->prepare($site_id) . "'"
-            . " AND session_id = " . (int) $session['id']
-            . " AND page_url = '" . $db->prepare(E2E_SITE_DOMAIN . $recording['page']) . "' LIMIT 1"
-        );
-
-        if (is_array($existing) && $existing) {
-            $out[] = [
-                'medium'   => $session['medium'],
-                'page'     => $recording['page'],
-                'duration' => max(array_keys($recording['chunks'])),
-                'segments' => count($recording['chunks']),
-            ];
-            continue;
-        }
+        $recording_id = (string) (crc32($session['id'] . '|' . $recording['page']) + 1000000000);
 
         // Midday on the visit's own day, matching seedPageviews() so the
         // recording lands inside the same reporting window as everything else.
-        $ts = mktime(12, 0, 0,
+        $start = mktime(12, 0, 0,
             (int) substr((string) $session['yyyymmdd'], 4, 2),
             (int) substr((string) $session['yyyymmdd'], 6, 2),
             (int) substr((string) $session['yyyymmdd'], 0, 4));
 
-        $offset = 0;
+        $samples = 0;
 
-        foreach ($recording['chunks'] as $duration => $bytes) {
+        foreach ($recording['chunks'] as $seq => [$offset, $covered, $tuples]) {
 
-            $ds = owa_coreAPI::entityFactory('base.domstream');
+            DomstreamFixtures::chunk($site_id, [
+                'recording_id'  => $recording_id,
+                'seq'           => $seq,
+                'visitor_id'    => (string) $session['visitor_id'],
+                'session_id'    => (string) $session['id'],
+                'page_location' => E2E_SITE_DOMAIN . $recording['page'],
+                'page_path'     => $recording['page'],
+                'ts'            => ($start + $offset) * 1000000,
+                'yyyymmdd'      => (int) $session['yyyymmdd'],
+                'offset_ms'     => $offset * 1000,
+                'duration_ms'   => $covered * 1000,
+            ], $tuples);
 
-            $ds->set('id', numericGuid());
-            $ds->set('site_id', $site_id);
-            $ds->set('domstream_guid', $guid);
-            $ds->set('session_id', $session['id']);
-            $ds->set('visitor_id', $session['visitor_id']);
-            $ds->set('page_url', E2E_SITE_DOMAIN . $recording['page']);
-            $ds->set('page_width', 1280);
-            $ds->set('page_height', 800);
-            $ds->set('duration', $duration);
-            $ds->set('events', str_repeat('e', $bytes));
-            $ds->set('timestamp', $ts + $offset);
-            $ds->set('yyyymmdd', (int) $session['yyyymmdd']);
-            $ds->set('year', (int) substr((string) $session['yyyymmdd'], 0, 4));
-            $ds->set('month', (int) substr((string) $session['yyyymmdd'], 4, 2));
-            $ds->set('day', (int) substr((string) $session['yyyymmdd'], 6, 2));
-            $ds->create();
-
-            $offset += 30;
+            $samples += count($tuples);
             $seeded++;
         }
 
         $out[] = [
-            'medium'   => $session['medium'],
-            'page'     => $recording['page'],
-            'duration' => max(array_keys($recording['chunks'])),
-            'segments' => count($recording['chunks']),
-            'bytes'    => array_sum($recording['chunks']),
+            'medium'  => $recording['medium'],
+            'page'    => $recording['page'],
+            'chunks'  => count($recording['chunks']),
+            'samples' => $samples,
         ];
     }
 
-    return ['seeded' => $seeded, 'recordings' => $out];
+    return ['chunks' => $seeded, 'recordings' => $out];
 }
 
-/**
- * One active url_destination goal with a two-step funnel.
- *
- * Shaped the way GoalManager reads it: keyed by goal number, `goal_status`
- * active so it reaches activeGoals, and `goal_group` set so the group becomes a
- * metric set. Steps carry `path` -- the key every consumer reads since the
- * rename -- and `is_required` as a real boolean, because the funnel report
- * tests it with ===.
- */
 /**
  * Global notifications with a fixture source of their own.
  *
@@ -784,8 +1001,7 @@ function seedNotifications(): array
  *
  * Creating a site MINTS a Property -- a site is an Observation Profile, and a
  * Profile has to hang off something -- so a teardown that removes only the site
- * leaves a parentless Property behind on every run. This fixture's own was
- * sitting in the development database as exactly that.
+ * leaves a parentless Property behind on every run.
  *
  * Guarded on emptiness rather than deleted outright, because a Property can
  * legitimately hold more than one Profile: two Observation Profiles of the same
@@ -801,7 +1017,7 @@ function unseedPropertyIfEmpty($propertyId): void
         return;
     }
 
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_site');
     $db->selectColumn('id');
     $db->where('property_id', $propertyId);
@@ -810,13 +1026,13 @@ function unseedPropertyIfEmpty($propertyId): void
         return;
     }
 
-    owa_coreAPI::entityFactory('base.property')->delete($propertyId, 'id');
+    owa_test_remove_property($propertyId);
 }
 
 /** Remove the fixture notifications and every per-user state row pointing at them. */
 function unseedNotifications(): int
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_notification');
     $db->selectColumn('*');
 
@@ -828,9 +1044,9 @@ function unseedNotifications(): int
             continue;
         }
 
-        owa_coreAPI::entityFactory('base.notification')->delete($row['id']);
+        \OWA\Core\CoreAPI::entityFactory('base.notification')->delete($row['id']);
 
-        $d = owa_coreAPI::dbSingleton();
+        $d = \OWA\Core\CoreAPI::dbSingleton();
         $d->deleteFrom('owa_notification_state');
         $d->where('notification_id', $row['id']);
         $d->executeQuery();
@@ -861,11 +1077,19 @@ function seedFunnelVisualization(): array
 {
     $steps = [];
 
+    // Each a page step: a page_view event on its path (Classes\FunnelStep).
     foreach (E2E_FUNNEL_VIZ_STEPS as $i => $step) {
-        $steps[] = $step + ['step_number' => $i + 1];
+        $steps[] = [
+            'name'        => $step['name'],
+            'kind'        => 'event',
+            'event'       => 'page_view',
+            'match'       => 'all',
+            'conditions'  => [['property' => 'page_path', 'operator' => 'exact', 'value' => $step['path']]],
+            'step_number' => $i + 1,
+        ];
     }
 
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_custom_report');
     $db->selectColumn('*');
 
@@ -880,7 +1104,7 @@ function seedFunnelVisualization(): array
         }
     }
 
-    $report = owa_coreAPI::entityFactory('base.custom_report');
+    $report = \OWA\Core\CoreAPI::entityFactory('base.custom_report');
 
     if ($id !== '') {
         $report->load($id);
@@ -892,7 +1116,7 @@ function seedFunnelVisualization(): array
     // ENCODED: the column is a blob holding JSON, and handing it an array
     // stores the string "Array" -- which renders as a funnel with no steps.
     $report->set('definition', json_encode(['steps' => $steps]));
-    $report->set('last_updated_timestamp', owa_coreAPI::getRequestTimestamp());
+    $report->set('last_updated_timestamp', \OWA\Core\CoreAPI::getRequestTimestamp());
 
     if ($report->wasPersisted()) {
 
@@ -916,9 +1140,12 @@ function seedFunnelVisualization(): array
          * visualization, not an administrator's.
          */
         $report->set('user_id', E2E_USER_ID);
-        $report->set('creation_timestamp', owa_coreAPI::getRequestTimestamp());
+        $report->set('creation_timestamp', \OWA\Core\CoreAPI::getRequestTimestamp());
         $report->create();
     }
+
+    // On the fixture Property, a reused row included (e2eKeepOnReportProperty()).
+    e2eKeepOnReportProperty($id);
 
     /*
      * Read BACK, not returned from what was written.
@@ -936,14 +1163,14 @@ function seedFunnelVisualization(): array
         'id'    => $id,
         'name'  => E2E_FUNNEL_VIZ_NAME,
         'steps' => count($back),
-        'paths' => array_values(array_map(static fn($s) => $s['path'] ?? null, $back)),
+        'paths' => array_values(array_map(static fn($s) => \OWA\Module\Base\Classes\FunnelStep::pageOf((array) $s), $back)),
     ];
 }
 
 /** Remove the funnel visualization fixture, by name. */
 function unseedFunnelVisualization(): int
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_custom_report');
     $db->selectColumn('*');
 
@@ -961,46 +1188,66 @@ function unseedFunnelVisualization(): int
     return $removed;
 }
 
+/** The fixture goal event's id: derived, so a re-seed updates rather than duplicates. */
+function e2eGoalEventDefinitionId(): string
+{
+    return (string) \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition')
+        ->generateId('goal_event:e2e:' . E2E_SITE_ID);
+}
+
 function seedGoal(): array
 {
     /*
-     * Through GoalManager, not persistSiteSetting.
+     * A goal event row and its one condition, written the way GoalEventDefinitionSave
+     * writes them: triggered by page_view, conditioned on page_path.
      *
-     * Goals are rows in owa_goal_event now. persistSiteSetting still WRITES a
-     * settings blob perfectly happily -- nothing reads it any more, so seeding
-     * that way succeeded and produced a site with no goals, which is how
-     * thirteen reporting specs came to fail at once.
-     *
-     * No steps: a funnel is not part of a goal any more. See
-     * seedFunnelVisualization(), which seeds the path separately and does not
-     * name this goal at all.
+     * No steps: a funnel is a visualization. See seedFunnelVisualization(),
+     * which seeds the path separately and does not name this goal at all.
      */
-    $gm = owa_coreAPI::supportClassFactory('base', 'goalManager', E2E_SITE_ID);
+    $id = e2eGoalEventDefinitionId();
 
-    $gm->saveGoal(E2E_GOAL_NUMBER, [
-        'goal_name'   => E2E_GOAL_NAME,
-        'goal_status' => 'active',
-        'goal_group'  => E2E_GOAL_GROUP,
-        'goal_type'   => 'url_destination',
-        'details'     => [
-            'match_type' => 'exact',
-            'goal_url'   => E2E_GOAL_URL,
-        ],
-    ]);
+    $goalEventDefinition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition');
+    $goalEventDefinition->load($id);
 
-    // The write happens on destruct, as the blob write used to.
-    unset($gm);
+    $goalEventDefinition->set('property_id', \OWA\Module\Base\Entity\GoalEventDefinition::propertyFor(E2E_SITE_ID));
+    $goalEventDefinition->set('name', E2E_GOAL_NAME);
+    $goalEventDefinition->set('is_active', 1);
+    $goalEventDefinition->set('trigger_event_type', 'page_view');
+
+    if ($goalEventDefinition->wasPersisted()) {
+        $goalEventDefinition->update();
+    } else {
+        $goalEventDefinition->set('id', $id);
+        $goalEventDefinition->set('creation_date', \OWA\Core\CoreAPI::getRequestTimestamp());
+        $goalEventDefinition->create();
+    }
+
+    $db = \OWA\Core\CoreAPI::dbSingleton();
+    $db->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition')->getTableName());
+    $db->where('goal_event_definition_id', $id);
+    $db->executeQuery();
+
+    $condition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition');
+    $condition->set('id', $condition->generateId('goal_event_condition:' . $id . ':1'));
+    $condition->set('goal_event_definition_id', $id);
+    $condition->set('sort_order', 1);
+    $condition->set('condition_property', 'page_path');
+    $condition->set('condition_operator', 'exact');
+    $condition->set('condition_value', E2E_GOAL_URL);
+    $condition->set('creation_date', \OWA\Core\CoreAPI::getRequestTimestamp());
+    $condition->create();
 
     // Read back, so the seed output reports what the database holds rather than
     // what was handed to it.
-    $stored = \OWA\Module\Base\Classes\GoalManager::loadGoalEventsAsGoals(E2E_SITE_ID);
-    $goal   = $stored[E2E_GOAL_NUMBER] ?? [];
+    $stored = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition');
+    $stored->load($id);
+    $conditions = $stored->loadConditions();
 
     return [
-        'goal_number' => E2E_GOAL_NUMBER,
-        'goal_name'   => $goal['goal_name'] ?? '',
-        'goal_status' => $goal['goal_status'] ?? '',
-        'goal_url'    => $goal['details']['goal_url'] ?? '',
+        'goal_event_definition_id' => $id,
+        'goal_name'     => (string) $stored->get('name'),
+        'trigger'       => (string) $stored->get('trigger_event_type'),
+        'goal_url'      => $conditions ? (string) $conditions[0]->get('condition_value') : '',
     ];
 }
 
@@ -1008,15 +1255,16 @@ function teardown(): array
 {
     $site_id = E2E_SITE_ID;
 
-    // Remove fact/session/request rows for the fixture site. Dimension rows are
-    // content-hashed and shared, so (as in the ingestion tests) we leave them.
-    // site_id is an md5 hex string (no escaping needed), but use the query
-    // builder's parameterized where() rather than string interpolation anyway.
+    // Remove the fixture site's raw rows. site_id is an md5 hex string (no
+    // escaping needed), but use the query builder's parameterized where()
+    // rather than string interpolation anyway.
     $removed = [];
-    foreach (['owa_request', 'owa_session', 'owa_action_fact', 'owa_click', 'owa_domstream',
-              'owa_commerce_transaction_fact', 'owa_commerce_line_item_fact'] as $table) {
+    DomstreamFixtures::deleteSite($site_id);
+    $removed['recordings'] = 'cleared';
+
+    foreach ([rawTable()] as $table) {
         try {
-            $db = owa_coreAPI::dbSingleton();
+            $db = \OWA\Core\CoreAPI::dbSingleton();
             $db->deleteFrom($table);
             $db->where('site_id', $site_id);
             $db->executeQuery();
@@ -1033,13 +1281,12 @@ function teardown(): array
      * alone. These are the exception: a referer row carries a page_title, the
      * seeded referer URLs are unique to this fixture, and RefererHandlers
      * REUSES an existing row rather than rewriting it. So a title written by an
-     * earlier run -- a real one, if that box had crawling on -- survives into
-     * the next and the fixture stops being deterministic. Deleting only the
+     * earlier run survives into the next and the fixture stops being deterministic. Deleting only the
      * fixture's own URLs cannot touch anyone else's data.
      */
     foreach (E2E_REFERERS as $url) {
         try {
-            $db = owa_coreAPI::dbSingleton();
+            $db = \OWA\Core\CoreAPI::dbSingleton();
             $db->deleteFrom('owa_referer');
             $db->where('id', \OWA\Core\Lib::setStringGuid($url));
             $db->executeQuery();
@@ -1048,41 +1295,39 @@ function teardown(): array
     $removed['owa_referer'] = 'fixture rows cleared';
 
     $removed['owa_notification'] = unseedNotifications() . ' fixture notification(s) removed';
-    $removed['owa_custom_report'] = ( unseedOthersReport() + unseedBreakdownReport()
-        + unseedFunnelVisualization() ) . ' fixture report(s) removed';
+    $removed['owa_custom_report'] = ( unseedOthersReport() + unseedBreakdownReport() + unseedBoxesReport()
+        + unseedFunnelVisualization() + unseedFixtureUsersReports() ) . ' fixture report(s) removed';
 
     /*
      * The fixture goal event, and the conditions hanging off it.
      *
-     * Goals are ROWS now, in owa_goal_event -- the table loop above does not
+     * Goals are ROWS, in owa_goal_event_definition -- the table loop above does not
      * reach them because it clears fact tables, and a goal event left behind
-     * keeps converting against real traffic and keeps its group showing as a
-     * metric-set tab on every tabbed report.
+     * keeps converting against real traffic.
      *
      * Only this one is removed, by its derived id: an install may have goal
      * events of its own, and clearing the table wholesale would take them too.
      *
-     * Its conditions go first. They are separate rows keyed by goal_event_id
+     * Its conditions go first. They are separate rows keyed by goal_event_definition_id
      * and nothing cascades, so deleting only the goal event leaves conditions
      * pointing at an id that no longer resolves -- and the next run's goal
      * event, minted at the same derived id, would inherit them.
      */
     try {
-        $goalEventId = \OWA\Module\Base\Classes\GoalManager::goalEventIdFor(
-            E2E_SITE_ID, E2E_GOAL_NUMBER);
+        $goalEventDefinitionId = e2eGoalEventDefinitionId();
 
-        $goalEvent = owa_coreAPI::entityFactory('base.goal_event');
-        $goalEvent->load($goalEventId);
+        $goalEventDefinition = \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition');
+        $goalEventDefinition->load($goalEventDefinitionId);
 
-        if ($goalEvent->wasPersisted()) {
+        if ($goalEventDefinition->wasPersisted()) {
 
-            $db = owa_coreAPI::dbSingleton();
+            $db = \OWA\Core\CoreAPI::dbSingleton();
             $db->deleteFrom(
-                owa_coreAPI::entityFactory('base.goal_event_condition')->getTableName());
-            $db->where('goal_event_id', $goalEventId);
+                \OWA\Core\CoreAPI::entityFactory('base.goal_event_definition_condition')->getTableName());
+            $db->where('goal_event_definition_id', $goalEventDefinitionId);
             $db->executeQuery();
 
-            $goalEvent->delete($goalEventId);
+            $goalEventDefinition->delete($goalEventDefinitionId);
             $removed['goal'] = 'fixture goal event removed';
 
         } else {
@@ -1094,12 +1339,12 @@ function teardown(): array
 
     // Remove the site_user grant (keyed by internal ids), then the user & site.
     try {
-        $u = owa_coreAPI::entityFactory('base.user');
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
         $u->load(E2E_USER_ID, 'user_id');
-        $s = owa_coreAPI::entityFactory('base.site');
+        $s = \OWA\Core\CoreAPI::entityFactory('base.site');
         $s->load($site_id, 'site_id');
         if ($u->get('id') && $s->get('id')) {
-            $db = owa_coreAPI::dbSingleton();
+            $db = \OWA\Core\CoreAPI::dbSingleton();
             $db->deleteFrom('owa_site_user');
             $db->where('user_id', $u->get('id'));
             $db->where('site_id', $s->get('id'));
@@ -1108,26 +1353,72 @@ function teardown(): array
         }
     } catch (\Throwable $e) { $removed['owa_site_user'] = 'skip: ' . $e->getMessage(); }
 
-    // Remove the fixture users (analyst + admin) and site.
-    try { owa_coreAPI::entityFactory('base.user')->delete(E2E_USER_ID, 'user_id'); } catch (\Throwable $e) {}
-    try { owa_coreAPI::entityFactory('base.user')->delete(E2E_ADMIN_ID, 'user_id'); } catch (\Throwable $e) {}
-    try { owa_coreAPI::entityFactory('base.user')->delete(E2E_PWUSER_ID, 'user_id'); } catch (\Throwable $e) {}
-    try { owa_coreAPI::entityFactory('base.user')->delete(E2E_PROFILEPW_ID, 'user_id'); } catch (\Throwable $e) {}
-    // CRUD-test leftovers (only present if an add-then-delete test aborted midway).
-    try { owa_coreAPI::entityFactory('base.user')->delete(E2E_NEW_USER_ID, 'user_id'); } catch (\Throwable $e) {}
+    /*
+     * The Property's cube, before the site goes -- unseedPropertyIfEmpty()
+     * runs off the site's property_id, so once the site is gone there is
+     * nothing left to name the table with and it would survive every later
+     * run holding the previous one's rows.
+     */
     try {
-        $cs = owa_coreAPI::entityFactory('base.site');
+        $cubeSite = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $cubeSite->load(E2E_SITE_ID, 'site_id');
+        $property = (string) $cubeSite->get('property_id');
+
+        if ($property) {
+            $db    = \OWA\Core\CoreAPI::dbSingleton();
+            $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor($property);
+
+            // The staging and side tables too: a build that died between
+            // creating one and swapping it leaves them behind, and the next
+            // build derives staging from the live cube's DDL rather than from
+            // whatever is sitting there.
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
+                $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $table, $suffix));
+            }
+
+            $removed['cube'] = $table . ' dropped';
+        }
+    } catch (\Throwable $e) { $removed['cube'] = 'skip: ' . $e->getMessage(); }
+
+    // Remove the fixture users (analyst + admin) and site.
+    try { \OWA\Core\CoreAPI::entityFactory('base.user')->delete(E2E_USER_ID, 'user_id'); } catch (\Throwable $e) {}
+    try { \OWA\Core\CoreAPI::entityFactory('base.user')->delete(E2E_ADMIN_ID, 'user_id'); } catch (\Throwable $e) {}
+    try { \OWA\Core\CoreAPI::entityFactory('base.user')->delete(E2E_PWUSER_ID, 'user_id'); } catch (\Throwable $e) {}
+    try { \OWA\Core\CoreAPI::entityFactory('base.user')->delete(E2E_PROFILEPW_ID, 'user_id'); } catch (\Throwable $e) {}
+    // CRUD-test leftovers (only present if an add-then-delete test aborted midway).
+    try { \OWA\Core\CoreAPI::entityFactory('base.user')->delete(E2E_NEW_USER_ID, 'user_id'); } catch (\Throwable $e) {}
+    try {
         // Created through the admin UI, so its identifier is minted and cannot
         // be predicted here. The domain is what this cleanup actually knows.
-        $cs->load(E2E_NEW_SITE_DOMAIN, 'domain');
-        if ($cs->get('id')) {
-            $property = $cs->get('property_id');
-            $cs->delete($cs->get('id'), 'id');
+        // Every one of them: a run that failed twice left two, and loading one
+        // by domain took one a run and never the Property they shared.
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->selectFrom('owa_site');
+        $db->selectColumn('id');
+        $db->selectColumn('property_id');
+        $db->where('domain', E2E_NEW_SITE_DOMAIN);
+        $properties = [];
+        foreach ((array) $db->getAllRows() as $row) {
+            \OWA\Core\CoreAPI::entityFactory('base.site')->delete($row['id'], 'id');
+            $properties[$row['property_id']] = true;
+        }
+        foreach (array_keys($properties) as $property) {
             unseedPropertyIfEmpty($property);
         }
     } catch (\Throwable $e) {}
+    // A Property the add-a-Property test created, archived or not, with its Profiles.
     try {
-        $s = owa_coreAPI::entityFactory('base.site');
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->selectFrom('owa_property');
+        $db->selectColumn('id');
+        $db->where('domain', E2E_NEW_PROPERTY_DOMAIN);
+        foreach ((array) $db->getAllRows() as $row) {
+            \OWA\Core\CoreAPI::entityFactory('base.site')->delete($row['id'], 'property_id');
+            unseedPropertyIfEmpty($row['id']);
+        }
+    } catch (\Throwable $e) {}
+    try {
+        $s = \OWA\Core\CoreAPI::entityFactory('base.site');
         $s->load($site_id, 'site_id');
         if ($s->get('id')) {
             $property = $s->get('property_id');
@@ -1139,29 +1430,6 @@ function teardown(): array
     return ['status' => 'torn down', 'tables' => $removed];
 }
 
-/**
- * Fire up to $n synthetic pageviews for the fixture site through the real
- * ingestion pipeline, spread across a few pages, two visitors, and -- crucially
- * -- SEVERAL DAYS, so the report has real shape: multiple rows in the pages
- * grid AND a non-flat timeseries (the sparkline KPI boxes and the Flot area /
- * trend charts need >1 day of data or they collapse to a single point).
- *
- * TIME-TRAVEL: OWA stamps every event with the request timestamp, not a value
- * the caller sets on the event. The 'timestamp' property has a registered
- * filter (owa_trackingEventHelpers::timestampDefault) that IGNORES whatever is
- * on the event and returns owa_coreAPI::getRequestTimestamp() -- i.e. the
- * requestContainer singleton's timestamp (set once to time()). Every fact-table
- * time dimension (year/month/day/yyyymmdd/hour) is then DERIVED from that at log
- * time (owa_trackingEventHelpers::deriveYyyymmdd et al.). So to backdate an
- * event we must move the singleton's clock before logEvent(); setting a
- * 'timestamp' prop alone is silently overwritten.
- *
- * The plan below fires exactly E2E_PAGEVIEWS (8) pageviews: 4 pages x 2 views
- * each (keeps the pages-grid contract -- 4 rows, count "2" per page), arranged
- * as 4 single-day visits by 2 returning visitors across 4 days spanning the
- * last_thirty_days window. $n caps how many of the plan actually fire (used by
- * the idempotent partial-reseed path); on a fresh DB $n == 8 fires the lot.
- */
 /**
  * Seed commerce transactions + line items for the fixture site.
  *
@@ -1177,15 +1445,21 @@ function seedTransactions(): int
     $site_id = E2E_SITE_ID;
     $seeded  = 0;
     foreach (E2E_TXNS as $txn) {
-        $existing = owa_coreAPI::entityFactory('base.commerce_transaction_fact');
-        $existing->load($txn['order_id'], 'order_id');
-        if ($existing->wasPersisted()) {
+        /*
+         * Idempotent on the raw row: the commerce assertions use exact revenue
+         * totals, so a second write of an order would double every one of them.
+         */
+        if (purchaseAlreadySeeded($txn['order_id'])) {
             continue;
         }
         // Midday on its day, matching seedPageviews() so both land inside the
-        // same reporting window.
+        // same reporting window -- plus a minute. At the same second as the
+        // landing page view, with no event_seq on either, the session's order
+        // fell to the random row id: when the purchase sorted first it became
+        // the session's first event, and having no referrer it turned the
+        // bing.com session into a direct one.
         $ts = time() - ($txn['day_ago'] * 86400);
-        $ts = $ts - ($ts % 86400) + 43200;
+        $ts = $ts - ($ts % 86400) + 43200 + 60;
         // Attach to the session seeded for the same day. Commerce facts written
         // by the real handler inherit session_id/visitor_id from the parent
         // event, and the e-commerce OVERVIEW report reads its totals off the
@@ -1193,116 +1467,86 @@ function seedTransactions(): int
         // report as zero revenue no matter how much is in the fact rows.
         $session = sessionForDay($site_id, (int) date('Ymd', $ts));
 
-        $t = owa_coreAPI::entityFactory('base.commerce_transaction_fact');
-        $t->set('id', numericGuid());
-        $t->set('site_id', $site_id);
-        $t->set('session_id', $session['id'] ?? 0);
-        $t->set('visitor_id', $session['visitor_id'] ?? 0);
-        $t->set('order_id', $txn['order_id']);
-        $t->set('order_source', 'e2e-fixture');
-        $t->set('gateway', 'e2e');
-        // Currency is stored in CENTS -- the columns are BIGINT and the real
-        // handler runs every amount through prepareCurrencyValue() ($v * 100).
-        // Writing dollars here would report $0.43 for a $42.60 order.
-        $t->set('total_revenue', owa_lib::prepareCurrencyValue($txn['revenue']));
-        $t->set('tax_revenue', owa_lib::prepareCurrencyValue($txn['tax']));
-        $t->set('shipping_revenue', owa_lib::prepareCurrencyValue($txn['shipping']));
-        $t->set('timestamp', $ts);
-        $t->set('yyyymmdd', (int) date('Ymd', $ts));
-        $t->set('year', (int) date('Y', $ts));
-        $t->set('month', (int) date('n', $ts));
-        $t->set('day', (int) date('j', $ts));
-        $t->save();
-        $seeded++;
-        foreach ($txn['items'] as $item) {
-            $li = owa_coreAPI::entityFactory('base.commerce_line_item_fact');
-            $li->set('id', numericGuid());
-            $li->set('site_id', $site_id);
-            $li->set('session_id', $session['id'] ?? 0);
-            $li->set('visitor_id', $session['visitor_id'] ?? 0);
-            $li->set('order_id', $txn['order_id']);
-            $li->set('sku', $item['sku']);
-            $li->set('product_name', $item['name']);
-            $li->set('category', $item['category']);
-            $li->set('unit_price', owa_lib::prepareCurrencyValue($item['price']));
-            $li->set('quantity', $item['qty']);
-            $li->set('item_revenue', owa_lib::prepareCurrencyValue($item['price'] * $item['qty']));
-            $li->set('timestamp', $ts);
-            $li->set('yyyymmdd', (int) date('Ymd', $ts));
-            $li->set('year', (int) date('Y', $ts));
-            $li->set('month', (int) date('n', $ts));
-            $li->set('day', (int) date('j', $ts));
-            $li->save();
-        }
+        /*
+         * THE PURCHASE, through the real beacon. revenue, tax, shipping and
+         * transaction_id are columns ON THE RAW ROW.
+         *
+         * Amounts go on the wire as the author's DECIMAL -- ct_total is 42.60 --
+         * because toMinorUnits() is what converts them to what the column stores.
+         * Passing cents here would report a hundredfold.
+         */
+        $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
+        $rc->setTimestamp($ts);
 
-        if (!empty($session['id'])) {
-            summariseCommerceOntoSession($session['id']);
-        }
+        $purchase = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+        $purchase->setEventType('ecommerce.transaction');
+        $purchase->setProperties([
+            'site_id'         => $site_id,
+            'session_id'      => $session['id'] ?? numericGuid(),
+            'visitor_id'      => $session['visitor_id'] ?? numericGuid(),
+            'guid'            => numericGuid(),
+            'page_url'        => E2E_SITE_DOMAIN . '/checkout',
+            'page_location'   => E2E_SITE_DOMAIN . '/checkout',
+            'page_title'      => 'E2E Checkout',
+            'HTTP_USER_AGENT' => $_SERVER['HTTP_USER_AGENT'] ?? 'owa-e2e-seeder',
+            'ip_address'      => '203.0.113.30',
+            'ct_order_id'     => $txn['order_id'],
+            'ct_order_source' => 'e2e-fixture',
+            'ct_gateway'      => 'e2e',
+            // E2E_TXNS's revenue is the order's VALUE -- tax and shipping are
+            // separate, and order 1002's 20.40 is exactly its items -- so it
+            // travels as ct_value, the way trackPurchase() sends one.
+            'ct_value'        => $txn['revenue'],
+            'ct_tax'          => $txn['tax'],
+            'ct_shipping'     => $txn['shipping'],
+            'currency'        => 'USD',
+            // In the shape the tracker stores items in (Tracker.purchaseItem()).
+            'ct_line_items'   => json_encode(array_map(function ($item) {
+                return [
+                    'item_id'       => $item['sku'],
+                    'item_name'     => $item['name'],
+                    'item_category' => $item['category'],
+                    'price'         => $item['price'],
+                    'quantity'      => $item['qty'],
+                ];
+            }, $txn['items'])),
+        ]);
+
+        \OWA\Core\CoreAPI::logEvent('ecommerce.transaction', $purchase);
+
+        $rc->setTimestamp(time());
+
+        $seeded++;
     }
     return $seeded;
 }
 
 /**
- * The session row seeded for a given day, or null.
+ * Fire up to $n synthetic pageviews for the fixture site through the real
+ * ingestion pipeline, spread across a few pages, two visitors, and -- crucially
+ * -- SEVERAL DAYS, so the report has real shape: multiple rows in the pages
+ * grid AND a non-flat timeseries (the sparkline KPI boxes and the Flot area /
+ * trend charts need >1 day of data or they collapse to a single point).
  *
- * seedPageviews() creates one session per visit day, and the transaction days
- * are chosen to line up with two of them.
- */
-function sessionForDay(string $site_id, int $yyyymmdd): ?array
-{
-    $db = owa_coreAPI::dbSingleton();
-    $db->connect();
-    $rows = $db->get_results(
-        "SELECT id, visitor_id FROM owa_session WHERE site_id = '" . $db->prepare($site_id) . "'"
-        . " AND yyyymmdd = " . (int) $yyyymmdd . " LIMIT 1"
-    );
-    return is_array($rows) && $rows ? (array) $rows[0] : null;
-}
-
-/**
- * Roll the session's commerce columns up from the fact tables.
+ * TIME-TRAVEL: OWA stamps every event with the request clock, not a value the
+ * caller sets on the event. `ts` is owa_trackingEventHelpers::edgeTimestampMicro
+ * seconds() -- the requestContainer singleton's receipt time, in MICROSECONDS,
+ * taken once per process -- and yyyymmdd is derived from ts at log time. So to
+ * backdate an event we must move the singleton's clock before logEvent().
  *
- * Deliberately uses the SAME owa_coreAPI::summarize() calls as
- * SessionCommerceSummaryHandlers rather than computing the numbers here, so the
- * fixture cannot drift from what the application would have written had these
- * facts arrived through the tracker.
+ * THROUGH setTimestamp(), which moves both of the container's clock fields:
+ * ->timestamp is the seconds field, and ts is derived from the microsecond one.
+ *
+ * The plan below fires exactly E2E_PAGEVIEWS (8) pageviews: 4 pages x 2 views
+ * each (keeps the pages-grid contract -- 4 rows, count "2" per page), arranged
+ * as 4 single-day visits by 2 returning visitors across 4 days spanning the
+ * last_thirty_days window. $n caps how many of the plan actually fire (used by
+ * the idempotent partial-reseed path); on a fresh DB $n == 8 fires the lot.
  */
-function summariseCommerceOntoSession($session_pk): void
-{
-    $s = owa_coreAPI::entityFactory('base.session');
-    $s->getByPk('id', $session_pk);
-    if (!$s->get('id')) {
-        return;
-    }
-
-    $txn = owa_coreAPI::summarize([
-        'entity'      => 'base.commerce_transaction_fact',
-        'columns'     => ['id' => 'count', 'total_revenue' => 'sum',
-                          'tax_revenue' => 'sum', 'shipping_revenue' => 'sum'],
-        'constraints' => ['session_id' => $session_pk],
-    ]);
-    $s->set('commerce_trans_count', $txn['id_count']);
-    $s->set('commerce_trans_revenue', $txn['total_revenue_sum']);
-    $s->set('commerce_tax_revenue', $txn['tax_revenue_sum']);
-    $s->set('commerce_shipping_revenue', $txn['shipping_revenue_sum']);
-
-    $items = owa_coreAPI::summarize([
-        'entity'      => 'base.commerce_line_item_fact',
-        'columns'     => ['sku' => 'count_distinct', 'item_revenue' => 'sum',
-                          'quantity' => 'sum'],
-        'constraints' => ['session_id' => $session_pk],
-    ]);
-    $s->set('commerce_items_count', $items['sku_dcount']);
-    $s->set('commerce_items_revenue', $items['item_revenue_sum']);
-    $s->set('commerce_items_quantity', $items['quantity_sum']);
-
-    $s->update();
-}
-
 function seedPageviews(int $n): int
 {
     $site_id = E2E_SITE_ID;
-    $rc = owa_coreAPI::requestContainerSingleton();
+    $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
 
     // Two stable visitor identities so repeat-visitor reports have a returning
     // visitor. Generated once; reused across each visitor's two sessions.
@@ -1315,7 +1559,7 @@ function seedPageviews(int $n): int
     /*
      * Attribution, so the Traffic reports have rows to draw.
      *
-     * Without it every session was medium='direct' and Traffic's pie and three
+     * Without it every session was medium='(none)' and Traffic's pie and three
      * grids all returned nothing.
      *
      * Only the referring URL is seeded. `session_referer` is the single input
@@ -1330,10 +1574,10 @@ function seedPageviews(int $n): int
      * Sent on EVERY request of the visit, as the tracker does: the session
      * handler's new-session branch does not copy medium onto the session, so
      * attribution reaches it through the update branch a later request takes.
-     * A single-request visit would stay medium='direct'.
+     * A single-request visit would stay medium='(none)'.
      *
-     * Spread so each medium has a distinct count: organic-search 2,
-     * referral 1, direct 1.
+     * Spread so each medium has a distinct count: organic 2,
+     * referral 1, (none) 1.
      */
     $visits = [
         ['day_ago' => 23, 'visitor' => 0, 'new_visitor' => true,  'pages' => ['/', '/pricing'],
@@ -1359,6 +1603,18 @@ function seedPageviews(int $n): int
 
     $count = 0;
 
+    /*
+     * Per visitor, what they had done BEFORE the visit being seeded: how many
+     * sessions, and when they were first seen.
+     *
+     * Counted here rather than asserted per visit, so the plan above stays a list
+     * of visits and cannot disagree with the counts. The visits are seeded in
+     * chronological order, which is what makes a running tally correct -- and the
+     * order is load-bearing for the funnel fixture as well.
+     */
+    $sessions_so_far = [];
+    $first_seen_at   = [];
+
     foreach ($visits as $visit) {
         $session_id = numericGuid();
         $visitor_id = $visitors[$visit['visitor']];
@@ -1367,6 +1623,13 @@ function seedPageviews(int $n): int
         $day_base = time() - ($visit['day_ago'] * 86400);
         $day_base = $day_base - ($day_base % 86400) + 43200; // 12:00 UTC that day
 
+        $who             = $visit['visitor'];
+        $prior_sessions  = $sessions_so_far[$who] ?? 0;
+        $first_seen      = $first_seen_at[$who] ?? $day_base;
+
+        $sessions_so_far[$who] = $prior_sessions + 1;
+        $first_seen_at[$who]   = $first_seen;
+
         foreach (array_values($visit['pages']) as $i => $page) {
             if ($count >= $n) {
                 break 2;
@@ -1374,52 +1637,80 @@ function seedPageviews(int $n): int
             $url     = E2E_SITE_DOMAIN . $page;
             $isFirst = ($i === 0);
 
-            // Backdate the request clock; timestampDefault() reads this and the
-            // derived time dimensions follow. Pageviews within a visit are a few
-            // minutes apart so their order (and the session duration) is sane.
-            $rc->timestamp = $day_base + ($i * 120);
+            // Backdate the request clock; `ts` reads it and the derived time
+            // dimensions follow. Pageviews within a visit are a few minutes apart
+            // so their order (and the session duration) is sane.
+            $rc->setTimestamp($day_base + ($i * 120));
+
+            /*
+             * THE REFERRER IS THE VISIT'S OWN, on the first page, and the
+             * previous page of the visit after that.
+             *
+             * HTTP_REFERER is the one input, and it is per EVENT: the session's
+             * referrer is the first row's, which is what the cube's window reads. The
+             * server parses the campaign tags out of page_location.
+             */
+            $referer = $isFirst
+                ? ( $visit['referer'] ?? '' )
+                : E2E_SITE_DOMAIN . $visit['pages'][$i - 1];
 
             $props = [
                 'site_id'          => $site_id,
                 'session_id'       => $session_id,
                 'visitor_id'       => $visitor_id,
-                'is_new_session'   => $isFirst,
-                'is_new_visitor'   => $isFirst && $visit['new_visitor'],
+
                 /*
-                 * is_repeat_visitor is deliberately NOT set here.
+                 * THE REQUEST-SCOPED FLAGS, which is what v2 materialises its
+                 * marker rows from.
                  *
-                 * The seeder fires real events through logEvent, so the value
-                 * is DERIVED from is_new_visitor like any tracked hit. Passing
-                 * it explicitly made it worse, not better -- the tracker
-                 * property pipeline processes a supplied value differently
-                 * from an absent one, and the rows came out NULL where leaving
-                 * it alone gives 0. A fixture that sets it would also stop
-                 * exercising the derivation this suite exists to cover.
+                 * This set is_new_session and is_new_visitor -- the PAGE- and
+                 * session-scoped v1 twins, which v2 removed. Nothing read them, so
+                 * no beacon ever raised a session_start or a first_visit and raw
+                 * held page_view rows only. Anything counting sessions or new users
+                 * as EVENTS saw an empty table.
                  */
+                'is_new_session_start'   => $isFirst,
+                'is_new_visitor_created' => $isFirst && $visit['new_visitor'],
+
+                /*
+                 * The visitor's session count BEFORE this one, which is the column
+                 * new_vs_returning and newUsers both read. Absent, it stores NULL, and
+                 * NULL is not New -- the pass renders it as unresolved.
+                 */
+                'num_prior_sessions' => $prior_sessions,
+
+                /*
+                 * The session and first-visit anchors. Columns of their own
+                 * (session_start_ts, visitor_fsts) and the only way a report can
+                 * say when a session began without a session table.
+                 */
+                'sts'  => $day_base,
+                'fsts' => $first_seen,
+
                 'page_url'         => $url,
+                'page_location'    => $url,
                 'page_title'       => 'E2E ' . ($page === '/' ? 'Home' : trim($page, '/')),
                 'HTTP_USER_AGENT'  => $_SERVER['HTTP_USER_AGENT'],
-                'HTTP_REFERER'     => ($isFirst && $visit['new_visitor']) ? 'https://www.google.com/' : $url,
                 'ip_address'       => '203.0.113.' . (10 + $visit['visitor']),
                 'guid'             => numericGuid(),
             ];
 
-            if (!empty($visit['referer'])) {
-                $props['session_referer'] = $visit['referer'];
+            if ($referer !== '') {
+                $props['HTTP_REFERER'] = $referer;
             }
 
-            $event = owa_coreAPI::supportClassFactory('base', 'event');
+            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
             $event->setEventType('base.page_request');
             $event->setProperties($props);
 
-            if (owa_coreAPI::logEvent('base.page_request', $event) !== false) {
+            if (\OWA\Core\CoreAPI::logEvent('base.page_request', $event) !== false) {
                 $count++;
             }
         }
     }
 
     // Restore the request clock so anything later in this process sees "now".
-    $rc->timestamp = time();
+    $rc->setTimestamp(time());
     return $count;
 }
 
@@ -1440,7 +1731,7 @@ function seedPageviews(int $n): int
 function seedClicks(): array
 {
     $expected = array_sum(array_column(E2E_CLICKS, 'n'));
-    $existing = countSiteRows('owa_click');
+    $existing = countRawRows('click');
 
     /*
      * IDEMPOTENT, like the pageviews above and for the same reason: every click
@@ -1463,7 +1754,7 @@ function seedClicks(): array
         ];
     }
 
-    $rc = owa_coreAPI::requestContainerSingleton();
+    $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
 
     // One visitor, one session, a single day inside the reporting window. The
     // clicks do not need to be spread out -- what varies here is WHERE they
@@ -1481,12 +1772,12 @@ function seedClicks(): array
 
         for ($i = 0; $i < $click['n']; $i++) {
 
-            $rc->timestamp = $day + ($offset * 60);
+            $rc->setTimestamp($day + ($offset * 60));
             $offset++;
 
             $url = E2E_SITE_DOMAIN . $click['page'];
 
-            $event = owa_coreAPI::supportClassFactory('base', 'event');
+            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
             $event->setEventType('dom.click');
             $event->setProperties([
                 'site_id'            => E2E_SITE_ID,
@@ -1497,7 +1788,7 @@ function seedClicks(): array
                 'page_title'         => 'E2E ' . ($click['page'] === '/' ? 'Home' : trim($click['page'], '/')),
                 'HTTP_USER_AGENT'    => $_SERVER['HTTP_USER_AGENT'] ?? 'owa-e2e-seeder',
                 'ip_address'         => '203.0.113.30',
-                'target_url'         => $url . '#' . $click['id'],
+                'target_url'         => $click['target'] ?? $url . '#' . $click['id'],
                 'click_x'            => $click['x'],
                 'click_y'            => $click['y'],
                 'page_width'         => 1280,
@@ -1510,22 +1801,41 @@ function seedClicks(): array
                 'dom_element_value'  => '(not set)',
             ]);
 
-            if (owa_coreAPI::logEvent('dom.click', $event) !== false) {
+            if (\OWA\Core\CoreAPI::logEvent('dom.click', $event) !== false) {
                 $written++;
             }
         }
     }
 
-    $rc->timestamp = time();
+    $rc->setTimestamp(time());
 
     return [
         'clicks'       => $written,
-        'rows_in_db'   => countSiteRows('owa_click'),
+        'rows_in_db'   => countRawRows('click'),
         // What the reports should say, derived from the fixture rather than
         // written down twice.
         'by_element'   => clickTotals('id'),
         'by_page'      => clickTotals('page'),
+        // What isOutbound should split the clicks into. Derived from the fixture
+        // so the two cannot be written down twice and disagree.
+        'outbound'     => outboundTotals(),
     ];
+}
+
+/**
+ * The fixture's clicks split by whether they left the site.
+ *
+ * @return array{Yes:int,No:int} the labels the boolean formatter renders
+ */
+function outboundTotals(): array
+{
+    $out = ['Yes' => 0, 'No' => 0];
+
+    foreach (E2E_CLICKS as $click) {
+        $out[isset($click['target']) ? 'Yes' : 'No'] += $click['n'];
+    }
+
+    return $out;
 }
 
 /** Sum the fixture's click counts by one of its keys. */
@@ -1543,18 +1853,18 @@ function clickTotals(string $key): array
 }
 
 /**
- * Actions, fired as real track.action events.
+ * Actions, fired as the custom events a site sends: the event is named by the
+ * action, and its group, label and value are its parameters.
  *
- * Same reasoning as the clicks: ActionHandler is what lowercases the name,
- * group and label and coerces the value to a number, so writing owa_action_fact
- * directly would seed rows in a shape the tracker never produces.
+ * A track.action, v1's one type for every action, is reshaped into the same
+ * custom event at the edge (conf/beacon_compat.php, event_reshapes).
  *
  * @return array
  */
 function seedActions(): array
 {
     $expected = array_sum(array_column(E2E_ACTIONS, 'n'));
-    $existing = countSiteRows('owa_action_fact');
+    $existing = countActionRows();
 
     /* Idempotent for the same reason as the clicks above. */
     if ($existing > 0) {
@@ -1570,7 +1880,7 @@ function seedActions(): array
         ];
     }
 
-    $rc = owa_coreAPI::requestContainerSingleton();
+    $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
 
     $visitor_id = numericGuid();
     $session_id = numericGuid();
@@ -1585,11 +1895,11 @@ function seedActions(): array
 
         for ($i = 0; $i < $action['n']; $i++) {
 
-            $rc->timestamp = $day + ($offset * 60);
+            $rc->setTimestamp($day + ($offset * 60));
             $offset++;
 
-            $event = owa_coreAPI::supportClassFactory('base', 'event');
-            $event->setEventType('track.action');
+            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $event->setEventType($action['name']);
             $event->setProperties([
                 'site_id'          => E2E_SITE_ID,
                 'session_id'       => $session_id,
@@ -1599,23 +1909,22 @@ function seedActions(): array
                 'page_title'       => 'E2E Home',
                 'HTTP_USER_AGENT'  => $_SERVER['HTTP_USER_AGENT'] ?? 'owa-e2e-seeder',
                 'ip_address'       => '203.0.113.31',
-                'action_group'     => $action['group'],
-                'action_name'      => $action['name'],
-                'action_label'     => $action['label'],
-                'numeric_value'    => $action['value'],
+                'eps_group'        => $action['group'],
+                'eps_label'        => $action['label'],
+                'epn_value'        => $action['value'],
             ]);
 
-            if (owa_coreAPI::logEvent('track.action', $event) !== false) {
+            if (\OWA\Core\CoreAPI::logEvent($action['name'], $event) !== false) {
                 $written++;
             }
         }
     }
 
-    $rc->timestamp = time();
+    $rc->setTimestamp(time());
 
     return [
         'actions'       => $written,
-        'rows_in_db'    => countSiteRows('owa_action_fact'),
+        'rows_in_db'    => countActionRows(),
         /*
          * The three answers the three metrics should give. Computed from the
          * fixture so the numbers cannot drift apart from the data, and kept
@@ -1628,17 +1937,129 @@ function seedActions(): array
     ];
 }
 
-/** How many rows of a fact table belong to the fixture site. */
-function countSiteRows(string $table): int
+
+/*
+ * ---- WHERE THE FIXTURE LOOKS FOR ITS OWN DATA -----------------------------
+ *
+ * Nothing writes the v1 star tables (owa_request, owa_session, owa_click,
+ * owa_action_fact); everything is in owa_event_raw.
+ *
+ * A session on v2 is not a row. It is the set of owa_event_raw rows sharing a
+ * session_id, and its start is a session_start row. So "find me a session" is a
+ * query against raw, and these three accessors are the only place that knows it.
+ */
+
+/** The raw table, asked for rather than spelled out. */
+function rawTable(): string
 {
-    $db = owa_coreAPI::dbSingleton();
-    $db->selectFrom($table);
-    $db->selectColumn('COUNT(*) AS c');
-    $db->where('site_id', E2E_SITE_ID);
+    return \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+}
 
-    $row = $db->getOneRow();
+/**
+ * One session of the fixture site, as { id, visitor_id, yyyymmdd }.
+ *
+ * `id` is the session_id, because on v2 that IS the session's identity -- there
+ * is no separate primary key to look up. Ordered so the answer is stable across
+ * runs: an unordered LIMIT 1 lets the optimiser decide what the fixture promises.
+ *
+ * @param string   $site_id
+ * @param string   $and      extra SQL predicate, already escaped, or ''
+ * @return array|null
+ */
+function sessionFromRaw(string $site_id, string $and = ''): ?array
+{
+    $db = \OWA\Core\CoreAPI::dbSingleton();
+    $db->connect();
 
-    return (int) ($row['c'] ?? 0);
+    $rows = $db->get_results(
+        "SELECT session_id AS id, visitor_id, yyyymmdd FROM " . rawTable()
+        . " WHERE site_id = '" . $db->prepare($site_id) . "'"
+        . ( $and === '' ? '' : ' AND ' . $and )
+        . " ORDER BY ts LIMIT 1"
+    );
+
+    return is_array($rows) && $rows ? (array) $rows[0] : null;
+}
+
+/**
+ * The session seeded for a given day, or null.
+ *
+ * seedPageviews() creates one session per visit day, and the transaction days
+ * are chosen to line up with two of them.
+ */
+function sessionForDay(string $site_id, int $yyyymmdd): ?array
+{
+    return sessionFromRaw($site_id, 'yyyymmdd = ' . (int) $yyyymmdd);
+}
+
+/**
+ * The session that arrived from a given referring URL.
+ *
+ * SELECTED ON THE REFERRER, NOT ON THE MEDIUM, and that is a change of input
+ * rather than a loosening. v1 stored `medium` on the session row, so the fixture
+ * could ask for one directly. On v2 the medium is a CUBE column -- the pass
+ * classifies it from referer_host -- and the cube is built at the END of seeding,
+ * after the recordings this feeds. Asking raw for a medium it does not carry is
+ * how this came to select nothing.
+ *
+ * The referrer is the INPUT the pipeline derives the medium from, so selecting on
+ * it still selects on the thing that makes the fixture's promise true, and it is
+ * available before the cube exists. E2E_MEDIUM_REFERERS keeps the pairing in one
+ * place so the promise stays explicit.
+ */
+function sessionByReferer(string $site_id, string $referer_url): ?array
+{
+    $db   = \OWA\Core\CoreAPI::dbSingleton();
+    $host = (string) parse_url($referer_url, PHP_URL_HOST);
+
+    if ($host === '') {
+        return null;
+    }
+
+    return sessionFromRaw($site_id, "referer_host = '" . $db->prepare($host) . "'");
+}
+
+/** Stored rows of the fixture's action events. */
+function countActionRows(): int
+{
+    return array_sum(array_map('countRawRows', array_unique(array_column(E2E_ACTIONS, 'name'))));
+}
+
+/**
+ * Raw rows for the fixture site, optionally of one event type.
+ *
+ * The event type is the v2 name -- a click is `click` and a tracked action is
+ * `custom_event`.
+ */
+function countRawRows(?string $event_type = null): int
+{
+    $db = \OWA\Core\CoreAPI::dbSingleton();
+    $db->connect();
+
+    $rows = $db->get_results(
+        "SELECT COUNT(*) AS c FROM " . rawTable()
+        . " WHERE site_id = '" . $db->prepare(E2E_SITE_ID) . "'"
+        . ( $event_type === null
+            ? '' : " AND event_type = '" . $db->prepare($event_type) . "'" )
+    );
+
+    return is_array($rows) && $rows ? (int) ((array) $rows[0])['c'] : 0;
+}
+
+/** Whether raw already carries the purchase for this order id. */
+function purchaseAlreadySeeded(string $order_id): bool
+{
+    $db = \OWA\Core\CoreAPI::dbSingleton();
+    $db->connect();
+
+    $rows = $db->get_results(
+        "SELECT COUNT(*) AS c FROM " . rawTable()
+        . " WHERE site_id = '" . $db->prepare(E2E_SITE_ID) . "'"
+        . " AND event_type = 'purchase'"
+        . " AND transaction_id = '" . $db->prepare($order_id) . "'"
+    );
+
+    return is_array($rows) && $rows && (int) ((array) $rows[0])['c'] > 0;
 }
 
 /** Numeric GUID in the tracker's format (BIGINT-safe): <time><6rand><3rand>. */
@@ -1651,7 +2072,7 @@ function numericGuid(): string
 
 function countSiteRequests(string $site_id): int
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_request');
     $db->selectColumn('COUNT(*) AS c');
     $db->where('site_id', $site_id);
@@ -1662,7 +2083,7 @@ function countSiteRequests(string $site_id): int
 /** Whether a base.site_user grant already links these INTERNAL ids. */
 function siteUserRelationExists($user_internal_id, $site_internal_id): bool
 {
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->selectFrom('owa_site_user');
     $db->selectColumn('COUNT(*) AS c');
     $db->where('user_id', $user_internal_id);

@@ -20,20 +20,20 @@ import { OwaEvent } from '../../modules/Base/src/tracker/OwaEvent.js';
  *     as new. Only when there is genuinely no id does it mint a guid and flag
  *     is_new_visitor. The resolved id is persisted and promoted to visitor_id.
  *
- *   - setSessionId(): on a new session it records prior_session_id (from the old
- *     PERSISTED s.sid), announces the decision as 'isSessionizationDone', mints
+ *   - setSessionId(): on a new session it announces the decision as
+ *     'isSessionizationDone', mints
  *     a new session guid and raises is_new_session + isNewSessionFlag. On an
  *     active session it reuses the stored s.sid, which the announcement has by
  *     then hydrated into memory. A fail-safe mints one if somehow still empty.
  *
  *   - setNumberPriorSessions(): only touches nps on a new session. Existing nps
- *     is incremented and persisted; a first-ever session leaves nps unset in the
- *     store (the "0" branch) but still stamps the property.
+ *     is incremented and persisted; a first-ever session stores 0, which is a
+ *     count and not an absence.
  *
  *   - setFirstSessionTimestamp(): stamps v.fsts once (first visit) and always
  *     recomputes dsfs (days since first session) against the event timestamp.
  *
- *   - days since the prior session is NOT computed here any more. The tracker
+ *   - days since the prior session is NOT computed here. The tracker
  *     sends time_since_last_session and the server derives
  *     days_since_prior_session from it, in straight 24-hour periods -- it must
  *     be identical on every event sharing a session_id, which calendar days
@@ -46,9 +46,7 @@ import { OwaEvent } from '../../modules/Base/src/tracker/OwaEvent.js';
  *   - the 'isSessionizationDone' announcement, which settles the session store:
  *     a new session discards the PERSISTED store and keeps memory (holding only
  *     what this page load set); a continuing one merges the persisted values in
- *     behind memory, filling gaps only. This replaced resetSessionState(), which
- *     cleared the store and then put back what the page load had set, because by
- *     then the two were mixed and nothing distinguished them.
+ *     behind memory, filling gaps only.
  *
  * jsdom's cookie jar backs the state stores here, so these assert real
  * round-trips through OWA.getState/setState, not mocks.
@@ -93,7 +91,7 @@ function coldPage() {
  * then wipe memory.
  *
  * Tests that need a PREVIOUS session's values must persist them rather than
- * set them: the session store is no longer hydrated on first touch, so a plain
+ * set them: the session store is not hydrated on first touch, so a plain
  * setState() puts a value in memory, where it reads as something THIS page load
  * set. That distinction is the whole point of the design, and a test that seeds
  * with setState() is testing the wrong side of it.
@@ -111,7 +109,6 @@ function seedPersistedSession(values) {
 
 beforeEach(() => {
     setDocumentDomain('cv.example');
-    OWA.setSetting('ns', 'owa_');
     OWA.setSetting('cookie_domain', '.cv.example');
     OWA.setSetting('hashCookiesToDomain', false);
     OWA.setSetting('loggerPause', false);
@@ -149,14 +146,14 @@ describe('isNewSession (sessionLength expiry boundary)', () => {
 
 describe('setVisitorId', () => {
 
-    test('mints a visitor id and flags is_new_visitor when none is stored', () => {
+    test('mints a visitor id and raises the visitor-created flag when none is stored', () => {
         const t = newTracker();
 
         t.setVisitorId(eventAt(NOW), null);
 
         const vid = OWA.getState('v', 'vid');
         expect(vid).toBeTruthy();
-        expect(OWA.getState('s_session-site', 'is_new_visitor')).toBe(true);
+        expect(t.pendingVisitorCreated).toBe(true);
         // The freshly minted id is persisted for the next visit.
         expect(OWA.getState('v', 'vid')).toBe(vid);
     });
@@ -168,7 +165,6 @@ describe('setVisitorId', () => {
         t.setVisitorId(eventAt(NOW), null);
 
         expect(OWA.getState('v', 'vid')).toBe('existing-vid-123');
-        expect(OWA.getState('s_session-site', 'is_new_visitor')).toBeFalsy();
     });
 
     test('migrates a legacy bare-string v store into v.vid without counting a new visitor', () => {
@@ -181,7 +177,6 @@ describe('setVisitorId', () => {
 
         expect(OWA.getState('v', 'vid')).toBe('legacy-bare-guid');
         // A migrated id is a returning visitor, not a new one.
-        expect(OWA.getState('s_session-site', 'is_new_visitor')).toBeFalsy();
         // ...and it is rehomed under the modern v.vid key.
         expect(OWA.getState('v', 'vid')).toBe('legacy-bare-guid');
     });
@@ -205,13 +200,10 @@ describe('setSessionId', () => {
         t.setSessionId(eventAt(NOW), null);
 
         expect(OWA.getState('s_session-site', 'sid')).toBeTruthy();
-        expect(OWA.getState('d', 'is_new_session')).toBe(true);
         expect(t.isNewSessionFlag).toBe(true);
 
-        // The id lives in the store and is what rides events. It used to be
-        // cached on the tracker as well, and this assertion used to compare the
-        // two copies; with one copy left, comparing it to the event is what
-        // still says something.
+        // The id lives in the store and is what rides events, so the event is
+        // what it is compared to.
         const event = new OwaEvent();
         t.addGlobalPropertiesToEvent(event);
         expect(event.get('session_id')).toBe(OWA.getState('s_session-site', 'sid'));
@@ -227,16 +219,13 @@ describe('setSessionId', () => {
 
         t.setSessionId(eventAt(NOW), null);
 
-        expect(OWA.getState('s_session-site', 'prior_session_id')).toBe('old-session-id');
+        // No v2 reader takes the previous session's id, so none is kept.
+        expect(OWA.getState('s_session-site', 'prior_session_id')).toBeUndefined();
         // A brand new session id replaced the old one.
         expect(OWA.getState('s_session-site', 'sid')).not.toBe('old-session-id');
-        expect(OWA.getState('d', 'is_new_session')).toBe(true);
     });
 
-    test('the prior session id rides the event that started the new session', () => {
-        // It is read out of the cookie moments before the boundary throws that
-        // cookie away, so nothing can recover it afterwards -- which is why it
-        // could not simply be collected from the persisted store like the rest.
+    test('no prior session id rides the event that started the new session', () => {
         const t = newTracker();
         seedPersistedSession({ sid: 'old-sid', last_req: NOW - 5000 });
         OWA.setState('s_session-site', 'last_req', NOW - 5000);
@@ -246,29 +235,7 @@ describe('setSessionId', () => {
         const event = new OwaEvent();
         t.addGlobalPropertiesToEvent(event);
 
-        expect(event.get('prior_session_id')).toBe('old-sid');
-    });
-
-    test('and keeps being reported for the rest of that session', () => {
-        // The behaviour change from moving it into 's': it used to exist only
-        // on the page load that crossed the boundary, because a global event
-        // property dies with the page. A session's predecessor is a fact about
-        // the session, so it now survives into the session's later pages.
-        const t = newTracker();
-        seedPersistedSession({
-            sid: 'current-session',
-            last_req: NOW,
-            prior_session_id: 'the-one-before',
-        });
-        OWA.setState('s_session-site', 'last_req', NOW);
-
-        t.setSessionId(eventAt(NOW), null);
-
-        const event = new OwaEvent();
-        t.addGlobalPropertiesToEvent(event);
-
-        expect(event.get('session_id')).toBe('current-session');
-        expect(event.get('prior_session_id')).toBe('the-one-before');
+        expect(event.get('prior_session_id')).toBeUndefined();
     });
 
     test('reuses the stored session id (no new-session flag) during an active session', () => {
@@ -280,60 +247,6 @@ describe('setSessionId', () => {
         t.setSessionId(eventAt(NOW), null);
 
         expect(OWA.getState('s_session-site', 'sid')).toBe('active-session-1');
-        expect(OWA.getState('d', 'is_new_session')).toBeFalsy();
-    });
-});
-
-describe('is_new_visitor has session lifetime', () => {
-
-    /*
-     * It says this session was the visitor's FIRST, not that this request
-     * minted them. As a per-page global it vanished on the next page, so the
-     * server derived is_repeat_visitor = true on page two of a visitor's very
-     * first session -- while the session row it had just written still said
-     * is_new_visitor. The store's lifetime is what makes the two agree.
-     */
-
-    test('it survives into a later page of the same session', () => {
-        seedPersistedSession({
-            sid: 'first-session',
-            last_req: NOW,
-            is_new_visitor: true,
-        });
-        OWA.setState('v', 'vid', 'known-visitor');
-        const t = newTracker();
-        OWA.setState('s_session-site', 'last_req', NOW);
-
-        t.setVisitorId(eventAt(NOW), null);
-        t.setSessionId(eventAt(NOW), null);
-
-        const event = new OwaEvent();
-        t.addGlobalPropertiesToEvent(event);
-
-        expect(event.get('is_new_session')).toBeFalsy();
-        expect(event.get('is_new_visitor')).toBe(true);
-    });
-
-    test('but not into the visitor\'s NEXT session', () => {
-        // The boundary discards the persisted store, so a known visitor
-        // starting a second session is not flagged as new.
-        seedPersistedSession({
-            sid: 'old-session',
-            last_req: NOW - 5000,
-            is_new_visitor: true,
-        });
-        OWA.setState('v', 'vid', 'known-visitor');
-        const t = newTracker();
-        OWA.setState('s_session-site', 'last_req', NOW - 5000);
-
-        t.setVisitorId(eventAt(NOW), null);
-        t.setSessionId(eventAt(NOW), null);
-
-        const event = new OwaEvent();
-        t.addGlobalPropertiesToEvent(event);
-
-        expect(event.get('is_new_session')).toBe(true);
-        expect(event.get('is_new_visitor')).toBeFalsy();
     });
 });
 
@@ -359,25 +272,11 @@ describe('the two session-start flags have different lifetimes', () => {
 
         t.trackPageView(location.href);
         const later = t.makeEvent();
-        later.setEventType('track.action');
+        later.setEventType('custom_event');
         t.trackEvent(later);
 
         expect(beacons[0].is_new_session_start).toBe(true);
         expect(beacons[1].is_new_session_start).toBeFalsy();
-    });
-
-    test('...while every event from that page carries is_new_session', () => {
-        const t = newTracker();
-        const beacons = [];
-        t.logEvent = (p) => beacons.push({ ...p });
-
-        t.trackPageView(location.href);
-        const later = t.makeEvent();
-        later.setEventType('track.action');
-        t.trackEvent(later);
-
-        expect(beacons[0].is_new_session).toBe(true);
-        expect(beacons[1].is_new_session).toBe(true);
     });
 
     test('a second pageview on the same page does not re-declare the start', () => {
@@ -433,14 +332,17 @@ describe('the visitor-created flag belongs to one event', () => {
 
         t.trackPageView(location.href);
         const later = t.makeEvent();
-        later.setEventType('track.action');
+        later.setEventType('custom_event');
         t.trackEvent(later);
 
         expect(beacons[0].is_new_visitor_created).toBe(true);
         expect(beacons[1].is_new_visitor_created).toBeFalsy();
-        // ...while the session-scoped one rides both.
-        expect(beacons[0].is_new_visitor).toBe(true);
-        expect(beacons[1].is_new_visitor).toBe(true);
+
+        // And no session-scoped twin rides alongside it: v2 materialises
+        // first_visit from the flag above and derives everything session-wide in
+        // the pass.
+        expect(beacons[0].is_new_visitor).toBeUndefined();
+        expect(beacons[1].is_new_visitor).toBeUndefined();
     });
 
     test('a known visitor starting a new session does not get it', () => {
@@ -468,13 +370,8 @@ describe('the visitor-created flag belongs to one event', () => {
 describe('last_req tracks activity, not page starts', () => {
 
     /*
-     * The advance runs for every event rather than once per page load. It used
-     * to sit inside the stateInit-guarded pipeline, so last_req was the
-     * timestamp of the page's FIRST tracked event and never moved -- and the
-     * timeout was therefore measured from when the previous page started, not
-     * from the last thing the visitor did. isNewSession() already reads as
-     * though this were the case: its variable is time_since_lastreq and its
-     * comment says "no requests since some time".
+     * The advance runs for every event rather than once per page load, so
+     * the timeout is measured from the last thing the visitor did.
      */
 
     test('a later event on the same page moves it', () => {
@@ -486,7 +383,7 @@ describe('last_req tracks activity, not page starts', () => {
         const afterPageview = OWA.getState('s_session-site', 'last_req');
 
         const later = t.makeEvent();
-        later.setEventType('track.action');
+        later.setEventType('custom_event');
         later.set('timestamp', afterPageview + 600);
         t.trackEvent(later);
 
@@ -502,7 +399,7 @@ describe('last_req tracks activity, not page starts', () => {
         seedPersistedSession({ sid: 'live', last_req: NOW - (35 * 60) });
 
         const active = t.makeEvent();
-        active.setEventType('track.action');
+        active.setEventType('custom_event');
         active.set('timestamp', NOW - (10 * 60));
         t.trackEvent(active);
 
@@ -521,7 +418,7 @@ describe('last_req tracks activity, not page starts', () => {
         const reported = beacons[0].last_req;
 
         const later = t.makeEvent();
-        later.setEventType('track.action');
+        later.setEventType('custom_event');
         later.set('timestamp', NOW + 600);
         t.trackEvent(later);
 
@@ -553,6 +450,116 @@ describe('setNumberPriorSessions', () => {
         expect(OWA.getState('v', 'nps')).toBe('4');
         expect(OWA.getState('v', 'nps')).toBe('4');
     });
+
+    /*
+     * A first-ever session stores 0, as a NUMBER, and absence is tested for
+     * directly.
+     */
+    test('a first-ever session stores zero, not an absence', () => {
+        const t = newTracker();
+        t.isNewSessionFlag = true;
+
+        t.setNumberPriorSessions(eventAt(NOW), null);
+
+        expect(OWA.getState('v', 'nps')).toBe(0);
+    });
+
+    /*
+     * ...and the session after it counts 1: with a truthiness test, 0 would
+     * read as absent and this would answer 0 forever.
+     */
+    test('the session after a first one counts it', () => {
+        const t = newTracker();
+        t.isNewSessionFlag = true;
+
+        t.setNumberPriorSessions(eventAt(NOW), null);
+        expect(OWA.getState('v', 'nps')).toBe(0);
+
+        const second = newTracker();
+        second.isNewSessionFlag = true;
+
+        second.setNumberPriorSessions(eventAt(NOW + 3600), null);
+
+        expect(OWA.getState('v', 'nps')).toBe(1);
+    });
+
+    /* A store holding the STRING "0" counts too. */
+    test('a legacy string zero is a count, not an absence', () => {
+        const t = newTracker();
+        OWA.setState('v', 'nps', '0', true);
+        t.isNewSessionFlag = true;
+
+        t.setNumberPriorSessions(eventAt(NOW), null);
+
+        expect(OWA.getState('v', 'nps')).toBe(1);
+    });
+
+    /* Junk in the store is an absence, and restarts the count rather than
+     * producing NaN and riding every later beacon as one. */
+    test('an unparseable stored value restarts the count', () => {
+        const t = newTracker();
+        OWA.setState('v', 'nps', 'xyzzy', true);
+        t.isNewSessionFlag = true;
+
+        t.setNumberPriorSessions(eventAt(NOW), null);
+
+        expect(OWA.getState('v', 'nps')).toBe(0);
+    });
+});
+
+describe('stampEventSequence', () => {
+
+    /* Counts from 1, so 0 is never a position and absence stays readable. */
+    test('the first event of a session is position 1', () => {
+        const t = newTracker();
+        const e = eventAt(NOW);
+
+        t.stampEventSequence(e);
+
+        expect(e.get('event_seq')).toBe(1);
+        expect(OWA.getState(t.storeName('s'), 'seq')).toBe(1);
+    });
+
+    /* Per EVENT, not per page -- the whole point of sitting outside stateInit. */
+    test('each event of a page gets its own position', () => {
+        const t = newTracker();
+        const first = eventAt(NOW);
+        const second = eventAt(NOW);
+        const third = eventAt(NOW);
+
+        t.stampEventSequence(first);
+        t.stampEventSequence(second);
+        t.stampEventSequence(third);
+
+        expect([first, second, third].map((e) => e.get('event_seq'))).toEqual([1, 2, 3]);
+    });
+
+    /*
+     * The position is the EVENT's, taken as it is built. A beacon deferred,
+     * queued or retried carries the number it had when it happened -- stamping
+     * at send time would rebuild the bug this exists to fix.
+     */
+    test('an event keeps its position while later events are stamped', () => {
+        const t = newTracker();
+        const deferred = eventAt(NOW);
+
+        t.stampEventSequence(deferred);
+        t.stampEventSequence(eventAt(NOW));
+        t.stampEventSequence(eventAt(NOW));
+
+        expect(deferred.get('event_seq')).toBe(1);
+    });
+
+    /* Junk in the store restarts rather than producing NaN on every beacon. */
+    test('an unparseable stored position restarts the count', () => {
+        const t = newTracker();
+        OWA.setState(t.storeName('s'), 'seq', 'xyzzy', true);
+
+        const e = eventAt(NOW);
+        t.stampEventSequence(e);
+
+        expect(e.get('event_seq')).toBe(1);
+    });
 });
 
 describe('setFirstSessionTimestamp', () => {
@@ -580,11 +587,9 @@ describe('setFirstSessionTimestamp', () => {
 describe('days since the prior session is no longer computed here', () => {
 
     /*
-     * setDaysSinceLastSession() is gone. dsps is not sent at all: the server
-     * derives days_since_prior_session from time_since_last_session, counting
-     * straight 24-hour periods. One interval on the wire now feeds both
-     * daysSinceLastVisit and timeSinceLastVisit, instead of the same interval
-     * being measured twice on the client.
+     * dsps is not sent: the server derives days_since_prior_session from
+     * time_since_last_session, counting straight 24-hour periods. One interval
+     * on the wire feeds both daysSinceLastVisit and timeSinceLastVisit.
      */
 
     test('the tracker no longer sends dsps', () => {
@@ -598,8 +603,8 @@ describe('days since the prior session is no longer computed here', () => {
         expect(beacons[0]).not.toHaveProperty('days_since_prior_session');
     });
 
-    test('but it does send the anchors the server derives them from', () => {
-        // The RAW timestamps, exactly as the tracker stores them. Sending a
+    test('but it does send the session start, the anchor the server derives them from', () => {
+        // The RAW timestamp, exactly as the tracker stores it. Sending a
         // derived date instead would throw away granularity the tracker already
         // has, and put a transform between the state and the wire.
         const priorStart = NOW - (3 * 86400);
@@ -610,11 +615,12 @@ describe('days since the prior session is no longer computed here', () => {
         const event = new OwaEvent();
         t.addGlobalPropertiesToEvent(event);
 
-        expect(event.get('psts')).toBe(priorStart);
         expect(event.get('sts')).toBe(NOW);
         // what is stored is what is sent
-        expect(event.get('psts')).toBe(OWA.getState('s_session-site', 'psts'));
         expect(event.get('sts')).toBe(OWA.getState('s_session-site', 'sts'));
+        // The previous session's start is not: nothing read it (Update108).
+        expect(event.get('psts')).toBeUndefined();
+        expect(OWA.getState('s_session-site', 'psts')).toBeUndefined();
     });
 });
 
@@ -627,8 +633,7 @@ describe('setLastRequestTime', () => {
         t.setLastRequestTime(eventAt(NOW), null);
 
         // Kept separately because it is what events report, while s.last_req
-        // moves on. The advance is not this method's job any more -- it happens
-        // for every event, in manageState().
+        // moves on. The advance happens for every event, in manageState().
         expect(OWA.getState('s_session-site', 'prior_last_req')).toBe(NOW - 1000);
     });
 
@@ -657,7 +662,6 @@ describe('setLastRequestTime', () => {
 
         t.setSessionId(eventAt(NOW), null);
 
-        expect(OWA.getState('d', 'is_new_session')).toBeFalsy();
         expect(OWA.getState('s_session-site', 'sid')).toBe('live-session');
     });
 });
@@ -683,7 +687,6 @@ describe('settling the session store on the sessionization decision', () => {
 
         // The previous session's values are gone...
         expect(OWA.getState('s_session-site', 'source')).toBeFalsy();
-        expect(OWA.getState('s_session-site', 'prior_session_id')).toBe('old-sid');
         // ...and this page load's survived the boundary it was set for.
         expect(OWA.getState('s_session-site', 'cv1')).toBe('plan=pro');
     });

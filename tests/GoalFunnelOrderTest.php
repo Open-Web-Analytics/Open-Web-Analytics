@@ -2,42 +2,24 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PropertyFixtures.php';
+
 /**
  * A funnel counts people who moved THROUGH it, in order.
  *
- * WHAT THIS REPLACES
- *
- * Every step used to be its own query -- `visitors where pagePath == <step>` --
- * with no ordering and no dependence on the step before it. So it was not a
- * funnel: somebody who landed straight on the last page and never saw the first
- * counted in the last step, and a later step could out-count an earlier one
- * (the old code carried a "backfill check" for exactly that, which is the shape
- * of the bug rather than a fix for it).
- *
- * AND WHAT REPLACED THE REPLACEMENT
- *
- * The fix for that took MIN(timestamp) per step and then checked the times came
- * out in order. It is the obvious implementation and it is still wrong, because
- * the first time somebody reached a step OVERALL is not the first time they
- * reached it AFTER the step before. A visitor who reads the docs, comes back to
- * the home page, goes to pricing and reads the docs again has been through
- * / -> /pricing -> /docs; MIN puts the docs visit at the front and drops them.
- *
+ * Each step counts the subjects who reached it AFTER the step before -- not
+ * those who reached it at all, and not by the first time anyone reached it
+ * OVERALL. A visitor who reads the docs, comes back to the home page, goes to
+ * pricing and reads the docs again has been through / -> /pricing -> /docs;
+ * MIN(timestamp) per step would put the docs visit at the front and drop them.
  * Funnels start on home pages and pricing pages, which are exactly the pages
  * people also visit at other times, so this is the common case rather than an
  * odd one -- and the error is always an undercount at the later steps, which
  * reads as a conversion problem rather than as a bug.
  *
- * The sequencing happens in SQL now: one derived table per step, each carrying
- * every subject and the time they reached each step so far, left-joined so a
- * subject who stops is kept with a null rather than dropped. GA's closed funnel
- * with indirectly-followed steps, where a subject enters once in the period and
- * it is their first run through that counts.
- *
- * It was briefly a flat scan walked in PHP -- right answer, wrong cost: a row
- * per matching EVENT, materialised whole before the walk began. These tests are
- * unchanged in what they assert across all three implementations, which is the
- * useful thing about them: they pin the SEMANTICS, not the mechanism.
+ * The funnel reads the CUBE, one row per event, and the fixture is cube rows:
+ * a Property, one Profile under it, and fifteen hits. These tests pin the
+ * SEMANTICS, not the mechanism.
  *
  * THE FIXTURE IS ASYMMETRIC ON PURPOSE
  *
@@ -59,9 +41,17 @@ final class GoalFunnelOrderTest extends TestCase
 {
     private const SITE = 'funnel-order-test-site';
 
-    /** @var array<int,string> ids to clean up */
-    private static $documents = array();
-    private static $requests   = array();
+    /**
+     * A Property of its own, because a cube belongs to one.
+     *
+     * High and fixed, so a crashed run leaves nothing for the next one to
+     * collide with -- and so the cube it creates cannot be mistaken for a real
+     * Property's. The Profile id is derived from it for the same reason.
+     */
+    private const PROPERTY = 92000001;
+
+    /** @var bool whether the fixture rows are in place */
+    private static $seeded = false;
 
     public static function setUpBeforeClass(): void
     {
@@ -75,46 +65,77 @@ final class GoalFunnelOrderTest extends TestCase
         }
     }
 
+    /**
+     * The Property, the Profile and the cube all go.
+     *
+     * One cube per Property means a fixture that leaves its own behind leaves a
+     * partitioned table -- and its _rebuild and _computed working tables -- on
+     * the developer's installation, for a Property that no longer exists.
+     */
     public static function tearDownAfterClass(): void
     {
         if (!function_exists('owa_test_db_available') || !owa_test_db_available()) {
             return;
         }
 
-        $db = owa_coreAPI::dbSingleton();
-        $db->query('DELETE FROM owa_request WHERE site_id = ?', array(self::SITE));
+        $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        foreach (self::$documents as $id) {
-            $db->query('DELETE FROM owa_document WHERE id = ?', array($id));
+        $cube = \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::PROPERTY);
+
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
+            $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $cube, $suffix));
         }
+
+        $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
+            \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName(),
+            $db->prepare(self::SITE)));
+
+        owa_test_remove_property(self::PROPERTY);
+
+        self::$seeded = false;
     }
 
     private function seed(): void
     {
-        if (self::$requests) {
+        if (self::$seeded) {
             return;
         }
 
-        $db = owa_coreAPI::dbSingleton();
-        $db->query('DELETE FROM owa_request WHERE site_id = ?', array(self::SITE));
+        $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        $paths = array('/a' => null, '/b' => null, '/c' => null);
+        // Whatever a previous crashed run left, before creating it again.
+        self::tearDownAfterClass();
 
-        foreach (array_keys($paths) as $path) {
+        $property = \OWA\Core\CoreAPI::entityFactory('base.property');
+        $property->setProperties([
+            'id'            => self::PROPERTY,
+            'name'          => 'Funnel order fixture',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
+            'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
+            'creation_date' => time(),
+        ]);
 
-            $d = owa_coreAPI::entityFactory('base.document');
-            $id = $d->generateId(self::SITE . $path);
+        if (!$property->create()) {
+            throw new \RuntimeException('seeding owa_property failed');
+        }
 
-            $db->query('DELETE FROM owa_document WHERE id = ?', array($id));
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $site->setProperties([
+            // A Profile's primary key is `id`; site_id is the string a beacon
+            // quotes and the funnel filters on.
+            'id'          => self::PROPERTY * 10,
+            'site_id'     => self::SITE,
+            'property_id' => self::PROPERTY,
+            'name'        => 'Funnel order fixture profile',
+            'domain'      => 'funnel.test',
+        ]);
 
-            $d->set('id', $id);
-            $d->set('uri', $path);
-            $d->set('url', 'https://funnel.test' . $path);
-            $d->set('page_type', 'page');
-            $d->create();
+        if (!$site->create()) {
+            throw new \RuntimeException('seeding owa_site failed');
+        }
 
-            $paths[$path]     = $id;
-            self::$documents[] = $id;
+        if (!\OWA\Module\Base\Classes\Cube\Cubes::create(self::PROPERTY)) {
+            throw new \RuntimeException("creating the fixture Property's cube failed");
         }
 
         $day = (int) date('Ymd');
@@ -138,22 +159,22 @@ final class GoalFunnelOrderTest extends TestCase
         $s5a = '9200000000000000206'; $s5b = '9200000000000000207';
         $s6 = '9200000000000000208'; $s7 = '9200000000000000209';
 
-        $hits = array(
+        $hits = [
             /*
              * v1 goes through with something in between. INDIRECTLY followed:
              * the next step has to come later, not next. A funnel that demanded
              * the very next event would report almost nobody on a real site.
              */
-            array($v1, $s1, '/a', 0),
-            array($v1, $s1, '/c', 5),
-            array($v1, $s1, '/b', 10),
+            [$v1, $s1, '/a', 0],
+            [$v1, $s1, '/c', 5],
+            [$v1, $s1, '/b', 10],
 
             /* Saw both, never /b AFTER /a. Not a pass. */
-            array($v2, $s2, '/b', 0),
-            array($v2, $s2, '/a', 10),
+            [$v2, $s2, '/b', 0],
+            [$v2, $s2, '/a', 10],
 
             /* Entered and stopped. */
-            array($v3, $s3, '/a', 0),
+            [$v3, $s3, '/a', 0],
 
             /*
              * v4 is the visitor a MIN-per-step implementation gets wrong.
@@ -163,9 +184,9 @@ final class GoalFunnelOrderTest extends TestCase
              * reads the funnel as out of order and drops them -- and they went
              * through it: /a at 10, /b at 20.
              */
-            array($v4, $s4a, '/b', 0),
-            array($v4, $s4b, '/a', 10),
-            array($v4, $s4b, '/b', 20),
+            [$v4, $s4a, '/b', 0],
+            [$v4, $s4b, '/a', 10],
+            [$v4, $s4b, '/b', 20],
 
             /*
              * v5 separates the two SCOPES.
@@ -174,57 +195,72 @@ final class GoalFunnelOrderTest extends TestCase
              * the funnel; as a VISIT neither half did -- the second visit never
              * saw /a, and a closed funnel is entered at step one.
              */
-            array($v5, $s5a, '/a', 0),
-            array($v5, $s5b, '/b', 30),
+            [$v5, $s5a, '/a', 0],
+            [$v5, $s5b, '/b', 30],
 
             /*
              * v6 never entered. A CLOSED funnel does not count somebody who
              * arrived at the last step and never saw the first -- they are not
              * counted in step 2 and then dropped, they are simply not in it.
              */
-            array($v6, $s6, '/b', 0),
+            [$v6, $s6, '/b', 0],
 
             /*
-             * v7 does both steps inside ONE SECOND.
+             * v7 does both steps at the SAME INSTANT.
              *
-             * owa_request records whole seconds -- msec is declared INT and fed
-             * the fractional part of microtime() as a string, so it rounds to 0
-             * or 1 and carries nothing -- and request ids are the tracker's
-             * random GUID. So there is no evidence about which of these two
-             * came first.
+             * This was the shape 1.x forced on everything: owa_request recorded
+             * whole seconds, and msec was declared INT and fed the fractional
+             * part of microtime() as a string, so it rounded to 0 or 1 and
+             * carried nothing. The cube's ts is MICROSECONDS, so a tie is now a
+             * deliberate fixture rather than the storage's limitation -- and it
+             * still has to be answered, because two events can share a
+             * microsecond and their ids are random GUIDs.
              *
-             * They are resolved as a SET, in the funnel's own order, rather
-             * than by whichever happens to sort first: if somebody hit two
-             * consecutive funnel steps inside a second, that reading is the
-             * only one worth having, and the alternative settles it by coin
-             * flip. Each event is still spent once. So v7 PASSES.
-             *
-             * msec is fixed in V2, not 1.x. When it is, v7 stops being a tie
-             * and this fixture visitor should be retired along with the test
-             * that names them.
+             * Resolved as a SET, in the funnel's own order, rather than by
+             * whichever happens to sort first: if somebody hit two consecutive
+             * steps at one instant, that reading is the only one worth having
+             * and the alternative settles it by coin flip. Each event is still
+             * spent once. So v7 PASSES.
              */
-            array($v7, $s7, '/a', 40),
-            array($v7, $s7, '/b', 40),
-        );
+            [$v7, $s7, '/a', 40],
+            [$v7, $s7, '/b', 40],
+        ];
+
+        $built = (int) round( microtime(true) * 1000000 );
 
         foreach ($hits as $i => $hit) {
 
             list($visitor, $session, $path, $offset) = $hit;
 
-            $r = owa_coreAPI::entityFactory('base.request');
-            $id = (string) (9200000000000000000 + $i);
+            $row = \OWA\Module\Base\Classes\Cube\Cubes::entityFor(self::PROPERTY);
 
-            $r->set('id', $id);
-            $r->set('site_id', self::SITE);
-            $r->set('visitor_id', $visitor);
-            $r->set('session_id', $session);
-            $r->set('document_id', $paths[$path]);
-            $r->set('timestamp', $now + $offset);
-            $r->set('yyyymmdd', $day);
-            $r->create();
+            $row->setProperties([
+                'id'         => (string) (9200000000000000000 + $i),
+                'site_id'    => self::SITE,
+                'visitor_id' => $visitor,
+                'session_id' => $session,
+                'event_type' => 'page_view',
+                'page_path'  => $path,
+                // MICROSECONDS, which is what the cube's ts holds and what the
+                // walk orders by.
+                'ts'         => ($now + $offset) * 1000000,
+                'yyyymmdd'   => $day,
+                /*
+                 * NOT NULL on the cube and nothing here is about acquisition:
+                 * a visit with no referrer is `direct`, which is what a build
+                 * would have written.
+                 */
+                'acq_source' => 'direct',
+                'acq_medium' => 'direct',
+                'built_at'   => $built,
+            ]);
 
-            self::$requests[] = $id;
+            if (!$row->create()) {
+                throw new \RuntimeException('seeding the fixture cube failed');
+            }
         }
+
+        self::$seeded = true;
     }
 
     /** The counting method, which is where the semantics live. */
@@ -232,20 +268,26 @@ final class GoalFunnelOrderTest extends TestCase
     {
         $this->seed();
 
-        $controller = new \OWA\Module\Base\Controller\VisualizationFunnel(array(
-            'siteId' => self::SITE,
+        $controller = new \OWA\Module\Base\Controller\VisualizationFunnel([
+            'propertyId' => (string) self::PROPERTY,
             'period' => 'today',
-        ));
+        ]);
 
         $m = new ReflectionMethod($controller, 'countFunnel');
-        $m->setAccessible(true);
+
+        // Written here as pages; a page step is a page_view event on its path (Classes\FunnelStep).
+        $steps = array_map(static function ($step) {
+            return ['kind' => 'event', 'event' => 'page_view', 'match' => 'all', 'conditions' => [
+                ['property' => 'page_path', 'operator' => 'exact', 'value' => $step['path']],
+            ]];
+        }, $steps);
 
         return $m->invoke($controller, $steps, $scope);
     }
 
     private function steps(): array
     {
-        return array(array('path' => '/a'), array('path' => '/b'));
+        return [['path' => '/a'], ['path' => '/b']];
     }
 
     public function testAStepIsOnlyReachedAfterTheOneBeforeIt(): void
@@ -268,7 +310,7 @@ final class GoalFunnelOrderTest extends TestCase
     }
 
     /**
-     * The property the old "backfill check" was papering over.
+     * A later step cannot out-count the one before it.
      */
     public function testAStepCannotOutCountTheOneBeforeIt(): void
     {
@@ -283,7 +325,7 @@ final class GoalFunnelOrderTest extends TestCase
     /** Reversing the steps reverses who passed through, which pins the ordering. */
     public function testTheOrderOfTheStepsIsWhatDecides(): void
     {
-        $reversed = array(array('path' => '/b'), array('path' => '/a'));
+        $reversed = [['path' => '/b'], ['path' => '/a']];
 
         $counts = $this->funnel($reversed, 'visitor');
 
@@ -313,8 +355,7 @@ final class GoalFunnelOrderTest extends TestCase
          * closed funnel is entered at step one.
          *
          * So the two scopes must disagree, and a toggle wired to nothing would
-         * show them agreeing. This used to be v4's job, which it could only do
-         * while the ordering was computed from MIN.
+         * show them agreeing.
          */
         $this->assertSame(4, $byVisitor[1], 'as people: v1, v4, v5 and v7');
         $this->assertSame(3, $bySession[1], "as visits: v1's, v4's second, and v7's");
@@ -338,7 +379,7 @@ final class GoalFunnelOrderTest extends TestCase
      */
     public function testTheSameStepTwiceNeedsTwoVisits(): void
     {
-        $counts = $this->funnel(array(array('path' => '/a'), array('path' => '/a')), 'visitor');
+        $counts = $this->funnel([['path' => '/a'], ['path' => '/a']], 'visitor');
 
         $this->assertSame(6, $counts[0], 'everyone who saw /a at least once');
 
@@ -354,7 +395,7 @@ final class GoalFunnelOrderTest extends TestCase
      */
     public function testARepeatedPageSatisfiesARepeatedStep(): void
     {
-        $counts = $this->funnel(array(array('path' => '/b'), array('path' => '/b')), 'visitor');
+        $counts = $this->funnel([['path' => '/b'], ['path' => '/b']], 'visitor');
 
         $this->assertSame(6, $counts[0], 'everyone except v3 saw /b');
         $this->assertSame(1, $counts[1], 'only v4 saw /b twice');
@@ -433,29 +474,28 @@ final class GoalFunnelOrderTest extends TestCase
     public function testAFunnelNobodyWalkedIsZeroAtEveryStep(): void
     {
         $counts = $this->funnel(
-            array(array('path' => '/nobody-has-been-here'), array('path' => '/nor-here')),
+            [['path' => '/nobody-has-been-here'], ['path' => '/nor-here']],
             'visitor');
 
-        $this->assertSame(array(0, 0), $counts);
+        $this->assertSame([0, 0], $counts);
     }
 
     public function testAnEmptyFunnelCountsNothingRatherThanThrowing(): void
     {
-        $this->assertSame(array(), $this->funnel(array(), 'visitor'));
+        $this->assertSame([], $this->funnel([], 'visitor'));
     }
 
     /** The scope comes off the URL, and an unknown one is not an error. */
     public function testScopeIsReadFromTheUrlAndDefaultsToVisitor(): void
     {
-        foreach (array('' => 'visitor', 'visitor' => 'visitor',
-                       'session' => 'session', 'nonsense' => 'visitor') as $asked => $expected) {
+        foreach (['' => 'visitor', 'visitor' => 'visitor',
+                       'session' => 'session', 'nonsense' => 'visitor'] as $asked => $expected) {
 
             $controller = new \OWA\Module\Base\Controller\VisualizationFunnel(
-                array('siteId' => self::SITE) + ($asked === '' ? array() : array('funnelScope' => $asked))
+                ['siteId' => self::SITE] + ($asked === '' ? [] : ['funnelScope' => $asked])
             );
 
             $m = new ReflectionMethod($controller, 'scope');
-            $m->setAccessible(true);
 
             $this->assertSame($expected, $m->invoke($controller),
                 sprintf('funnelScope=%s should read as %s', var_export($asked, true), $expected));

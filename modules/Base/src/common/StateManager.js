@@ -1,5 +1,5 @@
 import { Util } from './Util.js';
-import { OWA_instance as OWA } from './owa.js';
+import { OWA_instance as OWA, NS } from './owa.js';
 
 class StateManager {
 	
@@ -13,19 +13,13 @@ class StateManager {
 
 		/*
 		 * Managing state, persisting it, and loading what was persisted are
-		 * three different jobs. They used to be one: set() and get() both
-		 * called load() on first touch, so putting a value into a store was
-		 * what pulled the cookie in. A value set on this page and a value left
-		 * by a previous session were therefore merged before anyone knew
-		 * whether that previous session was still alive -- and once merged,
-		 * nothing could tell them apart.
+		 * three different jobs. Loading on first touch would merge a value set on
+		 * this page with one left by a previous session before anyone knew whether
+		 * that session was still alive -- and once merged, nothing could tell them
+		 * apart.
 		 *
 		 * Which of those jobs a given store takes part in, and when, is
-		 * DECLARED AT REGISTRATION -- see registerStore(). It used to be
-		 * hardcoded here as a set of maps keyed by one-letter store name, which
-		 * meant a store's identity was declared in the tracker and its behaviour
-		 * in this file, and registering a new store gave you no way to say how
-		 * it should behave.
+		 * DECLARED AT REGISTRATION -- see registerStore().
 		 */
 		this.hydrated = {};
 		this.persistenceReleased = {};
@@ -37,10 +31,7 @@ class StateManager {
 		 * migration happened. Compatibility handled at the READ side spreads
 		 * outwards -- every reader grows a fallback, every fallback is a place
 		 * the old shape can come back, and they are never removed because no
-		 * one can prove the last visitor holding the old shape is gone. The 'b'
-		 * store is the worked example: reading it as a fallback kept visitors
-		 * from losing values, and also carried a session-boundary leak into the
-		 * store it was being moved away from.
+		 * one can prove the last visitor holding the old shape is gone.
 		 *
 		 * Normalising storage BEFORE anything reads it means readers only ever
 		 * see the current shape, and a migration is finished work rather than a
@@ -150,13 +141,72 @@ class StateManager {
 		 * last_req and the server computed no prior_session_lastreq and none of
 		 * the prior_session_* date parts derived from it.
 		 *
-		 * This is what GA does -- measured: a tag that loads and sends nothing
-		 * writes no cookies at all, so it never destroys what was already
-		 * there.
+		 * So a tracker that loads and sends nothing writes no cookies at all, and
+		 * never destroys what was already there.
 		 */
 		this.hydrated[ store_name ] = true;
 
 		OWA.debug( 'Discarded persisted store (%s); memory kept, cookie left to be overwritten', store_name );
+	}
+
+	/**
+	 * Whether the browser holds this store's cookie RIGHT NOW.
+	 *
+	 * Reads document.cookie live rather than this.cookies, which is the jar as
+	 * it was when the page loaded; the question is whether the cookie is still
+	 * there. A value that belongs to this cookie domain counts. So does one this
+	 * tracker cannot judge -- written by a newer tracker, or not decodable --
+	 * because the point of asking is never to overwrite something that is there.
+	 * A value stamped for another cookie domain (a parent domain's tracker using
+	 * the same name) does not count: it is not this store.
+	 */
+	isPersistedNow( store_name ) {
+
+		var jar = Util.readAllCookies() || {};
+		var values = jar[ NS + store_name ] || [];
+		var hashing = OWA.getSetting( 'hashCookiesToDomain' );
+		var dhash = hashing ? Util.getCookieDomainHash( OWA.getSetting( 'cookie_domain' ) ) : null;
+
+		for ( var i = 0; i < values.length; i++ ) {
+
+			var value;
+
+			try {
+				value = Util.decodeCookieValue( unescape( values[ i ] ) );
+			} catch ( e ) {
+				return true;
+			}
+
+			if ( ! this.canRead( value ) || ! hashing ) {
+				return true;
+			}
+
+			if ( value && typeof value === 'object' && value.cdh == dhash ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Write a store back to its cookie from memory, if the browser no longer
+	 * holds it. Answers whether it wrote.
+	 *
+	 * Only a MISSING cookie is restored. One holding different values was put
+	 * there by something else -- another tab, a newer page -- and is left alone.
+	 * Goes through persist(), so a store that is memory-only or still waiting on
+	 * its session decision is not written by this either.
+	 */
+	restoreIfMissing( store_name ) {
+
+		if ( ! this.isPresent( store_name ) || this.isPersistedNow( store_name ) ) {
+			return false;
+		}
+
+		this.persist( store_name, true );
+
+		return this.isPersistedNow( store_name );
 	}
 
 	/**
@@ -168,10 +218,21 @@ class StateManager {
 	 * contaminate memory, so this does not weaken the separation -- the
 	 * invariant is that nothing MERGES before the decision, not that nothing
 	 * reads.
+	 *
+	 * `live` reads the jar as it is NOW instead of this.cookies, the snapshot
+	 * taken when the page loaded. The cross-tab reads (continueSession(),
+	 * joinPersistedSession()) exist to see what ANOTHER tab has written since,
+	 * and no other tab updates this tab's snapshot: read from it, they never
+	 * saw anything. A live read does not replace the snapshot. At page start
+	 * the two are the same, so the session decision keeps reading the snapshot.
+	 *
+	 * @param {string}  store_name
+	 * @param {string}  key
+	 * @param {boolean} [live]
 	 */
-	getPersisted( store_name, key ) {
+	getPersisted( store_name, key, live ) {
 
-		var persisted = this.readPersistedStore( store_name );
+		var persisted = this.readPersistedStore( store_name, live ? ( Util.readAllCookies() || {} ) : null );
 
 		if ( persisted.state && persisted.state.hasOwnProperty( key ) ) {
 			return persisted.state[ key ];
@@ -207,51 +268,13 @@ class StateManager {
 		}
 	}
 
-	/**
-	 * Fold a legacy store into the one that now owns its values, and drop it.
-	 *
-	 * 'b' held session-scoped custom variables in a cookie of its own, beside
-	 * the session store. Reading it as a fallback was enough to stop a visitor
-	 * losing what they had, but not enough to be correct: because nothing ever
-	 * cleared it at a session boundary, a variable left there by a session that
-	 * had ended was still found by that read and put back on the wire. The store
-	 * moved; the leak moved with it.
-	 *
-	 * THIS DEPENDS ON NOTHING, so it runs at tracker init rather than waiting
-	 * for the session to be settled. It is a storage migration, not a session
-	 * decision: values move cookie to cookie without passing through memory, so
-	 * they keep their provenance -- persisted by a previous page load, and still
-	 * persisted afterwards. Whatever the session decision turns out to be then
-	 * applies to them exactly as it would have had they never moved.
-	 *
-	 * Merging into MEMORY instead would be the subtle version of the bug this
-	 * whole design exists to prevent: memory is what marks a value as set by
-	 * THIS page load, so a legacy value merged there would survive a new session
-	 * that should have discarded it.
-	 *
-	 * Running at init also means it happens on a page that never tracks a
-	 * pageview, so the extra cookie stops riding on requests at the first
-	 * opportunity. That is what makes this a migration rather than an indefinite
-	 * compatibility shim: it empties itself the first time each visitor is seen.
-	 */
-	/**
-	 * Declare a storage migration.
-	 *
-	 * The callback receives the state manager and runs once per page, after the
-	 * cookie domain is established and before anything downstream reads.
-	 */
 	/*
 	 * The shape a persisted store is written in.
 	 *
-	 * Storage format has now changed under live visitors twice -- assoc to JSON,
-	 * and a shared 's' to a per-site 's_<siteId>' -- and both were survivable only
-	 * because a bespoke migration was written each time. Neither could have been
-	 * detected from the data: the reader SNIFFS, guessing JSON from a leading '{'.
-	 *
-	 * A sniff answers "what does this look like", which is not the question. The
-	 * question is "which version of this tracker wrote it", and only the writer
-	 * can answer that. Stamping it is what turns the next change from bespoke into
-	 * routine.
+	 * The reader SNIFFS, guessing JSON from a leading '{'. A sniff answers "what
+	 * does this look like", which is not the question. The question is "which
+	 * version of this tracker wrote it", and only the writer can answer that, so
+	 * it stamps the version.
 	 *
 	 * Bump this when the SHAPE changes -- a key renamed, a value's meaning
 	 * changed, a store split. Not when a value is merely added: an older reader
@@ -293,8 +316,7 @@ class StateManager {
 	 * The case that matters is a stored value written by a NEWER tracker: a
 	 * visitor who meets an updated site and then a cached older one, or a
 	 * rollback. Sniffing cannot see that at all -- the value still looks like
-	 * JSON, so the old code reads it confidently and wrong. Declining is the
-	 * point of having a marker.
+	 * JSON. Declining is the point of having a marker.
 	 *
 	 * Older is fine: this tracker knows every shape it has written before, and
 	 * migrations exist for the ones that need moving.
@@ -304,6 +326,12 @@ class StateManager {
 		return this.versionOf( state ) <= StateManager.STORE_VERSION;
 	}
 
+	/**
+	 * Declare a storage migration.
+	 *
+	 * The callback receives the state manager and runs once per page, after the
+	 * cookie domain is established and before anything downstream reads.
+	 */
 	registerMigration( name, callback ) {
 
 		this.migrations.push( { 'name': name, 'callback': callback } );
@@ -358,6 +386,30 @@ class StateManager {
 		return false;
 	}
 
+	/**
+	 * Fold a legacy store into the one that now owns its values, and drop it.
+	 *
+	 * 'b' holds session-scoped custom variables in a cookie of its own, beside
+	 * the session store. Read as a fallback, a variable left there by a session
+	 * that had ended would be found and put back on the wire, because nothing
+	 * clears it at a session boundary.
+	 *
+	 * THIS DEPENDS ON NOTHING, so it runs at tracker init rather than waiting
+	 * for the session to be settled. It is a storage migration, not a session
+	 * decision: values move cookie to cookie without passing through memory, so
+	 * they keep their provenance -- persisted by a previous page load, and still
+	 * persisted afterwards. Whatever the session decision turns out to be then
+	 * applies to them exactly as it would have had they never moved.
+	 *
+	 * Merging into MEMORY instead would be the subtle version of the bug this
+	 * whole design exists to prevent: memory is what marks a value as set by
+	 * THIS page load, so a legacy value merged there would survive a new session
+	 * that should have discarded it.
+	 *
+	 * Running at init also means it happens on a page that never tracks a
+	 * pageview, so the extra cookie stops riding on requests at the first
+	 * opportunity: it empties itself the first time each visitor is seen.
+	 */
 	collapseLegacyStores() {
 
 		for ( var name in this.storeMeta ) {
@@ -452,8 +504,7 @@ class StateManager {
      * Declare a state store.
      *
      * `behaviour` is optional and says how the store takes part in hydration
-     * and persistence. Defaults match what every store did before any of this
-     * existed, so an existing four-argument call keeps its meaning:
+     * and persistence. The defaults keep a four-argument call's meaning:
      *
      *   hydrate: 'eager'      load the cookie on first touch (default)
      *            'deferred'   do not load until the session decision settles
@@ -521,12 +572,9 @@ class StateManager {
              *   'global'  one store for the page, shared by every tracker on it
              *   'site'    one store per site id
              *
-             * This is GA's split: _ga holds the client id and is shared across
-             * every property, _ga_<property> holds session state and there is
-             * one per property. OWA had a single shared session store, so two
-             * trackers on one page produced ONE session id -- and since a
-             * session row is loaded by session_id alone, the second site's
-             * facts pointed at the first site's session row.
+             * The visitor is shared across every site on the page; session state
+             * is one store per site, so two trackers on one page hold two session
+             * ids.
              *
              * The scope is declared here, but the NAME is resolved by the
              * tracker, which is the thing that knows its site: a site-scoped
@@ -631,8 +679,8 @@ class StateManager {
      * a second tracker on the page resets a configured lifetime and nothing puts
      * it back. A value that is never copied cannot be lost that way.
      *
-     * A value that is not a whole number of days, or is less than one, is
-     * ignored rather than coerced. This runs on someone else's page, where the
+     * A value that is not a whole number of days, or is negative, is ignored
+     * rather than coerced. 0 is a cookie that ends when the browser closes. This runs on someone else's page, where the
      * honest failure mode for a malformed setting is "nothing changed" rather
      * than a cookie carrying a lifetime nobody chose.
      *
@@ -651,7 +699,8 @@ class StateManager {
         var meta = this.storeMeta[ store_name ];
         var configured = this.configuredExpiration( meta );
 
-        if ( configured ) {
+        // 0 is a configured lifetime -- until the browser closes -- not an absent one.
+        if ( configured !== undefined ) {
 
             return configured;
         }
@@ -687,7 +736,9 @@ class StateManager {
         // was never a number should not be half-read as one.
         var days = typeof raw === 'number' ? raw : Number( String( raw ).trim() );
 
-        if ( ! isFinite( days ) || Math.floor( days ) !== days || days < 1 ) {
+        // 0 is allowed: the cookie ends when the browser closes (isSessionOnly()).
+        if ( raw === null || String( raw ).trim() === ''
+             || ! isFinite( days ) || Math.floor( days ) !== days || days < 0 ) {
 
             OWA.debug( 'Ignoring unusable expiration for state store (%s): %s',
                 meta.logical, raw );
@@ -698,11 +749,14 @@ class StateManager {
     }
 
     /**
-     * May this store's cookie outlive the browser session at all?
+     * Whether this store's cookie ends when the browser closes.
      *
-     * The tracker-side half of cookie_persistence, which has governed
-     * server-set cookies since 2016 and which this tracker never read. Set from
-     * the snippet:
+     * A lifetime of 0 days says so for one store:
+     *
+     *     owa_cmds.push(['setOption', 'stateStoreExpirations', {v: 0, s: 0}]);
+     *
+     * DEPRECATED in 2.0: cookiePersistence false, which shipped in 1.14.0, says
+     * it for every store this tracker writes, and is still honoured.
      *
      *     owa_cmds.push(['setOption', 'cookiePersistence', false]);
      *
@@ -711,16 +765,33 @@ class StateManager {
      * parse loses data, and "unchanged" is the safe reading of something
      * unparseable.
      */
-    cookiePersistenceFor( store_name ) {
+    isSessionOnly( store_name ) {
 
         var meta = this.storeMeta[ store_name ];
 
         if ( ! meta || ! meta.owner ) {
 
+            return false;
+        }
+
+        if ( this.configuredExpiration( meta ) === 0 ) {
+
             return true;
         }
 
-        return meta.owner.getOption( 'cookiePersistence' ) !== false;
+        if ( meta.owner.getOption( 'cookiePersistence' ) === false ) {
+
+            if ( ! meta.owner.cookiePersistenceNoticed ) {
+
+                meta.owner.cookiePersistenceNoticed = true;
+                OWA.debug( "cookiePersistence is deprecated: use setOption('stateStoreExpirations', "
+                    + "{v: 0, s: 0}) for cookies that end when the browser closes." );
+            }
+
+            return true;
+        }
+
+        return false;
     }
     
     getFormat( store_name ) {
@@ -743,10 +814,8 @@ class StateManager {
      *
      * It is declared once at registerStore(), because a store is backed by one
      * cookie and a cookie has one lifetime: two writes asking for different
-     * expirations would quietly fight over it, last write winning. This used to
-     * take an expiration_days argument and discard it -- persist() reads
-     * getExpirationDays(store_name) -- so a caller passing one was silently
-     * ignored. The campaign store's 60 days comes from its registration.
+     * expirations would quietly fight over it, last write winning. persist()
+     * reads getExpirationDays(store_name).
      */
     set(store_name, key, value, is_perminant, format) {
         
@@ -856,7 +925,7 @@ class StateManager {
         }
 
         /*
-         * Persistence is decided LAST, so it beats every lifetime above,
+         * A session-only cookie is decided LAST, so it beats every lifetime above,
          * including the 364-day fallback -- which is the one that would
          * otherwise keep the visitor id alive for a year on a page that asked
          * for session cookies.
@@ -867,7 +936,7 @@ class StateManager {
          * with -1 and -2 to expire a cookie in the past, and a blanket rule
          * there would strip the attribute that makes deletion work.
          */
-        if ( ! this.cookiePersistenceFor( store_name ) ) {
+        if ( this.isSessionOnly( store_name ) ) {
 
             expiration_days = 0;
         }
@@ -875,7 +944,7 @@ class StateManager {
         // set or reset the campaign cookie
         OWA.debug('Populating state store (%s) with value: %s', store_name, state_value);
         var domain = OWA.getSetting('cookie_domain') || document.domain;
-        Util.setCookie( OWA.getSetting('ns') + store_name, state_value, expiration_days, '/', domain );
+        Util.setCookie( NS + store_name, state_value, expiration_days, '/', domain );
     }
     
     replaceStore(store_name, value, is_perminant, format) {
@@ -901,7 +970,7 @@ class StateManager {
         
     getStateFromCookie(store_name) {
         
-        var store = unescape( Util.readCookie( OWA.getSetting('ns') + store_name ) );
+        var store = unescape( Util.readCookie( NS + store_name ) );
         if ( store ) {
             return store;
         }
@@ -944,11 +1013,14 @@ class StateManager {
      * and the format sniff are identical either way, and only what is done with
      * the result differs.
      */
-    readPersistedStore( store_name ) {
+    readPersistedStore( store_name, jar ) {
 
         var state = '';
         var format = '';
-        var cookie_values = this.getCookieValues( OWA.getSetting('ns') + store_name );
+        // A jar passed in (a live read) instead of the page-load snapshot.
+        var cookie_values = jar
+            ? jar[ NS + store_name ]
+            : this.getCookieValues( NS + store_name );
 
         if (cookie_values) {
 
@@ -1032,7 +1104,7 @@ class StateManager {
         
         if ( ! key ) {
             delete this.stores[store_name];
-            Util.eraseCookie(OWA.getSetting('ns') + store_name);
+            Util.eraseCookie(NS + store_name);
             //reload cookies
             this.cookies = Util.readAllCookies();
         } else {
@@ -1048,11 +1120,6 @@ class StateManager {
     getStoreFormat( store_name ) {
         
         return this.getFormat(store_name);
-    }
-    
-    setStoreFormat( store_name, format ) {
-        
-        this.storeFormats[store_name] = format;
     }
 }
 

@@ -5,10 +5,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * A nonce failure is answered on its own terms, not as a missing session.
  *
- * Both conditions used to reach notAuthenticatedAction(), so someone already
- * signed in was shown the login form. That is untrue and unactionable -- they
- * re-enter credentials that were never the problem -- and it is why the report
- * on #979 read as an authentication failure rather than an expired token.
+ * Someone already signed in is not shown the login form: that is untrue and
+ * unactionable -- they would re-enter credentials that were never the problem.
  *
  * A nonce carries a time window and the user_id it was minted for, so it lapses
  * for perfectly valid sessions: a form left open too long, or one rendered
@@ -21,14 +19,23 @@ final class NonceFailureResponseTest extends TestCase
         require_once __DIR__ . '/bootstrap_owa.php';
     }
 
+    /** @var mixed request_type before the test, put back after it */
+    private $savedRequestType;
+
+    protected function tearDown(): void
+    {
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', $this->savedRequestType);
+    }
+
     protected function setUp(): void
     {
         $_SERVER['HTTP_HOST']   = 'owa.example.test';
         $_SERVER['REQUEST_URI'] = '/owa/index.php?owa_do=base.sitesDelete';
 
-        // request_mode is global and decides which branch answers, so a REST
+        // request_type is global and decides which branch answers, so a REST
         // test running earlier would otherwise steer these.
-        \OWA\Core\CoreAPI::setSetting('base', 'request_mode', 'admin_web');
+        $this->savedRequestType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'ui');
 
         // The referring page decides whether a way back is offered, so each test
         // states its own rather than inheriting a previous one's.
@@ -48,21 +55,17 @@ final class NonceFailureResponseTest extends TestCase
         // would compare two identical responses.
         $currentUser = \OWA\Core\CoreAPI::getCurrentUser();
         $flag = new ReflectionProperty($currentUser, 'is_authenticated');
-        $flag->setAccessible(true);
         $flag->setValue($currentUser, $authenticated);
 
         /*
-         * ReportingHome stands in for "any ordinary controller". It used to be
-         * base.sites, the roster screen, which was retired when reporting
-         * started landing on the last Profile viewed -- nothing here depends on
-         * which controller it is, only that it is one.
+         * ReportingHome stands in for "any ordinary controller": nothing here
+         * depends on which controller it is, only that it is one.
          */
         $controller = new \OWA\Module\Base\Controller\ReportingHome([]);
         $controller->setNonceRequired();
         $controller->nonceFailedAction();
 
         $prop = new ReflectionProperty($controller, 'data');
-        $prop->setAccessible(true);
 
         return (array) $prop->getValue($controller);
     }
@@ -106,7 +109,9 @@ final class NonceFailureResponseTest extends TestCase
 
     /**
      * "Start the action again" is only actionable if the way back is offered.
-     * The referring page is the screen that rendered the expired form.
+     * The referring page is the screen that rendered the expired form. It
+     * travels beside the message rather than inside it, so the error page can
+     * escape it where it lands.
      */
     public function testTheWayBackIsOffered()
     {
@@ -116,21 +121,40 @@ final class NonceFailureResponseTest extends TestCase
 
         $this->assertStringContainsString(
             'owa_do=base.optionsGeneral',
-            (string) ($data['error_msg'] ?? ''),
+            (string) ($data['error_back_url'] ?? ''),
             'the screen the form came from should be linked'
         );
+        $this->assertIsArray($data['error_msg'] ?? null, 'the message is headline and message, for the banner');
     }
 
-    /** The referrer reaches an href, so it cannot be trusted as markup. */
+    /**
+     * A form posting back to the URL it was rendered at has that URL as its
+     * referrer. That is the way back, and it is not dropped as a self-link.
+     */
+    public function testAFormThatPostsToItsOwnUrlStillGetsTheWayBack()
+    {
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_SERVER['HTTP_REFERER'] = \OWA\Core\Lib::get_current_url();
+
+        try {
+            $this->assertSame($_SERVER['HTTP_REFERER'], (string) ($this->respondTo(true)['error_back_url'] ?? ''));
+        } finally {
+            unset($_SERVER['REQUEST_METHOD']);
+        }
+    }
+
+    /** The referrer reaches an href, so the page escapes it. */
     public function testTheWayBackIsEscaped()
     {
-        $_SERVER['HTTP_REFERER'] =
-            'https://owa.example.test/owa/index.php?owa_do=base.reportingHome&x="><script>alert(1)</script>';
+        $t = new \OWA\Core\Template('base');
+        $t->set('back_url', 'https://owa.example.test/owa/index.php?owa_do=base.reportingHome&x="><script>alert(1)</script>');
+        $this->assertTrue($t->set_template('generic_error.php'));
 
-        $msg = (string) ($this->respondTo(true)['error_msg'] ?? '');
+        $html = $t->fetch();
 
-        $this->assertStringNotContainsString('<script>', $msg, 'markup must not survive into the page');
-        $this->assertStringNotContainsString('"><', $msg, 'the attribute must not be breakable');
+        $this->assertStringNotContainsString('<script>', $html, 'markup must not survive into the page');
+        $this->assertStringContainsString('x=&quot;&gt;&lt;script', $html, 'the attribute must not be breakable');
+        $this->assertStringContainsString('Return to the previous screen', $html);
     }
 
     /** Nothing to link to when the referrer is unusable; the message still stands. */
@@ -138,10 +162,10 @@ final class NonceFailureResponseTest extends TestCase
     {
         unset($_SERVER['HTTP_REFERER']);
 
-        $msg = (string) ($this->respondTo(true)['error_msg'] ?? '');
+        $data = $this->respondTo(true);
 
-        $this->assertNotSame('', $msg, 'the explanation is still required');
-        $this->assertStringNotContainsString('<a href', $msg, 'no link when there is nowhere to send them');
+        $this->assertNotEmpty($data['error_msg']['message'] ?? '', 'the explanation is still required');
+        $this->assertSame('', (string) ($data['error_back_url'] ?? ''), 'no link when there is nowhere to send them');
     }
 
     /** Not signed in: the login form is still the right answer. */

@@ -3,14 +3,14 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * What GET /v1/sites emits, and who it emits it to.
  *
- * Pinned before the Organization / Property / Observation Profile hierarchy
- * splits owa_site in two, because this endpoint is consumed by the WordPress
- * plugin: it lists sites so an author can pick one, and puts the chosen
- * site_id into the tracking tag.
+ * Pinned because this endpoint is consumed by the WordPress plugin: it lists
+ * sites so an author can pick one, and puts the chosen site_id into the
+ * tracking tag.
  *
  * Two consequences follow from that, and both are easy to break without
  * noticing:
@@ -20,30 +20,24 @@ require_once __DIR__ . '/bootstrap_owa.php';
  *     in the tag.
  *
  *   - domain and name must keep appearing on each entry, even though both
- *     conceptually belong to the Property once the hierarchy exists. If the
- *     profile stops carrying them the view has to enrich from the parent -- the
- *     fields cannot simply move.
+ *     conceptually belong to the Property. If the profile stops carrying them
+ *     SitesRest has to enrich from the parent -- the fields cannot simply move.
  *
- *     CORRECTED: an earlier version of this note said both are "what the
- *     plugin's picker labels its options with". Only domain is. The plugin
- *     builds its label from site_id and domain and never reads name:
+ *     The plugin builds its picker label from site_id and domain and never
+ *     reads name:
  *
  *         sprintf('%s (%s)', $site['properties']['site_id']['value'],
  *                            $site['properties']['domain']['value'])
  *
- *     That line also shows the plugin reading the PRE-#977 nested payload, so
- *     its picker has been broken since 2026-08-02 independently of any of
- *     this. Recorded here because this file is where someone will look.
- *
- * The endpoint returns entities directly (SitesRest sets tracked_sites as the
- * response data), so the emitted field names ARE the entity's columns. That
+ * Each entry is the entity's public columns (SitesRest::profileRows()), so
+ * the emitted field names ARE the entity's columns. That
  * makes this contract unusually easy to change by accident: adding a column to
  * base.site adds a field to a public API, and removing one removes it.
  */
 final class SiteListContractTest extends TestCase
 {
     /** What a /v1/sites entry carries; the plugin depends on the first three. */
-    private const PAYLOAD_FIELDS = array(
+    private const PAYLOAD_FIELDS = [
         'site_id',      // the tracking id -- what ends up in the tag
         'name',         // NOT the plugin's picker label -- see the note below
         'domain',       // the plugin labels with site_id and domain
@@ -66,7 +60,7 @@ final class SiteListContractTest extends TestCase
          * set exactly.
          */
         'property_id',
-    );
+    ];
 
     public function testThePayloadFieldsAreExactlyWhatWasPublished(): void
     {
@@ -165,36 +159,28 @@ final class SiteListContractTest extends TestCase
     public function testOurOwnSelectorReadsTheSameTwoFieldsAsThePlugin(): void
     {
         /*
-         * The reporting UI's site filter and the WordPress plugin's picker are
-         * the same problem twice: both label an option with `name` and submit
-         * `site_id` as its value, and both get their list from
-         * getSitesAllowedForCurrentUser().
+         * The reporting UI's site control and the WordPress plugin's picker both
+         * get their list from getSitesAllowedForCurrentUser(). The control
+         * navigates by PROPERTY -- a report is of a Property and covers every
+         * Profile in it -- while the plugin, which reports on one site, reads the
+         * site list keyed by site_id. The tracking id is on the Property's roster,
+         * with the Profiles.
          *
-         * That shared source is what makes the hierarchy tractable. Once a
-         * Property can hold several profiles, "Observation Profile 1" is an
-         * ambiguous label in both places -- and composing it as
-         * "Property — Profile" AT THAT ONE METHOD fixes our UI and every
-         * already-deployed plugin without either consumer changing. Composing
-         * it in the templates instead would fix only ours.
-         *
-         * CORRECTED: this used to pin that both labelled with 'name'. The
-         * plugin labels with site_id and domain, and our control no longer
-         * labels with a single field at all -- it shows Property, Profile and
-         * the tracking id. What still matters is that it navigates by site_id.
-         *
-         * Pinned by reading the template, because the coupling is invisible
+         * Pinned by reading the templates, because the coupling is invisible
          * from PHP: nothing references the control's field names.
          */
-        $template = file_get_contents( OWA_DIR . 'modules/Base/templates/site_control.php' );
+        $template = file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/site_control.php' );
 
         $this->assertStringContainsString(
-            '\'siteId\' => $owa_prof[\'site_id\']', $template,
-            'The site control no longer navigates by site_id, so choosing a Profile cannot '
+            '\'propertyId\' => $owa_p[\'id\']', $template,
+            'The site control no longer navigates by Property, so choosing one cannot '
             . 'change what the report is of.' );
 
+        $roster = file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/property_profiles.php' );
+
         $this->assertStringContainsString(
-            'owa_siteControlId', $template,
-            'The control no longer shows the tracking id -- the value someone opens it to find, '
+            '$owa_prof[\'site_id\']', $roster,
+            'The roster no longer shows the tracking id -- the value someone opens it to find, '
             . 'and the reason a flat list of "Observation Profile 1" was not enough.' );
     }
 
@@ -228,10 +214,10 @@ final class SiteListContractTest extends TestCase
             . 'nothing".' );
     }
     /**
-     * What the VIEW emits, which is the actual API surface.
+     * What SitesRest emits, which is the actual API surface.
      *
      * The test above asserts the entity's columns as a proxy for the payload,
-     * and that proxy has a blind spot: the view may add fields the entity does
+     * and that proxy has a blind spot: the route may add fields the entity does
      * not carry. property_name is exactly that -- it comes from the parent
      * Property, so it is not a column on base.site and the entity assertion
      * cannot see it.
@@ -241,17 +227,16 @@ final class SiteListContractTest extends TestCase
      * published field CONTAINS -- which is why 'name' is asserted to still be
      * the Profile's own stored name rather than a composed label.
      */
-    public function testTheViewEmitsThePublishedFieldsPlusThePropertyName(): void
+    public function testTheRouteEmitsThePublishedFieldsPlusThePropertyName(): void
     {
         $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
         $site->set( 'site_id', 'contract-probe' );
         $site->set( 'name', 'Observation Profile 1' );
 
-        $view   = new \OWA\Module\Base\View\SitesRest();
-        $method = new \ReflectionMethod( $view, 'addPropertyNames' );
-        $method->setAccessible( true );
+        $controller = new \OWA\Module\Base\Controller\SitesRest( [] );
+        $method     = new \ReflectionMethod( $controller, 'profileRows' );
 
-        $emitted = $method->invoke( $view, array( 'contract-probe' => $site ) );
+        $emitted = $method->invoke( $controller, [ 'contract-probe' => $site ], [] );
 
         $this->assertArrayHasKey( 'contract-probe', $emitted );
 
@@ -272,5 +257,85 @@ final class SiteListContractTest extends TestCase
             'Observation Profile 1', $row['name'],
             "'name' is the Profile's own stored name. Composing a label into it would change "
             . 'what a published field contains, which is not an addition.' );
+    }
+
+    /**
+     * The route emits the published fields and property_name, and no column the
+     * entity declares private. Its view built each row from _getProperties(),
+     * every column, so archived_date, stream_type and app_id reached the payload.
+     */
+    public function testTheRouteEmitsNoPrivateColumn(): void
+    {
+        $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+        $site->set( 'site_id', 'contract-probe' );
+        $site->set( 'stream_type', 'app' );
+        $site->set( 'app_id', 'com.example.app' );
+
+        $controller = new \OWA\Module\Base\Controller\SitesRest( [] );
+        $row        = ( new \ReflectionMethod( $controller, 'profileRows' ) )
+            ->invoke( $controller, [ 'contract-probe' => $site ], [] )['contract-probe'];
+
+        $fields   = array_keys( $row );
+        $expected = array_merge( self::PAYLOAD_FIELDS, [ 'property_name' ] );
+        sort( $fields );
+        sort( $expected );
+
+        $this->assertSame( $expected, $fields );
+    }
+
+    /**
+     * Adding a site answers with the site, over REST and on the command line;
+     * granting a user a site answers with both. Each is built from the
+     * entity's public properties; a grant names the user by its 2.0 fields.
+     */
+    public function testTheAddAndGrantRoutesEmitPublicPropertiesOnly(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'creates a Profile' );
+        }
+
+        $controller = new \OWA\Module\Base\Controller\SitesAdd( [
+            'domain'     => 'site-list-contract.example.test',
+            'name'       => 'Site list contract ' . uniqid(),
+            'streamType' => 'web',
+        ] );
+        $controller->action();
+
+        $site = (array) ( ( new \ReflectionProperty( \OWA\Core\Controller::class, 'data' ) )->getValue( $controller )['site'] ?? [] );
+
+        try {
+            $this->assertNotEmpty( $site['site_id'] ?? '', 'The Profile was not created.' );
+
+            $entity = \OWA\Module\Base\Entity\Site::forSiteId( $site['site_id'] );
+
+            $this->assertSame( $entity->getPublicProperties(), $site );
+
+            foreach ( [ 'archived_date', 'stream_type', 'app_id' ] as $private ) {
+                $this->assertArrayNotHasKey( $private, $site );
+            }
+
+            $user_id = 'site-list-contract-' . substr( md5( uniqid( '', true ) ), 0, 8 ) . '@owatest.example.com';
+            $user    = \OWA\Core\CoreAPI::entityFactory( 'base.user' );
+            $user->createNewUser( $user_id, 'viewer', 'x' . $user_id, $user_id, 'OWA Test viewer' );
+            $user->load( $user_id, 'user_id' );
+
+            $grant = new \OWA\Module\Base\Controller\ProfileUserAddRestV2(
+                [ 'profileId' => $site['site_id'], 'userId' => $user_id ] );
+            $response = (array) ( $grant->action()['ajax_data'] ?? [] );
+
+            $this->assertSame( [ $site['site_id'], true ], [ $response['profileId'] ?? null, $response['granted'] ?? null ] );
+            $this->assertSame( [ 'userId', 'realName', 'emailAddress', 'role', 'created' ], array_keys( $response['user'] ?? [] ) );
+            $this->assertSame( $user_id, $response['user']['userId'] );
+        } finally {
+            if ( ! empty( $user ) && $user->get( 'id' ) ) {
+                \OWA\Core\CoreAPI::entityFactory( 'base.site_user' )->delete( $user->get( 'id' ), 'user_id' );
+                \OWA\Core\CoreAPI::entityFactory( 'base.user' )->delete( $user->get( 'id' ), 'id' );
+            }
+
+            if ( ! empty( $site['id'] ) ) {
+                \OWA\Core\CoreAPI::entityFactory( 'base.site' )->delete( $site['id'], 'id' );
+                owa_test_remove_property( $site['property_id'] );
+            }
+        }
     }
 }

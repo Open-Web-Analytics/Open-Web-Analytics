@@ -1,22 +1,6 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
-
 /**
  * The signed-in user's own account.
  *
@@ -25,12 +9,10 @@ namespace OWA\Module\Base\Controller;
  * acts on whoever is signed in, so it takes no user_id: a screen that accepted
  * one would have to prove the requester may edit that account, and there is no
  * reason for this screen to be able to edit any account but its own.
- *
- * @since owa 1.8.0
  */
-class MyProfile extends \OWA\Core\Controller {
+class MyProfile extends \OWA\Core\AdminController {
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         /*
          * view_site_list is what every signed-in role carries -- admin,
@@ -44,7 +26,7 @@ class MyProfile extends \OWA\Core\Controller {
         parent::__construct( $params );
     }
 
-    function action() {
+    public function action() {
 
         $user = \OWA\Core\CoreAPI::getCurrentUser();
 
@@ -67,7 +49,7 @@ class MyProfile extends \OWA\Core\Controller {
          * deliberately not carried back: they are secrets, and re-rendering
          * them would put them in the page source of a refusal.
          */
-        foreach ( array( 'real_name', 'email_address' ) as $field ) {
+        foreach ( [ 'real_name', 'email_address' ] as $field ) {
 
             if ( $this->getParam( 'submitted_' . $field ) !== null ) {
 
@@ -75,11 +57,11 @@ class MyProfile extends \OWA\Core\Controller {
             }
         }
 
-        $refusal = $this->refusalText( (string) $this->getParam( 'myProfileError' ) );
+        $error = $this->carriedErrorText( $this->getParam( 'myProfileError' ) );
 
-        if ( $refusal !== '' ) {
+        if ( $error !== '' ) {
 
-            $this->set( 'my_profile_error', $refusal );
+            $this->set( 'my_profile_error', $error );
         }
 
         if ( $this->getParam( 'myProfileSaved' ) ) {
@@ -87,52 +69,37 @@ class MyProfile extends \OWA\Core\Controller {
             $this->set( 'my_profile_saved', true );
         }
 
-        /*
-         * The settings chrome, the same way every other screen in that nav
-         * gets it. Tier 0: this is about the person rather than about the
-         * Organization, Property or Profile below it.
-         */
         $siteId = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
 
-        $this->set( 'params', array_merge( (array) $this->params, array( 'siteId' => $siteId ) ) );
-        $this->set( 'site_hierarchy', $this->getSiteHierarchy( $this->getSitesAllowedForCurrentUser() ) );
-        $this->set( 'hierarchy_nav', $this->getHierarchyNav( $siteId ) );
-        $this->set( 'hierarchy_tier', 0 );
-
-        // Tier 0 because it belongs to no Organization, but it is not an
-        // install-wide setting, so the root crumb says whose screen this is.
-        $this->set( 'hierarchy_root_label', 'My Preferences' );
         $this->set( 'siteId', $siteId );
 
-        $this->setView( 'base.optionsHierarchy' );
-        $this->setSubview( 'base.myProfile' );
+        $this->settingsChrome( [ 'siteId' => $siteId ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $siteId ) );
+        $this->setSubview( 'base.myProfile', [
+            'template' => 'my_profile.php',
+            'vars'     => [ 'user_id', 'real_name', 'email_address', 'role', 'may_edit_email',
+                            'my_profile_error', 'my_profile_saved', 'siteId',
+                            'min_password_length' => MyProfileSave::MIN_PASSWORD_LENGTH ] ] );
     }
 
     /**
-     * The messages for the codes base.myProfileSave refused with: a comma list
-     * of MyProfileSave::REFUSALS. Anything else is not shown.
+     * The messages of the codes a refused save carried back
+     * (MyProfileSave::carriedErrors()); an unknown code shows nothing.
      *
-     * @param string $codes
+     * @param  mixed $carried the myProfileError parameter
      * @return string
      */
-    public function refusalText( $codes ) {
+    private function carriedErrorText( $carried ) {
 
-        $text = [];
+        $errors = [];
 
-        foreach ( explode( ',', $codes ) as $code ) {
+        foreach ( MyProfileSave::carriedErrors( $carried ) as $code ) {
 
-            $code = trim( $code );
+            $limit = $code === 3239 ? \OWA\Module\Base\Entity\User::MAX_PASSWORD_BYTES : MyProfileSave::MIN_PASSWORD_LENGTH;
+            $msg   = $this->getMsg( $code, [ 'message' => [ $limit ] ] );
 
-            if ( ! in_array( $code, array_map( 'strval', MyProfileSave::REFUSALS ), true ) ) {
-
-                continue;
-            }
-
-            $msg = $this->getMsg( (int) $code, [ 'message' => [ MyProfileSave::MIN_PASSWORD_LENGTH ] ] );
-
-            $text[] = (string) ( $msg['message'] ?? '' );
+            $errors[] = (string) ( $msg['message'] ?? '' );
         }
 
-        return implode( ' ', array_unique( $text ) );
+        return implode( ' ', $errors );
     }
 }

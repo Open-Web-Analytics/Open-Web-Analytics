@@ -1,39 +1,13 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Add User Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class UsersAdd extends \OWA\Core\AdminController {
 
-    function __construct($params) {
+    public function __construct($params) {
 
         parent::__construct($params);
 
@@ -42,15 +16,26 @@ class UsersAdd extends \OWA\Core\AdminController {
     }
 
     public function validate() {
-	    
-	    $this->addValidation('email_address', $this->getParam('email_address'), 'required', array('stopOnError'	=> true));
-	    $this->addValidation('user_id', $this->getParam('user_id'), 'required', array('stopOnError'	=> true));
-	    $this->addValidation('user_id', $this->getParam('user_id'), 'userName', array('stopOnError'	=> true));
-	    $this->addValidation('role', $this->getParam('role'), 'required', array('stopOnError'	=> true));
-	    
-	    $roles = \OWA\Core\CoreAPI::getAllRoles();
-	    $this->addValidation('role', $this->getParam('role'), 'inArray', array('possible_values' => $roles, 'stopOnError' => true) );
-	    
+
+        // As action() stores them.
+        $email   = trim( (string) $this->input( 'email_address' ) );
+        $user_id = trim( (string) $this->input( 'user_id' ) );
+
+        $this->addValidation('email_address', $email, 'required', ['stopOnError'  => true]);
+        // As base.usersEdit checks it.
+        $this->addValidation('email_address', $email, 'emailAddress',
+            ['stopOnError' => true, 'errorMsg' => \OWA\Core\CoreAPI::t( 'Enter a valid email address.' )]);
+        $this->addValidation('user_id', $user_id, 'required', ['stopOnError'  => true]);
+        $this->addValidation('user_id', $user_id, 'userName', ['stopOnError'  => true]);
+        $this->addValidation('role', $this->input('role'), 'required', ['stopOnError'    => true]);
+        
+        $roles = \OWA\Core\CoreAPI::getAssignableRoles();
+        $this->addValidation('role', $this->input('role'), 'inArray', [
+            'possible_values' => $roles,
+            'errorMsg'        => sprintf( \OWA\Core\CoreAPI::t( 'A user\'s role is one of: %s.' ), implode( ', ', $roles ) ),
+            'stopOnError'     => true,
+        ] );
+        
         // Check for user with the same email address
         // this is needed or else the change password feature will not know which account
         // to chane the password for.
@@ -60,7 +45,7 @@ class UsersAdd extends \OWA\Core\AdminController {
             'errorMsg'  => $this->getMsg(3009)
         ];
 
-        $this->addValidation('email_address', trim((string) $this->getParam('email_address')), 'entityDoesNotExist', $userEmailAddressEntityConf);
+        $this->addValidation('email_address', $email, 'entityDoesNotExist', $userEmailAddressEntityConf);
 
         // Check user name.
         $userEntityConf = [
@@ -69,72 +54,71 @@ class UsersAdd extends \OWA\Core\AdminController {
             'errorMsg'  => $this->getMsg(3001)
         ];
 
-        $this->addValidation('user_id', $this->getParam('user_id'), 'entityDoesNotExist', $userEntityConf);
+        $this->addValidation('user_id', $user_id, 'entityDoesNotExist', $userEntityConf);
     }
 
-    function action() {
+    public function action() {
 
-        $userManager = \OWA\Core\CoreAPI::supportClassFactory('base', 'userManager');
+        $user_params = [ 'user_id'       => trim( (string) $this->input( 'user_id' ) ),
+                         'real_name'     => (string) $this->input( 'real_name' ),
+                         'role'          => $this->input( 'role' ),
+                         'email_address' => trim( (string) $this->input( 'email_address' ) ) ];
 
+        $u = $this->createUser( $user_params );
 
-        $user_params = array( 'user_id'         => trim($this->params['user_id']),
-                              'real_name'         => $this->params['real_name'],
-                              'role'            => $this->params['role'],
-                              'email_address'     => trim($this->params['email_address']));
+        if ( ! $u ) {
 
-        $u = $userManager->createNewUser($user_params);
-        
-        $u_properties = [];
-        
-        if ( $u ) {
+            $this->set( 'validation_errors', [ 'user_id' => \OWA\Core\CoreAPI::t( 'The user was not added. The error log says why.' ) ] );
+            $this->errorAction();
 
-	        $u_properties = [
-		        
-		        'user_id'	=> $u->get('user_id'),
-		        'email_address' => $u->get( 'email_address'),
-		        'real_name'		=>	$u->get( 'real_name' ),
-		        'api_key'		=>	$u->get('api_key'),
-		        'role'			=>	$u->get('role')
-	        ];
-		}
-        
-        // assign user to view for use by CLI and REST controllers that may
-        // extend this
-        $this->set('user', $u_properties );
-		
-		// add temp passkey for use in sending emails.
-		$u_properties['temp_passkey'] = $u->get('temp_passkey');
-		
-        // post account creation event to event queue for
-        // downstream email observers/handlers
-        $ed = \OWA\Core\CoreAPI::getEventDispatch();
-        $ed->log( $u_properties, 'base.new_user_account' );
-	}
-    
-    function success() {
-		
-		unset($this->data['user']);
-		$this->setRedirectAction('base.users');
-        $this->set('status_code', 3000);
+            // Non-empty, so finishActionCall() does not go on to success().
+            return $this->data;
+        }
+
+        $u_properties = [
+            'user_id'       => $u->get( 'user_id' ),
+            'email_address' => $u->get( 'email_address' ),
+            'real_name'     => $u->get( 'real_name' ),
+            'role'          => $u->get( 'role' ),
+        ];
+
+        // The invitation: its handler mails the new user the link that sets a
+        // password (UserHandlers), and says on the event whether it was sent.
+        $ed    = \OWA\Core\CoreAPI::getEventDispatch();
+        $event = $ed->makeEvent( 'base.new_user_account' );
+        $event->setProperties( $u_properties + [ 'temp_passkey' => $u->get( 'temp_passkey' ) ] );
+        $ed->notify( $event );
+
+        $sent = $event->get( 'mail_sent' ) === true;
+
+        // For the CLI and REST controllers that extend this.
+        $this->set( 'user', $u_properties + [ 'invitation_sent' => $sent ] );
+        $this->set( 'invitation_sent', $sent );
     }
 
-    function errorAction() {
-        /*
-         * The hierarchy wrapper. There is one settings nav now -- the old
-         * base.options menu is gone -- so every settings screen carries the tile
-         * and the tier groups, module screens included.
-         */
+    /**
+     * @param  array<string, mixed> $user_params
+     * @return \OWA\Module\Base\Entity\User|false
+     */
+    protected function createUser( array $user_params ) {
+
+        return ( new \OWA\Module\Base\Classes\UserManager() )->createNewUser( $user_params );
+    }
+
+    public function success() {
+
+        unset($this->data['user']);
+        $this->setRedirectAction('base.users');
+        // 3013: added, and the administrator must pass the invitation on another way.
+        $this->setStatusCode( $this->get( 'invitation_sent' ) ? 3000 : 3013 );
+    }
+
+    public function errorAction() {
         $owa_site_id = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
-        $this->set( 'params', array_merge( (array) $this->params, array( 'siteId' => $owa_site_id ) ) );
-        $this->set( 'site_hierarchy', $this->getSiteHierarchy( $this->getSitesAllowedForCurrentUser() ) );
-        $this->set( 'hierarchy_nav', $this->getHierarchyNav( $owa_site_id ) );
-        $this->set( 'hierarchy_tier', 1 );
-        $this->setView('base.optionsHierarchy');
+        $this->settingsChrome( [ 'siteId' => $owa_site_id ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $owa_site_id ) );
         $this->setSubview('base.usersProfile');
         $this->set('error_code', 3009);
         //assign original form data so the user does not have to re-enter the data
         $this->set('profile', $this->params);
     }
 }
-
-?>

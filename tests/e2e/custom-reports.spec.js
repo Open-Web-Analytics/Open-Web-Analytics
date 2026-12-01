@@ -4,9 +4,9 @@
  *
  * WHAT ONLY THIS SUITE CAN CHECK
  *
- * The access rules. `view_reports` is listed in
- * capabilitiesThatRequireSiteAccess, so passing it needs a REAL user with a
- * real grant on the site being looked at. A unit test can give a user a role
+ * The access rules. A report needs `view_reports` and access to its
+ * Property, so passing it needs a REAL user with a real grant on the site
+ * being looked at. A unit test can give a user a role
  * but not a grant, so the interesting cases -- an analyst opening a report an
  * admin built, and an analyst being refused the builder -- can only be driven
  * here, where the fixture users are real.
@@ -16,7 +16,9 @@
  * form's shape. If the assembly is wrong, every server test still passes.
  */
 const { test, expect } = require('@playwright/test');
-const { FIXTURE, login, loginAs } = require('./fixtures');
+const { FIXTURE, login, loginAs, ui } = require('./fixtures');
+const { fieldChooser, pickField, selectCondition } = require('./field-chooser.js');
+const { isReportQuery, queryOf, filtersOf } = require('./report-query.js');
 
 /** A name unique to this run, so reruns do not collide on the roster. */
 const reportName = (label) => `E2E ${label} ${Date.now()}`;
@@ -28,9 +30,11 @@ const reportName = (label) => `E2E ${label} ${Date.now()}`;
  * the author is looking at travels into the form, into the save, and into the
  * URL the author lands on -- which is the URL they then share. Building on a
  * site the recipient cannot see produces a link that only works for its author.
+ *
+ * @param query more of the URL, e.g. `&owa_period=last_thirty_days`
  */
-async function openBuilder(page) {
-    await page.goto(`?owa_do=base.customReportEdit&owa_siteId=${FIXTURE.siteId}`,
+async function openBuilder(page, query = '') {
+    await page.goto(`?owa_do=base.customReportEdit&owa_siteId=${FIXTURE.siteId}${query}`,
         { waitUntil: 'networkidle' });
     await page.waitForSelector('#customReportForm', { timeout: 20_000 });
 }
@@ -38,51 +42,54 @@ async function openBuilder(page) {
 /**
  * The builder, with one grid block added and its modal OPEN.
  *
- * A new report starts empty now -- there is no default block to press Edit on
- * -- so a test about what the widget modal contains has to put a widget there
- * first. A grid, because that is what the default block used to be, so the
- * tests below are asking the same question they were.
+ * A new report starts empty, so a test about what the widget modal contains has
+ * to put a widget there first.
  */
 async function openBuilderOnGrid(page) {
     await openBuilder(page);
     await startWidget(page, 'grid');
 }
 
+/** The roster of the fixture Property, which the reports here are saved on and listed on alone. */
 async function openRoster(page) {
-    await page.goto('?owa_do=base.customReports', { waitUntil: 'networkidle' });
+    await page.goto(`?owa_do=base.customReports&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
 }
 
 /**
- * Fill the widget modal's FIRST constraint row, by driving its controls.
+ * Write a filter in the panel's filter form, opening the form if it is shut.
  *
- * The dimension and the operator are chosen widgets, so the native <select>
- * is hidden and page.selectOption() cannot reach it -- and setting the hidden
- * select would pass with the visible control broken, which is the only part an
- * author touches. Same reasoning as chooseInChosen() above.
+ * The field is picked in the field chooser, opened from the form's field
+ * button (field-chooser.js).
+ *
+ * @param dimension the dimension's machine name
+ * @param operator  the condition's words, e.g. 'contains' or 'has a value'
  */
-async function fillConstraintRow(page, { dimension, operator, value }) {
-    const row = page.locator('#dlgConstraintRows li.constraintRow').first();
+async function fillFilter(page, { dimension, operator, value }) {
+    if (!(await page.locator('#dlgFilterForm').isVisible())) {
+        await page.click('#dlgAddFilter');
+    }
 
-    const pick = async (holder, label) => {
-        const chosen = row.locator(`${holder} .chosen-container`);
-        await chosen.click();
-        await chosen.locator('.chosen-results li', { hasText: label }).first().click();
-    };
+    if (dimension) {
+        await pickField(page, page.locator('#dlgFilterDimension'), dimension);
+    }
 
-    if (dimension) { await pick('.constraintDimensionPicker', dimension); }
-    if (operator)  { await pick('.constraintOperatorPicker', operator); }
-    if (value !== undefined) { await row.locator('.constraintValueField').fill(value); }
+    if (operator) { await selectCondition(page.locator('#dlgFilterOperator'), operator); }
+    if (value !== undefined) { await page.fill('#dlgFilterValue', value); }
 }
 
 /**
  * Build and save a report with one grid widget.
  * @returns {Promise<string>} the name it was saved under
  */
-async function buildOne(page, label) {
+async function buildOne(page, label, shared = false) {
     const name = reportName(label);
 
     await openBuilder(page);
     await page.fill('#customReportName', name);
+
+    if (shared) {
+        await page.getByRole('switch', { name: 'Shared in everyone\'s list' }).check();
+    }
 
     // A new report starts EMPTY, so the widget has to be added. There is
     // nothing to configure until one is.
@@ -95,73 +102,30 @@ async function buildOne(page, label) {
 }
 
 /**
- * Pick a value in a Chosen control, by driving the control.
- *
- * Chosen hides the native <select> and renders its own field, so
- * page.selectOption() cannot reach it -- and a test that set the hidden select
- * directly would pass with the visible control broken, which is the only part
- * an author touches.
- *
- * So: open it, type to filter, click the result. That is the interaction, and
- * it also proves the filtering works.
+ * Add a field to the widget's Metrics or Dimensions, by driving the control:
+ * "+ Add" opens the field chooser, which is searched and the name clicked
+ * (field-chooser.js). The hidden <select> that holds the choice is then read,
+ * so a click on the wrong field cannot pass.
  */
-async function chooseInChosen(page, selectId, name) {
-    const container = page.locator(`#${selectId}_chosen`);
+async function chooseField(page, selectId, name) {
+    await pickField(page, page.locator(`#${selectId}Add`), name);
 
-    await container.click();
-
-    const search = container.locator('.chosen-choices input, .chosen-search input').first();
-
-    /*
-     * pressSequentially, NOT fill.
-     *
-     * Chosen filters on goal events. fill() sets the value and fires `input`,
-     * which Chosen does not listen for -- so the list stayed unfiltered and
-     * clicking "the first result" picked whatever came first alphabetically.
-     * Typing "pageViews" selected "actions", and every assertion here counted
-     * pills rather than reading them, so the suite went green on it.
-     */
-    await search.pressSequentially(name);
-
-    /*
-     * The option whose MACHINE NAME is the one asked for, not the first match.
-     *
-     * Every option renders as `label + ' (' + name + ')'`, so the parenthesised
-     * name identifies it exactly. Taking .first() assumed the filtered list put
-     * the wanted dimension at the top, which held only while no other dimension
-     * label contained this one as a substring -- adding "Acquisition Medium"
-     * put it above "Medium" alphabetically and broke a search for `medium`.
-     * Ordering was never the thing being asserted.
-     */
-    const result = page
-        .locator(`#${selectId}_chosen .chosen-results li.active-result`)
-        .filter({ hasText: `(${name})` })
-        .first();
-
-    await expect(result).toBeVisible({ timeout: 5_000 });
-
-    await result.click();
-
-    // ...and it is the one that ended up selected. Without this the helper can
-    // click something and report success for a different choice.
     await expect(page.locator(`#${selectId} option[value="${name}"]`))
         .toHaveJSProperty('selected', true);
 }
 
-/**
- * The widget dialog's Save button.
- *
- * Built by jQuery UI in the frame outside #widgetDialog, so it cannot be
- * reached through that id.
- */
+/** The widget panel's Apply and Cancel. */
 function dialogSave(page) {
-    return page.locator('.owa_widgetDialogFrame .ui-dialog-buttonpane button',
-        { hasText: 'Save' });
+    return page.locator('#dlgApply');
 }
 
-/** The pills currently shown by a Chosen control. */
-function chosenPills(page, selectId) {
-    return page.locator(`#${selectId}_chosen .search-choice`);
+function dialogCancel(page) {
+    return page.locator('#dlgCancel');
+}
+
+/** The chips a Metrics or Dimensions field shows, one per field picked. */
+function fieldChips(page, selectId) {
+    return page.locator(`#${selectId}Chips`).getByRole('listitem');
 }
 
 /**
@@ -180,7 +144,7 @@ async function startWidget(page, type) {
     await expect(page.locator('#typeDialog')).toBeVisible();
     await page.locator(`.owa_typeChoice[data-type="${type}"]`).click();
 
-    // Choosing lands straight in the widget modal, on the block just added.
+    // Choosing lands straight in the widget panel, on the card just added.
     await expect(page.locator('#widgetDialog')).toBeVisible();
 }
 
@@ -193,10 +157,7 @@ async function addWidget(page, type, opts = {}) {
 /**
  * One widget of a given type, and nothing else.
  *
- * This used to add one and then remove the grid block a new report started
- * with. A new report starts EMPTY, so there is nothing to drop -- but the
- * assertion is kept, because it is what makes every caller's later
- * `.first()` unambiguous.
+ * The assertion is what makes every caller's later `.first()` unambiguous.
  */
 async function onlyWidget(page, type, opts = {}) {
     await addWidget(page, type, opts);
@@ -204,14 +165,15 @@ async function onlyWidget(page, type, opts = {}) {
     await expect(page.locator('.owa_builderBlock')).toHaveCount(1);
 }
 
-/** Fill the widget modal that is already open, and close it with Save. */
+/** Fill the widget panel that is already open, and close it with Apply. */
 async function fillWidget(page, opts) {
     if (opts.title !== undefined) { await page.fill('#dlgTitle', opts.title); }
-    if (opts.colspan)             { await page.selectOption('#dlgColspan', String(opts.colspan)); }
-    if (opts.rowspan)             { await page.selectOption('#dlgRowspan', String(opts.rowspan)); }
+    // The labels, not the radios: the radios are hidden under the segmented control.
+    if (opts.colspan)             { await page.click(`label[for="dlgWidth-${opts.colspan}"]`); }
+    if (opts.rowspan)             { await page.click(`label[for="dlgHeight-${opts.rowspan}"]`); }
 
-    for (const metric of opts.metrics || [])       { await chooseInChosen(page, 'dlgMetrics', metric); }
-    for (const dim of opts.dimensions || [])       { await chooseInChosen(page, 'dlgDimensions', dim); }
+    for (const metric of opts.metrics || [])       { await chooseField(page, 'dlgMetrics', metric); }
+    for (const dim of opts.dimensions || [])       { await chooseField(page, 'dlgDimensions', dim); }
 
     // AFTER the dimensions: the row-link destinations are per dimension, so
     // the select is rebuilt every time one changes.
@@ -219,9 +181,12 @@ async function fillWidget(page, opts) {
     if (opts.more !== undefined)      { await page.selectOption('#dlgMoreReport', opts.more); }
     if (opts.moreLabel !== undefined) { await page.fill('#dlgMoreLabel', opts.moreLabel); }
 
-    if (opts.sort !== undefined)  { await page.fill('#dlgSort', opts.sort); }
+    if (opts.sort !== undefined) {
+        await page.selectOption('#dlgSortBy', opts.sort.replace(/-$/, ''));
+        await page.selectOption('#dlgSortDir', opts.sort.endsWith('-') ? 'desc' : 'asc');
+    }
 
-    await page.locator('.ui-dialog-buttonpane button', { hasText: 'Save' }).click();
+    await dialogSave(page).click();
     await expect(page.locator('#widgetDialog')).toBeHidden();
 }
 
@@ -248,6 +213,11 @@ test.describe('custom reports', () => {
             // quarter-width card. See CustomReports::FULL_WIDTH_TYPES.
             expect(types.slice().sort()).toEqual(
                 ['grid', 'grid-card', 'metric-boxes', 'pie', 'trend', 'trend-card']);
+
+            // `pie` is the stored key; it draws ranked bars and says so.
+            await expect(page.locator('.owa_typeChoice[data-type="pie"] .owa_typeChoiceName'))
+                .toHaveText('Share chart');
+            await expect(page.locator('.owa_typeChoice[data-type="pie"] i.fa-chart-bar')).toHaveCount(1);
 
             // Each says what it is for -- "Table" beside "Table card" is a
             // distinction nobody can make from the names alone.
@@ -289,16 +259,17 @@ test.describe('custom reports', () => {
                     tiles: tiles.length,
                     rows: new Set(tops).size,
                     perRow: tops.filter((t) => t === tops[0]).length,
-                    // The icon band runs the full height of its tile.
-                    artFills: tiles.every((t) => {
+                    // The icon sits in its 40px square at the tile's top left.
+                    artSquare: tiles.every((t) => {
                         const art = t.querySelector('.owa_typeChoiceArt');
-                        return art
-                            && art.getBoundingClientRect().height
-                                >= t.getBoundingClientRect().height - 4;
+                        if (!art) {
+                            return false;
+                        }
+                        const a = art.getBoundingClientRect();
+                        const b = t.getBoundingClientRect();
+                        return Math.round(a.width) === 40 && Math.round(a.height) === 40
+                            && a.left - b.left < 24 && a.top - b.top < 24;
                     }),
-                    // ...and each says how much of a row it takes.
-                    labelled: tiles.every((t) =>
-                        (t.querySelector('.owa_typeChoiceWidthLabel') || {}).textContent),
                 };
             });
 
@@ -309,25 +280,72 @@ test.describe('custom reports', () => {
 
             // Cascading left to right across more than one row.
             expect(state.tiles).toBe(6);
-            expect(state.perRow, 'the tiles are in a single column').toBeGreaterThan(1);
+            expect(state.perRow, 'the tiles are not two to a row').toBe(2);
             expect(state.rows, 'the tiles are all on one row').toBeGreaterThan(1);
 
-            expect(state.artFills, 'an icon does not fill its tile').toBe(true);
-            expect(state.labelled, 'a tile does not say how wide the widget is').toBeTruthy();
+            expect(state.artSquare, 'an icon is not in its square at the top left').toBe(true);
         });
 
         /**
-         * ...and the type is settled once the block exists.
+         * ...and changed from the panel through the same gallery, not a select
+         * in the form: a select there made one form every form at once.
          *
-         * It used to be a select inside the widget modal, which made that one
-         * form have to be every form at once -- and every answer already given
-         * had to be re-examined whenever the type changed. A trend has no
-         * dimension to pick; a card takes one metric where a table takes four.
+         * What the new type cannot use is dropped -- a card keeps one metric
+         * and one dimension and may be narrowed -- and the rest stays: the
+         * name, the filters. Cancel puts the old type back.
          */
-        test('the widget modal does not offer the type again', async ({ page }) => {
-            await openBuilderOnGrid(page);
+        test("a widget's type changes from its panel, keeping what the new type can use",
+            async ({ page }) => {
 
+            await openBuilder(page);
+            await page.fill('#customReportName', reportName('ChangedType'));
+
+            await addWidget(page, 'grid', {
+                title: 'Pages',
+                metrics: ['pageViews', 'sessions'],
+                dimensions: ['pagePath', 'pageTitle'],
+            });
+
+            const card = page.locator('.owa_builderBlock').first();
+
+            // Changed, then cancelled: still a table.
+            await card.locator('.owa_builderEdit').click();
             await expect(page.locator('#dlgType')).toHaveCount(0);
+            await page.click('#dlgChangeType');
+            await expect(page.getByRole('dialog', { name: 'Change the widget type' })).toBeVisible();
+            await expect(page.locator('.owa_typeChoice.is-current')).toHaveAttribute('data-type', 'grid');
+            await page.locator('.owa_typeChoice[data-type="grid-card"]').click();
+            await expect(page.locator('#dlgTypePill')).toHaveText('Table card');
+            await dialogCancel(page).click();
+            await expect(card.locator('.owa_builderBlockType')).toHaveText('Table');
+
+            // Changed and applied: a card of the first metric by the first dimension.
+            await card.locator('.owa_builderEdit').click();
+            await page.click('#dlgChangeType');
+            await page.locator('.owa_typeChoice[data-type="grid-card"]').click();
+
+            await expect(page.locator('#dlgChangeType')).toBeFocused();
+            await expect(page.locator('#dlgTitle')).toHaveValue('Pages');
+            await expect(fieldChips(page, 'dlgMetrics')).toHaveCount(1);
+            await expect(fieldChips(page, 'dlgDimensions')).toHaveCount(1);
+            await expect(page.locator('#dlgColspanField')).toBeVisible();
+            await expect(page.locator('#dlgWidth-6')).toBeChecked();
+
+            await dialogSave(page).click();
+            await expect(card.locator('.owa_builderBlockType')).toHaveText('Table card');
+
+            const definition = await page.evaluate(() => {
+                document.getElementById('customReportForm')
+                    .dispatchEvent(new Event('submit'));
+                return document.getElementById('customReportDefinition').value;
+            });
+
+            const widget = JSON.parse(definition).widgets[0];
+
+            expect(widget.type).toBe('grid-card');
+            expect(widget.colspan).toBe(6);
+            expect(widget.query.metrics).toBe('pageViews');
+            expect(widget.query.dimensions).toBe('pagePath');
         });
 
         /**
@@ -349,56 +367,41 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * The pickers are the searchable pill control -- the same one the
-         * grid's secondary dimension picker uses -- and not a raw multi-select.
-         *
-         * Asserted on the control chosen BUILDS, because that is the part an
-         * author sees. The native select is still there underneath, hidden, and
-         * checking it would pass with the visible control broken.
-         *
-         * The width matters enough to assert: chosen-js sizes itself at
-         * enhancement time, and inside a hidden dialog that measurement is zero
-         * -- the pickers enhance to a couple of pixels and cannot be used.
+         * The pickers are chips and "+ Add", which opens the field chooser on
+         * the group names. The <select> that holds the choice is hidden.
          */
-        test('the metric picker is a searchable pill control, not a multi-select', async ({ page }) => {
+        test('the metric picker is chips and an Add button that opens the field chooser', async ({ page }) => {
             await openBuilderOnGrid(page);
 
-            const chosen = page.locator('#dlgMetrics_chosen');
-
-            await expect(chosen).toBeVisible();
             await expect(page.locator('#dlgMetrics')).toBeHidden();
 
-            const box = await chosen.boundingBox();
+            const add = page.getByRole('button', { name: '+ Add metric' });
 
-            expect(box.width).toBeGreaterThan(100);
+            await expect(add).toBeVisible();
+            await add.click();
+            await expect(fieldChooser(page).getByRole('option').first()).toBeVisible();
         });
 
         /** Typing filters the list, and choosing turns the value into a pill. */
         test('choosing a metric turns it into a pill that can be removed', async ({ page }) => {
             await openBuilderOnGrid(page);
 
-            await expect(chosenPills(page, 'dlgMetrics')).toHaveCount(0);
+            await expect(fieldChips(page, 'dlgMetrics')).toHaveCount(0);
 
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
-            await expect(chosenPills(page, 'dlgMetrics')).toHaveCount(1);
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+            await expect(fieldChips(page, 'dlgMetrics')).toHaveCount(1);
 
             // Several pills in the one field, which is the point of it.
-            await chooseInChosen(page, 'dlgMetrics', 'visits');
-            await expect(chosenPills(page, 'dlgMetrics')).toHaveCount(2);
+            await chooseField(page, 'dlgMetrics', 'sessions');
+            await expect(fieldChips(page, 'dlgMetrics')).toHaveCount(2);
 
-            // Each pill carries its own remove.
-            await chosenPills(page, 'dlgMetrics').first().locator('.search-choice-close').click();
-            await expect(chosenPills(page, 'dlgMetrics')).toHaveCount(1);
+            // Each chip carries its own remove.
+            await fieldChips(page, 'dlgMetrics').first().getByRole('button', { name: /^Remove / }).click();
+            await expect(fieldChips(page, 'dlgMetrics')).toHaveCount(1);
         });
 
         /**
-         * THE REPORT METRIC SET IS NOT ASKED FOR ANY MORE.
-         *
-         * It was a second answer to "what does this report measure", beside the
-         * one inside every widget, and the two did not compose: a widget naming
-         * nothing inherited the set, so what a widget drew depended on a field
-         * further up the page that said nothing about which widget it landed
-         * in. Every widget names its own now.
+         * THE REPORT METRIC SET IS NOT ASKED FOR: every widget names its own.
          *
          * Asserted on the CONTROL rather than on the label, because the label
          * could be renamed and the picker left behind -- and the picker is the
@@ -419,17 +422,13 @@ test.describe('custom reports', () => {
          * A NEW REPORT STARTS EMPTY
          * ------------------------------------------------------------------
          *
-         * It used to start from one table block: already named, already the
-         * right width, already a type. So Save worked on a report the author
-         * had made no decision about, and what came out was a table of nothing.
-         *
-         * Empty, the first thing on the screen is the choice that actually
+         * The first thing on the screen is the choice that actually
          * starts a report, and Save is unavailable until it has been made.
          */
         test('a new report starts with no widgets and cannot be saved', async ({ page }) => {
             await openBuilder(page);
 
-            await expect(page.locator('.owa_builderBlock')).toHaveCount(0);
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
 
             // The plus is there, and it is the only thing to press.
             await expect(page.locator('#addWidget')).toBeVisible();
@@ -442,8 +441,7 @@ test.describe('custom reports', () => {
 
             await expect(page.locator('#customReportSubmit')).toBeDisabled();
 
-            // The budget counts from nought, rather than from the block that
-            // used to be there.
+            // The budget counts from nought.
             await expect(page.locator('#widgetBudget')).toContainText('0 of');
         });
 
@@ -484,7 +482,7 @@ test.describe('custom reports', () => {
             // Still on the builder, with the sentence still saying why.
             await expect(page.locator('#customReportForm')).toBeVisible();
             await expect(page.locator('#customReportEmpty')).toBeVisible();
-            await expect(page.locator('.owa_builderBlock')).toHaveCount(0);
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
         });
 
         /**
@@ -505,9 +503,7 @@ test.describe('custom reports', () => {
         test('the required fields say so', async ({ page }) => {
             await openBuilder(page);
 
-            const nameField = page.locator('.owa_builderField', {
-                has: page.locator('#customReportName'),
-            });
+            const nameField = page.locator('.owa_editorName');
 
             await expect(nameField.locator('.owa_builderRequired')).toBeVisible();
             await expect(nameField.locator('.owa_builderRequired')).toHaveText(/required/i);
@@ -516,7 +512,7 @@ test.describe('custom reports', () => {
             await startWidget(page, 'grid');
             await expect(page.locator('#dlgMetricsRequired')).toBeVisible();
             await expect(page.locator('#dlgDimensionsRequired')).toBeHidden();
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+            await dialogCancel(page).click();
 
             // A card and a pie draw exactly one of each, and are refused
             // without either -- see CustomReports::SINGLE_FIELD_TYPES.
@@ -524,7 +520,7 @@ test.describe('custom reports', () => {
                 await startWidget(page, type);
                 await expect(page.locator('#dlgMetricsRequired')).toBeVisible();
                 await expect(page.locator('#dlgDimensionsRequired')).toBeVisible();
-                await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+                await dialogCancel(page).click();
             }
 
             // A trend's breakdown is an addition to a chart that draws without
@@ -532,7 +528,7 @@ test.describe('custom reports', () => {
             await startWidget(page, 'trend');
             await expect(page.locator('#dlgMetricsRequired')).toBeVisible();
             await expect(page.locator('#dlgDimensionsRequired')).toBeHidden();
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+            await dialogCancel(page).click();
 
             // Info boxes have no dimension field at all, so there is nothing to
             // mark -- the mark must not be showing beside a hidden control.
@@ -543,37 +539,40 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * A HALF-FILLED CONSTRAINT ROW USED TO VANISH.
+         * A FILTER STARTED AND NOT ADDED DOES NOT VANISH.
          *
-         * readConstraintRows() keeps a row only when it has both a dimension
-         * and a value, and dropped anything else without a word. So an author
-         * who chose a dimension and tabbed past the value got a widget with no
-         * filter on it, no message, and nothing to distinguish it from one they
-         * had never filtered -- the same failure the query engine refuses to
-         * run ("a missing value is not a request for everything"), except that
-         * here it happened before anything reached the engine.
-         *
-         * Done does not close on one. The row is inside this dialog, so closing
-         * would take the author away from the control the message is about.
+         * A half-written filter dropped without a word gives a widget with no
+         * filter on it and nothing to say so. Apply does not go while the
+         * filter form is open; Add filter waits for a dimension and a value.
          */
-        test('a constraint row started and not finished stops the dialog closing',
-            async ({ page }) => {
+        test('a filter started and not added stops Apply', async ({ page }) => {
 
             await openBuilder(page);
             await page.fill('#customReportName', reportName('Constraint'));
 
             await startWidget(page, 'grid');
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
 
-            // A dimension, and deliberately no value.
-            await fillConstraintRow(page, { dimension: '(medium)' });
+            // A dimension and a condition, and deliberately no value.
+            await fillFilter(page, { dimension: 'sessionMedium', operator: 'is' });
 
+            await expect(page.locator('#dlgFilterAdd')).toBeDisabled();
             await expect(dialogSave(page)).toBeDisabled();
-            await expect(page.locator('#dlgError')).toContainText('has no value');
+            await expect(page.locator('#dlgError')).toContainText('Add the filter you started');
 
-            // Filling it in lets the widget be saved, and the constraint
-            // reaches the definition rather than being dropped on the way out.
-            await fillConstraintRow(page, { value: 'organic-search' });
+            // A comma would split the stored list, so it is not accepted.
+            await fillFilter(page, { value: 'a,b' });
+            await expect(page.locator('#dlgFilterAdd')).toBeDisabled();
+            await expect(page.locator('#dlgError')).toContainText('comma');
+
+            // Filling it in lets the filter be added, as a pill, and the
+            // widget applied; the filter reaches the definition.
+            await fillFilter(page, { value: 'organic' });
+            await page.click('#dlgFilterAdd');
+
+            await expect(page.locator('#dlgFilterForm')).toBeHidden();
+            await expect(page.locator('#dlgFilters .owa_filterPill')).toHaveCount(1);
+            await expect(page.locator('#dlgFilters .owa_filterPill')).toContainText(/is\s+organic/);
 
             await expect(dialogSave(page)).toBeEnabled();
             await dialogSave(page).click();
@@ -586,16 +585,45 @@ test.describe('custom reports', () => {
             });
 
             expect(JSON.parse(definition).widgets[0].constraints)
-                .toBe('medium==organic-search');
+                .toEqual([{ dimension: 'sessionMedium', value: 'organic' }]);
         });
 
         /**
-         * A blank row is still nothing.
+         * "has a value" takes no value and stores the empty test.
          *
-         * The form always carries one, and it does not mean the author left
-         * something out -- so it must not be what stops them saving.
+         * The value field hides, the filter is complete without one, and the
+         * part written is `notEmpty` -- which the server reads as "has a
+         * value", not as a comparison with the label.
          */
-        test('the always-present empty constraint row is not an error', async ({ page }) => {
+        test('a "has a value" filter needs no value and stores the empty test', async ({ page }) => {
+            await openBuilder(page);
+            await page.fill('#customReportName', reportName('IsSet'));
+
+            await startWidget(page, 'grid');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+
+            await fillFilter(page, { dimension: 'sessionCampaign', operator: 'has a value' });
+
+            await expect(page.locator('#dlgFilterValue')).toBeHidden();
+            await page.click('#dlgFilterAdd');
+
+            await expect(ui(page.getByRole('dialog', { name: 'Widget settings' }), 'filter:pills')).toContainText('has a value');
+            await expect(dialogSave(page)).toBeEnabled();
+            await dialogSave(page).click();
+            await expect(page.locator('#widgetDialog')).toBeHidden();
+
+            const definition = await page.evaluate(() => {
+                document.getElementById('customReportForm')
+                    .dispatchEvent(new Event('submit'));
+                return document.getElementById('customReportDefinition').value;
+            });
+
+            expect(JSON.parse(definition).widgets[0].constraints)
+                .toEqual([{ dimension: 'sessionCampaign', operator: 'notEmpty' }]);
+        });
+
+        /** A widget with no filters stores none. */
+        test('a widget with no filters stores no constraints', async ({ page }) => {
             await openBuilder(page);
             await page.fill('#customReportName', reportName('BlankRow'));
 
@@ -613,13 +641,8 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * SAVE WAITS FOR EVERY RULE THE SERVER APPLIES, and says which one.
-         *
-         * A widget could be added and left with no metrics, and Save was
-         * bright orange over it. The report was then refused -- correctly, it
-         * would have drawn an empty panel -- but the author found that out
-         * after a round trip, on a page that had to tell them about a widget
-         * rather than showing it to them.
+         * SAVE WAITS FOR EVERY RULE THE SERVER APPLIES, and says which one, so
+         * the author learns it without a round trip.
          *
          * Each rule asserted with the ONE reason it should give: a disabled
          * button that does not say what is missing is the worst of both, and a
@@ -651,29 +674,25 @@ test.describe('custom reports', () => {
 
         /*
          * ------------------------------------------------------------------
-         * THE MODAL IS WHERE A WIDGET IS FINISHED
+         * THE PANEL IS WHERE A WIDGET IS FINISHED
          * ------------------------------------------------------------------
          *
-         * Done used to close on anything. The block landed on the canvas marked
-         * unfinished and Save explained it -- a correct chain, and a slow one:
-         * the author was told about a widget two steps after the screen that
-         * was about that widget, and had to find it again to fix it.
-         *
-         * The canvas marking and the Save gate STAY, because a definition can
+         * Apply refuses an unfinished widget. The canvas marking and the Save
+         * gate STAY too, because a definition can
          * arrive already broken from a report saved before these rules or from
          * a refusal round-trip. They are the backstop, not the first line.
          */
-        test('done will not close on a widget that is not finished', async ({ page }) => {
+        test('apply will not close on a widget that is not finished', async ({ page }) => {
             await openBuilder(page);
 
             await startWidget(page, 'grid');
 
-            // Not refused on click -- never clickable. The reason is on the
-            // dialog beside it.
+            // Not refused on click -- never clickable. The reason is in the
+            // panel beside it.
             await expect(dialogSave(page)).toBeDisabled();
             await expect(page.locator('#dlgError')).toContainText('at least one metric');
 
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
 
             await expect(dialogSave(page)).toBeEnabled();
             await expect(page.locator('#dlgError')).toBeHidden();
@@ -690,12 +709,12 @@ test.describe('custom reports', () => {
             await openBuilder(page);
 
             await startWidget(page, 'pie');
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
 
             await expect(dialogSave(page)).toBeDisabled();
             await expect(page.locator('#dlgError')).toContainText('dimension');
 
-            await chooseInChosen(page, 'dlgDimensions', 'pagePath');
+            await chooseField(page, 'dlgDimensions', 'pagePath');
 
             await expect(dialogSave(page)).toBeEnabled();
             await dialogSave(page).click();
@@ -703,65 +722,89 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * THE SORT IS THE ONE FIELD AN AUTHOR TYPES INTO FREELY.
+         * THE SORT IS ONE OF THE WIDGET'S OWN METRICS OR DIMENSIONS, AND A
+         * DIRECTION.
          *
-         * Everything else in this dialog is a picker fed from the registry, so
-         * the sort was the only way to reach the server with a name that does
-         * not resolve -- and the answer came back as a refusal two steps later,
-         * on a page about a widget rather than showing them one. The registry
-         * is already in the page for the pickers.
-         *
-         * A trailing '-' is the DIRECTION and is stripped before the lookup;
-         * without that every descending sort would be reported as unresolvable,
-         * which is the bug this check would otherwise introduce.
+         * Not free text, so an author cannot type a name the registry does not
+         * know. A new widget is sorted
+         * by its first metric, largest first, as soon as it has one.
          */
-        test('an unresolvable sort is caught in the modal, and a descending one is not',
-            async ({ page }) => {
-
+        test('the sort is chosen from what the widget shows, with a direction', async ({ page }) => {
             await openBuilder(page);
+            await page.fill('#customReportName', reportName('Sorted'));
 
             await startWidget(page, 'grid');
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
 
-            await page.fill('#dlgSort', 'notARealMetric-');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgDimensions', 'pagePath');
 
-            await expect(dialogSave(page)).toBeDisabled();
-            await expect(page.locator('#dlgError')).toContainText('notARealMetric');
+            await expect(page.locator('#dlgSortBy')).toHaveValue('pageViews');
+            await expect(page.locator('#dlgSortDir')).toHaveValue('desc');
+            await expect(page.locator('#dlgSortDir option[value="desc"]')).toHaveText('Highest first');
 
-            // A real metric, descending, is fine -- the '-' is not part of it.
-            await page.fill('#dlgSort', 'pageViews-');
+            const offered = await page.locator('#dlgSortBy option').evaluateAll(
+                (opts) => opts.map((o) => o.value));
 
-            await expect(dialogSave(page)).toBeEnabled();
+            expect(offered).toEqual(['', 'pageViews', 'pagePath']);
+
+            // A dimension reads A to Z.
+            await page.selectOption('#dlgSortBy', 'pagePath');
+            await expect(page.locator('#dlgSortDir option[value="asc"]')).toHaveText('A to Z');
+            await page.selectOption('#dlgSortDir', 'asc');
+
             await dialogSave(page).click();
             await expect(page.locator('#widgetDialog')).toBeHidden();
+
+            const definition = await page.evaluate(() => {
+                document.getElementById('customReportForm')
+                    .dispatchEvent(new Event('submit'));
+                return document.getElementById('customReportDefinition').value;
+            });
+
+            expect(JSON.parse(definition).widgets[0].query.sort).toBe('pagePath');
+        });
+
+        /** A trend is always by date, so it has no sort to choose. */
+        test('a trend has no sort to choose', async ({ page }) => {
+            await openBuilder(page);
+            await startWidget(page, 'trend');
+
+            await expect(page.locator('#dlgSortField')).toBeHidden();
         });
 
         /**
          * BACKING OUT OF A NEW WIDGET UNDOES THE ADD.
          *
-         * The type chooser pushes the widget onto the canvas before the modal
-         * opens, so without this Cancel leaves exactly the unconfigured block
-         * Done refuses to produce -- the rule would be reachable around, and so
-         * would be decoration.
+         * The type chooser pushes the widget onto the canvas before the panel
+         * opens, so without this Cancel leaves exactly the unconfigured card
+         * Apply refuses to produce -- the rule would be reachable around, and
+         * so would be decoration.
          *
-         * Asserted through the titlebar X as well, because that is the same
-         * decision made with a different control and it is the one that gets
+         * Asserted through the X and Escape as well, because they are the same
+         * decision made with different controls and they are the ones that get
          * missed.
          */
         test('cancelling a widget that was never configured removes it', async ({ page }) => {
             await openBuilder(page);
 
             await startWidget(page, 'grid');
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+            await dialogCancel(page).click();
 
-            await expect(page.locator('.owa_builderBlock')).toHaveCount(0);
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
             await expect(page.locator('#customReportEmpty')).toBeVisible();
 
-            // The same, closed with the X rather than the button.
+            // The same, closed with the X rather than the button...
             await startWidget(page, 'grid');
-            await page.locator('.owa_widgetDialogFrame .ui-dialog-titlebar-close').click();
+            await page.click('#dlgClose');
 
-            await expect(page.locator('.owa_builderBlock')).toHaveCount(0);
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
+
+            // ...and with Escape.
+            await startWidget(page, 'grid');
+            await page.locator('#dlgTitle').press('Escape');
+
+            await expect(page.locator('#widgetDialog')).toBeHidden();
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
         });
 
         /**
@@ -779,7 +822,7 @@ test.describe('custom reports', () => {
 
             await page.locator('.owa_builderBlock').first().locator('.owa_builderEdit').click();
             await page.fill('#dlgTitle', 'Should not stick');
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+            await dialogCancel(page).click();
 
             await expect(page.locator('.owa_builderBlock')).toHaveCount(1);
             await expect(page.locator('.owa_builderBlockName').first()).toHaveText('Widget 1');
@@ -817,8 +860,8 @@ test.describe('custom reports', () => {
              * A sort the registry cannot resolve, on the SECOND widget -- put
              * there by POSTING it, not by typing it.
              *
-             * The modal now resolves the sort against the registry, so this
-             * cannot be built in the builder any more; a save-time refusal is
+             * The panel offers only the widget's own fields as a sort, so this
+             * cannot be built in the editor; a save-time refusal is
              * not reachable through the UI at all. It is still reachable from a
              * stale tab, a direct post, or a report stored before these rules,
              * which is exactly why the refusal page still has to work.
@@ -852,7 +895,7 @@ test.describe('custom reports', () => {
 
                 await expect(page.locator('#widgetDialog')).toBeVisible();
 
-                await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+                await dialogCancel(page).click();
                 await expect(page.locator('#widgetDialog')).toBeHidden();
             }
 
@@ -860,8 +903,11 @@ test.describe('custom reports', () => {
             // which is the whole point of coming back to the builder.
             await page.locator('.owa_builderBlock').nth(1).locator('.owa_builderEdit').click();
             await expect(page.locator('#widgetDialog')).toBeVisible();
-            await page.fill('#dlgSort', 'pageViews-');
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Save' }).click();
+            // The stored sort is kept as a choice until it is changed.
+            await expect(page.locator('#dlgSortBy')).toHaveValue('notARealMetric');
+            await page.selectOption('#dlgSortBy', 'pageViews');
+            await page.selectOption('#dlgSortDir', 'desc');
+            await dialogSave(page).click();
 
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');
@@ -872,19 +918,12 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * A REFUSAL RAISED BY validate() RENDERS A PAGE.
-         *
-         * It did not. Core/Controller.php calls errorAction() for its side
-         * effects and then returns $this->data regardless -- it only honours
-         * what action() returns -- so CustomReportSave::refuse() built the
-         * whole builder screen and had it thrown away. The author got a blank
-         * white page, every time, for the most ordinary mistake there is:
-         * pressing Save with the name left empty. The field carries a
-         * placeholder, so an empty one does not look empty.
+         * A REFUSAL RAISED BY validate() RENDERS A PAGE: Save with the name left
+         * empty (the field carries a placeholder, so an empty one does not look
+         * empty).
          *
          * Driven PAST the client-side gate on purpose. The gate stops this in a
-         * browser, which is why the server half went unnoticed for so long --
-         * but a stale tab, a second window, or anything posting the form
+         * browser, but a stale tab, a second window, or anything posting the form
          * directly still reaches it, and a blank page is the one response that
          * tells nobody anything.
          */
@@ -931,6 +970,8 @@ test.describe('custom reports', () => {
             // here as no page at all.
             await expect(page.locator('.notice')).toContainText('needs a name');
             await expect(page.locator('.notice')).not.toHaveText('');
+            // Says the save did not happen, not only why.
+            await expect(page.locator('.notice')).toContainText('Not saved.');
 
             // ...and the builder is back, so the author can fix it here.
             await expect(page.locator('#customReportForm')).toBeVisible();
@@ -999,19 +1040,16 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * Constraints are ROWS now, not a string the author types.
+         * Filters are PILLS, not a string the author types.
          *
-         * The field used to be a text input taking `medium==organic-search` --
-         * a syntax with no discoverable operator list, no dimension names, and
-         * nothing to catch a typo until the widget came back empty. The STORED
-         * format is unchanged, which is the thing worth pinning: the rows have
-         * to serialise to exactly what the definition already holds, and parse
-         * that same string back when the widget is reopened.
+         * The STORED format is unchanged, which is the thing worth pinning: the
+         * pills have to serialise to exactly what the definition already holds,
+         * and parse that same string back when the widget is reopened.
          *
          * Round-tripped through a real save, so the assertion is about what
          * reached the database rather than what the form is holding.
          */
-        test('a constraint built as rows survives a save and reopens as rows', async ({ page }) => {
+        test('a filter survives a save and reopens as a pill', async ({ page }) => {
             const name = reportName('constraint-rows');
 
             await openBuilder(page);
@@ -1019,13 +1057,13 @@ test.describe('custom reports', () => {
 
             await startWidget(page, 'grid');
 
-            await chooseInChosen(page, 'dlgMetrics', 'visits');
-            await chooseInChosen(page, 'dlgDimensions', 'browserType');
+            await chooseField(page, 'dlgMetrics', 'sessions');
+            await chooseField(page, 'dlgDimensions', 'browserType');
 
-            await fillConstraintRow(page,
-                { dimension: '(medium)', operator: 'Contains', value: 'organic' });
+            await fillFilter(page, { dimension: 'sessionMedium', operator: 'contains', value: 'organic' });
+            await page.click('#dlgFilterAdd');
 
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Save' }).click();
+            await dialogSave(page).click();
             await expect(page.locator('#widgetDialog')).toBeHidden();
 
             await page.click('#customReportSubmit');
@@ -1040,22 +1078,115 @@ test.describe('custom reports', () => {
             await page.locator('.owa_builderBlock').first().locator('.owa_builderEdit').click();
             await expect(page.locator('#widgetDialog')).toBeVisible();
 
-            const row = page.locator('#dlgConstraintRows li.constraintRow').first();
+            const pill = page.locator('#dlgFilters .owa_filterPill');
 
-            /*
-             * Read off the NATIVE selects, which is where chosen keeps the
-             * value and where the serialiser reads it -- the visible pill is
-             * asserted below, so both halves are covered.
-             */
-            await expect(row.locator('select.dim-list')).toHaveValue('medium');
-            await expect(row.locator('select.operator-list')).toHaveValue('=@');
-            await expect(row.locator('.constraintValueField')).toHaveValue('organic');
+            await expect(pill).toHaveCount(1);
+            await expect(pill).toContainText('contains');
+            await expect(pill.locator('strong')).toHaveText('organic');
 
-            // ...and the pills show it, which is what an author sees.
-            await expect(row.locator('.constraintDimensionPicker .chosen-single'))
-                .toContainText('(medium)');
-            await expect(row.locator('.constraintOperatorPicker .chosen-single'))
-                .toContainText('Contains');
+            // ...and the card says it is filtered.
+            await expect(page.locator('.owa_builderBlockSummary').first())
+                .toContainText('filtered:');
+
+            // A pill's X removes it, and Apply stores no constraint.
+            await pill.locator('.owa_filterPillRemove').click();
+            await expect(pill).toHaveCount(0);
+            await dialogSave(page).click();
+
+            const definition = await page.evaluate(() => {
+                document.getElementById('customReportForm')
+                    .dispatchEvent(new Event('submit'));
+                return document.getElementById('customReportDefinition').value;
+            });
+
+            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('constraints');
+        });
+
+        /**
+         * TWO filters on a table widget, and more added on the report.
+         *
+         * Reported as "adding a second filter to a table grid widget doesn't
+         * work". Every step is checked where it lands: two pills in the panel,
+         * both clauses in the stored definition, and the report's grid asking
+         * for both -- and then for a third and a fourth added from the grid's
+         * own Filter button, each added to those already there.
+         */
+        test('a table widget takes a second filter, and its grid adds more', async ({ page }) => {
+            const name = reportName('two-filters');
+            const asked = [];
+
+            page.on('request', (r) => {
+                if (isReportQuery(r)) { asked.push(filtersOf(queryOf(r))); }
+            });
+
+            const askedFor = (...clauses) => expect.poll(
+                () => asked.some((u) => clauses.every((c) => u.includes(c))),
+                { timeout: 15_000, message: `a grid request with ${clauses.join(' and ')}` }).toBe(true);
+
+            await openBuilder(page);
+            await page.fill('#customReportName', name);
+            await startWidget(page, 'grid');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgDimensions', 'pagePath');
+
+            // Every seeded page view is Chrome, and every path has a slash.
+            await fillFilter(page, { dimension: 'pagePath', operator: 'contains', value: '/' });
+            await page.click('#dlgFilterAdd');
+            await fillFilter(page, { dimension: 'browserType', operator: 'is', value: 'Chrome' });
+            await page.click('#dlgFilterAdd');
+
+            await expect(page.locator('#dlgFilters .owa_filterPill')).toHaveCount(2);
+
+            await dialogSave(page).click();
+            await expect(page.locator('#widgetDialog')).toBeHidden();
+
+            const definition = await page.evaluate(() => {
+                document.getElementById('customReportForm').dispatchEvent(new Event('submit'));
+                return document.getElementById('customReportDefinition').value;
+            });
+
+            expect(JSON.parse(definition).widgets[0].constraints).toEqual([
+                { dimension: 'pagePath', operator: '=@', value: '/' },
+                { dimension: 'browserType', value: 'Chrome' },
+            ]);
+
+            await page.click('#customReportSubmit');
+            await page.waitForLoadState('networkidle');
+            await expect(page.locator('.owa_reportTitle')).toContainText(name);
+
+            const grid = page.locator('.owa_grid').first();
+
+            await askedFor('pagePath=@/', 'browserType==Chrome');
+            await expect(grid.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 15_000 });
+
+            // The grid shows every filter its query has as a chip, the widget's too.
+            await expect(grid.locator('.owa_gridChip')).toHaveCount(2);
+
+            // A third, from the grid's Filter: added to the widget's two.
+            await grid.locator('.owa_gridFilterButton').click();
+
+            let pop = grid.locator('.owa_gridPop');
+
+            await pickField(page, pop.locator('.owa_gridFilterField'), 'pageViews');
+            await pop.locator('.owa_gridFilterOps input[value=">"]').check();
+            await pop.getByLabel('Value', { exact: true }).fill('0');
+            await pop.locator('.owa_gridPrimary').click();
+
+            await askedFor('pagePath=@/', 'browserType==Chrome', 'pageViews>0');
+            await expect(grid.locator('.owa_gridChip')).toHaveCount(3, { timeout: 15_000 });
+
+            // A fourth: the grid's second filter of its own.
+            await grid.locator('.owa_gridFilterButton').click();
+            pop = grid.locator('.owa_gridPop');
+
+            await pickField(page, pop.locator('.owa_gridFilterField'), 'browserType');
+            await pop.locator('.owa_gridFilterOps input[value="!="]').check();
+            await pop.getByLabel('Value', { exact: true }).fill('Firefox');
+            await pop.locator('.owa_gridPrimary').click();
+
+            await askedFor('pagePath=@/', 'browserType==Chrome', 'pageViews>0', 'browserType!=Firefox');
+            await expect(grid.locator('.owa_gridChip')).toHaveCount(4, { timeout: 15_000 });
+            await expect(grid.locator('tr.owa_gridRow').first()).toBeVisible();
         });
 
         test('a report can be built, saved, and opens showing its own name', async ({ page }) => {
@@ -1069,22 +1200,25 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * The roster's own header: a count beside the title, and New on the
-         * title's line rather than in a bar of its own below it.
+         * The roster's own header: New on the title's line, filled as the
+         * screen's main action, and the count beside the filter.
          */
-        test('the roster titles itself with a count and a New button', async ({ page }) => {
+        test('the roster titles itself with a New button and counts its rows', async ({ page }) => {
             await buildOne(page, 'Header');
             await openRoster(page);
 
-            const count = page.locator('.owa_titleCount');
+            await expect(page.locator('.owa_titleCount')).toHaveCount(0);
 
-            await expect(count).toHaveCount(1);
-            await expect(count).toHaveText(/^[0-9]+$/);
+            const rows = await page.locator('table.owa_customReportRoster tbody tr').count();
 
-            const button = page.locator('.owa_titleActions a', { hasText: 'New Custom Report' });
+            await expect(page.locator('.owa_rosterCount')).toHaveText(
+                rows === 1 ? '1 report' : `${rows} reports`);
+
+            const button = page.locator('.owa_titleActions a.is-primary', { hasText: 'New' });
 
             await expect(button).toHaveCount(1);
             await expect(button.locator('i.fa')).toHaveCount(1);
+            await expect(button).toHaveCSS('background-color', 'rgb(24, 116, 205)');
 
             // On the title's LINE, not under it: same vertical centre.
             const titleBox  = await page.locator('.owa_reportTitle').boundingBox();
@@ -1096,17 +1230,17 @@ test.describe('custom reports', () => {
 
         /**
          * The roster is a list of reports, not a report of a time range, so it
-         * offers neither a period nor Live View -- controls that would change
-         * nothing on it.
+         * offers neither a period nor a "Data as of" line -- it reads no cube
+         * data for either to describe.
          */
-        test('the roster has no date picker and no live view', async ({ page }) => {
+        test('the roster has no date picker and no as-of line', async ({ page }) => {
             await openRoster(page);
 
             await expect(page.locator('#owa_timePeriodControl')).toHaveCount(0);
-            await expect(page.locator('#liveViewSwitch')).toHaveCount(0);
+            await expect(page.locator('#owa_reportAsOf')).toHaveCount(0);
 
             // ...but it IS inside the reporting UI, so the nav is there.
-            await expect(page.locator('#owa_reportNavPanel')).toHaveCount(1);
+            await expect(page.locator('#owa_navShell')).toHaveCount(1);
         });
 
         /** Columns sort, and the active one says which way. */
@@ -1139,10 +1273,12 @@ test.describe('custom reports', () => {
 
             await openRoster(page);
 
-            const row = page.locator('table.management tr').filter({ hasText: name });
+            const row = page.locator('table.owa_customReportRoster tr').filter({ hasText: name });
 
             await expect(row).toHaveCount(1);
-            await expect(row).toContainText(FIXTURE.adminUserId);
+            // The reader's own are "you"; anyone else's by their user id.
+            await expect(row.locator('td').nth(3)).toHaveText('you');
+            await expect(row.locator('td.owa_rosterType')).toHaveText('Report');
         });
 
         /** The roster link is the shareable URL, and it must actually open. */
@@ -1151,7 +1287,7 @@ test.describe('custom reports', () => {
 
             await openRoster(page);
 
-            await page.locator('table.management a').filter({ hasText: name }).click();
+            await page.locator('table.owa_customReportRoster a').filter({ hasText: name }).click();
             await page.waitForLoadState('networkidle');
 
             expect(page.url()).toContain('custom-');
@@ -1165,10 +1301,9 @@ test.describe('custom reports', () => {
         test('a custom report has the site filter and the date picker', async ({ page }) => {
             await buildOne(page, 'Chrome');
 
-            await expect(page.locator('#owa_reportPeriodLabelContainer')).toHaveCount(1);
-            // The site filter used to be a select in the content column. It is
-            // the site control above the left nav now -- same job, and still
-            // part of the chrome every report gets for free.
+            await expect(page.locator('.owa_periodTrigger')).toHaveCount(1);
+            // The site filter is the site control above the left nav, part of the
+            // chrome every report gets for free.
             await expect(page.locator('#owa_siteControl')).toHaveCount(1);
         });
 
@@ -1179,8 +1314,8 @@ test.describe('custom reports', () => {
         test('the plus adds blocks, and stops at ten', async ({ page }) => {
             await openBuilder(page);
 
-            // From NOUGHT: a new report no longer starts with a block.
-            await expect(page.locator('.owa_builderBlock')).toHaveCount(0);
+            // From NOUGHT: a new report starts with no block.
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
 
             // The plus asks what KIND now, so each one is a choice as well as
             // a click -- and the chooser is modal, so the next plus is behind
@@ -1234,81 +1369,95 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * ...and the modal is a real, styled dialog.
-         *
-         * It needs jQuery UI's stylesheet, which report pages load and options
-         * pages do not -- the builder was an options screen at first, so the
-         * dialog SCRIPT was present and the CSS was not, and it opened as an
-         * unstyled block in the middle of the document.
+         * A widget's settings are a panel at the right, with the layout still
+         * in view beside it and the card being edited marked. No overlay: the
+         * layout is what the panel is about.
          */
-        test('the widget modal is a styled dialog', async ({ page }) => {
-            await openBuilderOnGrid(page);
+        test('the widget panel sits at the right, beside the layout', async ({ page }) => {
+            await openBuilder(page);
+            await addWidget(page, 'grid', { metrics: ['pageViews'] });
 
-            const dialog = page.locator('.owa_widgetDialogFrame').first();
+            await page.locator('.owa_builderBlock').first().locator('.owa_builderEdit').click();
+
+            const panel = page.locator('#widgetDialog');
+
+            await expect(panel).toBeVisible();
+            await expect(panel).toHaveCSS('position', 'fixed');
+
+            const box = await panel.boundingBox();
+            const viewport = page.viewportSize();
+
+            expect(Math.round(box.x + box.width)).toBe(viewport.width);
+            expect(Math.round(box.width)).toBe(440);
+
+            await expect(page.locator('.owa_builderBlock').first()).toHaveClass(/is-editing/);
+            // A panel beside the layout, not a modal over it.
+            await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+            // Focus goes to the name, and back to the pencil on Cancel.
+            await expect(page.locator('#dlgTitle')).toBeFocused();
+            await dialogCancel(page).click();
+            await expect(page.locator('.owa_builderBlock').first().locator('.owa_builderEdit')).toBeFocused();
+            await expect(page.locator('.owa_builderBlock').first()).not.toHaveClass(/is-editing/);
+        });
+
+        /**
+         * The gallery dims the page behind it, so it reads as the only thing
+         * to answer: a modal <dialog>, its backdrop dark enough that the page
+         * does not look live underneath.
+         */
+        test('the gallery dims the page behind it', async ({ page }) => {
+            await openBuilder(page);
+            await page.click('#addWidget');
+
+            const dialog = page.getByRole('dialog', { name: 'Add a widget' });
 
             await expect(dialog).toBeVisible();
 
-            // The title bar and buttons only exist once jQuery UI has built it.
-            await expect(dialog.locator('.ui-dialog-titlebar')).toBeVisible();
-            await expect(dialog.locator('.ui-dialog-buttonpane')).toBeVisible();
+            const backdrop = await dialog.evaluate((el) => ({
+                modal: el.matches(':modal'),
+                alpha: Number((getComputedStyle(el, '::backdrop').backgroundColor.match(/[\d.]+(?=\))/) || ['0'])[0]),
+            }));
 
-            // Our own styling, not the bare theme: a shadow lifts it off the
-            // page, asserted as a computed value because a class name would
-            // pass with the stylesheet missing.
-            const shadow = await dialog.evaluate((el) => getComputedStyle(el).boxShadow);
-
-            expect(shadow).not.toBe('none');
+            expect(backdrop.modal).toBe(true);
+            expect(backdrop.alpha).toBeGreaterThan(0.2);
         });
 
         /**
-         * The page behind is dimmed, so the dialog reads as the only thing to
-         * answer. jQuery UI draws the overlay for modal:true, but the bundled
-         * theme leaves it so faint the page looks live underneath.
+         * The gallery is a modal: Escape puts it away and focus goes back to
+         * the plus, with nothing added; choosing a type closes it.
          */
-        test('the modal dims the page behind it', async ({ page }) => {
-            await openBuilderOnGrid(page);
+        test('the gallery closes on Escape and returns focus to the plus', async ({ page }) => {
+            await openBuilder(page);
 
-            const overlay = page.locator('.ui-widget-overlay');
+            const plus = page.getByRole('button', { name: 'Add a widget', exact: true });
+            const gallery = page.getByRole('dialog', { name: 'Add a widget' });
 
-            await expect(overlay).toBeVisible();
+            await plus.click();
+            await expect(gallery).toBeVisible();
+            await expect(ui(page, 'dialog:widget-type').getByRole('button').first(), 'focus is in the gallery').toBeFocused();
 
-            const opacity = await overlay.evaluate((el) => parseFloat(getComputedStyle(el).opacity));
+            await page.keyboard.press('Escape');
+            await expect(gallery).toBeHidden();
+            await expect(plus).toBeFocused();
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
 
-            expect(opacity).toBeGreaterThan(0.2);
-
-            // ...and it covers the viewport rather than sitting in the flow.
-            await expect(overlay).toHaveCSS('position', 'fixed');
+            await plus.click();
+            await gallery.getByRole('button', { name: /^Trend chart/ }).click();
+            await expect(gallery).toBeHidden();
+            await expect(page.getByRole('dialog', { name: 'Widget settings' })).toBeVisible();
+            await expect(ui(page, 'builder:block')).toHaveCount(1);
         });
 
-        /**
-         * The pickers only offer what can be asked for alongside what is
-         * already chosen. Clicks and visits are counted in different fact
-         * tables, so no query returns both -- offering it would invite a
-         * selection that the save then refuses.
-         */
-        test('the metric picker stops offering incompatible metrics', async ({ page }) => {
+        /** The metric picker offers nothing past its cap. */
+        test('the pickers stop at six', async ({ page }) => {
             await openBuilderOnGrid(page);
 
-            // Both are on offer to begin with.
-            await expect(page.locator('#dlgMetrics option[value="visits"]')).toHaveCount(1);
-            await expect(page.locator('#dlgMetrics option[value="domClicks"]')).toHaveCount(1);
-
-            await chooseInChosen(page, 'dlgMetrics', 'visits');
-
-            // ...and once visits is chosen, clicks is gone.
-            await expect(page.locator('#dlgMetrics option[value="domClicks"]')).toHaveCount(0);
-            await expect(page.locator('#dlgMetrics option[value="uniqueVisitors"]')).toHaveCount(1);
-        });
-
-        /** The same narrowing reaches dimensions, and the caps are enforced. */
-        test('the pickers stop at four', async ({ page }) => {
-            await openBuilderOnGrid(page);
-
-            for (const m of ['visits', 'uniqueVisitors', 'pageViews', 'uniquePageViews']) {
-                await chooseInChosen(page, 'dlgMetrics', m);
+            for (const m of ['sessions', 'totalUsers', 'pageViews', 'engagedSessions', 'engagementRate', 'eventCount']) {
+                await chooseField(page, 'dlgMetrics', m);
             }
 
-            await expect(chosenPills(page, 'dlgMetrics')).toHaveCount(4);
+            await expect(fieldChips(page, 'dlgMetrics')).toHaveCount(6);
 
             // Nothing further is offered, rather than offered and then refused
             // on save.
@@ -1334,11 +1483,11 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * The modal's spans reach the block, which is the point of showing them
-         * there: the canvas is the layout, so a span the author sets has to be
-         * visible on it before they save.
+         * The panel's width and height reach the card, which is the point of
+         * showing them there: the canvas is the layout, so a span the author
+         * sets has to be visible on it before they save.
          */
-        test('the span set in the modal is shown on the block', async ({ page }) => {
+        test('the width and height set in the panel are shown on the card', async ({ page }) => {
             await openBuilder(page);
 
             await onlyWidget(page, 'trend', {
@@ -1352,11 +1501,162 @@ test.describe('custom reports', () => {
 
             await expect(block.locator('.owa_builderBlockName')).toHaveText('Revenue by day');
             await expect(block.locator('.owa_builderBlockType')).toHaveText('Trend chart');
-            await expect(block.locator('.owa_builderBlockSpan')).toHaveText('4 × 2');
+            await expect(block.locator('.owa_builderBlockSpan')).toHaveText('One third · tall');
 
             // ...and the block is physically narrower than a full-width one,
             // which is the claim the canvas is making.
             await expect(block).toHaveClass(/owa_builderSpan-4/);
+        });
+
+        /**
+         * The cards are the report's order, and moving one moves the widget:
+         * by dragging it onto another card, or with its handle and the arrow
+         * keys. The saved definition follows.
+         */
+        test('a card moves by dragging and by the arrow keys', async ({ page }) => {
+            await openBuilder(page);
+            await page.fill('#customReportName', reportName('Moved'));
+
+            for (const title of ['First', 'Second', 'Third']) {
+                await addWidget(page, 'grid', { title, metrics: ['pageViews'] });
+            }
+
+            const names = () => page.locator('.owa_builderBlockName').allInnerTexts();
+
+            await expect(page.locator('#widgetBudget')).toContainText('drag or use the arrows to reorder');
+
+            // Third dragged onto First takes its place. Both in view first: the
+            // page scrolls inside its content column, and a scroll Playwright
+            // makes in the middle of a drag leaves the pointer over the card
+            // beside the one it aimed at.
+            await page.locator('.owa_builderBlock').nth(0).scrollIntoViewIfNeeded();
+            await expect(page.locator('.owa_builderBlock').nth(2)).toBeInViewport();
+            await page.locator('.owa_builderBlock').nth(2)
+                .dragTo(page.locator('.owa_builderBlock').nth(0));
+
+            expect(await names()).toEqual(['Third', 'First', 'Second']);
+
+            // The handle and the arrow keys; focus stays on the moved card.
+            const handle = page.locator('.owa_builderBlock').nth(0).locator('.owa_builderMove');
+
+            await expect(handle).toHaveAttribute('aria-label', 'Move Third');
+            await handle.focus();
+            await page.keyboard.press('ArrowRight');
+            await page.keyboard.press('ArrowDown');
+
+            expect(await names()).toEqual(['First', 'Second', 'Third']);
+            await expect(page.locator('.owa_builderBlock').nth(2).locator('.owa_builderMove')).toBeFocused();
+            await expect(page.locator('#customReportMoved')).toHaveText('Third, position 3 of 3.');
+
+            // Past the end is no move.
+            await page.keyboard.press('ArrowRight');
+            expect(await names()).toEqual(['First', 'Second', 'Third']);
+
+            const definition = await page.evaluate(() => {
+                document.getElementById('customReportForm')
+                    .dispatchEvent(new Event('submit'));
+                return document.getElementById('customReportDefinition').value;
+            });
+
+            expect(JSON.parse(definition).widgets.map((w) => w.title)).toEqual(['First', 'Second', 'Third']);
+        });
+
+        /**
+         * Each card's Move left and Move right move it one place in the order;
+         * at the ends they are disabled. The order is saved and comes back.
+         */
+        test('a card moves with its Move left and Move right, and the order is saved', async ({ page }) => {
+            const name = reportName('Stepped');
+
+            await openBuilder(page);
+            await page.fill('#customReportName', name);
+
+            for (const title of ['First', 'Second', 'Third']) {
+                await addWidget(page, 'grid', { title, metrics: ['pageViews'] });
+            }
+
+            await expect(page.locator('#widgetBudget')).toContainText('drag or use the arrows to reorder');
+
+            // The cards in order, by the name their Move left carries.
+            const order = () => ui(page, 'builder:move-left')
+                .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')));
+
+            expect(await order()).toEqual(['Move First left', 'Move Second left', 'Move Third left']);
+
+            await expect(page.getByRole('button', { name: 'Move First left' })).toBeDisabled();
+            await expect(page.getByRole('button', { name: 'Move Third right' })).toBeDisabled();
+            await expect(page.getByRole('button', { name: 'Move Second left' })).toBeEnabled();
+
+            await page.getByRole('button', { name: 'Move First right' }).click();
+
+            expect(await order()).toEqual(['Move Second left', 'Move First left', 'Move Third left']);
+            await expect(page.getByRole('button', { name: 'Move First right' })).toBeFocused();
+            await expect(page.locator('#customReportMoved')).toHaveText('First, position 2 of 3.');
+            await expect(page.getByRole('button', { name: 'Move Second left' })).toBeDisabled();
+
+            await page.click('#customReportSubmit');
+            await page.waitForLoadState('networkidle');
+
+            await page.getByRole('link', { name: 'Edit report', exact: true }).click();
+            await page.waitForSelector('#customReportCanvas');
+
+            expect(await order()).toEqual(['Move Second left', 'Move First left', 'Move Third left']);
+        });
+
+        /**
+         * A card says what its widget shows in words: the metrics by the
+         * dimensions, by their labels, then its filters and where its rows go.
+         */
+        test('a card summarises its widget in words', async ({ page }) => {
+            await openBuilder(page);
+
+            await startWidget(page, 'grid-card');
+            await page.fill('#dlgTitle', 'Top pages');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgDimensions', 'pagePath');
+            await fillFilter(page, { dimension: 'pagePath', operator: 'contains', value: '/blog/' });
+            await page.click('#dlgFilterAdd');
+            await dialogSave(page).click();
+
+            const card = page.locator('.owa_builderBlock').first();
+
+            await expect(card.locator('.owa_builderBlockType')).toHaveText('Table card');
+            await expect(card.locator('.owa_builderBlockSummary'))
+                .toHaveText(/^Page Views by .+ · filtered: .+ contains \/blog\/$/);
+            await expect(card.locator('.owa_builderBlockSpan')).toHaveText('Half width · short');
+            await expect(card.locator('.owa_builderEdit')).toHaveAttribute('aria-label', 'Edit Top pages');
+            await expect(card.locator('.owa_builderRemove')).toHaveAttribute('aria-label', 'Remove Top pages');
+        });
+
+        /**
+         * The editor is its own screen: no report title above it, the name is
+         * the header, and Cancel and Save sit beside it. Cancel goes back to
+         * the list for a new report and to the report for an existing one.
+         */
+        test('the editor header holds the name, Shared, Cancel and Save', async ({ page }) => {
+            await openBuilder(page);
+
+            await expect(page.locator('.owa_reportHead')).toHaveCount(0);
+
+            const head = page.locator('.owa_editorHead');
+
+            await expect(head.locator('#customReportName')).toBeVisible();
+            await expect(head.locator('#isShared')).toHaveAttribute('role', 'switch');
+            await expect(head.locator('label[for="isShared"]')).toContainText("Shared in everyone's list");
+            await expect(head.locator('#customReportSubmit')).toHaveValue('Save report');
+            expect(await head.locator('#customReportCancel').getAttribute('href')).toContain('customReports');
+
+            const name = await buildOne(page, 'HeaderCancel');
+
+            await page.locator('.owa_reportTitle a[href*="customReportEdit"]').click();
+            await page.waitForSelector('#customReportForm');
+
+            await expect(page.locator('#customReportName')).toHaveValue(name);
+
+            const href = await page.locator('#customReportCancel').getAttribute('href');
+
+            expect(href).toContain('base.report');
+            expect(href).toContain('custom-');
         });
 
         /*
@@ -1379,26 +1679,22 @@ test.describe('custom reports', () => {
             await expect(page.locator('#dlgColspanField')).toBeHidden();
             await expect(page.locator('#dlgWidthNote')).toContainText('always full width');
 
-            // The row span is still the author's -- only the width is decided.
-            await expect(page.locator('#dlgRowspan')).toBeVisible();
+            // The height is still the author's -- only the width is decided.
+            await expect(page.locator('#dlgHeight')).toBeVisible();
 
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+            await dialogCancel(page).click();
 
             // ...and a card has a width to choose.
             await startWidget(page, 'grid-card');
 
             await expect(page.locator('#dlgColspanField')).toBeVisible();
             await expect(page.locator('#dlgWidthNote')).toBeHidden();
-        });
 
-        /*
-         * The test that used to sit here asserted a trend had NO dimension
-         * picker at all. It does now: its axis is fixed to a date, but the
-         * dimension whose values become its lines is the author's. What
-         * remains of that assertion -- that the axis is not a choice, and that
-         * time cannot be the breakdown -- is covered by 'a trend offers a
-         * breakdown, and refuses time as the thing to break out by'.
-         */
+            // Third, Half, Two thirds, Full; a new card is added at Half.
+            await expect(page.locator('#dlgWidth label')).toHaveText(['Third', 'Half', 'Two thirds', 'Full']);
+            await expect(page.locator('#dlgWidth-6')).toBeChecked();
+            await expect(page.locator('#dlgHeight label')).toHaveText(['Short', 'Tall']);
+        });
 
         /**
          * A row of totals has nothing to group by either, but for a different
@@ -1417,14 +1713,8 @@ test.describe('custom reports', () => {
          * A trend card names its own metrics and has nothing to group by.
          *
          * Both follow from the width: half a row has no room for a legend of
-         * six lines, so it cannot be broken out.
-         *
-         * The metrics half used to be the interesting one -- every other
-         * multi-metric type carried "Leave empty to use the report metric set",
-         * and an author who acted on that sentence HERE would be refused on
-         * save by the rule it contradicted. There is no set to leave it empty
-         * for any more, on any type, so the sentence is gone from all of them
-         * and what is asserted is that it has not come back.
+         * six lines, so it cannot be broken out. The help says the metrics are
+         * required, and offers no report metric set to leave them empty for.
          */
         test('a trend card names its own metrics and is not broken out', async ({ page }) => {
             await openBuilder(page);
@@ -1434,7 +1724,7 @@ test.describe('custom reports', () => {
             // Several metrics, so the field is plural -- unlike a card or a pie.
             await expect(page.locator('#dlgMetricsLabel')).toHaveText('Metrics');
 
-            // Nothing offers an inheritance that no longer exists.
+            // Nothing offers an inheritance from a report metric set.
             await expect(page.locator('#dlgMetricsHelp')).not.toContainText('Leave empty');
             await expect(page.locator('#dlgMetricsHelp')).not.toContainText('report metric set');
             await expect(page.locator('#dlgMetricsHelp')).toContainText('Required');
@@ -1457,7 +1747,7 @@ test.describe('custom reports', () => {
             await page.fill('#customReportName', reportName('Carded'));
 
             // A new report starts with a grid block; this report is one card.
-            await onlyWidget(page, 'trend-card', { title: 'Visits', metrics: ['visits'] });
+            await onlyWidget(page, 'trend-card', { title: 'Visits', metrics: ['sessions'] });
 
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');
@@ -1477,30 +1767,26 @@ test.describe('custom reports', () => {
             expect(boxBox.y).toBeLessThan(chartBox.y);
 
             /*
-             * Borderless, which is the type's whole visual difference.
-             *
-             * The bar marking the charted metric is painted INSIDE the box, not
-             * on its edge: a thicker border on that box alone would stand it 2px
-             * taller than its neighbours and step the row, and reserving the
-             * space on every box took away the top border the bordered ones
-             * have. An inset shadow changes no geometry and costs no border.
+             * No box round the figure: the only edge is the 2px rule under it,
+             * which is in the chart's blue on the charted metric -- the first
+             * one -- and clear on the others, so the row does not step when
+             * the reader picks another.
              */
-            const edges = await boxes.locator('.owa_metricInfobox').first()
-                .evaluate((el) => {
-                    const cs = getComputedStyle(el);
-                    return { left: cs.borderLeftWidth, right: cs.borderRightWidth,
-                             bottom: cs.borderBottomWidth, top: cs.borderTopWidth,
-                             shadow: cs.boxShadow };
-                });
+            const edges = await boxes.locator('.owa_metricInfobox').evaluateAll((els) => els.map((el) => {
+                const cs = getComputedStyle(el);
+                return { left: cs.borderLeftWidth, right: cs.borderRightWidth, top: cs.borderTopWidth,
+                         bottom: cs.borderBottomWidth, colour: cs.borderBottomColor };
+            }));
 
-            expect(edges.left).toBe('0px');
-            expect(edges.right).toBe('0px');
-            expect(edges.bottom).toBe('0px');
-            expect(edges.top).toBe('0px');
+            for (const e of edges) {
+                expect([e.left, e.right, e.top, e.bottom]).toEqual(['0px', '0px', '0px', '2px']);
+            }
 
-            // The first metric is the charted one, so it carries the bar.
-            expect(edges.shadow).toContain('inset');
-            expect(edges.shadow).toContain('rgb(24, 116, 205)');
+            expect(edges[0].colour).toBe('rgb(24, 116, 205)');
+
+            if (edges.length > 1) {
+                expect(edges[1].colour).toBe('rgba(0, 0, 0, 0)');
+            }
 
             // Half a row by default, without the author choosing a width.
             await expect(page.locator('.owa_reportGridItem.owa_span-6')).toHaveCount(1);
@@ -1514,7 +1800,7 @@ test.describe('custom reports', () => {
          * builder was throwing it away -- narrowMetrics() rebuilds the option
          * list on every change, `$select.val()` answers in OPTION order, and
          * the options were in registry order. So picking visits, then unique
-         * visitors, then page views stored `pageViews,uniqueVisitors,visits`:
+         * visitors, then page views stored `pageViews,totalUsers,visits`:
          * the author's first choice became the last box, and the chart drew the
          * one they picked last.
          *
@@ -1534,7 +1820,7 @@ test.describe('custom reports', () => {
             // Deliberately NOT alphabetical: registry order is
             // pageViews < uniqueVisitors < visits, so an alphabetised list is
             // the exact reverse of this and the assertions can tell them apart.
-            const CHOSEN = ['visits', 'uniqueVisitors', 'pageViews', 'bounceRate'];
+            const CHOSEN = ['sessions', 'totalUsers', 'pageViews', 'bounceRate'];
 
             await onlyWidget(page, 'trend-card', { title: 'Ordered', metrics: CHOSEN });
 
@@ -1555,7 +1841,7 @@ test.describe('custom reports', () => {
                 .filter(e => e.classList.contains('owa_metricInfoboxCharted'))
                 .map(e => e.getAttribute('data-metric')));
 
-            expect(charted).toEqual(['visits']);
+            expect(charted).toEqual(['sessions']);
 
             // One row: every box shares a top edge.
             const tops = await boxes.evaluateAll(els =>
@@ -1569,35 +1855,35 @@ test.describe('custom reports', () => {
          * SAVING MUST NOT STRAND THE AUTHOR.
          *
          * The left-hand navigation is how you leave a report, and it vanished
-         * after every save: makeNavigationMenu() returns false without a
-         * currentSiteId, and the save redirect carried none, because the
-         * builder had been opened without one and its hidden siteId was empty.
+         * after every save: makeNavigationMenu() returns false without the
+         * report's scope, and the save redirect carried none, because the
+         * builder had been opened without one and its hidden field was empty.
          *
          * The report drew its title and all its chrome, so nothing looked
          * broken. There was simply no way off the page except the back button.
          *
-         * ReportController::pre() resolves a default site now, which fixes the
+         * ReportController::pre() resolves a default Property now, which fixes the
          * whole chain in one place -- the builder is a ReportController too, so
          * its hidden field is filled, the save carries it, and the report it
          * redirects to has one.
          */
         test('the navigation survives saving a report', async ({ page }) => {
-            // Opened with NO siteId, which is how the nav's own link reaches it
+            // Opened with NO scope, which is how the nav's own link reaches it
             // and the state the bug needed.
             await page.goto('?owa_do=base.customReportEdit', { waitUntil: 'networkidle' });
 
-            const navLinks = page.locator('#owa_reportNavPanel a');
+            const navLinks = page.locator('#owa_navShell .owa_railItem');
 
             // The builder itself is a reporting screen and needs its nav too.
             expect(await navLinks.count(),
-                'the builder opened without a navigation').toBeGreaterThan(10);
+                'the builder opened without a navigation').toBeGreaterThan(5);
 
-            // The site it resolved travels with the form, which is what carries
-            // it through the save.
-            await expect(page.locator('input[name="siteId"]')).not.toHaveValue('');
+            // The Property it resolved travels with the form, which is what
+            // carries it through the save.
+            await expect(page.locator('input[name="propertyId"]')).not.toHaveValue('');
 
             await page.fill('#customReportName', reportName('Navigated'));
-            await onlyWidget(page, 'trend-card', { title: 'N', metrics: ['visits'] });
+            await onlyWidget(page, 'trend-card', { title: 'N', metrics: ['sessions'] });
 
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');
@@ -1608,26 +1894,21 @@ test.describe('custom reports', () => {
 
             // ...and can still get anywhere from it.
             expect(await navLinks.count(),
-                'the navigation vanished after saving').toBeGreaterThan(10);
+                'the navigation vanished after saving').toBeGreaterThan(5);
         });
 
         /**
          * AN ADMIN MAY EDIT SOMEBODY ELSE'S REPORT, AND IS OFFERED IT.
          *
-         * This is the case every other test in this file misses, and it hid a
-         * real bug for a whole session. A test that builds a report and then
-         * opens it is always looking at its OWN -- where mayEdit() succeeds
-         * through the ownership branch and the capability branch is never
-         * exercised at all.
+         * A test that builds a report and then opens it is always looking at its
+         * OWN -- where mayEdit() succeeds through the ownership branch and the
+         * capability branch is never exercised at all.
          *
-         * The capability branch was broken. Report::doAction() is overridden
-         * and deliberately runs no capability check of its own, delegating so
-         * the target's check governs -- which means authentication happens
-         * INSIDE $target->doAction(). The edit control was decided BEFORE that
-         * call, when the current user still carried the default role
-         * 'everyone', so isCapable('edit_users') was always false. Every admin
-         * on every install saw no edit control on any report but their own, and
-         * the suite was green throughout.
+         * Report::doAction() is overridden and deliberately runs no capability
+         * check of its own, delegating so the target's check governs -- which
+         * means authentication happens INSIDE $target->doAction(). An edit
+         * control decided before that call would see the default role
+         * 'everyone', so isCapable('edit_users') would always be false.
          *
          * So the fixture seeds a report owned by a user nobody signs in as.
          */
@@ -1671,7 +1952,7 @@ test.describe('custom reports', () => {
             await expect(page.locator('#dlgMetricsLabel')).toHaveText('Metrics');
             await expect(page.locator('#dlgMetricsHelp')).toContainText('Up to');
             await expect(page.locator('#dlgMetricsHelp')).toContainText('Required');
-            await page.locator('.ui-dialog-buttonpane button', { hasText: 'Cancel' }).click();
+            await dialogCancel(page).click();
 
             await startWidget(page, 'grid-card');
 
@@ -1688,18 +1969,18 @@ test.describe('custom reports', () => {
 
             await startWidget(page, 'grid-card');
 
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
-            await chooseInChosen(page, 'dlgDimensions', 'pagePath');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgDimensions', 'pagePath');
 
-            await expect(chosenPills(page, 'dlgMetrics')).toHaveCount(1);
-            await expect(chosenPills(page, 'dlgDimensions')).toHaveCount(1);
+            await expect(fieldChips(page, 'dlgMetrics')).toHaveCount(1);
+            await expect(fieldChips(page, 'dlgDimensions')).toHaveCount(1);
 
             /*
              * At the cap the pickers offer NOTHING further, rather than
              * offering a second and refusing it on save. Asserted on the
-             * options the select holds, because that is what chosen renders its
-             * list from -- an option left in place but unusable would still
-             * turn up in the search results.
+             * options the select holds, because that is what the field chooser
+             * offers -- an option left in place but unusable would still turn
+             * up in it.
              */
             const spare = async (id) => page.locator(`#${id} option`).evaluateAll(
                 (opts) => opts.filter((o) => !o.selected).length);
@@ -1707,15 +1988,6 @@ test.describe('custom reports', () => {
             expect(await spare('dlgMetrics')).toBe(0);
             expect(await spare('dlgDimensions')).toBe(0);
         });
-
-        /*
-         * The test that used to sit here checked that switching a grid to a
-         * card trimmed its metrics to one. A widget's type is settled when it
-         * is added now, so there is no switch to trim after -- the pickers are
-         * capped for the type from the moment the modal opens, which is what
-         * 'a card takes one metric and one dimension and then offers no more'
-         * covers.
-         */
 
         /*
          * ------------------------------------------------------------------
@@ -1739,8 +2011,8 @@ test.describe('custom reports', () => {
             // Nothing to link from yet.
             await expect(page.locator('#dlgLinkField')).toBeHidden();
 
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
-            await chooseInChosen(page, 'dlgDimensions', 'pagePath');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgDimensions', 'pagePath');
 
             await expect(page.locator('#dlgLinkField')).toBeVisible();
 
@@ -1767,14 +2039,16 @@ test.describe('custom reports', () => {
             // Nothing shown yet, so there is no "more of the same thing".
             await expect(page.locator('#dlgMoreField')).toBeHidden();
 
-            await chooseInChosen(page, 'dlgMetrics', 'pageViews');
-            await chooseInChosen(page, 'dlgDimensions', 'pagePath');
+            await chooseField(page, 'dlgMetrics', 'pageViews');
+            await chooseField(page, 'dlgDimensions', 'pagePath');
 
             await expect(page.locator('#dlgMoreField')).toBeVisible();
 
             const offered = await page.locator('#dlgMoreReport option')
                 .evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean));
 
+            // Pages groups by the page path: a card of paths is what it is
+            // the full report of.
             expect(offered).toContain('pages');
 
             // Reads a pagePath: that is the ROW link's business.
@@ -1785,10 +2059,14 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * Both links, end to end: configured in the modal, stored, and rendered.
+         * Each link, end to end: configured in the modal, stored, and rendered.
+         *
+         * The full-report link here, the row link in the next test: Pages is
+         * the full report of a card grouped by pagePath, and Page Detail reads
+         * one.
          */
-        test('a card can link its rows and carry a full-report link', async ({ page }) => {
-            const name = reportName('Linked');
+        test('a card can carry a full-report link', async ({ page }) => {
+            const name = reportName('More');
 
             await openBuilder(page);
             await page.fill('#customReportName', name);
@@ -1797,7 +2075,6 @@ test.describe('custom reports', () => {
                 title: 'Top pages',
                 metrics: ['pageViews'],
                 dimensions: ['pagePath'],
-                link: 'document',
                 more: 'pages',
             });
 
@@ -1808,13 +2085,49 @@ test.describe('custom reports', () => {
             url.searchParams.set('period', 'last_thirty_days');
             await page.goto(url.toString(), { waitUntil: 'networkidle' });
 
-            const card = page.locator('.owa_reportGridItem.owa_span-3').first();
+            const card = page.locator('.owa_reportGridItem.owa_span-6').first();
 
-            await expect(card.locator('tr.jqgrow').first()).toBeVisible({ timeout: 20_000 });
+            await expect(card.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+
+            // The link at the card's foot, with the wording the builder gives
+            // it when the author gives none.
+            const more = card.getByRole('link', { name: 'View Full Report' });
+
+            await expect(card.locator('[data-ui="card-full-report"]')).toHaveCount(1);
+
+            await expect(more).toHaveCount(1);
+            await expect(more).toContainText('View Full Report');
+            expect(await more.getAttribute('href')).toContain('reportId=pages');
+        });
+
+        test('a card can link its rows', async ({ page }) => {
+            const name = reportName('Linked');
+
+            await openBuilder(page);
+            await page.fill('#customReportName', name);
+
+            await onlyWidget(page, 'grid-card', {
+                title: 'Top pages',
+                metrics: ['pageViews'],
+                dimensions: ['pagePath'],
+                link: 'document',
+            });
+
+            await page.click('#customReportSubmit');
+            await page.waitForLoadState('networkidle');
+
+            const url = new URL(page.url());
+            url.searchParams.set('period', 'last_thirty_days');
+            await page.goto(url.toString(), { waitUntil: 'networkidle' });
+
+            // A new card is added at half the row (CustomReports::NEW_WIDGET_COLSPANS).
+            const card = page.locator('.owa_reportGridItem.owa_span-6').first();
+
+            await expect(card.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
 
             // The rows are links into the report that details a page, carrying
             // the row's own value.
-            const rowLink = card.locator('tr.jqgrow a').first();
+            const rowLink = card.locator('tr.owa_gridRow a').first();
 
             await expect(rowLink).toBeVisible();
 
@@ -1825,25 +2138,17 @@ test.describe('custom reports', () => {
 
             // ...and the value is the row's, not the literal %s.
             expect(href).not.toContain('%s');
-
-            // And the link below the widget, with the wording the shipped
-            // summary widgets use.
-            const more = card.locator('.owa_moreLinks a');
-
-            await expect(more).toHaveCount(1);
-            await expect(more).toContainText('View Full Report');
-            expect(await more.getAttribute('href')).toContain('reportId=pages');
         });
 
         /**
-         * A pie draws ONE metric and has to be told which.
+         * A share chart draws ONE metric and has to be told which.
          *
          * It was not: the builder wrote chartMetric for a trend and not for a
-         * pie, so a pie built here came out with options.pieChart.metric empty
-         * and drew nothing at all -- which looks like a site with no data.
+         * pie, so a pie built here came out with its metric empty and drew
+         * nothing at all -- which looks like a site with no data.
          */
-        test('a pie built here charts the metric it was given', async ({ page }) => {
-            const name = reportName('Pie');
+        test('a share chart built here charts the metric it was given', async ({ page }) => {
+            const name = reportName('Share');
 
             await openBuilder(page);
             await page.fill('#customReportName', name);
@@ -1864,14 +2169,18 @@ test.describe('custom reports', () => {
             // The definition names the metric...
             const charted = await page.evaluate(() => {
                 const key = Object.keys(window).find((k) => /^w1$/.test(k));
-                return key ? window[key].options.pieChart.metric : null;
+                return key ? window[key].options.shareChart.metric : null;
             });
 
             expect(charted).toBe('pageViews');
 
-            // ...and a chart actually drew, which an empty metric would not.
-            await expect(page.locator('.owa_reportGridItem canvas').first())
-                .toBeVisible({ timeout: 20_000 });
+            // ...and it drew ranked rows with their shares, which an empty
+            // metric would not.
+            const rows = page.locator('.owa_shareChart .owa_shareRow');
+
+            await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+            await expect(rows.first().locator('.owa_shareValue')).toHaveText(/^\d+%$/);
+            await expect(page.locator('.owa_shareChart')).toContainText('/');
         });
 
         /*
@@ -1917,7 +2226,7 @@ test.describe('custom reports', () => {
             }
 
             // ...and it does offer ordinary ones.
-            expect(offered).toContain('medium');
+            expect(offered).toContain('sessionMedium');
         });
 
         test('a broken-out trend draws a line per value over a filled total',
@@ -1930,8 +2239,8 @@ test.describe('custom reports', () => {
 
             await onlyWidget(page, 'trend', {
                 title: 'Visits by medium',
-                metrics: ['visits'],
-                dimensions: ['medium'],
+                metrics: ['sessions'],
+                dimensions: ['sessionMedium'],
             });
 
             // Stored as the axis first, then the breakdown: the chart reads the
@@ -1942,8 +2251,8 @@ test.describe('custom reports', () => {
                 return JSON.parse(document.querySelector('#customReportDefinition').value);
             });
 
-            expect(stored.widgets[0].query.dimensions).toBe('date,medium');
-            expect(stored.widgets[0].chartMetric).toBe('visits');
+            expect(stored.widgets[0].query.dimensions).toBe('date,sessionMedium');
+            expect(stored.widgets[0].chartMetric).toBe('sessions');
 
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');
@@ -1974,15 +2283,11 @@ test.describe('custom reports', () => {
             expect(chart.fills.slice(1).every((f) => f === false)).toBe(true);
 
             // The seeded mediums each got a line.
-            expect(chart.labels).toContain('direct');
-            expect(chart.labels).toContain('organic-search');
+            expect(chart.labels).toContain('(none)');
+            expect(chart.labels).toContain('organic');
 
             /*
-             * A colour each, and the PIE's colours.
-             *
-             * A report shows traffic sources as a pie and the same sources as
-             * lines over time; giving them different palettes makes the reader
-             * do work the colour was supposed to save. One shared list, in
+             * A colour each, from the shared palette (OWA.chartColors), in
              * order, with the total keeping the blue a trend has always been.
              */
             expect(new Set(chart.colors).size).toBe(chart.colors.length);
@@ -1992,10 +2297,9 @@ test.describe('custom reports', () => {
             expect(chart.colors.slice(1)).toEqual(palette.slice(0, chart.colors.length - 1));
 
             /*
-             * The legend sits at the left edge, with the chart's y-axis labels.
-             * Centred, it moved sideways whenever a series was added or a label
-             * changed length, so there was no stable place for the eye to
-             * return to.
+             * The legend sits at the left edge, with the chart's y-axis labels,
+             * so it does not move sideways when a series is added or a label
+             * changes length.
              */
             const legend = await page.evaluate(() => {
                 const box = document.querySelector('#w1 > .owa_chartLegend');
@@ -2042,7 +2346,7 @@ test.describe('custom reports', () => {
 
             await openBuilder(page);
             await page.fill('#customReportName', name);
-            await onlyWidget(page, 'trend', { metrics: ['visits'], dimensions: ['medium'] });
+            await onlyWidget(page, 'trend', { metrics: ['sessions'], dimensions: ['sessionMedium'] });
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');
 
@@ -2056,7 +2360,7 @@ test.describe('custom reports', () => {
             await expect(control.locator('option')).toHaveCount(2);
             await expect(control).toHaveValue('date');
 
-            await control.selectOption('month');
+            await control.selectOption('yearMonth');
 
             /*
              * Waited on the RESULT SET, not on the chart's idea of its axis.
@@ -2067,7 +2371,16 @@ test.describe('custom reports', () => {
              */
             await expect.poll(async () => page.evaluate(
                 () => decodeURIComponent(window.w1.resultSet.self)), { timeout: 20_000 })
-                .toContain('dimensions=month');
+                .toContain('dimensions=yearMonth');
+
+            /*
+             * ...and on the Total. Sessions is a distinct count, so the Total
+             * is not the sum of the lines: it is null until the trend's own
+             * query by month alone has answered (OWA.areaChart totalsOf()).
+             */
+            await expect.poll(async () => page.evaluate(
+                () => window.w1.areaChart.dataseries[0].data[0][1]), { timeout: 20_000 })
+                .not.toBeNull();
 
             const after = await page.evaluate(() => ({
                 url: window.w1.resultSet.self,
@@ -2078,13 +2391,13 @@ test.describe('custom reports', () => {
                 parts: window.w1.areaChart.dataseries.slice(1).map((s) => s.data[0][1]),
             }));
 
-            expect(after.x).toBe('month');
+            expect(after.x).toBe('yearMonth');
 
             // The QUERY changed, and the sort with it -- a sort naming a
             // dimension the query no longer has is one the server cannot
             // resolve.
-            expect(decodeURIComponent(after.url)).toContain('dimensions=month,medium');
-            expect(decodeURIComponent(after.url)).toContain('sort=month');
+            expect(decodeURIComponent(after.url)).toContain('dimensions=yearMonth,sessionMedium');
+            expect(decodeURIComponent(after.url)).toContain('sort=yearMonth');
 
             // A month axis labelled with days would repeat the same day number
             // every tick.
@@ -2098,25 +2411,10 @@ test.describe('custom reports', () => {
             expect(after.total).toBe(after.parts.reduce((a, b) => a + b, 0));
         });
 
-        /*
-         * The test that used to sit here asserted that cancelling the modal
-         * left the widget as it was. It opened a BARE grid to do it, which now
-         * means something different: Cancel on a widget that was never
-         * configured removes it. Both halves of that distinction are covered
-         * above, by 'cancelling a widget that was never configured removes it'
-         * and 'cancelling an edit of a configured widget keeps it'.
-         */
-
         /**
          * A block can be removed, and removing the LAST one leaves the canvas
-         * empty rather than putting another block back.
-         *
-         * It used to put a fresh one back, on the reasoning that a report with
-         * no widgets cannot be saved and so an empty canvas is a dead end. It
-         * is not a dead end -- the plus is right there -- and the replacement
-         * was worse than the emptiness: an author who removed a widget got
-         * another one, of a type they had not chosen, which then had to be
-         * removed as well.
+         * empty rather than putting another block back: the plus is right
+         * there.
          */
         test('removing the last block empties the canvas and disables save',
             async ({ page }) => {
@@ -2136,7 +2434,7 @@ test.describe('custom reports', () => {
 
             await page.locator('.owa_builderBlock').first().locator('.owa_builderRemove').click();
 
-            await expect(page.locator('.owa_builderBlock')).toHaveCount(0);
+            await expect(ui(page, 'builder:block')).toHaveCount(0);
             await expect(page.locator('#customReportEmpty')).toBeVisible();
             await expect(page.locator('#customReportSubmit')).toBeDisabled();
 
@@ -2154,35 +2452,33 @@ test.describe('custom reports', () => {
 
             await openBuilder(page);
             await page.fill('#customReportName', name);
-            // A pie, because a grid has no width to set -- it is full width by
+            // A share chart, because a grid has no width to set -- it is full width by
             // type. This test is about a span surviving the round trip, so it
             // uses a type that still has one.
             await onlyWidget(page, 'pie', {
-                colspan: 3, rowspan: 2,
+                colspan: 4, rowspan: 2,
                 metrics: ['pageViews'], dimensions: ['pagePath'],
             });
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');
 
             // The rendered report honours it.
-            await expect(page.locator('.owa_reportGridItem.owa_span-3').first()).toHaveCount(1);
+            await expect(page.locator('.owa_reportGridItem.owa_span-4').first()).toHaveCount(1);
 
             /*
              * Back in through the ROSTER and then the report, because that is
-             * the only way in now: the roster row links to the report, and the
-             * report carries the pencil. There was an Edit link in the row as
-             * well, which meant two links to two screens on every row and an
-             * empty cell for anyone who may not edit.
+             * the only way in: the roster row links to the report, and the report
+             * carries the pencil.
              */
             await openRoster(page);
-            await page.locator('table.management tr').filter({ hasText: name })
-                .locator('a').first().click();
+            await page.locator('table.owa_customReportRoster tr').filter({ hasText: name })
+                .locator('td.owa_rosterName a').click();
             await page.waitForLoadState('networkidle');
 
             await page.locator('.owa_reportTitle a[href*="customReportEdit"]').click();
             await page.waitForSelector('#customReportCanvas');
 
-            await expect(page.locator('.owa_builderBlockSpan').first()).toHaveText('3 × 2');
+            await expect(page.locator('.owa_builderBlockSpan').first()).toHaveText('One third · tall');
         });
 
         /**
@@ -2210,7 +2506,8 @@ test.describe('custom reports', () => {
         test('every widget on a custom report renders data', async ({ page }) => {
             const name = reportName('Loads');
 
-            await openBuilder(page);
+            // Over a period the fixture covers.
+            await openBuilder(page, '&owa_period=last_thirty_days');
             await page.fill('#customReportName', name);
 
             // A grid...
@@ -2223,7 +2520,7 @@ test.describe('custom reports', () => {
             // ...and a metric-boxes widget, which was the first one noticed.
             await addWidget(page, 'metric-boxes', {
                 title: 'Totals',
-                metrics: ['visits'],
+                metrics: ['sessions'],
             });
 
             await page.click('#customReportSubmit');
@@ -2231,34 +2528,24 @@ test.describe('custom reports', () => {
 
             await expect(page.locator('body')).toContainText(name);
 
-            /*
-             * Re-opened over a period the fixture covers. Saving lands on the
-             * report with the installation's default period, which is correct
-             * -- the builder runs no query and so has no period of its own --
-             * but it is not necessarily one the seeded pageviews fall in, and
-             * this test is about whether the widgets FETCH, not about which
-             * dates they fetch.
-             */
-            const url = new URL(page.url());
-            url.searchParams.set('period', 'last_thirty_days');
-            await page.goto(url.toString(), { waitUntil: 'networkidle' });
+            // Saved, it opens on the period the builder was opened on.
+            expect(new URL(page.url()).searchParams.get('period')).toBe('last_thirty_days');
 
             // No tabs: a custom report is not rendered per site metric set.
             await expect(page.locator('#report-tabs')).toHaveCount(0);
 
             // The grid fetched rows, and the boxes drew.
-            await expect(page.locator('tr.jqgrow').first()).toBeVisible({ timeout: 20_000 });
+            await expect(page.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
             await expect(page.locator('.owa_metricInfobox').first()).toBeVisible({ timeout: 20_000 });
         });
 
         /**
          * The rendered outcome of the type split, measured.
          *
-         * A grid is full width and carries its control bar; a card is a quarter
-         * of the row and carries none. Asserted on the RENDERED widgets rather
-         * than on the definition, because the bug this replaced was entirely a
-         * rendering one -- the definition said colspan 6 and the renderer drew
-         * a full-width bar inside it.
+         * A grid is full width and carries its control bar; a card is added at
+         * half the row and carries none. Asserted on the RENDERED widgets rather
+         * than on the definition: a definition saying colspan 6 says nothing
+         * about whether the renderer draws a full-width bar inside it.
          */
         test('a grid renders full width with controls, a card renders narrow with none',
             async ({ page }) => {
@@ -2288,20 +2575,21 @@ test.describe('custom reports', () => {
             await page.goto(url.toString(), { waitUntil: 'networkidle' });
 
             const grid = page.locator('.owa_reportGridItem.owa_span-12').first();
-            const card = page.locator('.owa_reportGridItem.owa_span-3').first();
+            // A new card is added at half the row (CustomReports::NEW_WIDGET_COLSPANS).
+            const card = page.locator('.owa_reportGridItem.owa_span-6').first();
 
             await expect(grid).toHaveCount(1);
             await expect(card).toHaveCount(1);
 
             // Both drew a table: a card is a table, just a small one with no
             // controls -- not a different renderer.
-            await expect(grid.locator('tr.jqgrow').first()).toBeVisible({ timeout: 20_000 });
-            await expect(card.locator('tr.jqgrow').first()).toBeVisible({ timeout: 20_000 });
+            await expect(grid.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+            await expect(card.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
 
             // The bar is on the grid and NOT on the card. This is the whole
             // point of the split.
-            await expect(grid.locator('.explorerTopControls')).toHaveCount(1);
-            await expect(card.locator('.explorerTopControls')).toHaveCount(0);
+            await expect(grid.locator('.owa_gridFilterButton')).toHaveCount(1);
+            await expect(card.locator('.owa_gridFilterButton')).toHaveCount(0);
 
             /*
              * And the card does not scroll sideways, which is the symptom that
@@ -2313,7 +2601,7 @@ test.describe('custom reports', () => {
 
             expect(overflow).toBeLessThanOrEqual(1);
 
-            // ...and it really is narrower than the grid, so span-3 is doing
+            // ...and it really is narrower than the grid, so span-6 is doing
             // something rather than merely being in the class list.
             const gridBox = await grid.boundingBox();
             const cardBox = await card.boundingBox();
@@ -2324,11 +2612,8 @@ test.describe('custom reports', () => {
         /**
          * Metric boxes cascade left to right, not down the page.
          *
-         * They used to stack: .owa_metricInfobox carries width:100% with
-         * float:left, and a full-width float takes a row each -- so a
-         * four-metric widget was a column of four boxes. Asserted on measured
-         * POSITIONS, because the markup was always the same; only the layout
-         * was wrong.
+         * Asserted on measured POSITIONS: a full-width float takes a row each,
+         * and the markup alone cannot tell the two layouts apart.
          */
         test('metric boxes lay out across the widget, not down it', async ({ page }) => {
             const name = reportName('Boxes');
@@ -2338,7 +2623,7 @@ test.describe('custom reports', () => {
 
             await onlyWidget(page, 'metric-boxes', {
                 title: 'Totals',
-                metrics: ['visits', 'uniqueVisitors', 'pageViews'],
+                metrics: ['sessions', 'totalUsers', 'pageViews'],
             });
 
             await page.click('#customReportSubmit');
@@ -2364,14 +2649,17 @@ test.describe('custom reports', () => {
             // ...and on the same row, which is what stacking would break.
             expect(Math.abs(second.y - first.y)).toBeLessThan(10);
             expect(Math.abs(third.y - first.y)).toBeLessThan(10);
+
+            // Each box is labelled with its metric; the title is the heading.
+            const labels = await page.locator('.owa_metricInfoboxLabel').allInnerTexts();
+            expect(labels).toHaveLength(3);
+            expect(labels).not.toContain('Totals');
+            await expect(page.locator('.owa_reportSectionTitle', { hasText: 'Totals' })).toBeVisible();
         });
 
         /**
          * Editing is a thing you do TO the report, so it sits ON the title --
          * an icon, immediately after the words naming what it edits.
-         *
-         * It was a command bar of its own between the title and the first
-         * widget: a second header, above the first widget, saying one thing.
          */
         test('a custom report offers an edit icon on its title', async ({ page }) => {
             await buildOne(page, 'Commanded');
@@ -2395,7 +2683,7 @@ test.describe('custom reports', () => {
             expect(icon.y).toBeGreaterThanOrEqual(title.y - 2);
             expect(icon.y + icon.height).toBeLessThanOrEqual(title.y + title.height + 2);
 
-            // And the command bar it replaces is gone.
+            // And there is no command bar.
             await expect(page.locator('.owa_reportCommands')).toHaveCount(0);
 
             await edit.click();
@@ -2416,12 +2704,8 @@ test.describe('custom reports', () => {
             await addWidget(page, 'grid', { metrics: ['pageViews'] });
 
             /*
-             * POSTED, not typed.
-             *
-             * The sort used to be the way in: free text, so an author could put
-             * an unresolvable name in it and find out on save. The modal
-             * resolves it against the registry now, so that route is closed and
-             * a refusal cannot be built through the UI at all.
+             * POSTED, not typed: the modal resolves a sort against the registry,
+             * so a refusal cannot be built through the UI at all.
              *
              * The refusal still has to work, because a definition can arrive
              * from a stale tab, a direct post, or a report stored before these
@@ -2454,15 +2738,14 @@ test.describe('custom reports', () => {
         test.describe('favorites', () => {
 
             /*
-             * The star lives on the REPORT, beside its title -- not on the
-             * roster row. A favourite is the reader's note about the thing they
-             * are looking at, so it is pressed while looking at it.
+             * The star is beside the report's title, and in the roster's first
+             * column; each comes back to where it was pressed.
              */
 
             async function openReportNamed(page, name) {
                 await openRoster(page);
                 await page.locator('.owa_customReportRoster tbody tr', { hasText: name })
-                    .locator('a').first().click();
+                    .locator('td.owa_rosterName a').click();
                 await page.waitForLoadState('networkidle');
             }
 
@@ -2474,17 +2757,17 @@ test.describe('custom reports', () => {
                 const star = page.locator('.owa_titleActionMark[href*="customReportMarkFavorite"]');
 
                 await expect(star).toBeVisible();
+                // Not shared, so no tag beside the title.
+                await expect(page.locator('.owa_reportTitle .owa_titleTag')).toHaveCount(0);
                 // OUTLINE when it is not yours: FA5 splits solid from regular, and
                 // the FA4 spelling (fa-star-o) is defined nowhere in 5.13 -- it
                 // rendered an empty box, which is how this shipped invisible.
                 await expect(star.locator('i.far.fa-star')).toHaveCount(1);
 
                 /*
-                 * And it has to actually DRAW. A class assertion alone passed
-                 * while this shipped invisible -- the element was there, its
-                 * class named an icon the stylesheet does not define, and it
-                 * rendered at zero width. A glyph that is not there has no
-                 * bounding box, so visibility is what catches it.
+                 * And it has to actually DRAW. A class naming an icon the stylesheet
+                 * does not define renders at zero width, and a glyph that is not there
+                 * has no bounding box, so visibility is what catches it.
                  */
                 await expect(star.locator('i.far.fa-star')).toBeVisible();
                 const box = await star.locator('i.far.fa-star').boundingBox();
@@ -2496,6 +2779,8 @@ test.describe('custom reports', () => {
                 // Back on the report, now starred.
                 const starred = page.locator('.owa_titleActionMark[href*="customReportMarkFavorite"]');
                 await expect(starred.locator('i.fas.fa-star')).toHaveCount(1);
+                // Gold when it is on, as on the list.
+                await expect(starred.locator('i.fas.fa-star')).toHaveCSS('color', 'rgb(166, 124, 0)');
 
                 // And again, to clear it -- it is a toggle, not a one-way mark.
                 await starred.click();
@@ -2503,6 +2788,39 @@ test.describe('custom reports', () => {
                 await expect(
                     page.locator('.owa_titleActionMark[href*="customReportMarkFavorite"] i.far.fa-star')
                 ).toHaveCount(1);
+            });
+
+            test('the roster star toggles and comes back to the roster', async ({ page }) => {
+                const name = await buildOne(page, 'RosterStar');
+
+                // Sorted by name, so the round trip has an order to keep.
+                await page.goto(`?owa_do=base.customReports&owa_siteId=${FIXTURE.siteId}&rosterSort=name&rosterDesc=0`,
+                    { waitUntil: 'networkidle' });
+
+                const row  = page.locator('.owa_customReportRoster tbody tr', { hasText: name });
+                const star = row.locator('a.owa_rosterStar');
+
+                await expect(star).toHaveAttribute('aria-label', 'Add to favorites');
+                await expect(star.locator('i.far.fa-star')).toBeVisible();
+
+                await star.click();
+                await page.waitForLoadState('networkidle');
+
+                await expect(page).toHaveURL(/do=base\.customReports/);
+                await expect(page).toHaveURL(/rosterSort=name/);
+                await expect(row.locator('a.owa_rosterStar.is-on i.fas.fa-star')).toBeVisible();
+
+                // A favorite is in the column, under Favorites, with a star.
+                await expect(page.locator('#owa_navColumn .owa_navColumnHeading', { hasText: 'Favorites' }))
+                    .toBeVisible();
+                await expect(page.locator('#owa_navColumn a', { hasText: name }).locator('i.fa-star'))
+                    .toHaveCount(1);
+
+                await row.locator('a.owa_rosterStar').click();
+                await page.waitForLoadState('networkidle');
+
+                await expect(row.locator('a.owa_rosterStar')).toHaveAttribute('aria-label', 'Add to favorites');
+                await expect(page.locator('#owa_navColumn a', { hasText: name })).toHaveCount(0);
             });
 
             test('a starred report sorts to the top and the filter finds it', async ({ page }) => {
@@ -2516,7 +2834,7 @@ test.describe('custom reports', () => {
                 await openRoster(page);
 
                 // Starred outranks the alphabetical sort.
-                const names = await page.locator('.owa_customReportRoster tbody tr td:first-child')
+                const names = await page.locator('.owa_customReportRoster tbody tr td.owa_rosterName')
                     .allInnerTexts();
                 const starredAt = names.findIndex((n) => n.includes(starred));
                 const plainAt   = names.findIndex((n) => n.includes(plain));
@@ -2531,7 +2849,7 @@ test.describe('custom reports', () => {
 
                 await expect(page).toHaveURL(/rosterFavorites=1/);
 
-                const filtered = await page.locator('.owa_customReportRoster tbody tr td:first-child')
+                const filtered = await page.locator('.owa_customReportRoster tbody tr td.owa_rosterName')
                     .allInnerTexts();
 
                 expect(filtered.some((n) => n.includes(starred))).toBe(true);
@@ -2542,10 +2860,9 @@ test.describe('custom reports', () => {
         test.describe('sharing and the roster filter', () => {
 
             /*
-             * Sharing is about being FOUND, not about being allowed: a custom
-             * report opened by its URL already renders for anyone with
-             * view_reports. So these drive the roster, which is the thing the flag
-             * actually changes.
+             * Sharing puts a report on others' lists and opens it for them
+             * (CustomReports::mayView()). These drive the roster; who may open
+             * a report is tested in CustomReportPropertyTest.
              */
 
             test('a new report is private, and the checkbox says what sharing does', async ({ page }) => {
@@ -2556,8 +2873,7 @@ test.describe('custom reports', () => {
                 await expect(box).toBeVisible();
                 await expect(box).not.toBeChecked();
 
-                // The label has to say LISTING rather than access, or it promises a
-                // privacy property it is not providing.
+                // The label names the list it puts the report on.
                 await expect(page.locator('label[for="isShared"]')).toContainText(/list/i);
             });
 
@@ -2566,17 +2882,20 @@ test.describe('custom reports', () => {
 
                 await openBuilder(page);
                 await page.fill('#customReportName', name);
-                await page.check('#isShared');
+                await page.getByRole('switch', { name: 'Shared in everyone\'s list' }).check();
                 await addWidget(page, 'grid', { metrics: ['pageViews'], dimensions: ['pagePath'] });
                 await page.click('#customReportSubmit');
                 await page.waitForLoadState('networkidle');
+
+                // Saving lands on the report, which says Shared beside its title.
+                await expect(page.locator('.owa_reportTitle .owa_titleTag')).toHaveText('Shared');
 
                 await openRoster(page);
 
                 const row = page.locator('.owa_customReportRoster tbody tr', { hasText: name });
 
                 await expect(row).toHaveCount(1);
-                await expect(row.locator('.owa_rosterShared')).toBeVisible();
+                await expect(row.locator('.owa_rosterTag', { hasText: 'Shared' })).toBeVisible();
             });
 
             test('the builder comes back with the box still ticked', async ({ page }) => {
@@ -2584,14 +2903,14 @@ test.describe('custom reports', () => {
 
                 await openBuilder(page);
                 await page.fill('#customReportName', name);
-                await page.check('#isShared');
+                await page.getByRole('switch', { name: 'Shared in everyone\'s list' }).check();
                 await addWidget(page, 'grid', { metrics: ['pageViews'], dimensions: ['pagePath'] });
                 await page.click('#customReportSubmit');
                 await page.waitForLoadState('networkidle');
 
                 await openRoster(page);
                 await page.locator('.owa_customReportRoster tbody tr', { hasText: name })
-                    .locator('a').first().click();
+                    .locator('td.owa_rosterName a').click();
                 await page.waitForLoadState('networkidle');
 
                 // Edit is the pencil on the report itself, not a roster column.
@@ -2630,16 +2949,12 @@ test.describe('custom reports', () => {
     });
 
     /**
-     * The filter has to survive producing NOTHING.
+     * The filter has to survive producing NOTHING, or there is no control
+     * left to choose "All" with.
      *
-     * It used to be drawn inside the branch that rendered the table, so
-     * choosing a filter that matched no reports took the filter away with the
-     * rows. There was then no control left to choose "All" with, and the
-     * browser's back button was the only way out.
-     *
-     * Tested from the reader's side because "mine" is EMPTY for them by
-     * construction -- they cannot author, so no report can be theirs -- while
-     * the author's own favourites depend on what earlier tests starred in a
+     * Favorites, emptied first with the roster's own stars, from the reader's
+     * side: their "Just mine" holds the funnel the fixture made for them, and
+     * the author's favourites depend on what earlier tests starred in a
      * database they all share.
      */
     test('the roster filter is still there when it matches nothing',
@@ -2653,7 +2968,7 @@ test.describe('custom reports', () => {
 
         await openBuilder(page);
         await page.fill('#customReportName', name);
-        await page.check('#isShared');
+        await page.getByRole('switch', { name: 'Shared in everyone\'s list' }).check();
         await addWidget(page, 'grid', { metrics: ['pageViews'], dimensions: ['pagePath'] });
         await page.click('#customReportSubmit');
         await page.waitForLoadState('networkidle');
@@ -2669,15 +2984,20 @@ test.describe('custom reports', () => {
 
             await expect(rows.filter({ hasText: name })).toHaveCount(1);
 
-            await theirs.locator('.owa_rosterFilter a', { hasText: 'Just mine' }).click();
+            await theirs.locator('.owa_rosterFilter a', { hasText: 'Favorites' }).click();
             await theirs.waitForLoadState('networkidle');
 
-            await expect(rows).toHaveCount(0);
+            // Unstarring from the filtered list comes back to it, one fewer.
+            for (let left = await rows.count(); left > 0; left--) {
+                await theirs.locator('a.owa_rosterStar').first().click();
+                await expect(rows).toHaveCount(left - 1);
+            }
 
             const filter = theirs.locator('.owa_rosterFilter');
 
             await expect(filter).toBeVisible();
-            await expect(filter.locator('a.owa_rosterFilterActive')).toHaveText('Just mine');
+            await expect(filter.locator('a.owa_rosterFilterActive')).toHaveText('Favorites');
+            await expect(theirs.locator('.owa_rosterEmpty')).toContainText('No favorites');
 
             // ...and the way back out is a link on the page, not the back button.
             await filter.locator('a', { hasText: 'All' }).click();
@@ -2708,13 +3028,11 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * ...and the other side of the capability that was broken.
+         * ...and the other side of the capability.
          *
-         * Editing is deliberately NARROWER than viewing: any signed-in reader
-         * with view_reports can open a custom report by URL -- that is what
-         * makes one shareable, and it is safe because a custom report is a
-         * saved QUERY, not saved data. Changing it takes the creator, or
-         * edit_users.
+         * Editing is NARROWER than viewing: a reader with view_reports opens a
+         * custom report its author has shared. Changing it takes the creator,
+         * or edit_users. The fixture report is shared.
          *
          * The companion to the admin test above. That one proves the capability
          * branch GRANTS; this proves it still refuses, so a fix for the first
@@ -2736,7 +3054,8 @@ test.describe('custom reports', () => {
             const adminPage = await adminContext.newPage();
 
             await loginAs(adminPage, FIXTURE.adminUserId, FIXTURE.adminPassword);
-            await adminPage.goto('?owa_do=base.customReports', { waitUntil: 'networkidle' });
+            // On the fixture Property, which the report is of and is listed on alone.
+            await adminPage.goto(`?owa_do=base.customReports&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
 
             const href = await adminPage
                 .locator(`table.owa_customReportRoster a:text-is("${FIXTURE.othersReportName}")`)
@@ -2783,18 +3102,20 @@ test.describe('custom reports', () => {
 
             // The page is theirs to read -- asserted on the roster's own table
             // or its empty-state text, not on a string the NAV also contains.
-            await expect(page.locator('table.management, .owa_reportSectionContent').first())
+            await expect(page.locator('table.owa_customReportRoster, .owa_reportSectionContent').first())
                 .toBeVisible();
 
             // ...but there is nothing on it to author with. The New button
-            // lives on the title's line now, offered only to an author.
+            // lives on the title's line now, offered only to an author, and
+            // so does the modal it opens.
             await expect(page.locator('.owa_titleActions')).toHaveCount(0);
+            await expect(page.locator('#customReportNewDialog')).toHaveCount(0);
         });
     });
 
     /**
-     * The whole point of "shareable by url": a report built by one person opens
-     * for another, who could not have built it themselves.
+     * A shared report built by one person opens for another, who could not
+     * have built it themselves; an unshared one does not.
      *
      * The second reader gets their own CONTEXT rather than the first one's with
      * the cookies cleared. Clearing cookies mid-test leaves the page on a
@@ -2807,13 +3128,16 @@ test.describe('custom reports', () => {
 
         await loginAs(page, FIXTURE.adminUserId, FIXTURE.adminPassword);
 
-        const name = await buildOne(page, 'Shared');
+        const name = await buildOne(page, 'Shared', true);
 
         // The URL the author lands on IS the share link, and it carries the
-        // site -- view_reports is only ever satisfied against a particular one.
+        // Property -- view_reports is only ever satisfied against a particular one.
         const url = page.url();
 
-        expect(url).toContain('siteId');
+        expect(url).toContain('propertyId');
+
+        const privateName = await buildOne(page, 'Private');
+        const privateUrl = page.url();
 
         const reader = await browser.newContext();
         const theirs = await reader.newPage();
@@ -2823,16 +3147,25 @@ test.describe('custom reports', () => {
             await theirs.goto(url, { waitUntil: 'networkidle' });
 
             await expect(theirs.locator('body')).toContainText(name);
+
+            // Not shared: not found for them, link or no link -- the page a
+            // report of another Property gets.
+            const refused = await theirs.goto(privateUrl, { waitUntil: 'networkidle' });
+
+            expect(refused.status()).toBe(404);
+            await expect(theirs.locator('body')).toContainText('The page could not be found.');
+            await expect(theirs.getByRole('heading', { name: privateName })).toHaveCount(0);
+            await expect(theirs.locator('body')).not.toContainText(privateName);
         } finally {
             await reader.close();
         }
     });
 
     /**
-     * ...and the roster still filters by ownership, so the analyst does not see
-     * it LISTED. Sharing is by link; the roster is what you made.
+     * ...and the roster lists another author's report only once it is shared,
+     * so the analyst does not see an unshared one LISTED.
      */
-    test('a shared report is not listed on the roster of someone who did not make it',
+    test('an unshared report is not listed on the roster of someone who did not make it',
         async ({ page, browser }) => {
 
         await loginAs(page, FIXTURE.adminUserId, FIXTURE.adminPassword);
@@ -2846,7 +3179,7 @@ test.describe('custom reports', () => {
             await login(theirs);
             await openRoster(theirs);
 
-            await expect(theirs.locator('table.management tr').filter({ hasText: name }))
+            await expect(theirs.locator('table.owa_customReportRoster tr').filter({ hasText: name }))
                 .toHaveCount(0);
         } finally {
             await reader.close();

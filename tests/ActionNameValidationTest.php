@@ -3,14 +3,14 @@
 use PHPUnit\Framework\TestCase;
 
 /**
- * The action name reaches a filesystem path, so it must be a bare identifier.
+ * The action name reaches a class name, so it must be a bare identifier.
  *
  * owa_do / owa_action arrives on the request and, when the action is NOT in the
- * action registry, is split on '.' and both halves are used to build the path
- * that is then require_once'd -- moduleRequireOnce() builds
- * modules/<dir>/<file>.php and Lib::factory() builds <dir>/owa_<file><suffix>.php.
+ * action registry, is split on '.' and both halves build a class name --
+ * OWA\Module\<Module>\Controller\<Action> -- that class_exists() hands to the
+ * autoloader, which maps it onto a file path.
  *
- * These assert the positive match in moduleFactory(), which requires each half
+ * These assert the positive match in CoreAPI::moduleClass(), which requires each half
  * to be a bare identifier.
  *
  * The cases below are simply strings that are not bare identifiers -- quotes,
@@ -49,17 +49,16 @@ final class ActionNameValidationTest extends TestCase
     {
         $this->expectException(\Exception::class);
 
-        \OWA\Core\CoreAPI::moduleFactory($action, 'Controller', array());
+        \OWA\Core\CoreAPI::moduleFactory($action, 'Controller', []);
     }
 
     public function testAnActionWithNoSeparatorIsRefused(): void
     {
-        // explode() yields a single element, so the action half is null. Before
-        // the guard this produced an "Undefined array key 1" warning and then
-        // fataled deeper in the factory.
+        // explode() yields a single element, so the action half is null; the
+        // guard refuses it before the factory is reached.
         $this->expectException(\Exception::class);
 
-        \OWA\Core\CoreAPI::moduleFactory('reportContent', 'Controller', array());
+        \OWA\Core\CoreAPI::moduleFactory('reportContent', 'Controller', []);
     }
 
     public function testALegitimateActionStillResolves(): void
@@ -68,7 +67,7 @@ final class ActionNameValidationTest extends TestCase
         // still how third-party module actions load.
         // Any action still implemented by a controller will do; dashboard used
         // to be one and is a report definition now.
-        $controller = \OWA\Core\CoreAPI::moduleFactory('base.reportDomstreams', 'Controller', array());
+        $controller = \OWA\Core\CoreAPI::moduleFactory('base.visualizationFunnel', 'Controller', []);
 
         $this->assertIsObject($controller);
         $this->assertSame('base', $controller->module);

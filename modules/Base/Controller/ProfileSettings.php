@@ -5,27 +5,31 @@ namespace OWA\Module\Base\Controller;
 /**
  * Observation Settings: how a Profile watches its site.
  *
- * Split out of the old site page, which stacked details, these settings and the
- * access grants into three forms that saved in pieces. An Observation Profile
- * IS a way of observing, so these settings are what define it.
+ * An Observation Profile IS a way of observing, so these settings are what
+ * define it.
  */
 class ProfileSettings extends \OWA\Core\AdminController {
 
-    function __construct( $params ) {
+    // edit_sites, and access to the Property of the Profile the request names.
+    use \OWA\Core\PropertyScopedAccess;
+
+    public function __construct( $params ) {
 
         $this->setRequiredCapability( 'edit_sites' );
 
         parent::__construct( $params );
     }
 
-    function action() {
+    /** The screen, which SitesEditSettings draws again for a refused save. */
+    const SCREEN = [ 'template' => 'profile_settings.php', 'vars' => [ 'site', 'posted', 'siteId' ] ];
+
+    public function action() {
 
         /*
          * Resolved, not taken raw.
          *
-         * getByColumn() throws "No value passed." on an empty value, and
-         * getEffectiveSettings() would throw for the same reason, so arriving
-         * here without a siteId -- a bookmark, a stale link, the nav before a
+         * getByColumn() throws "No value passed." on an empty value, so
+         * arriving here without a siteId -- a bookmark, a stale link, the nav before a
          * site is in context -- produced an uncaught exception rather than a
          * screen. resolveCurrentSiteId() is what the rest of this hierarchy
          * already uses to answer "which Profile are we looking at": it returns
@@ -33,8 +37,7 @@ class ProfileSettings extends \OWA\Core\AdminController {
          */
         $site_id = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
 
-        $site_properties = array();
-        $config          = array();
+        $site_properties = [];
 
         /*
          * Still empty for a user with no sites at all, which is the one case
@@ -44,30 +47,14 @@ class ProfileSettings extends \OWA\Core\AdminController {
          */
         if ( $site_id ) {
 
-            $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
-            $site->getByColumn( 'site_id', $site_id );
+            $site = \OWA\Module\Base\Entity\Site::forSiteId( $site_id );
 
             $site_properties = $site->_getProperties();
-
-            /*
-             * Effective values, not this row's blob: a key the Profile does not
-             * set shows the Property's, Organization's or install's value, which
-             * is what the Profile will actually observe with.
-             */
-            $config = \OWA\Core\CoreAPI::getEffectiveSettings(
-                'profile', $site_id, 'base' );
         }
 
         $this->set( 'site', $site_properties );
-        $this->set( 'config', $config );
         $this->set( 'siteId', $site_id );
-        $this->set( 'site_hierarchy', $this->getSiteHierarchy( $this->getSitesAllowedForCurrentUser() ) );
-        /* Tier 3: this screen is about an Observation Profile, so the context line stops there. */
-        $this->set( 'hierarchy_tier', 3 );
-        $this->set( 'hierarchy_nav', $this->getHierarchyNav( $site_id ) );
-        $this->setView( 'base.optionsHierarchy' );
-        $this->setSubview( 'base.profileSettings' );
+        $this->settingsChrome( [], $site_id );
+        $this->setSubview( 'base.profileSettings', self::SCREEN );
     }
 }
-
-?>

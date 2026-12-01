@@ -13,8 +13,10 @@ namespace OWA\Module\Base\Controller;
  * first: the URL scheme, the nav links and the inter-report links can all move
  * to report ids before a single report becomes JSON, and each conversion after
  * that changes one registry entry rather than every link pointing at it.
+ *
+ * @phpstan-import-type Report from \OWA\Module\Base\Classes\CustomReports as SavedReport
  */
-class Report extends \OWA\Core\Controller {
+class Report extends \OWA\Core\AdminController {
 
     /**
      * The reserved id space for user-authored reports: `custom-<row id>`.
@@ -25,7 +27,7 @@ class Report extends \OWA\Core\Controller {
      */
     const CUSTOM_PREFIX = 'custom-';
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         parent::__construct( $params );
 
@@ -50,7 +52,7 @@ class Report extends \OWA\Core\Controller {
      * action() would run this controller's checks and then the target's body,
      * which is a different and much worse thing.
      */
-    function doAction() {
+    public function doAction() {
 
         $id = $this->getParam( 'reportId' );
 
@@ -64,8 +66,8 @@ class Report extends \OWA\Core\Controller {
          * A custom report is addressed by the same reportId as any other, under
          * a reserved prefix: `custom-<row id>`. One id space, so every link,
          * bookmark and nav entry keeps working the same way, and a custom
-         * report is shareable by URL for exactly the reason a shipped one is --
-         * the URL is the whole address.
+         * report's URL is its whole address, as a shipped one's is. Who may
+         * open it is decided in renderCustom().
          *
          * Checked BEFORE the registry, so a module cannot register an id in the
          * reserved space and shadow somebody's saved report.
@@ -107,6 +109,10 @@ class Report extends \OWA\Core\Controller {
      * decoding at registration would put a json_decode() per report on every
      * request, tracker beacons included. Registration stores the path; exactly
      * one file is read, for the report actually asked for.
+     *
+     * @param  string $id
+     * @param  string $path the definition file
+     * @return mixed the report controller's answer; reportNotResolved()'s when it cannot be drawn
      */
     private function renderConfigured( $id, $path ) {
 
@@ -144,7 +150,7 @@ class Report extends \OWA\Core\Controller {
          * refused rather than rendered, because both silent outcomes are worse
          * than an error -- see ConfiguredReport::constraintParams().
          */
-        $missing = array();
+        $missing = [];
 
         foreach ( \OWA\Core\ConfiguredReport::constraintParams( $definition ) as $name ) {
 
@@ -166,39 +172,91 @@ class Report extends \OWA\Core\Controller {
 
         $target->setDefinition( $definition );
 
-        return $target->doAction();
+        // The reader's own version of it, if they made one (ReportOverrides).
+        $target->setShippedReport( $id );
+
+        return $this->withOverrideActions( (array) self::forwardTo( $target ), $id );
     }
 
     /**
-     * Render a user-authored report.
+     * On a shipped report the builder could have made: a pencil to edit the
+     * reader's own version of it, and a tag when that is what is drawn.
      *
-     * VIEWING IS NOT GATED ON AUTHORSHIP, deliberately. Ownership decides what
-     * the roster LISTS and who may edit; a report reached by its URL renders
-     * for anyone who may view reports, which is what "shareable by url" has to
-     * mean to be true. It is safe because a custom report is a saved QUERY, not
-     * saved data: every figure in it is one the reader could already have asked
-     * for through the ordinary reporting UI, against a site the site filter
-     * would already let them choose.
+     * Offered with edit_reports, the capability the builder asks for. The tag
+     * says when the shipped report has changed since the edit, and when the
+     * edit cannot be drawn on this Property, in which case the shipped report
+     * is.
      *
-     * The definition is re-validated on the way OUT, not trusted because it was
-     * validated on the way in. Two reasons, and neither is hypothetical: the
-     * registry changes -- a module deactivated since the report was saved takes
-     * its metrics with it -- and a row can be edited by something that is not
-     * the builder.
+     * @param  array<mixed> $data what the target controller returned
+     * @param  string       $id   the shipped report
+     * @return array<mixed>
      */
+    private function withOverrideActions( array $data, $id ) {
+
+        if ( empty( $data['view'] ) ) {
+
+            return $data;
+        }
+
+        $override = $data['report_override'] ?? null;
+
+        if ( is_array( $override ) ) {
+
+            $tag = $override['error'] !== ''
+                ? sprintf( \OWA\Core\CoreAPI::t( 'Your edited version is not drawn here: %s' ), $override['error'] )
+                : ( $override['stale']
+                    ? \OWA\Core\CoreAPI::t( 'Edited; the default has changed since' )
+                    : \OWA\Core\CoreAPI::t( 'Edited' ) );
+
+            $data['title_tags'] = array_merge( (array) ( $data['title_tags'] ?? [] ), [ $tag ] );
+        }
+
+        // On this Property, as the builder asks it (PropertyScopedAccess).
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+
+        if ( ! $user->isCapableOnProperty( 'edit_reports', (string) ( $data['currentPropertyId'] ?? '' ) )
+             || ! \OWA\Module\Base\Classes\ReportOverrides::isEditable( $id ) ) {
+
+            return $data;
+        }
+
+        $state = array_intersect_key( $this->params, array_flip( \OWA\Core\View::LINK_STATE_KEYS ) );
+
+        if ( ! empty( $data['currentPropertyId'] ) ) {
+
+            $state['propertyId'] = (string) $data['currentPropertyId'];
+        }
+
+        $data['title_actions'] = array_merge( (array) ( $data['title_actions'] ?? [] ), [
+            [
+                'url'      => ( new \OWA\Core\Template( null, [ 'link_state' => $state ] ) )
+                                  ->makeLink( [ 'do' => 'base.customReportEdit', 'replaces' => $id ], true ),
+                'label'    => \OWA\Core\CoreAPI::t( 'Edit your version of this report' ),
+                'icon'     => 'fas fa-pencil-alt',
+                'iconOnly' => true,
+            ],
+        ] );
+
+        return $data;
+    }
+
     /**
      * Hand a visualization to the controller its type names.
      *
      * The type resolves through a map rather than a switch, so the second
      * visualization needs no change here.
+     *
+     * @param  string      $id
+     * @param  SavedReport $report
+     * @return array<mixed>|string|null the target's data, with the report's controls; a refusal's page
      */
     private function renderVisualization( $id, $report ) {
 
         $type = (string) ( $report['visualization_type'] ?? '' );
 
-        $controllers = array(
+        $controllers = [
             'funnel' => 'base.visualizationFunnel',
-        );
+        ];
 
         if ( ! isset( $controllers[ $type ] ) ) {
 
@@ -218,19 +276,65 @@ class Report extends \OWA\Core\Controller {
          */
         $data = (array) $this->delegateTo( $controllers[ $type ] );
 
+        if ( $refused = $this->notViewable( $id, $data, $report ) ) {
+
+            return $refused;
+        }
+
         // The same edit control a custom report gets, in the same place.
-        return $this->withFavoriteAction( $this->withEditAction( $data, $report ), $report );
+        return $this->withSharedTag( $this->withFavoriteAction( $this->withEditAction( $data, $report ), $report ), $report );
     }
 
+    /**
+     * Render a user-authored report.
+     *
+     * Opened by its creator, by anyone once it is shared, and by anyone who may
+     * see every report (CustomReports::mayView()); to anyone else it is not
+     * found, as a report of another Property is.
+     *
+     * The definition is re-validated on the way OUT, not trusted because it was
+     * validated on the way in. Two reasons, and neither is hypothetical: the
+     * registry changes -- a module deactivated since the report was saved takes
+     * its metrics with it -- and a row can be edited by something that is not
+     * the builder.
+     *
+     * @param  string $id CUSTOM_PREFIX and the row's id
+     * @return mixed the target's data, with the report's controls; a refusal's page
+     */
     private function renderCustom( $id ) {
 
-        $report = \OWA\Module\Base\Classes\CustomReports::load(
-            substr( $id, strlen( self::CUSTOM_PREFIX ) ) );
+        /*
+         * The reader is signed in before the report is looked up, as the target
+         * would sign them in: one who is not signed in gets the login form
+         * whether or not the report exists.
+         */
+        if ( ! $this->checkCapabilityAndAuthenticateUser( 'view_reports' ) ) {
+
+            return $this->data;
+        }
+
+        $row_id = substr( $id, strlen( self::CUSTOM_PREFIX ) );
+
+        /*
+         * Of the Property the request names, else of its own (requestProperty()).
+         * One of another Property is not found, as a report that does not
+         * exist is.
+         */
+        $property_id = \OWA\Module\Base\Classes\CustomReports::requestProperty(
+            $row_id, $this->getParam( 'propertyId' ), $this->getParam( 'siteId' ) ?: $this->getParam( 'site_id' ) );
+
+        $report = \OWA\Module\Base\Classes\CustomReports::loadOf( $row_id, $property_id );
 
         if ( ! $report ) {
 
             return $this->reportNotResolved( $id, 'not found', 404 );
         }
+
+        /*
+         * The target is built from these params, so it is drawn for this
+         * Property, and access is checked against it there.
+         */
+        $this->setParam( 'propertyId', $property_id );
 
         /*
          * A VISUALIZATION brings its own controller.
@@ -250,21 +354,33 @@ class Report extends \OWA\Core\Controller {
             return $this->renderVisualization( $id, $report );
         }
 
-        $definition = (array) $report['definition'];
+        // Without a widget key or a box width a save refuses, so one saved
+        // before that still draws (CustomReports::drawable()).
+        $definition = \OWA\Module\Base\Classes\CustomReports::drawable( (array) $report['definition'] );
 
-        $error = \OWA\Module\Base\Classes\CustomReports::validate( $definition );
+        // Against its own Property's dimensions, custom ones included.
+        $error = \OWA\Module\Base\Classes\CustomReports::validate( $definition, $property_id );
 
         if ( $error !== '' ) {
+
+            // Named only to a reader who may open it; to anyone else it is not found.
+            if ( ! $this->mayOpen( $report, $property_id ) ) {
+
+                return $this->reportNotResolved( $id, 'not found', 404 );
+            }
 
             /*
              * 500, and named. A saved report that no longer validates is not
              * the reader's mistake, and rendering it with the bad part dropped
              * would show a report that is quietly missing a widget.
+             *
+             * And the reason is SHOWN. It names a metric, a dimension or a
+             * widget -- nothing a reader of reports could not already query.
              */
-            return $this->reportNotResolved( $id, $error, 500 );
+            return $this->reportCannotBeDrawn( $id, $error );
         }
 
-        $missing = array();
+        $missing = [];
 
         foreach ( \OWA\Core\ConfiguredReport::constraintParams( $definition ) as $name ) {
 
@@ -293,32 +409,19 @@ class Report extends \OWA\Core\Controller {
          */
         $target->set( 'custom_report_id', $report['id'] );
 
-        $data = (array) $target->doAction();
+        $data = (array) self::forwardTo( $target );
+
+        if ( $refused = $this->notViewable( $id, $data, $report ) ) {
+
+            return $refused;
+        }
 
         /*
          * "Edit", beside the title. See withEditAction() for what it is and on
-         * what terms it is offered.
-         *
-         * ASKED AFTER doAction(), AND THAT ORDER IS THE WHOLE POINT.
-         *
-         * This controller overrides doAction() and deliberately performs no
-         * capability check of its own: it delegates so the TARGET's check
-         * governs, which is what lets each report be gated by its own
-         * requirement rather than by this one's. Authentication therefore
-         * happens INSIDE the call above -- and until it has, the current user
-         * is the default one. It carries the right user_id, and role
-         * 'everyone'.
-         *
-         * Asked before it, isCapable('edit_users') was therefore always false,
-         * so mayEdit could only ever succeed through the OWNERSHIP branch. An
-         * admin opening somebody else's report got no edit control at all.
-         *
-         * Every test missed it for one reason: a test that builds a report and
-         * then opens it is always looking at its own, where ownership alone is
-         * enough. It took an admin opening a report created by someone else --
-         * which is the ordinary case on any install with more than one author.
+         * what terms it is offered. Asked after doAction(), once the target has
+         * checked the reader's access to the report.
          */
-        return $this->withFavoriteAction( $this->withEditAction( $data, $report ), $report );
+        return $this->withSharedTag( $this->withFavoriteAction( $this->withEditAction( $data, $report ), $report ), $report );
     }
 
     /**
@@ -334,22 +437,20 @@ class Report extends \OWA\Core\Controller {
      * among the scope switch and the filter, which are controls for HOW YOU ARE
      * LOOKING at it; changing what it IS is a different kind of act.
      *
-     * Offered only to someone who may actually edit. Viewing is deliberately
-     * wider than editing -- that is what "shareable by url" means -- so an
-     * ungated control would be offering a reader a link that leads to a
-     * refusal. Asked of mayEdit() against the ROW, which is the same question
-     * the edit screen asks when the link is followed, so the two cannot answer
-     * differently.
+     * Offered only to someone who may actually edit. Viewing is wider than
+     * editing -- a shared report opens for others -- so an ungated control
+     * would be offering a reader a link that leads to a refusal. Asked of
+     * mayEdit() against the ROW, which is the same question the edit screen
+     * asks when the link is followed, so the two cannot answer differently.
      *
      * CoreAPI::isCurrentUserCapable() rather than reaching through
      * getCurrentUser() for isCapable(): it is the house way to ask this, it
      * always answers a bool, and it debug-logs the role and the authentication
-     * state -- which is the exact pair that made an ordering bug here visible.
-     * See the call site in renderCustom() for what that ordering is.
+     * state.
      *
-     * @param  array $data    what the target controller returned
-     * @param  array $report  the row being rendered
-     * @return array
+     * @param  array<mixed> $data    what the target controller returned
+     * @param  SavedReport  $report  the row being rendered
+     * @return array<mixed>
      */
     private function withEditAction( array $data, array $report ) {
 
@@ -372,20 +473,33 @@ class Report extends \OWA\Core\Controller {
                   === \OWA\Module\Base\Entity\CustomReport::TYPE_VISUALIZATION;
 
         $link = $is_viz
-            ? array( 'do' => 'base.visualizationEdit', 'visualizationId' => $report['id'] )
-            : array( 'do' => 'base.customReportEdit',  'customReportId'  => $report['id'] );
+            ? [ 'do' => 'base.visualizationEdit', 'visualizationId' => $report['id'] ]
+            : [ 'do' => 'base.customReportEdit',  'customReportId'  => $report['id'] ];
 
-        $data['title_actions'] = array(
-            array(
-                'url'   => \OWA\Core\CoreAPI::supportClassFactory( 'base', 'template' )
+        /*
+         * The link state, so the editor opens on the Property the reader is
+         * looking at, whose custom dimensions it offers. A Template made here
+         * has no link state of its own, so it is given this request's, with
+         * the Property the target's pre() resolved when the URL named none.
+         */
+        $state = array_intersect_key( $this->params, array_flip( \OWA\Core\View::LINK_STATE_KEYS ) );
+
+        if ( ! empty( $data['currentPropertyId'] ) ) {
+
+            $state['propertyId'] = (string) $data['currentPropertyId'];
+        }
+
+        $data['title_actions'] = [
+            [
+                'url'   => ( new \OWA\Core\Template( null, [ 'link_state' => $state ] ) )
                                ->makeLink( $link, true ),
-                'label' => $is_viz ? 'Edit visualization' : 'Edit report',
+                'label' => $is_viz ? \OWA\Core\CoreAPI::t( 'Edit visualization' ) : \OWA\Core\CoreAPI::t( 'Edit report' ),
                 'icon'  => 'fas fa-pencil-alt',
                 // An icon, not a labelled button: the label names the row's own
                 // title, which is right beside it.
                 'iconOnly' => true,
-            ),
-        );
+            ],
+        ];
 
         return $data;
     }
@@ -405,9 +519,9 @@ class Report extends \OWA\Core\Controller {
      * follows it. The star is about the row a reader is looking at; the pencil
      * is about changing it, which fewer of them can do.
      *
-     * @param  array $data    what the target controller returned
-     * @param  array $report  the row being rendered
-     * @return array
+     * @param  array<mixed> $data    what the target controller returned
+     * @param  SavedReport  $report  the row being rendered
+     * @return array<mixed>
      */
     private function withFavoriteAction( array $data, array $report ) {
 
@@ -433,16 +547,16 @@ class Report extends \OWA\Core\Controller {
         $starred = \OWA\Module\Base\Classes\CustomReportFavorites::isFavorite(
             (string) $report['id'], $user_id );
 
-        $star = array(
-            // add_state TRUE, or the round trip drops siteId and period and the
+        $star = [
+            // add_state TRUE, or the round trip drops propertyId and period and the
             // reader lands on a different view of the report than they left.
             // add_nonce TRUE, because the target action demands one.
-            'url' => \OWA\Core\CoreAPI::supportClassFactory( 'base', 'template' )->makeLink(
-                array(
+            'url' => ( new \OWA\Core\Template() )->makeLink(
+                [
                     'do'             => 'base.customReportMarkFavorite',
                     'customReportId' => $report['id'],
-                ), true, '', false, true ),
-            'label'    => $starred ? 'Remove from favorites' : 'Add to favorites',
+                ], true, '', false, true ),
+            'label'    => $starred ? \OWA\Core\CoreAPI::t( 'Remove from favorites' ) : \OWA\Core\CoreAPI::t( 'Add to favorites' ),
             /*
              * Filled when it is one of yours, outline when it is not -- the
              * two styles FA5 ships for the same glyph, so the control reads as
@@ -450,11 +564,31 @@ class Report extends \OWA\Core\Controller {
              */
             'icon'     => $starred ? 'fas fa-star' : 'far fa-star',
             'iconOnly' => true,
-        );
+        ];
 
-        $existing = isset( $data['title_actions'] ) ? (array) $data['title_actions'] : array();
+        $existing = isset( $data['title_actions'] ) ? (array) $data['title_actions'] : [];
 
-        $data['title_actions'] = array_merge( array( $star ), $existing );
+        $data['title_actions'] = array_merge( [ $star ], $existing );
+
+        return $data;
+    }
+
+    /**
+     * "Shared" beside the title of a report everyone with access to its
+     * Property can open, the tag the custom reports list gives it.
+     *
+     * @param  array<mixed> $data    what the target controller returned
+     * @param  SavedReport  $report  the row being rendered
+     * @return array<mixed>
+     */
+    private function withSharedTag( array $data, array $report ) {
+
+        if ( empty( $data['view'] ) || empty( $report['is_shared'] ) ) {
+
+            return $data;
+        }
+
+        $data['title_tags'] = array_merge( (array) ( $data['title_tags'] ?? [] ), [ 'Shared' ] );
 
         return $data;
     }
@@ -465,6 +599,9 @@ class Report extends \OWA\Core\Controller {
      * The same lookup CoreAPI::performAction() does, reused rather than
      * reimplemented: a report that resolves to an action must behave exactly as
      * it did when that action was reached directly.
+     *
+     * @param  string $action <module>.<action>
+     * @return mixed the target's doAction() answer; reportNotResolved()'s when nothing answers to the name
      */
     private function delegateTo( $action ) {
 
@@ -478,15 +615,81 @@ class Report extends \OWA\Core\Controller {
         }
 
         $target = \OWA\Core\Lib::simpleFactory(
-            $action_map['class_name'], $action_map['file'], $this->params );
+            $action_map['class_name'], '', $this->params );
 
-        if ( ! $target || ! method_exists( $target, 'doAction' ) ) {
+        if ( ! $target instanceof \OWA\Core\Controller ) {
 
             return $this->reportNotResolved(
                 $action, 'did not produce a controller', 500 );
         }
 
-        return $target->doAction();
+        return self::forwardTo( $target );
+    }
+
+    /**
+     * @param  string $id
+     * @param  string $error why the definition does not validate
+     * @return string the error page
+     */
+    private function reportCannotBeDrawn( $id, $error ) {
+
+        \OWA\Core\CoreAPI::notice( sprintf( 'Custom report %s cannot be drawn: %s', $id, $error ) );
+
+        \OWA\Core\Response::current()->setStatus( 500 );
+
+        return \OWA\Core\CoreAPI::displayView( [ 'error_msg' => sprintf(
+            \OWA\Core\CoreAPI::t( 'This saved report cannot be drawn: %s Edit the report to fix it.' ),
+            rtrim( $error, '.' ) . '.' ) ], 'base.error' );
+    }
+
+    /**
+     * A drawn report the reader may not view (CustomReports::mayView()) is
+     * answered as not found, as one of another Property is; null otherwise.
+     *
+     * Asked after the target's doAction(). A refusal the target answered
+     * itself is left as it is.
+     *
+     * @param  string       $id
+     * @param  array<mixed> $data   what the target controller returned
+     * @param  SavedReport  $report the row
+     * @return string|null reportNotResolved()'s page
+     */
+    private function notViewable( $id, array $data, array $report ) {
+
+        if ( empty( $data['view'] ) ) {
+
+            return null;
+        }
+
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+
+        if ( \OWA\Module\Base\Classes\CustomReports::mayView(
+                $report,
+                (string) $user->getUserData( 'user_id' ),
+                (bool) \OWA\Core\CoreAPI::isCurrentUserCapable( 'edit_users' ) ) ) {
+
+            return null;
+        }
+
+        return $this->reportNotResolved( $id, 'not found', 404 );
+    }
+
+    /**
+     * Whether the signed-in reader may open this report on this Property:
+     * view_reports on the Property, and the report is theirs, shared, or they
+     * may see every report (CustomReports::mayView()).
+     *
+     * @param  SavedReport $report
+     * @param  string $property_id
+     * @return bool
+     */
+    private function mayOpen( array $report, $property_id ) {
+
+        return \OWA\Module\Base\Classes\CustomReports::mayReportOn( $property_id )
+            && \OWA\Module\Base\Classes\CustomReports::mayView(
+                $report,
+                (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' ),
+                (bool) \OWA\Core\CoreAPI::isCurrentUserCapable( 'edit_users' ) );
     }
 
     /**
@@ -496,6 +699,11 @@ class Report extends \OWA\Core\Controller {
      * renders base.error. Reusing it means an unresolvable report id is
      * indistinguishable from an unresolvable action, which is what it is --
      * and keeps this controller from inventing a second error convention.
+     *
+     * @param  string $id
+     * @param  string $message what is wrong, for the log
+     * @param  int    $status  the HTTP status
+     * @return string|null the error page; null under the CLI
      */
     private function reportNotResolved( $id, $message, $status ) {
 
@@ -507,5 +715,3 @@ class Report extends \OWA\Core\Controller {
     }
 
 }
-
-?>

@@ -8,17 +8,11 @@ require_once __DIR__ . '/ReportCharacterizationHarness.php';
 use OWA\Tests\ReportCharacterizationHarness as Harness;
 
 /**
- * The converted reports render, and rendering them raises nothing.
+ * Every report renders, and rendering it raises nothing.
  *
- * This began as a recording of what 35 report controllers declared, made before
- * any of them moved, so the conversion could be held to it. That recording is
- * retired along with the gate that read it -- see ReportConfigEquivalenceTest
- * for why -- and what is left is the part that never depended on it: these
- * reports are executed, and executing them must stay silent.
- *
- * That silence is worth its own test. These controllers had never been run by
- * any test until this harness existed, and the first CI run turned up three
- * deprecations and a warning that had been there the whole time.
+ * Every report: each definition file in modules/Base/reports, and any report
+ * still implemented by a controller -- asked of the tree rather than of a list
+ * kept beside it, so a new report is run without being added by hand.
  */
 final class ReportCharacterizationTest extends TestCase
 {
@@ -29,10 +23,10 @@ final class ReportCharacterizationTest extends TestCase
      */
     public static function reportProvider(): array
     {
-        $cases = array();
+        $cases = [];
 
         foreach ( Harness::reportNames() as $name ) {
-            $cases[ $name ] = array( $name );
+            $cases[ $name ] = [ $name ];
         }
 
         return $cases;
@@ -53,7 +47,7 @@ final class ReportCharacterizationTest extends TestCase
     {
         $checked = 0;
 
-        foreach ( Harness::CONVERTED as $id => $name ) {
+        foreach ( Harness::definitionIds() as $id ) {
 
             $snapshot = Harness::snapshotConfigured( $id );
 
@@ -80,10 +74,10 @@ final class ReportCharacterizationTest extends TestCase
          */
         $declared = 0;
 
-        foreach ( array_keys( Harness::CONVERTED ) as $id ) {
+        foreach ( Harness::definitionIds() as $id ) {
 
             $definition = json_decode( (string) file_get_contents(
-                OWA_DIR . "modules/Base/reports/$id.json" ), true );
+                \OWA\Core\Env::root() . "/modules/Base/reports/$id.json" ), true );
 
             if ( ! empty( $definition['params'] ) ) {
                 $declared++;
@@ -119,7 +113,7 @@ final class ReportCharacterizationTest extends TestCase
 
             $snap = Harness::snapshot( $name );
 
-            $this->assertSame( array(), $snap['diagnostics'],
+            $this->assertSame( [], $snap['diagnostics'],
                 "$name raised diagnostics while declaring itself: "
                 . implode( ' | ', $snap['diagnostics'] ) );
         }
@@ -136,7 +130,7 @@ final class ReportCharacterizationTest extends TestCase
     public function testTheDiagnosticsGuardActuallyCatchesSomething(): void
     {
         $noisy = new class {
-            public $data = array( 'subview' => 'test.noisy' );
+            public $data = [ 'subview' => 'test.noisy' ];
 
             public function action(): void
             {
@@ -164,11 +158,10 @@ final class ReportCharacterizationTest extends TestCase
      */
     public function testTheHarnessObservesRealControllerWork(): void
     {
-        $snap = Harness::snapshot( 'ReportPages' );
+        $snap = Harness::snapshot( 'pages' );
 
-        // pages is laid out as widgets now: the subview is the grid renderer,
-        // and what used to be top-level metrics/resultsPerPage is the query of
-        // the widget that asks for them. Same values, read where they now live.
+        // pages is laid out as widgets: the subview is the grid renderer, and
+        // metrics/resultsPerPage are the query of the widget that asks for them.
         $this->assertSame( 'base.reportWidgets', $snap['config']['subview'] );
 
         $widgets = $snap['config']['widgets'];

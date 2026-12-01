@@ -1,12 +1,6 @@
 <?php
 namespace OWA\Core\Db;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-
 /**
  * MySQL over PDO: the PDO transport plus the MySQL dialect.
  *
@@ -29,8 +23,8 @@ namespace OWA\Core\Db;
  *         }
  *     }
  *
- * plus `'owa_db_pdo_pgsql' => PdoPgsql::class` in owa_compat_aliases.php, and an
- * install writes `define( 'OWA_DB_TYPE', 'pdo_pgsql' );`.
+ * in Core/Db/PdoPgsql.php -- the token pdo_pgsql names that class by
+ * convention -- and an install writes `define( 'OWA_DB_TYPE', 'pdo_pgsql' );`.
  *
  * The work is the dialect, not the plumbing: MysqlDialect carries the
  * OWA_DTD and OWA_SQL constants OWA compiles its DDL from, and the
@@ -42,6 +36,50 @@ namespace OWA\Core\Db;
 class PdoMysql extends Pdo
 {
     use MysqlDialect;
+
+    /**
+     * The rows streamed from the server, with MySQL's buffered-query mode off
+     * for the one statement: see Db::get_unbuffered_iterator().
+     *
+     * @param  string $sql
+     * @return \Generator<int, array<string, string|null>, mixed, void>
+     */
+    public function get_unbuffered_iterator( $sql ) {
+
+        if ( ! $this->connection_status && ! $this->connect() ) {
+
+            return;
+        }
+
+        $this->e->debug( sprintf( 'Query (unbuffered): %s', $sql ) );
+        $this->num_queries++;
+
+        $statement = null;
+        $this->connection->setAttribute( \PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false );
+
+        try {
+
+            $statement = $this->connection->query( $sql );
+
+            while ( $row = $statement->fetch( \PDO::FETCH_ASSOC ) ) {
+
+                yield $row;
+            }
+
+        } catch ( \Throwable $e ) {
+
+            $this->logQueryError( $e->getMessage(), $sql );
+
+        } finally {
+
+            if ( $statement instanceof \PDOStatement ) {
+
+                $statement->closeCursor();
+            }
+
+            $this->connection->setAttribute( \PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true );
+        }
+    }
 
     protected function dsn() {
 

@@ -13,9 +13,9 @@ const path = require('path');
  * This is the layer that catches object construction breaking before Playwright
  * (which is slower and needs a live page) ever runs.
  *
- * The bundle is a webpack module graph (was a flat concat).
- * `OWA` and `jQuery` are no longer bundle-top-level `var`s reachable from the
- * outer function scope -- reporting-entry.js publishes them onto `window`
+ * The bundle is a webpack module graph. `OWA` and `jQuery` are not
+ * bundle-top-level `var`s reachable from the outer function scope --
+ * reporting-entry.js publishes them onto `window`
  * (window.OWA / window.jQuery), which is what the report templates' inline
  * scripts consume too. So the load harness reads them off window.
  */
@@ -67,13 +67,12 @@ describe('reporting bundle loads under jsdom', () => {
     test('jQuery initializes at the pinned version', () => {
         if (!jq) return;
         expect(typeof jq).toBe('function');
-        // The reporting bundle uses jQuery 3.6.0 (sourced from the npm dep);
-        // jquery-migrate bridges the legacy plugins. The
-        // $.browser/$.curCSS compat shim was DELETED once every plugin went
-        // jQuery-3.x-clean (jQuery-UI -> 1.13.3, Flot -> 0.8.3), so $.browser must
-        // now be ABSENT -- assert it is gone so a shim regression fails loudly.
+        // The reporting bundle uses jQuery 3.6.0 (sourced from the npm dep).
+        // Every plugin it carries runs on jQuery 3 as it is (Flot 0.8.3), so neither jquery-migrate nor the old $.browser shim is
+        // in the bundle.
         expect(jq.fn.jquery).toBe('3.6.0');
         expect(jq.browser).toBeUndefined();
+        expect(jq.migrateVersion).toBeUndefined();
     });
 
     test('the OWA reporting namespace loads with its core members', () => {
@@ -81,7 +80,6 @@ describe('reporting bundle loads under jsdom', () => {
         expect(typeof OWA).toBe('object');
         // Core reporting objects that owa_view wires into every report page.
         expect(typeof OWA.report).toBe('function');
-        expect(typeof OWA.stateManager).toBe('function');
         expect(typeof OWA.getSetting).toBe('function');
         expect(typeof OWA.setSetting).toBe('function');
         expect(typeof OWA.util).toBe('object');
@@ -102,20 +100,5 @@ describe('reporting bundle loads under jsdom', () => {
         expect(inst.dom_id).toBe('owa_report_fixture');
         // Construction-time invariants the report relies on.
         expect(inst.tabs).toEqual({});
-        expect(inst.resultSetExplorers).toEqual({});
-    });
-
-    test('OWA.stateManager constructs and round-trips a state store', () => {
-        if (!OWA) return;
-        let err = null;
-        try {
-            const sm = new OWA.stateManager();
-            expect(typeof sm.registerStore).toBe('function');
-            expect(typeof sm.set).toBe('function');
-            expect(typeof sm.isPresent).toBe('function');
-        } catch (e) {
-            err = e;
-        }
-        expect(err).toBeNull();
     });
 });

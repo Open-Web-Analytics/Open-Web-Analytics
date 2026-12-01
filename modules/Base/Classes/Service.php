@@ -1,68 +1,56 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2008 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Service Class
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2008 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * @phpstan-import-type JobRegistration from \OWA\Core\Module
+ * @phpstan-type MetricDefinition array<string, mixed>
+ * @phpstan-type RestRoute array{class_name: string, conf: array<string, mixed>}
  */
 
 
 class Service extends \OWA\Core\Base {
 
-    var $init = false;
-    var $request;
-    var $state;
-    var $current_user;
-    var $settings;
-    var $maps = array();
-    var $update_required = false;
-    var $install_required = false;
-    var $modules_needing_updates = array();
-    var $modules = array();
-    var $entities = array();
-    var $metrics = array();
-    var $dimensions = array();
-    var $denormalizedDimensions = array();
-    var $browscap;
-    var $geolocation;
-    var $formatters = array();
-    var $restApiRoutes = array();
+    /** @var bool */
+    public $init = false;
+    /** @var \OWA\Core\RequestContainer|null */
+    public $request;
+    /** @var mixed nothing sets it; getState() answers the request's */
+    public $state;
+    /** @var \OWA\Module\Base\Classes\ServiceUser|null */
+    public $current_user;
+    /** @var mixed nothing sets it */
+    public $settings;
+    /** @var array<string, mixed> map name => its values, name => value */
+    public $maps = [];
+    /** @var bool */
+    public $update_required = false;
+    /** @var list<string> */
+    public $modules_needing_updates = [];
+    /** @var array<string, \OWA\Core\Module> name => module */
+    public $modules = [];
+    /** @var array<string, string> entity name => module.entity */
+    public $entities = [];
+    /** @var array<string, list<MetricDefinition>> metric name => its implementations */
+    public $metrics = [];
+    /** @var array<string, array<string, array<string, mixed>>> name => entity => registration */
+    public $denormalizedDimensions = [];
+    /** @var object|null an injected user-agent parser */
+    public $browscap;
+    /** @var \OWA\Module\Base\Classes\Geolocation|null */
+    public $geolocation;
+    /** @var array<string, array<string, array<string, array<string, RestRoute>>>> module => version => route => request method => route */
+    public $restApiRoutes = [];
 
-    function __construct() {
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
-
+    public function __construct() {
     }
 
-    function __destruct() {
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
-    }
-
-    function initializeFramework() {
+    /**
+     * @return void
+     */
+    public function initializeFramework() {
 
         if (!$this->isInit()) {
 
@@ -74,13 +62,11 @@ class Service extends \OWA\Core\Base {
             $this->_loadEntities();
             $this->_loadMetrics();
             $this->_loadDimensions();
-            $this->_loadFormatters();
-            $this->_loadApiMethods();
             $this->_loadEventProcessors();
             $this->setInit();
 
             // setup current user
-            $this->current_user = \OWA\Core\CoreAPI::supportClassFactory('base', 'serviceUser');
+            $this->current_user = new \OWA\Module\Base\Classes\ServiceUser();
             // the 'log_users' config directive relies on this being populated
             $this->current_user->setUserData( 'user_id' ,  $this->request->state->get('u') );
             // load geolocation obj.
@@ -89,48 +75,102 @@ class Service extends \OWA\Core\Base {
 
     }
 
-    function setBrowscap($b) {
+    /**
+     * An explicitly injected parser, which outranks the memo. Handing null
+     * CLEARS the memo, which is what a caller processing a second event with a
+     * different agent needs.
+     *
+     * @param object|null $b
+     * @return void
+     */
+    public function setBrowscap( $b ) {
+
+        if ( $b === null ) {
+
+            $this->browscap        = null;
+            $this->browscap_by_ua  = [];
+
+            return;
+        }
 
         $this->browscap = $b;
     }
 
-    function getBrowscap( $ua = '') {
+    /** @var array<string,object> user agent => its parse */
+    private $browscap_by_ua = [];
 
-        if (empty($this->browscap)) {
-	        
-	        if ( ! $ua ) {
-		        
-		        $ua = $this->request->getServerParam('HTTP_USER_AGENT');
-	        }
-	        
-            $this->browscap = \OWA\Core\CoreAPI::supportClassFactory('base', 'browscap', $ua);
+    /**
+     * The user-agent parse, memoised PER AGENT.
+     *
+     * One parse per distinct agent: a single request parses once however many
+     * properties ask, and a queue drain, which walks many events in one process,
+     * parses once per distinct visitor agent.
+     *
+     * @param  string $ua  the agent to parse; the request's own when empty
+     * @return object
+     */
+    public function getBrowscap( $ua = '' ) {
+
+        // An injected parser wins, so a test can hand over a stub.
+        if ( ! empty( $this->browscap ) ) {
+
+            return $this->browscap;
         }
 
-        return $this->browscap;
+        if ( ! $ua ) {
+
+            $ua = $this->request->getServerParam( 'HTTP_USER_AGENT' );
+        }
+
+        $key = (string) $ua;
+
+        if ( ! isset( $this->browscap_by_ua[ $key ] ) ) {
+
+            $this->browscap_by_ua[ $key ] =
+                \OWA\Core\CoreAPI::supportClassFactory( 'base', 'browscap', $ua );
+        }
+
+        return $this->browscap_by_ua[ $key ];
     }
 
-    function _loadModules() {
+    /**
+     * @return void
+     */
+    public function _loadModules() {
 
         $present_modules = \OWA\Core\CoreAPI::getPresentModules();
-        $am = \OWA\Core\CoreAPI::getActiveModules();
+
+        // OWA's modules first, in getPresentModules()'s order, then the extensions': OWA's register first.
+        $order = array_flip( $present_modules );
+        $am    = array_values( (array) \OWA\Core\CoreAPI::getActiveModules() );
+        usort( $am, static fn ( $a, $b ) => ( $order[ \OWA\Core\Lib::moduleDirName( $a ) ] ?? PHP_INT_MAX )
+            <=> ( $order[ \OWA\Core\Lib::moduleDirName( $b ) ] ?? PHP_INT_MAX ) );
+
+        /*
+         * Not asked on the tracking path (log.php boots with tracking_mode):
+         * a pending update stops nothing there -- only admin screens and the
+         * scheduler act on one -- so the answer would be thrown away.
+         */
+        $check_updates = ! \OWA\Core\CoreAPI::getSetting( 'base', 'tracking_mode' );
 
         foreach ($am as $k => $v) {
-			
-			// active-module names are lowercase runtime names; getPresentModules()
-			// returns on-disk dir names, which are PascalCase (PSR-4). Translate the
-			// runtime name to its dir name for the presence check.
-			if ( in_array( \OWA\Core\Lib::moduleDirName( $v ), $present_modules ) ) {
-	            $m = \OWA\Core\CoreAPI::moduleClassFactory($v);
-	
-	            $this->addModule($m);
-	
-	            // check for schema updates
-	            $check = $m->isSchemaCurrent();
-	
-	            if ($check != true) {
-	                $this->markModuleAsNeedingUpdate($m->name);
-	            }
-			}
+            
+            // active-module names are lowercase runtime names; getPresentModules()
+            // returns on-disk dir names, which are PascalCase (PSR-4). Translate the
+            // runtime name to its dir name for the presence check.
+            if ( in_array( \OWA\Core\Lib::moduleDirName( $v ), $present_modules ) ) {
+                $m = \OWA\Core\CoreAPI::moduleClassFactory($v);
+
+                if ( ! $this->loadModule( $m ) ) {
+
+                    continue;
+                }
+    
+                if ( $check_updates && ! $m->isUpToDate() ) {
+
+                    $this->markModuleAsNeedingUpdate($m->name);
+                }
+            }
         }
 
         // set schema update flag
@@ -139,35 +179,41 @@ class Service extends \OWA\Core\Base {
         }
     }
     
-    function checkForRequiredUpdates() {
-	    \OWA\Core\CoreAPI::debug( \OWA\Core\CoreAPI::configSingleton() );
-	    $am = \OWA\Core\CoreAPI::getActiveModules();
-	    
-	    foreach ($am as $k => $v) {
-		    
-            // check for schema updates
-            $check = $this->modules[ $v ]->isSchemaCurrent();
+    /**
+     * Add a module built for this boot, after those loaded before it. An
+     * extension that declares what one of them registers is refused
+     * (Core\Extensions::clashes()), and nothing of it is registered.
+     *
+     * @param  \OWA\Core\Module $m
+     * @return bool whether it was added
+     */
+    public function loadModule( $m ) {
 
-            if ($check != true) {
-                $this->markModuleAsNeedingUpdate($this->modules[ $v ]->name);
+        if ( \OWA\Core\Extensions::isExtension( $m ) ) {
+
+            $clashes = \OWA\Core\Extensions::clashes( $m, $this->modules );
+
+            if ( $clashes ) {
+
+                \OWA\Core\Extensions::refuse( \OWA\Core\Extensions::dirOf( $m ), implode( ' ', $clashes ) );
+
+                return false;
             }
         }
-        
-        // set schema update flag
-        if (!empty($this->modules_needing_updates)) {
-            $this->setUpdateRequired();
-        }
+
+        $this->addModule( $m );
+
+        return true;
     }
 
-
-    function _loadEntities() {
+    /**
+     * @return void
+     */
+    public function _loadEntities() {
 
         foreach ($this->modules as $k => $module) {
 
             foreach ($module->entities as $entity_k => $entity_v) {
-                // TODO: remove this to make API stateless
-                //$this->entities[] = $module->name.$entity_v;
-                // proper call
                 $this->addEntity($entity_v, $module->name.'.'.$entity_v);
             }
         }
@@ -175,7 +221,10 @@ class Service extends \OWA\Core\Base {
         return;
     }
 
-    function _loadFilters() {
+    /**
+     * @return void
+     */
+    public function _loadFilters() {
 
         foreach ($this->modules as $k => $module) {
 
@@ -183,7 +232,10 @@ class Service extends \OWA\Core\Base {
         }
     }
 
-    function _loadMetrics() {
+    /**
+     * @return void
+     */
+    public function _loadMetrics() {
 
         foreach ($this->modules as $k => $module) {
 
@@ -192,32 +244,22 @@ class Service extends \OWA\Core\Base {
                 $this->metrics = array_merge_recursive( $this->metrics, $module->metrics);
             }
         }
-
-        $metricsByEntityMap = array();
-
-        foreach ( $this->metrics as $metric => $implementations ) {
-
-            foreach ( $implementations as $implementation ) {
-
-                $m = \OWA\Core\CoreAPI::metricFactory( $implementation['class'], $implementation['params']);
-
-                if ( ! $m->isCalculated() ) {
-                    $metricsByEntityMap[ $m->getEntityName() ][ $implementation['name'] ] = $implementation;
-                }
-            }
-        }
-
-        $this->setMap('metricsByEntity', $metricsByEntityMap);
     }
 
-    function getAllMetrics() {
+    /**
+     * @return array<string, list<MetricDefinition>> metric name => its implementations
+     */
+    public function getAllMetrics() {
 
         return $this->metrics;
     }
 
-    function loadCliCommands() {
+    /**
+     * @return void
+     */
+    public function loadCliCommands() {
 
-        $command_map = array();
+        $command_map = [];
 
         foreach ($this->modules as $k => $module) {
 
@@ -230,14 +272,28 @@ class Service extends \OWA\Core\Base {
     }
 
     /**
-     * Commands that must never be scheduled, however they are named.
+     * Commands that must never be scheduled, however they are named, and why.
      *
-     * install and update re-run schema installation and mutate the schema out
-     * from under the running process; reset-secrets rewrites owa-config.php.
      * Checked against the COMMAND rather than the job name, so a friendly label
      * cannot smuggle one past.
      */
-    const NEVER_SCHEDULE = array( 'install', 'update', 'reset-secrets' );
+    const NEVER_SCHEDULE = [
+        'core-install'  => 'Re-runs schema installation, or installs a release by hand: core-update is the scheduled install.',
+        'core-update-schema' => 'Changes the schema underneath the running process.',
+        'reset-secrets' => 'Rewrites owa-config.php.',
+    ];
+
+    /**
+     * The keys an OWA_SCHEDULED_JOBS entry may give, and what each means.
+     * applyConfiguredJobs() copies exactly these onto the job.
+     */
+    const SCHEDULED_JOB_KEYS = [
+        'command'     => 'The CLI command to run. Required for a job OWA does not register itself.',
+        'schedule'    => 'A cron expression, an `@` alias, or `off`. Required for a job OWA does not register itself.',
+        'params'      => 'Arguments passed to the command, as `name => value` pairs: `array( \'days\' => 3 )` runs the command with `days=3`.',
+        'description' => 'A sentence for the System Health screen and `schedule-status`.',
+        'retry'       => 'The job\'s retry policy: `array( \'max_attempts\' => 3, \'backoff\' => array( 60, 300 ) )`, either key alone. Replaces the registered job\'s; the command\'s and the default fill in what it leaves out. See [Retries](#retries).',
+    ];
 
     /**
      * Build the job registry: what modules registered, overlaid with what
@@ -252,13 +308,13 @@ class Service extends \OWA\Core\Base {
      *
      * @return void
      */
-    function loadJobs() {
+    public function loadJobs() {
 
         // The merge validates commands, so the command map must be built first.
         // Both are idempotent.
         $this->loadCliCommands();
 
-        $jobs = array();
+        $jobs = [];
 
         foreach ($this->modules as $k => $module) {
 
@@ -284,8 +340,8 @@ class Service extends \OWA\Core\Base {
      * restate values they did not mean to change is how config drifts away from
      * code.
      *
-     * @param array $jobs  registered jobs, keyed by name
-     * @return array
+     * @param array<string, JobRegistration> $jobs  registered jobs, keyed by name
+     * @return array<string, JobRegistration>
      */
     protected function applyConfiguredJobs( $jobs ) {
 
@@ -309,6 +365,21 @@ class Service extends \OWA\Core\Base {
                 continue;
             }
 
+            // A misspelt key would leave the job on what it was registered
+            // with, as if the entry were not there.
+            $unknown = array_diff( array_map( 'strval', array_keys( $spec ) ), array_keys( self::SCHEDULED_JOB_KEYS ) );
+
+            if ( $unknown ) {
+
+                \OWA\Core\CoreAPI::notice( sprintf(
+                    'OWA_SCHEDULED_JOBS: "%s" has %s, which %s not one of: %s. Skipping the entry.',
+                    $name, implode( ', ', $unknown ), count( $unknown ) === 1 ? 'is' : 'are',
+                    implode( ', ', array_keys( self::SCHEDULED_JOB_KEYS ) )
+                ) );
+
+                continue;
+            }
+
             $known = isset( $jobs[ $name ] );
 
             // A new job has nothing to inherit, so it must say what it runs and
@@ -316,7 +387,7 @@ class Service extends \OWA\Core\Base {
             // separating name from command removes.
             if ( ! $known ) {
 
-                foreach ( array( 'command', 'schedule' ) as $required ) {
+                foreach ( [ 'command', 'schedule' ] as $required ) {
 
                     if ( empty( $spec[ $required ] ) ) {
 
@@ -330,17 +401,36 @@ class Service extends \OWA\Core\Base {
                 }
             }
 
-            $job = $known ? $jobs[ $name ] : array(
-                'name'   => $name,
-                'module' => 'config',
-                'params' => array(),
-            );
+            $job = $known ? $jobs[ $name ] : [
+                'name'        => $name,
+                'module'      => 'config',
+                'params'      => [],
+                'description' => '',
+            ];
 
             $job['source'] = $known ? 'config-override' : 'config';
 
-            if ( isset( $spec['command'] ) )  { $job['command']  = (string) $spec['command']; }
-            if ( isset( $spec['schedule'] ) ) { $job['schedule'] = (string) $spec['schedule']; }
-            if ( isset( $spec['params'] ) )   { $job['params']   = (array) $spec['params']; }
+            // Running while updates are pending belongs to the registered
+            // command; one put in its place does not inherit it.
+            if ( isset( $spec['command'] ) && (string) $spec['command'] !== (string) ( $job['command'] ?? '' ) ) {
+
+                $job['while_updates_pending'] = false;
+            }
+
+            // An unusable policy disables the entry, as any other bad value does.
+            if ( isset( $spec['retry'] ) && ( $problem = RetryPolicy::problem( $spec['retry'] ) ) !== null ) {
+
+                \OWA\Core\CoreAPI::notice( sprintf( 'OWA_SCHEDULED_JOBS: "%s": %s. Skipping it.', $name, $problem ) );
+
+                continue;
+            }
+
+            foreach ( array_keys( self::SCHEDULED_JOB_KEYS ) as $key ) {
+
+                if ( isset( $spec[ $key ] ) ) {
+                    $job[ $key ] = $key === 'params' || $key === 'retry' ? (array) $spec[ $key ] : (string) $spec[ $key ];
+                }
+            }
 
             // A command nothing answers to would otherwise be listed as a
             // healthy job with a next-due time, and only fail silently at
@@ -355,7 +445,7 @@ class Service extends \OWA\Core\Base {
                 continue;
             }
 
-            if ( in_array( $job['command'], self::NEVER_SCHEDULE, true ) ) {
+            if ( isset( self::NEVER_SCHEDULE[ $job['command'] ] ) ) {
 
                 \OWA\Core\CoreAPI::notice( sprintf(
                     'OWA_SCHEDULED_JOBS: "%s" runs %s, which must never be scheduled. Skipping it.',
@@ -372,75 +462,36 @@ class Service extends \OWA\Core\Base {
     }
 
     /**
-     * @param string $name
-     * @return array|false
+     * @return array<string, JobRegistration>  every job, keyed by name
      */
-    function getJob( $name ) {
-
-        return $this->getMapValue('scheduled_jobs', $name);
-    }
-
-    /**
-     * @return array  every job, keyed by name
-     */
-    function getJobs() {
+    public function getJobs() {
 
         $jobs = $this->getMap('scheduled_jobs');
 
-        return is_array( $jobs ) ? $jobs : array();
+        return is_array( $jobs ) ? $jobs : [];
     }
 
-    function _loadApiMethods() {
-
-        $method_map = array();
+    /**
+     * @return void
+     */
+    public function _loadDimensions() {
 
         foreach ($this->modules as $k => $module) {
 
-            if (is_array($module->api_methods)) {
-                $method_map = array_merge($method_map, $module->api_methods);
-            }
-        }
-
-        $this->setMap('api_methods', $method_map);
-    }
-
-    function _loadDimensions() {
-
-        foreach ($this->modules as $k => $module) {
-
-            if (is_array($module->dimensions)) {
-                /*
-                 * Recursive, because dimensions are now keyed name => entity =>
-                 * registration. A flat array_merge would replace a whole name's
-                 * entity map with whichever module was loaded last, reproducing
-                 * inside the merge exactly the loss that registerDimension() no
-                 * longer commits.
-                 */
-                $this->dimensions = array_merge_recursive($this->dimensions, $module->dimensions);
-            }
-
+            // Recursive: dimensions are keyed name => entity => registration.
             if (is_array($module->denormalizedDimensions)) {
 
                 $this->denormalizedDimensions = array_merge_recursive($this->denormalizedDimensions, $module->denormalizedDimensions);
             }
-
-            //print_r($this->denormalizedDimensions);
         }
     }
 
-    function _loadFormatters() {
+    /**
+     * @return void
+     */
+    public function _loadEventProcessors() {
 
-        foreach ($this->modules as $k => $module) {
-
-            if (is_array($module->formatters)) {
-                $this->formatters = array_merge($this->formatters, $module->formatters);
-            }
-        }
-    }
-
-    function _loadEventProcessors() {
-
-        $processors = array();
+        $processors = [];
 
         foreach ($this->modules as $k => $module) {
 
@@ -452,53 +503,82 @@ class Service extends \OWA\Core\Base {
     }
 
     /**
-     * @return \owa_serviceUser
+     * @return \OWA\Module\Base\Classes\ServiceUser
      */
-    function getCurrentUser() {
+    public function getCurrentUser() {
         if (!$this->isInit()) {
             throw new \Exception('Current User Object could only be get if framework is initialized');
         }
         return $this->current_user;
     }
 
-    function getRequest() {
+    /**
+     * @return \OWA\Core\RequestContainer|null
+     */
+    public function getRequest() {
 
         return $this->request;
     }
     
-    function getRestApiRoute( $module, $version, $route_name, $request_method ) {
-	    
-	    if ( array_key_exists( $module, $this->restApiRoutes ) ) {
+    /**
+     * @param  string $module
+     * @param  string $version
+     * @param  string $route_name
+     * @param  string $request_method
+     * @return RestRoute|void nothing when no route is registered
+     */
+    public function getRestApiRoute( $module, $version, $route_name, $request_method ) {
+        
+        if ( array_key_exists( $module, $this->restApiRoutes ) ) {
 
-	    	if ( array_key_exists( $version, $this->restApiRoutes[$module] ) ) {
-		    
-			    if ( array_key_exists( $route_name, $this->restApiRoutes[$module][ $version ] ) ) {
-			    
-			    	if ( array_key_exists( $request_method, $this->restApiRoutes[$module][ $version ][ $route_name ] ) ) {
-		    
-		    			return $this->restApiRoutes[$module][ $version ][ $route_name ][ $request_method ] ;
-		    		}
-		    	}	
-			}
-		}
+            if ( array_key_exists( $version, $this->restApiRoutes[$module] ) ) {
+            
+                if ( array_key_exists( $route_name, $this->restApiRoutes[$module][ $version ] ) ) {
+                
+                    if ( array_key_exists( $request_method, $this->restApiRoutes[$module][ $version ][ $route_name ] ) ) {
+            
+                        return $this->restApiRoutes[$module][ $version ][ $route_name ][ $request_method ] ;
+                    }
+                }
+            }
+        }
     }
     
-    function setRestApiRoute( $module, $version, $route_name, $request_method, $value ) {
-	    
-	    $this->restApiRoutes[$module][$version][ $route_name ][ $request_method ] = $value;
+    /**
+     * @param  string    $module
+     * @param  string    $version
+     * @param  string    $route_name
+     * @param  string    $request_method
+     * @param  RestRoute $value
+     * @return void
+     */
+    public function setRestApiRoute( $module, $version, $route_name, $request_method, $value ) {
+        
+        $this->restApiRoutes[$module][$version][ $route_name ][ $request_method ] = $value;
     }
     
-    function getAllRestApiRoutes() {
-	    
-	    return $this->restApiRoutes;
+    /**
+     * @return array<string, array<string, array<string, array<string, RestRoute>>>>
+     */
+    public function getAllRestApiRoutes() {
+        
+        return $this->restApiRoutes;
     }
 
-    function getState() {
+    /**
+     * @return \OWA\Module\Base\Classes\State
+     */
+    public function getState() {
 
         return $this->request->state;
     }
 
-    function getMapValue($map_name, $name) {
+    /**
+     * @param  string $map_name
+     * @param  string $name
+     * @return mixed the value; false when the map or the name is not there
+     */
+    public function getMapValue($map_name, $name) {
 
         if (array_key_exists($map_name, $this->maps)) {
 
@@ -515,7 +595,11 @@ class Service extends \OWA\Core\Base {
         }
     }
 
-    function getMap($name) {
+    /**
+     * @param  string $name
+     * @return mixed|void the map; nothing when there is none
+     */
+    public function getMap($name) {
 
         if (array_key_exists($name, $this->maps)) {
 
@@ -524,67 +608,136 @@ class Service extends \OWA\Core\Base {
 
     }
 
-    function setMap($name, $map) {
+    /**
+     * @param  string $name
+     * @param  mixed  $map  name => value
+     * @return void
+     */
+    public function setMap($name, $map) {
 
         $this->maps[$name] = $map;
     }
 
-    function setMapValue($map_name, $name, $value) {
+    /**
+     * @param  string $map_name
+     * @param  string $name
+     * @param  mixed  $value
+     * @return void
+     */
+    public function setMapValue($map_name, $name, $value) {
 
         $this->maps[$map_name][$name] = $value;
     }
 
-    function setUpdateRequired() {
+    /**
+     * @return void
+     */
+    public function setUpdateRequired() {
 
         $this->update_required = true;
         return;
     }
 
-    function isUpdateRequired() {
+    /**
+     * @return bool
+     */
+    public function isUpdateRequired() {
 
         return $this->update_required;
     }
 
-    function addModule($module) {
+    /**
+     * Whether a module's SCHEMA is behind: the narrower question the
+     * scheduler asks. An update pending only because a new release has not
+     * been applied (Base\Module::isUpToDate()) leaves the schema as the jobs
+     * expect it, so they keep running.
+     *
+     * @return bool
+     */
+    public function isSchemaUpdateRequired() {
 
-        $this->modules[$module->name] = $module;
+        foreach ( $this->modules as $module ) {
+
+            if ( ! $module->isSchemaCurrent() ) {
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    function markModuleAsNeedingUpdate($name) {
+    /**
+     * @param  \OWA\Core\Module $module
+     * @return void
+     */
+    public function addModule($module) {
+
+        $this->modules[$module->name] = $module;
+
+        // An extension's: what is registered already stays.
+        foreach ( $module->pending_registrations as $r ) {
+
+            if ( $r[0] === 'route' && ! $this->getRestApiRoute( $module->name, $r[1], $r[2], $r[3] ) ) {
+
+                $this->setRestApiRoute( $module->name, $r[1], $r[2], $r[3], $r[4] );
+
+            } elseif ( $r[0] === 'map' && ! isset( $this->maps[ $r[1] ][ $r[2] ] ) ) {
+
+                $this->setMapValue( $r[1], $r[2], $r[3] );
+            }
+        }
+
+        $module->pending_registrations = [];
+    }
+
+    /**
+     * @param  string $name
+     * @return void
+     */
+    public function markModuleAsNeedingUpdate($name) {
 
         $this->modules_needing_updates[] = $name;
     }
 
-    function getModulesNeedingUpdates() {
+    /**
+     * @return list<string>
+     */
+    public function getModulesNeedingUpdates() {
 
         return $this->modules_needing_updates;
     }
 
-
-    function setInstallRequired() {
-        $this->install_required = true;
-    }
-
-    function isInstallRequired() {
-
-        return $this->install_required;
-    }
-
-    function addEntity($entity_name, $class) {
+    /**
+     * @param  string $entity_name
+     * @param  string $class       module.entity
+     * @return void
+     */
+    public function addEntity($entity_name, $class) {
 
         $this->entities[$entity_name] = $class;
     }
 
-    function setInit() {
+    /**
+     * @return void
+     */
+    public function setInit() {
         $this->init = true;
     }
 
-    function isInit() {
+    /**
+     * @return bool
+     */
+    public function isInit() {
 
         return $this->init;
     }
 
-    function getModule($name) {
+    /**
+     * @param  string $name
+     * @return \OWA\Core\Module|false
+     */
+    public function getModule($name) {
 
         if (array_key_exists($name, $this->modules)) {
             return $this->modules[$name];
@@ -594,11 +747,11 @@ class Service extends \OWA\Core\Base {
 
     }
 
-    function getAllModules() {
-        return $this->modules;
-    }
-
-    function getMetricClasses($name) {
+    /**
+     * @param  string $name
+     * @return list<MetricDefinition>|void its implementations; nothing for a name no module registers
+     */
+    public function getMetricClasses($name) {
 
         if (array_key_exists($name, $this->metrics)) {
 
@@ -607,52 +760,16 @@ class Service extends \OWA\Core\Base {
     }
 
     /**
-     * A normalized dimension, optionally the one defined for a given entity.
+     * A module's denormalized dimension. The modules' registries only: a
+     * Property's custom dimensions are never here, and Classes\DimensionRegistry
+     * is what a caller asks.
      *
-     * Called without an entity this answers the LAST registration for the name,
-     * which is what the previously flat registry held after overwriting itself.
-     * That equivalence is deliberate: this change is about retaining the other
-     * registrations, not about changing which one an existing caller resolves.
-     *
-     * Called with an entity it answers that entity's registration, or nothing.
-     * This is the path a second schema generation will use -- one name, several
-     * entities, the caller saying which it means rather than hoping.
+     * @param  string $name
+     * @param  string $entity
+     * @return array<string, mixed>|void the registration; nothing when there is none
      */
-    function getDimension($name, $entity = null) {
+    public function getDenormalizedDimension($name, $entity) {
 
-        if (! array_key_exists($name, $this->dimensions)) {
-            return null;
-        }
-
-        $byEntity = $this->dimensions[$name];
-
-        if ($entity !== null) {
-
-            return array_key_exists($entity, $byEntity) ? $byEntity[$entity] : null;
-        }
-
-        return end($byEntity) ?: null;
-    }
-
-    /**
-     * Every entity a normalized dimension is defined for.
-     *
-     * Nothing consumes this yet. It exists so that scoping can be written and
-     * tested against a real second registration before there is a second schema
-     * generation to depend on it.
-     */
-    function getDimensionEntities($name) {
-
-        if (! array_key_exists($name, $this->dimensions)) {
-            return array();
-        }
-
-        return array_keys($this->dimensions[$name]);
-    }
-
-    function getDenormalizedDimension($name, $entity) {
-
-        //print_r($this->denormalizedDimensions);
         if (array_key_exists($name, $this->denormalizedDimensions)) {
             if (array_key_exists($entity, $this->denormalizedDimensions[$name])) {
                 return $this->denormalizedDimensions[$name][$entity];
@@ -660,33 +777,13 @@ class Service extends \OWA\Core\Base {
         }
     }
 
-    function getFormatter($name) {
-
-        if (array_key_exists($name, $this->formatters)) {
-            return $this->formatters[$name];
-        }
-    }
-
-    function getCliCommandClass($command) {
+    /**
+     * @param  string $command
+     * @return mixed the class that runs it; false when none does
+     */
+    public function getCliCommandClass($command) {
 
         return $this->getMapValue('cli_commands', $command);
     }
 
-    function setCliCommandClass($command, $class) {
-
-        $this->setMapValue('cli_commands', $command, $class);
-    }
-
-    function getApiMethodClass($method_name) {
-
-        return $this->getMapValue('api_methods', $method_name);
-    }
-
-    function setApiMethodClass($method_name, $class) {
-
-        $this->setMapValue('api_methods', $method_name, $class);
-    }
 }
-
-
-?>

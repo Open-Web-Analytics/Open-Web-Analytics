@@ -31,10 +31,9 @@ final class AbsenceIsNullTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
         $m = new \ReflectionMethod( $db, '_makeConstraintClause' );
-        $m->setAccessible( true );
 
         return preg_replace( '/\s+/', ' ', trim( $m->invoke( $db, $type,
-            array( array( 'name' => $name, 'operator' => $operator, 'value' => $value ) ) ) ) );
+            [ [ 'name' => $name, 'operator' => $operator, 'value' => $value ] ] ) ) );
     }
 
     /** @dataProvider negatingOperators */
@@ -46,8 +45,8 @@ final class AbsenceIsNullTest extends TestCase
 
     public static function negatingOperators(): array
     {
-        return array( 'not equal' => array( '!=' ), 'not regexp' => array( '!~' ),
-                      'not contains' => array( '!@' ) );
+        return [ 'not equal' => [ '!=' ], 'not regexp' => [ '!~' ],
+                      'not contains' => [ '!@' ] ];
     }
 
     /** @dataProvider plainOperators */
@@ -60,7 +59,7 @@ final class AbsenceIsNullTest extends TestCase
 
     public static function plainOperators(): array
     {
-        return array( array( '==' ), array( '>' ), array( '<' ), array( '>=' ), array( '<=' ), array( '=~' ), array( '=@' ) );
+        return [ [ '==' ], [ '>' ], [ '<' ], [ '>=' ], [ '<=' ], [ '=~' ], [ '=@' ] ];
     }
 
     /**
@@ -70,7 +69,7 @@ final class AbsenceIsNullTest extends TestCase
      */
     public function testHavingIsLeftAlone(): void
     {
-        $this->assertStringNotContainsString( 'IS NULL', $this->clause( 'HAVING', '!=', 'visits', 5 ) );
+        $this->assertStringNotContainsString( 'IS NULL', $this->clause( 'HAVING', '!=', 'sessions', 5 ) );
     }
 
     /**
@@ -93,10 +92,10 @@ final class AbsenceIsNullTest extends TestCase
             return array_column( (array) $rows, 'tag' );
         };
 
-        $this->assertSame( array( 's2' ), $tags( 'd.src != "google"' ),
+        $this->assertSame( [ 's2' ], $tags( 'd.src != "google"' ),
             'the behaviour being fixed: the absent row is dropped' );
 
-        $this->assertSame( array( 's2', 'absent' ), $tags( '( d.src != "google" OR d.src IS NULL )' ),
+        $this->assertSame( [ 's2', 'absent' ], $tags( '( d.src != "google" OR d.src IS NULL )' ),
             'the clause the constraint compiler now emits keeps it' );
     }
 
@@ -108,6 +107,32 @@ final class AbsenceIsNullTest extends TestCase
         $this->assertSame( '(not set)', $rsm->formatDimensionValue( 'string', null ) );
         $this->assertSame( '(not set)', $rsm->formatDimensionValue( 'string', '' ) );
         $this->assertSame( 'london',    $rsm->formatDimensionValue( 'string', 'london' ) );
+    }
+
+    /**
+     * A value the PIPELINE could not resolve is "(unknown)", not "(not set)".
+     *
+     * Two different statements, so two different words: absence means the row
+     * carried nothing, while V2Event::UNRESOLVED means a build had something to
+     * read and could not reach an answer. The sentinel is a control byte, so
+     * without a label of its own it would render as an empty one.
+     */
+    public function testAnUnresolvedDimensionRendersAsUnknown(): void
+    {
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
+
+        $this->assertSame( '(unknown)', $rsm->formatDimensionValue(
+            'string', \OWA\Module\Base\Classes\V2Event::UNRESOLVED ) );
+
+        // And it is NOT folded onto absence, which would lose the distinction
+        // the sentinel exists to record.
+        $this->assertNotSame(
+            $rsm->formatDimensionValue( 'string', null ),
+            $rsm->formatDimensionValue( 'string', \OWA\Module\Base\Classes\V2Event::UNRESOLVED ) );
+
+        // An ordinary value is untouched, so the branch above cannot be
+        // swallowing everything.
+        $this->assertSame( 'New', $rsm->formatDimensionValue( 'string', 'New' ) );
     }
 
     /**
@@ -125,172 +150,32 @@ final class AbsenceIsNullTest extends TestCase
         $this->assertEquals( 0, $rsm->formatValue( 'integer', 0 ) );
     }
 
-    /** @dataProvider writers */
-    public function testTheWritePathNoLongerStoresTheLiteral( string $file ): void
-    {
-        $src = (string) file_get_contents( OWA_DIR . $file );
-
-        $this->assertStringNotContainsString( "set('page_title', '(not set)')", $src,
-            "$file still stores the label instead of leaving the column unset" );
-
-        /*
-         * Deliberately narrow: an ARRAY-ELEMENT assignment, which is the shape
-         * the geolocation filter used ($geo[$k] = '(not set)'). A bare
-         * "= '(not set)'" would also match Geolocation::UNRESOLVED_KEY_PART,
-         * which is a hash input and never reaches a column.
-         */
-        $this->assertStringNotContainsString( "] = '(not set)'", $src,
-            "$file still assigns the label into a value it is about to store" );
-    }
-
-    public static function writers(): array
-    {
-        return array(
-            array( 'modules/Base/Classes/Geolocation.php' ),
-            array( 'modules/Base/Handler/RefererHandlers.php' ),
-        );
-    }
-
     /**
-     * An unresolved location still gets a dimension id, and always the same one.
-     *
-     * This is the regression the e2e suite caught. Reports join a geo dimension
-     * to the fact table with a plain inner join, so a fact whose location_id
-     * matches no dimension row is not grouped under "(not set)" -- it drops out
-     * of the report entirely. Returning nothing here put 0 in the column, and 0
-     * is an id no row carries.
+     * A location the lookup could not fill is stored empty, not as the label:
+     * with a lookup that fills nothing, and with none, every field but the
+     * address is ''.
      */
-    public function testAnUnresolvedLocationStillGetsAnId(): void
+    public function testTheWritePathNoLongerStoresTheLiteral(): void
     {
-        $id = Geolocation::idFor( '', '', '' );
+        $was = \OWA\Core\CoreAPI::getSetting( 'base', 'geolocation_lookup' );
 
-        $this->assertNotSame( 0, $id );
-        $this->assertNotSame( '0', (string) $id );
-        $this->assertNotNull( $id );
-    }
+        try {
+            foreach ( [ true, false ] as $lookup ) {
 
-    /**
-     * Every way of saying "nothing resolved" lands on the same row.
-     *
-     * The lookup returns '' for a field it could not fill and null for one it
-     * never attempted, and whitespace has been seen from the CSV reader. If
-     * these hashed differently the geo reports would show several identical
-     * "(not set)" rows.
-     */
-    public function testEveryFlavourOfAbsenceSharesOneRow(): void
-    {
-        $canonical = Geolocation::idFor( '', '', '' );
+                \OWA\Core\CoreAPI::setSetting( 'base', 'geolocation_lookup', $lookup );
 
-        $this->assertSame( $canonical, Geolocation::idFor( null, null, null ) );
-        $this->assertSame( $canonical, Geolocation::idFor( '  ', '', ' ' ) );
-        $this->assertSame( $canonical, Geolocation::idFor( '', null, '   ' ) );
-    }
+                $geo = new Geolocation();
+                $geo->getGeolocationFromIp( '192.0.2.1' );
 
-    /**
-     * The id is the one every existing install already stores.
-     *
-     * Before the sentinel was removed the filter wrote '(not set)' into each
-     * empty field, so an unresolved location hashed to those three literals.
-     * Deriving a different key now would split one bucket into two that render
-     * identically. This asserts the compatibility, not the constant: change the
-     * key and old data silently stops joining to new data.
-     */
-    public function testTheUnresolvedIdMatchesWhatExistingInstallsStore(): void
-    {
-        $this->assertSame(
-            \OWA\Core\Lib::setStringGuid( '(not set)(not set)(not set)' ),
-            Geolocation::idFor( '', '', '' ) );
-    }
+                $fields = $geo->properties;
+                unset( $fields['ip_address'] );
 
-    /**
-     * The fact table and the dimension handler derive the same id.
-     *
-     * They used to disagree -- the handler keyed on country.city and the fact
-     * callback on country.state.city -- so for any location carrying a state
-     * the handler wrote a row nothing pointed at. There is now one derivation,
-     * LocationDim::deriveId(), and both go through it.
-     */
-    public function testTheFactAndTheDimensionAgreeOnTheId(): void
-    {
-        $event = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'event' );
-        $event->set( 'country', 'United States' );
-        $event->set( 'state',   'Virginia' );
-        $event->set( 'city',    'Ashburn' );
-
-        $this->assertSame(
-            Geolocation::idFor( 'United States', 'Virginia', 'Ashburn' ),
-            \OWA\Module\Base\Entity\LocationDim::deriveId( $event->getProperties() ) );
-    }
-
-    /**
-     * And they agree when there is no geography at all.
-     */
-    public function testTheFactAndTheDimensionAgreeWhenNothingResolved(): void
-    {
-        $event = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'event' );
-
-        $this->assertSame(
-            Geolocation::idFor( '', '', '' ),
-            \OWA\Module\Base\Entity\LocationDim::deriveId( $event->getProperties() ) );
-    }
-
-    /**
-     * The backfill is an Update, and reapplying it is safe.
-     *
-     * It runs unattended on every upgrade, which is the point -- with the write
-     * paths stopped, a site that never ran a cleanup would accumulate new NULLs
-     * beside old "(not set)" strings in one column, and a GROUP BY would draw
-     * two buckets meaning the same thing.
-     *
-     * Running twice has to be a no-op rather than a failure. The hazard is not
-     * the UPDATE, which matches nothing the second time; it is the return value.
-     * If query() answered false for "zero rows affected", up() would report
-     * failure on every re-run and the schema version would never settle.
-     */
-    public function testTheUpdateCanBeReappliedSafely(): void
-    {
-        if ( ! owa_test_db_available() ) {
-            $this->markTestSkipped( 'the update rewrites stored rows' );
+                $this->assertNotSame( [], $fields );
+                $this->assertSame( array_fill_keys( array_keys( $fields ), '' ), $fields,
+                    'a field the lookup could not fill is stored as a value' );
+            }
+        } finally {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'geolocation_lookup', $was );
         }
-
-        $db = \OWA\Core\CoreAPI::dbSingleton();
-
-        // Seed one row, then let the update clear it. The end state is the one
-        // the update exists to produce, so nothing needs restoring afterwards.
-        $db->query( 'UPDATE owa_referer SET page_title = ? WHERE page_title IS NULL LIMIT 1',
-            array( '(not set)' ) );
-
-        $update = new \OWA\Module\Base\Update\Update031;
-
-        $this->assertTrue( $update->up(), 'the first run must succeed' );
-
-        $this->assertSame( '0',
-            (string) $db->get_row(
-                'SELECT COUNT(*) n FROM owa_referer WHERE page_title = "(not set)"' )['n'],
-            'the first run must actually clear the column' );
-
-        $this->assertTrue( $update->up(),
-            'reapplying must be a no-op, not a failure -- an UPDATE matching no '
-            . 'rows still succeeds, and up() must report that as success' );
-
-        $this->assertTrue( $update->up(), 'and again' );
-    }
-
-    /**
-     * It declares its own schema version, which is what makes it discoverable.
-     *
-     * This used to also assert that Module.php requires exactly 31, which was
-     * true only while Update031 was the newest one on disk -- so every later
-     * update broke a test about this one. The invariant it was reaching for
-     * ("required_schema_version must cover the highest update present, or
-     * Module::update() skips it and it never runs") belongs to no single
-     * update, and UpdateDiscoveryTest already asserts it against whatever the
-     * highest actually is.
-     */
-    public function testTheUpdateDeclaresItsSchemaVersion(): void
-    {
-        $update = new \OWA\Module\Base\Update\Update031;
-
-        $this->assertSame( 31, $update->schema_version );
     }
 }

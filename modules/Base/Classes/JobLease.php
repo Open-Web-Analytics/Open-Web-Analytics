@@ -1,10 +1,5 @@
 <?php
 namespace OWA\Module\Base\Classes;
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
 /**
  * A per-job lock, so a job can never overlap itself.
  *
@@ -31,18 +26,22 @@ class JobLease {
     protected $expires_at = 0;
 
     /**
-     * @param string $job_name
+     * @param string      $job_name
+     * @param string|null $owner one this lease's holder kept, to take back what a run of it that died left
      */
-    function __construct( $job_name ) {
+    public function __construct( $job_name, $owner = null ) {
 
         $this->job_name = (string) $job_name;
 
         // Unique per attempt, so a taker-over and the original holder can never
         // be confused for one another.
-        $this->owner = bin2hex( random_bytes( 8 ) );
+        $this->owner = $owner === null ? bin2hex( random_bytes( 8 ) ) : (string) $owner;
     }
 
     /**
+     * The owner the lease is held as. Read by tests, which compare it with the
+     * lock row.
+     *
      * @return string
      */
     public function getOwner() {
@@ -82,9 +81,8 @@ class JobLease {
      * update: an UPDATE that matches no rows is still a successful statement,
      * and getAffectedRows() would tell us the difference on MySQL only -- which
      * is the portability this whole design is avoiding. The read-back costs one
-     * query on a call that is infrequent by nature, and turns a return value
-     * that could only ever say "the statement ran" into one a long job can act
-     * on by stopping early when it has been superseded.
+     * query on a call that is infrequent by nature, and gives a long job an
+     * answer it can act on by stopping early when it has been superseded.
      *
      * @param int $lease
      * @return bool  false when the lock is no longer ours

@@ -1,16 +1,16 @@
 <?php /** @var \OWA\Core\ViewScope $view */ ?>
-<DIV class="panel_headline"><?php $view->out( $view->headline );?></DIV>
+<h1 class="panel_headline"><?php $view->out( $view->headline );?></h1>
 <div id="panel">
-<div class="owa_panelIntro">A Property is the thing being measured. The Observation Profiles beneath it are the ways it is watched, and each carries its own tracking id.</div>
+<div class="owa_panelIntro"><?php $view->out( \OWA\Core\CoreAPI::t( 'A Property is what reports are about. Its Observation Profiles collect its data, each under its own tracking id.' ) );?></div>
 
-    <form method="POST" action="<?php echo $view->makeLink( array( 'do' => 'base.propertyEdit' ) );?>">
+    <form method="POST" action="<?php echo $view->makeLink( [ 'do' => 'base.propertyEdit' ] );?>">
         <?php echo $view->createNonceFormField( 'base.propertyEdit' );?>
-        <input type="hidden" name="<?php echo $view->getNs();?>propertyId" value="<?php $view->out( $view->property['id'] ?? '' );?>">
+        <input type="hidden" name="propertyId" value="<?php $view->out( $view->property['id'] ?? '' );?>">
 
-        <div class="inline_h3">Name</div>
-        <input class="owa_largeFormField" type="text" size="52" maxlength="70"
-               name="<?php echo $view->getNs();?>name" value="<?php $view->out( $view->property['name'] ?? '' );?>">
-        <span class="form-instructions">What this Property is called. Profiles are grouped under this name.</span>
+        <label class="inline_h3" for="owa_propertyName"><?php $view->out( \OWA\Core\CoreAPI::t( 'Name' ) );?></label>
+        <input class="owa_largeFormField" type="text" size="52" maxlength="70" id="owa_propertyName"
+               name="name" value="<?php $view->out( $view->property['name'] ?? '' );?>">
+        <span class="form-instructions"><?php $view->out( \OWA\Core\CoreAPI::t( 'What this Property is called. Profiles are grouped under this name.' ) );?></span>
         <BR><BR>
 
         <?php
@@ -34,17 +34,16 @@
         $owa_isWeb = $owa_type === \OWA\Module\Base\Entity\Property::TYPE_WEB;
         ?>
 
-        <div class="inline_h3">This Property is</div>
         <?php if ( $owa_isNew ):?>
-        <select class="owa_largeFormField" name="<?php echo $view->getNs();?>propertyType">
+        <label class="inline_h3" for="owa_propertyType"><?php $view->out( \OWA\Core\CoreAPI::t( 'This Property is' ) );?></label>
+        <select class="owa_largeFormField" id="owa_propertyType" name="propertyType">
             <option value="<?php $view->out( \OWA\Module\Base\Entity\Property::TYPE_WEB );?>" selected>
                 <?php $view->out( $owa_types[ \OWA\Module\Base\Entity\Property::TYPE_WEB ] );?>
             </option>
         </select>
-        <span class="form-instructions">Chosen once. It decides which identifier this Property is
-        known by, and every Observation Profile beneath it is set up against that &mdash; so it
-        cannot be changed afterwards. Apps arrive with app stream support.</span>
+        <span class="form-instructions"><?php $view->out( \OWA\Core\CoreAPI::t( 'Chosen once: it sets the identifier this Property is known by, and its Observation Profiles are set up against that identifier. Apps arrive with app stream support.' ) );?></span>
         <?php else:?>
+        <div class="inline_h3"><?php $view->out( \OWA\Core\CoreAPI::t( 'This Property is' ) );?></div>
         <span class="owa_statedValue"><?php $view->out( $owa_types[ $owa_type ] ?? $owa_type );?></span>
         <?php
             /*
@@ -57,19 +56,16 @@
              * belt to that braces.
              */
         ?>
-        <input type="hidden" name="<?php echo $view->getNs();?>propertyType" value="<?php $view->out( $owa_type );?>">
-        <span class="form-instructions">Chosen when this Property was created, and not editable
-        &mdash; every Observation Profile beneath it is set up against the identifier it
-        implies.</span>
+        <input type="hidden" name="propertyType" value="<?php $view->out( $owa_type );?>">
+        <span class="form-instructions"><?php $view->out( \OWA\Core\CoreAPI::t( 'Chosen when this Property was created. It cannot be changed, because the Property\'s Observation Profiles are set up against the identifier it sets.' ) );?></span>
         <?php endif;?>
         <BR><BR>
 
-        <div class="inline_h3">Domain<?php if ( ! $owa_isWeb ):?> <span class="owa_optional">optional</span><?php endif;?></div>
-        <input class="owa_largeFormField" type="text" size="52" maxlength="70"
-               name="<?php echo $view->getNs();?>domain" value="<?php $view->out( $view->property['domain'] ?? '' );?>">
-        <span class="form-instructions">The domain of the website or application being observed.<?php
-            if ( $owa_isWeb ):?> Required: it is the origin a tracking request is accepted or
-        refused on.<?php endif;?></span>
+        <label class="inline_h3" for="owa_propertyDomain"><?php $view->out( \OWA\Core\CoreAPI::t( 'Domain' ) );?><?php if ( ! $owa_isWeb ):?> <span class="owa_optional"><?php $view->out( \OWA\Core\CoreAPI::t( 'optional' ) );?></span><?php endif;?></label>
+        <input class="owa_largeFormField" type="text" size="52" maxlength="70" id="owa_propertyDomain"
+               name="domain" value="<?php $view->out( $view->property['domain'] ?? '' );?>">
+        <span class="form-instructions"><?php $view->out( \OWA\Core\CoreAPI::t( 'The domain of the website or application being observed.' ) );?><?php
+            if ( $owa_isWeb ):?> <?php $view->out( \OWA\Core\CoreAPI::t( 'Required: it is the origin a tracking request is accepted or refused on.' ) );?><?php endif;?></span>
         <?php
             /*
              * No per-field error span here. A refused save on this screen comes
@@ -81,15 +77,38 @@
         ?>
         <BR><BR>
 
-        <div class="inline_h3">Description <span class="owa_optional">optional</span></div>
-        <input class="owa_largeFormField" type="text" size="52"
-               name="<?php echo $view->getNs();?>description" value="<?php $view->out( $view->property['description'] ?? '' );?>">
+        <label class="inline_h3" for="owa_propertyDescription"><?php $view->out( \OWA\Core\CoreAPI::t( 'Description' ) );?> <span class="owa_optional"><?php $view->out( \OWA\Core\CoreAPI::t( 'optional' ) );?></span></label>
+        <input class="owa_largeFormField" type="text" size="52" id="owa_propertyDescription"
+               name="description" value="<?php $view->out( $view->property['description'] ?? '' );?>">
         <BR><BR>
 
-        <input class="owa-button" type="submit" value="Save Property">
+        <?php
+            /*
+             * Settings this Property may set for itself, each showing what it
+             * inherits until its Override switch is on. See
+             * SettingsForm::scopedField().
+             */
+            foreach ( [ 'base.propertyAttribution', 'base.propertyReporting' ] as $owa_set ) {
+
+                echo \OWA\Module\Base\Classes\SettingsForm::scopedFieldSet( // trusted: SettingsForm escapes what it prints
+                    \OWA\Module\Base\Classes\SettingsForm::registeredFieldSet( $owa_set ),
+                    'property', (string) ( $view->property['id'] ?? '' ), '',
+                    is_array( $view->posted ?? null ) ? $view->posted : null );
+            }
+
+            // The tracking tag defaults for this Property's Profiles.
+            foreach ( \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'tracking_tag' ) as $set ) {
+
+                echo \OWA\Module\Base\Classes\SettingsForm::scopedFieldSet( // trusted: SettingsForm escapes what it prints
+                    $set, 'property', (string) ( $view->property['id'] ?? '' ), '',
+                    is_array( $view->posted ?? null ) ? $view->posted : null );
+            }
+        ?>
+
+        <input class="owa-button" type="submit" value="<?php $view->out( \OWA\Core\CoreAPI::t( 'Save Property' ) );?>">
     </form>
 
-<?php if ( ! empty( $view->property['id'] ) && $view->getCurrentUser()->isCapable('edit_sites') ):?>
+<?php if ( ! empty( $view->property['id'] ) && $view->getCurrentUser()->isCapable( 'create_properties' ) ):?>
 <?php
 /*
  * Deleting a Property.
@@ -104,21 +123,23 @@
  */
 ?>
 <div class="owa_dangerZone">
-    <div class="owa_dangerZoneTitle">Delete this Property</div>
+    <div class="owa_dangerZoneTitle"><?php $view->out( \OWA\Core\CoreAPI::t( 'Delete this Property' ) );?></div>
     <div class="owa_dangerZoneBody">
-        This removes the Property and every Observation Profile under it. Those
-        Profiles stop recording and disappear from reporting.
+        <?php $view->out( \OWA\Core\CoreAPI::t( 'This removes the Property and every Observation Profile under it. Those Profiles stop recording and disappear from reporting.' ) );?>
     </div>
     <form method="post">
         <?php echo $view->createNonceFormField('base.propertyDelete');?>
-        <input type="hidden" name="<?php echo $view->getNs();?>propertyId" value="<?php $view->out( $view->property['id'] );?>">
-        <input type="hidden" name="<?php echo $view->getNs();?>action" value="base.propertyDelete">
+        <input type="hidden" name="propertyId" value="<?php $view->out( $view->property['id'] );?>">
+        <input type="hidden" name="action" value="base.propertyDelete">
         <input class="owa-button owa-button-danger" type="submit"
-               name="<?php echo $view->getNs();?>submit_btn" value="Delete Property"
+               name="submit_btn" value="<?php $view->out( \OWA\Core\CoreAPI::t( 'Delete Property' ) );?>"
                data-owa-confirm
-               data-owa-confirm-title="Delete this Property?"
-               data-owa-confirm-body="&ldquo;<?php $view->out( $view->property['name'] ?? '' );?>&rdquo; and its <?php echo (int) ( $view->profileCount ?? 0 );?> Observation Profile(s) stop recording and leave reporting. Everything collected is kept, and it can be restored."
-               data-owa-confirm-proceed="Delete Property">
+               data-owa-confirm-title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Delete this Property?' ) );?>"
+               data-owa-confirm-body="<?php $owa_profiles = (int) ( $view->profileCount ?? 0 ); $view->out( sprintf( \OWA\Core\CoreAPI::tn(
+                   '“%1$s” and its %2$d Observation Profile stop recording and leave reporting. Everything collected is kept.',
+                   '“%1$s” and its %2$d Observation Profiles stop recording and leave reporting. Everything collected is kept.',
+                   $owa_profiles ), $view->property['name'] ?? '', $owa_profiles ) );?>"
+               data-owa-confirm-proceed="<?php $view->out( \OWA\Core\CoreAPI::t( 'Delete Property' ) );?>">
     </form>
 </div>
 <?php endif;?>

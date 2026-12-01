@@ -6,25 +6,24 @@ use PHPUnit\Framework\TestCase;
  * What happens to a request naming an action that resolves to nothing.
  *
  * Every one of these is reachable by anyone who can type a URL, without
- * credentials, so the question is not whether they can be sent but what they
- * are answered with. Until this was fixed the answer was an uncaught exception:
- * HTTP 500 and a PHP fatal in the web server's log, for what is a missing page.
+ * credentials, so the question is what they are answered with: a missing page,
+ * not an uncaught exception (HTTP 500 and a PHP fatal in the web server's log).
  *
- * Two separate defects produced that, and both are covered here -- the action
- * resolver raising with nothing to catch it, and the production error handler
- * registering no exception handler at all.
+ * Both causes are covered here -- the action resolver raising with nothing to
+ * catch it, and the production error handler registering no exception handler.
  */
 final class ActionResolutionTest extends TestCase
 {
     public static function setUpBeforeClass(): void
     {
         require_once __DIR__ . '/bootstrap_owa.php';
+        require_once __DIR__ . '/RecordingResponseSender.php';
     }
 
     protected function setUp(): void
     {
         // Each case asserts the status it produced, so start from a known one.
-        http_response_code(200);
+        \OWA\Core\Response::begin();
     }
 
     /**
@@ -52,6 +51,7 @@ final class ActionResolutionTest extends TestCase
             'base.owa-config',             // hyphen is not an identifier char
             'base.owa.config',             // extra dot
             "base.owa\0config",            // null byte
+            "base.owaconfig\n",            // trailing newline: $ alone would let it through
         ];
 
         foreach ($malformed as $action) {
@@ -100,7 +100,7 @@ final class ActionResolutionTest extends TestCase
 
             \OWA\Core\CoreAPI::actionNotResolved('base.whatever', $code, new \Exception('x'));
 
-            $this->assertSame($code, http_response_code(), "should have set $code");
+            $this->assertSame($code, \OWA\Core\Response::current()->status(), "should have set $code");
         }
     }
 
@@ -132,36 +132,34 @@ final class ActionResolutionTest extends TestCase
     }
 
     /**
-     * The production error handler must register an exception handler.
+     * The error handler must register an exception handler, debug or not.
      *
-     * This is the defect that made the difference between installations: only
-     * the development handler registered one, so the installation facing the
-     * internet was the one where an uncaught exception became a PHP fatal.
+     * Only the 1.x development handler once registered one, so the installation
+     * facing the internet was the one where an uncaught exception became a PHP
+     * fatal.
      */
-    public function testBothErrorHandlersRegisterAnExceptionHandler()
+    public function testTheErrorHandlerRegistersAnExceptionHandler()
     {
         $original = set_exception_handler(null);
 
         try {
-            foreach (['createProductionHandler', 'createDevelopmentHandler'] as $method) {
+            // Clear first. Without this the handler registered by the
+            // bootstrap is still installed, and the assertion below passes
+            // whether or not setHandler() registers anything at all.
+            set_exception_handler(null);
+            $this->assertNull(set_exception_handler(null),
+                'the slot must be empty before the method under test runs');
 
-                // Clear first. Without this the handler registered by the
-                // bootstrap -- or by the previous iteration -- is still
-                // installed, and the assertion below passes whether or not the
-                // method under test registers anything at all.
-                set_exception_handler(null);
-                $this->assertNull(set_exception_handler(null),
-                    'the slot must be empty before the method under test runs');
+            // One path for every install now: OWA_DEBUG changes the log level,
+            // not whether uncaught exceptions are handled.
+            $e = \OWA\Core\CoreAPI::supportClassFactory('base', 'error');
+            $e->setHandler();
 
-                $e = \OWA\Core\CoreAPI::supportClassFactory('base', 'error');
-                $e->$method();
+            $handler = set_exception_handler(null);
 
-                $handler = set_exception_handler(null);
-
-                $this->assertIsArray($handler, "$method must register an exception handler");
-                $this->assertSame('handleUncaughtException', $handler[1],
-                    "$method must register the handler that sets a status code");
-            }
+            $this->assertIsArray($handler, 'setHandler() must register an exception handler');
+            $this->assertSame('handleUncaughtException', $handler[1],
+                'it must be the handler that sets a status code');
 
         } finally {
             set_exception_handler($original);
@@ -175,17 +173,23 @@ final class ActionResolutionTest extends TestCase
      */
     public function testTheUncaughtHandlerLogsAndSetsAServerError()
     {
-        $e = \OWA\Core\CoreAPI::supportClassFactory('base', 'error');
+        $e    = \OWA\Core\CoreAPI::supportClassFactory('base', 'error');
+        $sent = new RecordingResponseSender();
+        \OWA\Core\Response::begin($sent)->setCookie('owa_x', 'v');
 
         ob_start();
         $e->handleUncaughtException(new \Exception('a marker for the log, not the page'));
         $body = ob_get_clean();
 
-        // Under the CLI the status is left alone; the assertion that matters
-        // everywhere is that nothing about the exception reaches the output.
+        // The request ends there: the response is sent, with a 500 and what it already held.
+        $this->assertSame(500, $sent->status);
+        $this->assertSame(['owa_x'], array_column($sent->cookies, 'name'));
+
         $this->assertStringNotContainsString('marker for the log', $body,
             'an exception message must never be written to the response');
         $this->assertStringNotContainsString('Stack trace', $body);
+
+        \OWA\Core\Response::begin();
     }
 
     /**
@@ -206,14 +210,14 @@ final class ActionResolutionTest extends TestCase
 
         $script = "define('OWA_CLI', true);"
                 . "require $bootstrap;"
-                . "http_response_code(200);"
+                . "\\OWA\\Core\\Response::begin();"
                 . "\$page = \\OWA\\Core\\CoreAPI::actionNotResolved('base.whatever', 404, new \\Exception('x'));"
                 . "\$e = \\OWA\\Core\\CoreAPI::supportClassFactory('base', 'error');"
                 . "ob_start();"
                 . "\$e->handleUncaughtException(new \\Exception('cli side'));"
                 . "\$body = ob_get_clean();"
                 . "fwrite(STDOUT, '<<' . base64_encode(json_encode(["
-                . "'page' => \$page, 'body' => \$body, 'status' => http_response_code()"
+                . "'page' => \$page, 'body' => \$body, 'status' => \\OWA\\Core\\Response::current()->status(), 'emitted' => \\OWA\\Core\\Response::current()->emitted()"
                 . "])) . '>>');";
 
         // The child runs the full bootstrap, which needs the database. Where
@@ -239,6 +243,7 @@ final class ActionResolutionTest extends TestCase
         $this->assertSame('', $result['body'], 'the CLI gets no output from the exception handler');
         $this->assertSame(200, $result['status'],
             'neither path may change the status under the CLI');
+        $this->assertFalse($result['emitted'], 'nor send a response');
     }
 
     /**
@@ -260,7 +265,7 @@ final class ActionResolutionTest extends TestCase
 
         foreach ($cases as $action => $expected) {
 
-            http_response_code(200);
+            \OWA\Core\Response::begin();
 
             try {
                 $page = (string) \OWA\Core\CoreAPI::performAction($action, []);
@@ -272,9 +277,75 @@ final class ActionResolutionTest extends TestCase
                 ));
             }
 
-            $this->assertSame($expected, http_response_code(), "$action should answer $expected");
+            $this->assertSame($expected, \OWA\Core\Response::current()->status(), "$action should answer $expected");
             $this->assertStringContainsString('could not be found', $page,
                 "$action should render the error page");
+        }
+    }
+
+    /**
+     * Only the registry resolves an action. Each of these names a real
+     * controller class that a convention lookup would build: base.LoginForm is
+     * the LoginForm controller under a name nobody registered (only
+     * base.loginForm is), and base.partitionsCli an abstract base whose
+     * instantiation is a fatal.
+     */
+    public function testAnUnregisteredNameIsNotResolvedByConvention()
+    {
+        $this->assertTrue(class_exists(\OWA\Module\Base\Controller\LoginForm::class));
+        $this->assertTrue((new \ReflectionClass(\OWA\Module\Base\Controller\PartitionsCli::class))->isAbstract());
+
+        foreach (['base.LoginForm', 'base.partitionsCli'] as $action) {
+
+            $this->assertEmpty(\OWA\Core\CoreAPI::serviceSingleton()->getMapValue('actions', $action),
+                "precondition: $action is not registered");
+
+            \OWA\Core\Response::begin();
+
+            try {
+                $page = (string) \OWA\Core\CoreAPI::performAction($action, []);
+            } catch (\Throwable $t) {
+                $this->fail(sprintf('performAction("%s") raised %s: %s', $action, get_class($t), $t->getMessage()));
+            }
+
+            $this->assertSame(404, \OWA\Core\Response::current()->status(), "$action is a missing page");
+            $this->assertStringContainsString('could not be found', $page);
+        }
+    }
+
+    /** A name that is not a string -- ?owa_do[]=x -- is malformed, not a TypeError. */
+    public function testANonStringNameIsABadRequest()
+    {
+        foreach ([['base.loginForm'], null, 42] as $action) {
+
+            \OWA\Core\Response::begin();
+            \OWA\Core\CoreAPI::performAction($action, []);
+            $this->assertSame(400, \OWA\Core\Response::current()->status(), var_export($action, true));
+        }
+    }
+
+    /**
+     * The request filter on do/action takes what PHP hands it, which for
+     * ?do[]=x is an array. That threw from strpos() while the request was
+     * being read, before anything resolved: a 500 for a malformed URL.
+     */
+    public function testTheRequestFilterTurnsANonStringIntoNothing()
+    {
+        foreach ([['base.loginForm'], ['a' => ['b']], null, 42] as $value) {
+            $this->assertSame('', \OWA\Core\Lib::fileInclusionFilter($value), var_export($value, true));
+        }
+
+        $this->assertSame('base.loginForm', \OWA\Core\Lib::fileInclusionFilter('base.loginForm'));
+    }
+
+    /** The shape check behind the 400/404 split. */
+    public function testWhatCountsAsAnActionName()
+    {
+        $this->assertTrue(\OWA\Core\CoreAPI::isActionName('base.loginForm'));
+        $this->assertTrue(\OWA\Core\CoreAPI::isActionName('my_module.action2'));
+
+        foreach (['base', 'base.', '.x', 'base.a.b', 'base.a-b', "base.a\n", 'base.a/b', '', null, ['base.x']] as $bad) {
+            $this->assertFalse(\OWA\Core\CoreAPI::isActionName($bad), var_export($bad, true));
         }
     }
 
@@ -284,11 +355,11 @@ final class ActionResolutionTest extends TestCase
      */
     public function testARegisteredActionStillResolves()
     {
-        http_response_code(200);
+        \OWA\Core\Response::begin();
 
         $page = (string) \OWA\Core\CoreAPI::performAction('base.loginForm', []);
 
-        $this->assertSame(200, http_response_code(), 'a real action must not be reported missing');
+        $this->assertSame(200, \OWA\Core\Response::current()->status(), 'a real action must not be reported missing');
         $this->assertStringNotContainsString('could not be found', $page);
     }
 }

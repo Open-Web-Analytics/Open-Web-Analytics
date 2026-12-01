@@ -2,7 +2,7 @@
 /**
  * Cross-origin overlay fixture provisioner for the self-host e2e runner.
  *
- * The heatmap overlay and the domstream player are the only genuinely
+ * The heatmap overlay and the recording player are the only genuinely
  * cross-origin consumers of the API: they run on the *tracked* site and fetch
  * from the OWA origin. That is why they used JSONP, and why replacing it with
  * CORS needs proving in a browser rather than with curl.
@@ -10,9 +10,10 @@
  * What a spec needs to do that:
  *
  *   provision   a site whose domain host is 'localhost', a document with click
- *               data, a domstream recording, and a scoped overlay token for
- *               each -- returned along with the ids the spec must assert on
- *   cleanup     remove all of it
+ *               data, a recording, and a scoped overlay token for each --
+ *               returned along with the ids the spec must assert on
+ *   cleanup     remove all of it; with --deactivate-domstream, also switch off
+ *               the Domstream module, which provision reports it switched on
  *
  * The 'localhost' domain is the whole trick. The self-host runner serves one
  * php -S on 127.0.0.1, and http://localhost:PORT is a *different origin* from
@@ -50,6 +51,13 @@ const OVERLAY_DOMAIN      = 'http://localhost';
 const OVERLAY_PAGE_PATH  = '/overlay-e2e-page';
 
 /**
+ * ElementAnchor.hash('#overlay-anchor'): the harness element's anchor. Pinned in
+ * tests/js/ElementAnchor.test.js, so a change to the hash fails there, by name,
+ * rather than here as a blank canvas.
+ */
+const OVERLAY_ANCHOR = '8991926351447641';
+
+/**
  * Where the fixture's clicks landed: x, y, and how many at that point.
  *
  * SOME OF THEM SHARE A COORDINATE, and that is the whole point of the shape.
@@ -66,14 +74,28 @@ const OVERLAY_CLICK_POINTS = [
     ['x' => 100, 'y' => 200, 'n' => 3],
     ['x' => 110, 'y' => 210, 'n' => 1],
     ['x' => 120, 'y' => 220, 'n' => 1],
+    // On the harness's #overlay-anchor, at the middle of its box. The page
+    // coordinate is where the element was in the window these were recorded
+    // in; the heatmap must ignore it and draw them on the element.
+    ['x' => 900, 'y' => 900, 'n' => 2, 'anchor' => OVERLAY_ANCHOR, 'ax' => 500, 'ay' => 500],
 ];
-const OVERLAY_CONSTRAINTS = 'pagePath==' . OVERLAY_PAGE_PATH;
+/*
+ * The heatmap's query, and what its token is bound to.
+ *
+ * eventName==click is part of it: the heatmap groups by clickX and clickY, and
+ * without the filter every non-click row of the page folds into one bucket at
+ * NULL,NULL. The overlay token is minted over this exact string, so the constant
+ * is what keeps the mint and the request in step.
+ */
+const OVERLAY_CONSTRAINTS = 'pagePath==' . OVERLAY_PAGE_PATH . ',eventName==click';
+const OVERLAY_HEATMAP_METRICS = 'eventCount';
 
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
-new owa(['tracking_mode' => true, 'instance_role' => 'logger']);
+require_once(dirname(__DIR__) . '/DomstreamFixtures.php');
+new owa(['tracking_mode' => true, 'request_type' => 'tracking']);
 
-$connected_db = (string) owa_coreAPI::getSetting('base', 'db_name');
+$connected_db = (string) \OWA\Core\CoreAPI::getSetting('base', 'db_name');
 $allowed_db   = getenv('OWA_E2E_DB_NAME') ?: SCRATCH_DB_SENTINEL;
 
 if ($connected_db !== $allowed_db) {
@@ -87,9 +109,9 @@ $cmd = $argv[1] ?? '';
 
 switch ($cmd) {
     case 'provision': out(provision()); break;
-    case 'cleanup':   out(cleanup());   break;
+    case 'cleanup':   out(cleanup(($argv[2] ?? '') === '--deactivate-domstream'));   break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: provision | cleanup\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: provision | cleanup [--deactivate-domstream]\n");
         exit(2);
 }
 
@@ -100,11 +122,11 @@ function out(array $result): void
 
 function db()
 {
-    return owa_coreAPI::dbSingleton();
+    return \OWA\Core\CoreAPI::dbSingleton();
 }
 
 /**
- * A site at localhost, a document with clicks, a domstream, and a scoped token
+ * A site at localhost, a document with clicks, a recording, and a scoped token
  * for each overlay.
  */
 function provision(): array
@@ -113,70 +135,88 @@ function provision(): array
 
     $site_id = md5(OVERLAY_DOMAIN);
 
-    $s = owa_coreAPI::entityFactory('base.site');
-    $s->set('id', $s->generateId($site_id));
-    $s->set('site_id', $site_id);
-    $s->set('domain', OVERLAY_DOMAIN);
-    $s->set('name', 'OWA overlay cross-origin e2e site');
-    $s->set('description', FIXTURE_TAG);
-    $s->create();
+    /*
+     * THROUGH SiteManager, because a site needs a PROPERTY: a cube belongs to
+     * a Property, and createNewSite() is what mints one -- a site IS an
+     * Observation Profile. A hand-built row has property_id empty, so
+     * buildOverlayCube() would find no Property and provision() would refuse.
+     *
+     * Idempotent, and it recognises an existing site, so cleanup() having run
+     * first is not a precondition.
+     */
+    $sm = \OWA\Core\CoreAPI::supportClassFactory('base', 'siteManager');
+    $sm->createNewSite(OVERLAY_DOMAIN, 'OWA overlay cross-origin e2e site',
+        FIXTURE_TAG, '', $site_id);
 
     // A user for the token to name. The token carries this user's privileges,
     // scoped to one action and one resource.
     $user_id = FIXTURE_TAG . '-admin@owatest.example.com';
-    $u = owa_coreAPI::entityFactory('base.user');
+    $u = \OWA\Core\CoreAPI::entityFactory('base.user');
     $u->createNewUser($user_id, 'admin', 'pw-' . FIXTURE_TAG, $user_id, 'OWA overlay e2e admin');
     $u->load($u->generateId($user_id), 'user_id');
 
-    $document_id    = (string) sprintf('%d', crc32(FIXTURE_TAG . '-doc') + 4000000000);
-    $domstream_guid = (string) sprintf('%d', crc32(FIXTURE_TAG . '-ds') + 4000000000);
+    $recording_id = (string) sprintf('%d', crc32(FIXTURE_TAG . '-ds') + 4000000000);
 
     /*
-     * A real document row, which this fixture did not need before.
+     * NO DOCUMENT ROW, and no owa_click rows either.
      *
-     * The heatmap is an ordinary dimensional query now -- domClicks grouped by
-     * clickX and clickY, constrained on pagePath -- and pagePath resolves
-     * through document_id, so the clicks are reached BY JOINING to the document.
-     * Seeding clicks against an invented id used to be enough because the old
-     * clicks report selected on document_id directly; now it would join to
-     * nothing and the overlay would fetch an empty result set that still
-     * answered 201, which is the shape of a test that passes for the wrong
-     * reason.
+     * The heatmap is an ordinary dimensional query -- eventCount grouped by clickX
+     * and clickY, constrained on pagePath and eventName -- and every one of those
+     * is a COLUMN on the click row itself, so there is nothing to join to and
+     * nothing to pre-create.
+     *
+     * The clicks are seeded THROUGH logEvent below, so the specs run over data a
+     * tracked site can produce.
      */
-    $doc = owa_coreAPI::entityFactory('base.document');
-    $doc->set('id', $document_id);
-    $doc->set('url', OVERLAY_DOMAIN . OVERLAY_PAGE_PATH);
-    $doc->set('uri', OVERLAY_PAGE_PATH);
-    $doc->set('page_type', 'page');
-    $doc->create();
 
-    seedClicks($site_id, $document_id);
-    seedDomstream($site_id, $domstream_guid);
+    seedClicks($site_id);
 
-    // The player's route is registered by the Domstream module, and a stock
+    /*
+     * And the cube the heatmap's query reads. Refuses loudly rather than letting
+     * the overlay fetch an empty result that still answers 201.
+     */
+    $cube = buildOverlayCube($site_id);
+
+    if (! empty($cube['status'])) {
+        fwrite(STDERR, "[overlay_e2e_helper] cube not built: {$cube['status']}\n");
+        exit(4);
+    }
+    // The player's route and tables are the Domstream module's, and a stock
     // install activates 'base' only (Settings.php: 'modules' => array('base')).
-    // Without this the /domstreams route simply does not exist, and the request
+    // Without this the overlay/recording route simply does not exist, and the request
     // fails during authentication rather than at routing -- the API answers 401
     // "Not authenticated", which reads as a broken credential and is not one.
     // Worth stating because it cost a real debugging detour: the heatmap half of
-    // this spec passed throughout, since 'reports' is a Base route.
-    $domstream_was_active = (bool) owa_coreAPI::getSetting('domstream', 'is_active');
+    // this spec passed throughout, since 'clicks' is a Base route.
+    //
+    // INSTALLED, not merely activated: activation flips is_active and creates
+    // no tables, which is what the admin UI and cmd=activate both avoid.
+    $domstream_was_active = (bool) \OWA\Core\CoreAPI::getSetting('domstream', 'is_active');
 
     if (!$domstream_was_active) {
-        owa_coreAPI::activateModule('domstream');
+        \OWA\Core\CoreAPI::installModule('domstream');
     }
+
+    seedRecording($site_id, $recording_id);
 
     return [
         'site_id'        => $site_id,
         'domain'         => OVERLAY_DOMAIN,
         'user_id'        => $user_id,
-        'document_id'    => $document_id,
-        'domstream_guid' => $domstream_guid,
-        'clicks'         => countRows('owa_click', $site_id),
+        /*
+         * No document_id: the heatmap's query joins nothing -- page_path and
+         * page_location are columns on the click row.
+         */
+        'recording_id'   => $recording_id,
+        'clicks'         => countClickEvents($site_id),
         // How many DISTINCT points those clicks land on. Fewer than the clicks
         // themselves, which is what lets the spec assert they were weighted
         // rather than merely returned.
         'click_points'   => count(OVERLAY_CLICK_POINTS),
+        // Clicks on the harness's #overlay-anchor, which the heatmap draws on the
+        // element; the rest have no anchor and were recorded at 1200px.
+        'anchored_clicks' => array_sum(array_map(fn($p) => isset($p['anchor']) ? $p['n'] : 0, OVERLAY_CLICK_POINTS)),
+        'anchor'          => OVERLAY_ANCHOR,
         'domstream_module_activated' => !$domstream_was_active,
         // Scoped tokens: one action, one resource, minutes. Minted here because
         // only the server can sign them.
@@ -189,61 +229,175 @@ function provision(): array
          * request parameter is being pinned -- so this is the same guarantee,
          * on the parameter that now exists.
          */
+        /*
+         * A token is also bound to the Profile, metrics and dimensions of the
+         * query, so the heatmap's is minted for the query the launcher builds.
+         */
+        'heatmap_metrics'    => OVERLAY_HEATMAP_METRICS,
+        'heatmap_dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
         'heatmap_token'  => \OWA\Core\OverlayToken::mint(
-            $user_id, 'reports', 'constraints', OVERLAY_CONSTRAINTS, 600
+            $user_id, 'clicks', 'constraints', OVERLAY_CONSTRAINTS, 600,
+            [
+                'siteId'     => $site_id,
+                'metrics'    => OVERLAY_HEATMAP_METRICS,
+                'dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
+            ]
         ),
         'player_token'   => \OWA\Core\OverlayToken::mint(
-            $user_id, 'domstreams', 'domstream_guid', $domstream_guid, 600
+            $user_id, 'recording', 'recording_id', $recording_id, 600,
+            [ 'siteId' => $site_id ]
         ),
     ];
 }
 
 /**
- * Click rows for the heatmap to plot. Written directly: the point of the spec
- * is the fetch, not the ingestion path, which tracker-beacon.spec.js covers.
+ * Clicks for the heatmap to plot, through the real beacon.
+ *
+ * WRITTEN AS base.click ROWS BEFORE, on the reasoning that the spec is about the
+ * fetch and not the ingestion path. That reasoning held while logEvent() wrote
+ * owa_click; the v1 chain is unregistered now, so those rows are somewhere no
+ * query reaches and the fixture was proving the overlay could read a table no
+ * visitor writes to.
+ *
+ * Each point is its own session, so a click contributes to the coordinate grid
+ * without a page view having to exist for it -- which is also the honest shape:
+ * the heatmap plots clicks, not pages.
  */
-function seedClicks(string $site_id, string $document_id): void
+function seedClicks(string $site_id): void
 {
+    $rc  = \OWA\Core\CoreAPI::requestContainerSingleton();
     $now = time();
     $i   = 0;
+
+    // The heatmap asks for today, so no click is stamped before today began:
+    // seeded in the first seconds after midnight, the last of them would
+    // otherwise land on yesterday and drop out of the result.
+    $today = new \OWA\Module\Base\Classes\TimePeriod();
+    $today->set('today');
+    $start = (int) $today->startDate->getTimestamp();
 
     foreach (OVERLAY_CLICK_POINTS as $point) {
 
         for ($k = 0; $k < $point['n']; $k++) {
 
-            $c = owa_coreAPI::entityFactory('base.click');
-            $c->set('id', $c->generateId(FIXTURE_TAG . '-click-' . $i));
-            $c->set('site_id', $site_id);
-            $c->set('document_id', $document_id);
-            $c->set('timestamp', $now - $i);
-            $c->set('yyyymmdd', (int) date('Ymd', $now));
-            $c->set('click_x', $point['x']);
-            $c->set('click_y', $point['y']);
-            $c->set('page_width', 1200);
-            $c->set('page_height', 800);
-            $c->create();
+            $rc->setTimestamp(max($now - $i, $start));
+
+            $url = OVERLAY_DOMAIN . OVERLAY_PAGE_PATH;
+
+            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $event->setEventType('dom.click');
+            $event->setProperties([
+                'site_id'         => $site_id,
+                'session_id'      => overlayGuid(),
+                'visitor_id'      => overlayGuid(),
+                'guid'            => overlayGuid(),
+                'page_url'        => $url,
+                'page_location'   => $url,
+                'page_title'      => 'Overlay e2e page',
+                'HTTP_USER_AGENT' => $_SERVER['HTTP_USER_AGENT'],
+                'ip_address'      => '203.0.113.44',
+                'target_url'      => $url . '#overlay',
+                'click_x'         => $point['x'],
+                'click_y'         => $point['y'],
+                'page_width'      => 1200,
+                'page_height'     => 800,
+                'dom_element_id'  => 'overlay-target',
+                'dom_element_tag' => 'a',
+            ] + (isset($point['anchor']) ? [
+                'element_anchor'  => $point['anchor'],
+                'anchor_x'        => $point['ax'],
+                'anchor_y'        => $point['ay'],
+            ] : []));
+
+            \OWA\Core\CoreAPI::logEvent('dom.click', $event);
 
             $i++;
         }
     }
+
+    $rc->setTimestamp($now);
 }
 
-function seedDomstream(string $site_id, string $domstream_guid): void
+/** Click rows stored for this site, counted where a real click lands. */
+function countClickEvents(string $site_id): int
 {
-    $now = time();
+    $db  = db();
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
 
-    $d = owa_coreAPI::entityFactory('base.domstream');
-    $d->set('id', $d->generateId(FIXTURE_TAG . '-ds'));
-    $d->set('site_id', $site_id);
-    $d->set('domstream_guid', $domstream_guid);
-    $d->set('timestamp', $now);
-    $d->set('yyyymmdd', (int) date('Ymd', $now));
-    $d->set('duration', 12);
-    $d->set('stream', json_encode([
-        ['type' => 'mousemove', 'x' => 10, 'y' => 20, 'ts' => 0],
-        ['type' => 'mousemove', 'x' => 30, 'y' => 40, 'ts' => 1],
-    ]));
-    $d->create();
+    $rows = $db->get_results(sprintf(
+        "SELECT COUNT(*) AS c FROM %s WHERE site_id = '%s' AND event_type = 'click'",
+        $raw, $db->prepare($site_id)));
+
+    return is_array($rows) && $rows ? (int) ((array) $rows[0])['c'] : 0;
+}
+
+/** Numeric GUID in the tracker's format (BIGINT-safe). */
+function overlayGuid(): string
+{
+    return ((string) time())
+        . str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT)
+        . str_pad((string) random_int(0, 999), 3, '0', STR_PAD_LEFT);
+}
+
+/**
+ * The cube, which is what the heatmap's query reads.
+ *
+ * Raw alone is not enough: every report goes through the cube, so a fixture that
+ * seeds raw and stops hands the overlay an empty result that still answers 201,
+ * and a test passing for the wrong reason.
+ */
+function buildOverlayCube(string $site_id): array
+{
+    $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+    $site->load($site_id, 'site_id');
+
+    $property_id = (string) $site->get('property_id');
+
+    if (! $property_id) {
+        return ['status' => 'no property on the overlay fixture site'];
+    }
+
+    $db  = db();
+    $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
+
+    $span = $db->get_row(sprintf(
+        "SELECT MIN(yyyymmdd) AS lo, MAX(yyyymmdd) AS hi FROM %s WHERE site_id = '%s'",
+        $raw, $db->prepare($site_id)));
+
+    if (empty($span['lo'])) {
+        return ['status' => 'no raw rows to build from'];
+    }
+
+    if (! $db->tableExists(\OWA\Module\Base\Classes\Cube\Cubes::tableFor($property_id))
+        && ! \OWA\Module\Base\Classes\Cube\Cubes::create($property_id)) {
+        return ['status' => 'could not create the cube'];
+    }
+
+    $builder = new \OWA\Module\Base\Classes\Cube\Builder($property_id);
+    $rows    = 0;
+
+    foreach ($builder->partitions((int) $span['lo'], (int) $span['hi']) as $partition) {
+
+        $result = $builder->rebuild($partition);
+
+        if (empty($result['ok'])) {
+            return ['status' => 'partition ' . $partition['name'] . ' failed to build'];
+        }
+
+        $rows += (int) $result['rows'];
+    }
+
+    return ['property' => $property_id, 'rows_built' => $rows];
+}
+
+function seedRecording(string $site_id, string $recording_id): void
+{
+    DomstreamFixtures::chunk($site_id, [
+        'recording_id'  => $recording_id,
+        'page_location' => OVERLAY_DOMAIN . OVERLAY_PAGE_PATH,
+        'page_path'     => OVERLAY_PAGE_PATH,
+        'duration_ms'   => 1000,
+    ], [[0, 'm', 10, 20], [500, 'm', 20, 20], [100, 'c', 30, 40, 'a', 'overlay-anchor', '']]);
 }
 
 function countRows(string $table, string $site_id): int
@@ -257,12 +411,24 @@ function countRows(string $table, string $site_id): int
     return (int) ($row['n'] ?? 0);
 }
 
-function cleanup(): array
+function cleanup(bool $deactivate_domstream = false): array
 {
     $site_id = md5(OVERLAY_DOMAIN);
     $removed = [];
 
-    foreach (['owa_click', 'owa_domstream'] as $table) {
+    $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+    $site->load($site_id, 'site_id');
+
+    if ($site->get('property_id')) {
+        $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor((string) $site->get('property_id'));
+        try { db()->query('DROP TABLE IF EXISTS ' . $table); } catch (\Throwable $e) {}
+    }
+
+    DomstreamFixtures::deleteSite($site_id);
+    $removed['recordings'] = 'cleared';
+
+    foreach ([\OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName(),
+              'owa_click'] as $table) {
         $db = db();
         $db->deleteFrom($table);
         $db->where('site_id', $site_id);
@@ -276,16 +442,20 @@ function cleanup(): array
     $db->executeQuery();
     $removed['owa_site'] = 'cleared';
 
-    $u = owa_coreAPI::entityFactory('base.user');
+    $u = \OWA\Core\CoreAPI::entityFactory('base.user');
     $u->delete(FIXTURE_TAG . '-admin@owatest.example.com', 'user_id');
     $removed['owa_user'] = 'cleared';
 
-    // Put the install back to the base-only default this fixture found it in.
+    // Put the install back to the base-only default this fixture found it in --
+    // only when provision() was what switched the module on. provision() runs
+    // this first, and another spec's seeder may have installed it.
     // persistSetting(..., false) removes the key from the settings blob rather
     // than storing a false, which is exactly the state an unactivated module is
     // in -- see the settings-blob falsy-write behaviour.
-    owa_coreAPI::deactivateModule('domstream');
-    $removed['domstream_module'] = 'deactivated';
+    if ($deactivate_domstream) {
+        \OWA\Core\CoreAPI::deactivateModule('domstream');
+        $removed['domstream_module'] = 'deactivated';
+    }
 
     return ['status' => 'cleaned', 'removed' => $removed];
 }

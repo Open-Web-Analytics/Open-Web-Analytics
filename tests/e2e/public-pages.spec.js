@@ -18,12 +18,8 @@ test.describe('the signed-out pages', () => {
     test.use({ storageState: { cookies: [], origins: [] } });
 
     /**
-     * THE MARKUP THAT WAS THERE.
-     *
-     * The reset form closed a table that was never opened -- </TD></TR>, a
-     * <TR>, then </TABLE> -- left behind when it stopped being a table, and
-     * browsers dropped the stray tags silently. Both it and the set-password
-     * form were wrapped in "spiffy" rounded-corner spans.
+     * THE MARKUP: no stray table tags, and no "spiffy" rounded-corner
+     * spans, on the reset and set-password forms.
      */
     test('none of the old markup survives', async ({ page }) => {
         for (const action of ['base.loginForm', 'base.passwordResetForm']) {
@@ -33,6 +29,18 @@ test.describe('the signed-out pages', () => {
             await expect(page.locator('.spiffy')).toHaveCount(0);
             await expect(page.locator('.owa_publicCard table')).toHaveCount(0);
             await expect(page.locator('.owa_publicCard td')).toHaveCount(0);
+        }
+    });
+
+    /** The footer names the product, right-aligned, with no version for a visitor. */
+    test('the footer is the product name, right-aligned, without a version', async ({ page }) => {
+        for (const action of ['base.loginForm', 'base.passwordResetForm']) {
+            await page.goto(`?owa_do=${action}`, { waitUntil: 'networkidle' });
+
+            const footer = page.locator('.owa_publicFooter');
+
+            expect((await footer.innerText()).trim()).toBe('Open Web Analytics');
+            await expect(footer).toHaveCSS('text-align', 'right');
         }
     });
 
@@ -48,21 +56,20 @@ test.describe('the signed-out pages', () => {
         // The same button the rest of the application uses.
         const button = page.locator('.owa_publicSubmit');
 
-        const background = await button.evaluate((el) => getComputedStyle(el).backgroundColor);
+        const background = () => button.evaluate((el) => getComputedStyle(el).backgroundColor);
 
-        expect(background).toBe('rgb(255, 165, 0)');
+        // The logo's orange darkened until white on it reads at 4.5:1 (owa.css).
+        expect(await background()).toBe('rgb(180, 83, 9)');
 
-        /*
-         * White at rest, blue on hover. It used to go BLACK on hover, which is
-         * not a colour used anywhere else on these screens.
-         */
+        // White at rest and on hover, where the fill darkens.
         expect(await button.evaluate((el) => getComputedStyle(el).color))
             .toBe('rgb(255, 255, 255)');
 
         await button.hover();
 
         expect(await button.evaluate((el) => getComputedStyle(el).color))
-            .toBe('rgb(26, 95, 138)');
+            .toBe('rgb(255, 255, 255)');
+        expect(await background()).toBe('rgb(146, 64, 14)');
     });
 
     /**
@@ -104,6 +111,7 @@ test.describe('the signed-out pages', () => {
      * Every hidden field a controller reads is still posted.
      *
      * `action` routes the post, `go` is where a login from a deep link lands,
+     * `nonce` is what base.login checks the form came from this browser by,
      * and `k` is the passkey that identifies the account on the set-password
      * page -- there is no session there, so it is the only thing that does.
      */
@@ -112,6 +120,7 @@ test.describe('the signed-out pages', () => {
 
         await expect(page.locator('input[name$="action"]')).toHaveValue('base.login');
         await expect(page.locator('input[name$="go"]')).toHaveCount(1);
+        await expect(page.locator('input[name="nonce"]')).toHaveCount(1);
     });
 
     test('the reset form still carries its action', async ({ page }) => {

@@ -1,6 +1,7 @@
 {
     "title": "Ecommerce",
-    "metrics": "visits,transactions,transactionRevenue,ecommerceConversionRate,revenuePerVisit,revenuePerTransaction",
+    "description": "Transactions, revenue and e-commerce conversion rate, with revenue by channel, the top orders and revenue by attributed source.",
+    "metrics": "sessions,transactions,transactionRevenue,ecommerceConversionRate,revenuePerSession,revenuePerTransaction",
     "widgets": [
         {
             "type": "trend",
@@ -10,45 +11,49 @@
                 "dimensions": "date",
                 "sort": "date"
             },
-            "chartMetric": "transactions",
-            "headline": "There were {transactions.formatted} {transactions|transaction|transactions} completed."
+            "chartMetric": "transactions"
         },
         {
             "type": "grid-card",
-            "id": "productName",
-            "container": "productNameExplorer",
-            "title": "Top Products",
+            "id": "revenueByChannel",
+            "container": "revenue-by-channel",
+            "title": "Revenue by Channel",
             "colspan": 6,
             "query": {
-                "metrics": "lineItemRevenue",
-                "dimensions": "productName",
-                "sort": "lineItemRevenue-"
+                "metrics": "transactionRevenue",
+                "dimensions": "attributedChannel",
+                "sort": "transactionRevenue-"
             },
             "more": {
-                "reportId": "products",
-                "label": "View Full Report \u00bb"
+                "reportId": "channels"
+            }
+        },
+        {
+            "type": "grid-card",
+            "id": "topOrders",
+            "container": "top-orders",
+            "title": "Top Orders",
+            "colspan": 6,
+            "compare": false,
+            "query": {
+                "metrics": "transactionRevenue",
+                "dimensions": "transactionId",
+                "sort": "transactionRevenue-"
+            },
+            "more": {
+                "reportId": "transactions"
             }
         },
         {
             "type": "grid",
-            "id": "source",
+            "id": "attributedSource",
             "container": "sourceExplorer",
             "title": "Revenue by Source",
-            "colspan": 6,
             "query": {
                 "metrics": "transactions,transactionRevenue",
-                "dimensions": "source",
+                "dimensions": "attributedSource",
                 "sort": "transactionRevenue-",
                 "resultsPerPage": 5
-            },
-            "link": {
-                "linkColumn": "source",
-                "template": {
-                    "do": "base.report",
-                    "reportId": "sources",
-                    "source": "%s"
-                },
-                "valueColumns": "source"
             }
         }
     ]

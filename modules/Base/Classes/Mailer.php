@@ -1,52 +1,36 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\SMTP;
 use PHPMailer\PHPMailer\Exception;
 
 /**
  * phpmailer wrapper class
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class Mailer {
-        
-    var $mailer;
+
+    /**
+     * Seconds PHPMailer waits on the SMTP server, per connect and per reply.
+     * Its own default is 300, and the request or job that sends a mail waits
+     * for it.
+     */
+    const TIMEOUT = 10;
+
+    /** @var PHPMailer */
+    public $mailer;
 
     /**
      * Constructor
      *
-     * @return \owa_mailer
+     * @return \OWA\Module\Base\Classes\Mailer
      * @throws \PHPMailer\PHPMailer\Exception
      */
-    function __construct() {
+    public function __construct() {
         
         $this->mailer = new PHPMailer( true );
+        $this->mailer->Timeout = self::TIMEOUT;
 
         $from = \OWA\Core\CoreAPI::getSetting( 'base', 'mailer-from' );
 
@@ -57,8 +41,7 @@ class Mailer {
             // and the shipped default is 'owa@' . SERVER_NAME, which on a
             // localhost (or any dotless-hostname) install is 'owa@localhost',
             // an address PHPMailer considers invalid (no dot in the domain).
-            // An operator who turns on new-session announcements on such a box
-            // would otherwise fatal on every tracked hit.
+            // Every mail sent from such a box would otherwise fatal.
             //
             // We must REPAIR, not skip: skipping setFrom leaves From empty, and
             // an empty From builds a malformed 'From:' header that the local MTA
@@ -97,12 +80,12 @@ class Mailer {
         }
 
         if ( \OWA\Core\CoreAPI::getSetting( 'base', 'mailer-use-smtp' ) ) {
-        	
-        	if ( \OWA\Core\Lib::inDebug() ) {
-	        	
-	        	$this->mailer->SMTPDebug = SMTP::DEBUG_SERVER;
-        	}
-        	
+            
+            if ( \OWA\Core\Lib::inDebug() ) {
+                
+                $this->mailer->SMTPDebug = SMTP::DEBUG_SERVER;
+            }
+            
             $this->mailer->IsSMTP(); // telling the class to use SMTP
             
             if ( \OWA\Core\CoreAPI::getSetting( 'base', 'mailer-host' ) ) {
@@ -126,11 +109,17 @@ class Mailer {
                 $this->mailer->Password = \OWA\Core\CoreAPI::getSetting( 'base', 'mailer-password');
             }   
             
-            // set mailer SMTP options if they exist
-            if ( \OWA\Core\CoreAPI::getSetting( 'base', 'mailer-options' ) ) {                
-            
-                $this->mailer->SMTPOptions = \OWA\Core\CoreAPI::getSetting( 'base', 'mailer-options' );
-            }     
+            // OWA_MAILER_OPTIONS: PHPMailer's SMTPOptions, an array.
+            $options = \OWA\Core\CoreAPI::getSetting( 'base', 'mailer-options' );
+
+            if ( is_array( $options ) && $options ) {
+
+                $this->mailer->SMTPOptions = $options;
+
+            } elseif ( $options ) {
+
+                \OWA\Core\CoreAPI::debug( 'OWA_MAILER_OPTIONS is not an array, so it is not used.' );
+            }
         }
     }
     
@@ -144,7 +133,7 @@ class Mailer {
      * @param  string $address
      * @return string
      */
-    function repairFromAddress( $address ) {
+    public function repairFromAddress( $address ) {
 
         $at = strrpos( $address, '@' );
 
@@ -165,66 +154,130 @@ class Mailer {
         return $address;
     }
 
-    function sendMail() {
+    /**
+     * Send the message. A failure -- the transport, no valid recipient -- is
+     * logged as an error and returned, never thrown: mail is sent from
+     * requests that must finish whatever happens to it.
+     *
+     * @return bool whether the transport accepted it
+     */
+    public function sendMail() {
 
-        // send() throws in exception mode (see constructor). Catch it so a
-        // transport failure or a bad recipient logs and returns like any other
-        // mailer failure instead of fataling the request that triggered the mail.
+        $error = null;
+
         try {
 
-            if( ! $this->mailer->send() ) {
-                return \OWA\Core\CoreAPI::debug(sprintf("Mailer Failure. Was not able to send with subject of '%s'. Error Msgs: '%s'", $this->mailer->Subject, $this->mailer->ErrorInfo));
+            if ( $this->mailer->send() ) {
 
-            } else {
-                return \OWA\Core\CoreAPI::debug( sprintf ("Mail sent with the subject of '%s'.", $this->mailer->Subject ) );
+                \OWA\Core\CoreAPI::notice( sprintf( "Mail sent with the subject '%s'.", $this->mailer->Subject ) );
+
+                return true;
             }
+
+            $error = $this->mailer->ErrorInfo;
 
         } catch ( Exception $e ) {
 
-            return \OWA\Core\CoreAPI::debug( sprintf( "Mailer Failure. Was not able to send with subject of '%s'. Error Msgs: '%s'", $this->mailer->Subject, $e->getMessage() ) );
+            $error = $e->getMessage();
         }
+
+        \OWA\Core\CoreAPI::error( sprintf( "Mail with the subject '%s' was not sent: %s", $this->mailer->Subject, $error ) );
+
+        return false;
     }
-    
-    function send() {
-        
+
+    /**
+     * sendMail(), by its older name.
+     *
+     * @return bool
+     */
+    public function send() {
+
         return $this->sendMail();
     }
-    
-    function addAddress( $address, $name ) {
-        
-        $this->mailer->addAddress( $address, $name );
+
+    /**
+     * Add a recipient. An address PHPMailer refuses is logged and skipped.
+     *
+     * @param  string $address
+     * @param  string $name
+     * @return bool whether it was added
+     */
+    public function addAddress( $address, $name = '' ) {
+
+        try {
+
+            if ( $this->mailer->addAddress( (string) $address, (string) $name ) ) {
+
+                return true;
+            }
+
+            $error = $this->mailer->ErrorInfo;
+
+        } catch ( Exception $e ) {
+
+            $error = $e->getMessage();
+        }
+
+        \OWA\Core\CoreAPI::error( sprintf( "Mail recipient '%s' skipped: %s", $address, $error ) );
+
+        return false;
     }
     
-    function setFrom( $address, $name ) {
+    /**
+     * @param  string $address
+     * @param  string $name
+     * @return void
+     */
+    public function setFrom( $address, $name ) {
         
         $this->mailer->setFrom( $address, $name );
     }
     
-    function setHtmlBody ( $html ) {
+    /**
+     * @param  string $html
+     * @return void
+     */
+    public function setHtmlBody ( $html ) {
         
         $this->mailer->msgHTML( $html );
     }
     
-    function setAltBody ( $text ) {
+    /**
+     * @param  string $text
+     * @return void
+     */
+    public function setAltBody ( $text ) {
         
         $this->mailer->AltBody =  $text;
     }
     
-    function setSubject( $subject ) {
+    /**
+     * @param  string $subject
+     * @return void
+     */
+    public function setSubject( $subject ) {
     
         $this->mailer->Subject = $subject;
     }
     
-    function addReplyTo( $address, $name ) {
+    /**
+     * @param  string $address
+     * @param  string $name
+     * @return void
+     */
+    public function addReplyTo( $address, $name ) {
     
         $this->mailer->addReplyTo( $address, $name );
     }
     
-    function addAttachment( $attachment ) {
+    /**
+     * @param  string $attachment  a file's path
+     * @return void
+     */
+    public function addAttachment( $attachment ) {
     
         $this->mailer->addAttachment( $attachment );
     }
     
 }
-
-?>

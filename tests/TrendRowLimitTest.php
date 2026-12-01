@@ -2,192 +2,291 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
+
+use OWA\Module\Base\Classes\Cube\Cubes;
+
 /**
- * A query by date that names no page size gets one row per day of the period.
+ * A query by time that names no page size gets one row per day of the period,
+ * or one per hour by dateHour.
  *
  * A trend card asks for no page size, so this is the limit every trend runs
- * under. It was the day DIFFERENCE: a week of days returned seven rows of
- * eight and dropped the last, which sorted by date was today.
+ * under. A limit of the day DIFFERENCE would return seven rows of an
+ * eight-day period, dropping the last -- today, sorted by date -- and a single
+ * day by hour, a difference of zero, would fall through to the result set's
+ * ten rows.
  *
- * Clicks, fired as real events, because they are the fact a test here can
- * produce through logEvent with the fewest moving parts; `date` is on every
- * fact table.
+ * Every query here sets no limit, and every fixture has more rows than either
+ * would allow.
  */
 final class TrendRowLimitTest extends TestCase
 {
-    private static $siteId = '';
-    private static $siteRowId = '';
-    private static $propertyId = '';
+    const SITE     = 'owa-trend-limit-site';
+    const PROPERTY = 7777000000000078;
 
-    private const DOMAIN = 'https://trend-row-limit-test.example.com';
+    const VISITOR = 7777100000000078;
+    const SESSION = 8887100000000078;
 
-    private static $seeded = false;
-
-    /** One click per day at local noon, 20 to 13 days ago: eight days. */
+    /** One page view per day, 20260601 to 20260608: eight days. */
     private static function days(): array
     {
-        $out = array();
+        $out = [];
 
-        for ($ago = 20; $ago >= 13; $ago--) {
-            $out[] = mktime(12, 0, 0, (int) date('n'), (int) date('j') - $ago, (int) date('Y'));
+        for ($d = 1; $d <= 8; $d++) {
+            $out[] = mktime(12, 0, 0, 6, $d, 2026);
         }
 
         return $out;
     }
 
-    /** Fourteen clicks on fourteen elements, 10 days ago. */
-    private static function oneDay(): array
+    /** One page view in each of fourteen hours of 20260610. */
+    private static function hours(): array
     {
-        $out = array();
+        $out = [];
 
-        for ($i = 0; $i < 14; $i++) {
-            $out[] = mktime(6 + $i, 15, 0, (int) date('n'), (int) date('j') - 10, (int) date('Y'));
+        for ($h = 6; $h < 20; $h++) {
+            $out[] = mktime($h, 15, 0, 6, 10, 2026);
         }
 
         return $out;
+    }
+
+    /** One page view on the 15th of each month, 202301 to 202503: 27 months, more than a default page. */
+    private static function months(): array
+    {
+        $out = [];
+
+        for ($m = 0; $m < 27; $m++) {
+            $out[] = mktime(12, 0, 0, 1 + $m, 15, 2023);
+        }
+
+        return $out;
+    }
+
+    /** 20260307 to 20260309, across the spring-forward: three days, whose midnights are 47 hours apart. */
+    private static function springForward(): array
+    {
+        return [
+            mktime(12, 0, 0, 3, 7, 2026),
+            mktime(12, 0, 0, 3, 8, 2026),
+            mktime(12, 0, 0, 3, 9, 2026),
+        ];
     }
 
     public static function setUpBeforeClass(): void
     {
-        require_once __DIR__ . '/bootstrap_owa.php';
-
         if (!owa_test_db_available()) {
             return;
         }
 
-        \OWA\Core\CoreAPI::forgetRegisteredSites();
+        self::dropFixture();
 
-        $sm   = \OWA\Core\CoreAPI::supportClassFactory('base', 'siteManager');
-        $site = $sm->createNewSite(self::DOMAIN, 'Trend row limit test');
+        $property = \OWA\Core\CoreAPI::entityFactory('base.property');
+        $property->setProperties([
+            'id'            => self::PROPERTY,
+            'name'          => 'Trend row limit fixture',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
+            'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
+            'creation_date' => time(),
+        ]);
 
-        self::$siteId     = (string) $site->get('site_id');
-        self::$siteRowId  = (string) $site->get('id');
-        self::$propertyId = (string) $site->get('property_id');
+        if (!$property->create()) {
+            throw new \RuntimeException('seeding owa_property failed');
+        }
 
-        \OWA\Core\CoreAPI::forgetRegisteredSites();
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $site->setProperties([
+            'id'          => self::PROPERTY * 10,
+            'site_id'     => self::SITE,
+            'property_id' => self::PROPERTY,
+            'name'        => 'Trend row limit fixture profile',
+            'domain'      => 'example.test',
+        ]);
+
+        if (!$site->create()) {
+            throw new \RuntimeException('seeding owa_site failed');
+        }
+
+        if (!Cubes::create(self::PROPERTY)) {
+            throw new \RuntimeException('creating the fixture cube failed');
+        }
+
+        $instants = array_merge(self::days(), self::hours(), self::springForward(), self::months());
+
+        foreach ($instants as $i => $instant) {
+
+            $event = Cubes::entityFor(self::PROPERTY);
+
+            $event->setProperties([
+                'id'         => 930000 + $i,
+                'event_type' => 'page_view',
+                'site_id'    => self::SITE,
+                'visitor_id' => self::VISITOR,
+                'session_id' => self::SESSION,
+                'ts'         => $instant * 1000000,
+                'yyyymmdd'   => (int) date('Ymd', $instant),
+                'page_path'  => '/p' . $i,
+            ]);
+
+            if (!$event->create()) {
+                throw new \RuntimeException(sprintf('seeding row %d failed: %s',
+                    $i, \OWA\Core\CoreAPI::dbSingleton()->lastQueryError()));
+            }
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (owa_test_db_available()) {
+            self::dropFixture();
+        }
+    }
+
+    private static function dropFixture(): void
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
+            \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName(), $db->prepare(self::SITE)));
+
+        owa_test_remove_property(self::PROPERTY);
+
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
+            $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
+        }
     }
 
     protected function setUp(): void
     {
         if (!owa_test_db_available()) {
-            $this->markTestSkipped('these rows are read out of the database');
+            $this->markTestSkipped('OWA database not reachable; this reads a real cube.');
         }
-
-        $this->seed();
     }
 
-    public static function tearDownAfterClass(): void
-    {
-        if (!function_exists('owa_test_db_available') || !owa_test_db_available()) {
-            return;
-        }
-
-        $db = owa_coreAPI::dbSingleton();
-
-        foreach (array('owa_click', 'owa_request', 'owa_session') as $table) {
-            $db->query("DELETE FROM $table WHERE site_id = ?", array(self::$siteId));
-        }
-
-        if (self::$siteRowId) {
-            $db->query('DELETE FROM owa_site WHERE id = ?', array(self::$siteRowId));
-        }
-
-        if (self::$propertyId) {
-            $db->query('DELETE FROM owa_property WHERE id = ?', array(self::$propertyId));
-        }
-
-        \OWA\Core\CoreAPI::forgetRegisteredSites();
-    }
-
-    private function seed(): void
-    {
-        if (self::$seeded) {
-            return;
-        }
-
-        $rc      = owa_coreAPI::requestContainerSingleton();
-        $visitor = $this->guid();
-        $session = $this->guid();
-
-        foreach (array_merge(self::days(), self::oneDay()) as $i => $instant) {
-
-            $rc->timestamp = $instant;
-
-            $event = owa_coreAPI::supportClassFactory('base', 'event');
-            $event->setEventType('dom.click');
-            $event->setProperties(array(
-                'site_id'          => self::$siteId,
-                'session_id'       => $session,
-                'visitor_id'       => $visitor,
-                'guid'             => $this->guid(),
-                'page_url'         => self::DOMAIN . '/',
-                'page_title'       => 'Trend row limit',
-                'target_url'       => self::DOMAIN . '/#el' . $i,
-                'click_x'          => 10 + $i,
-                'click_y'          => 20 + $i,
-                'page_width'       => 1280,
-                'page_height'      => 2000,
-                'dom_element_id'   => 'el' . $i,
-                'dom_element_tag'  => 'a',
-                'HTTP_USER_AGENT'  => 'owa-trend-row-limit-test',
-                'ip_address'       => '203.0.113.78',
-            ));
-
-            owa_coreAPI::logEvent('dom.click', $event);
-        }
-
-        $rc->timestamp = time();
-
-        self::$seeded = true;
-    }
-
-    /** Numeric, because visitor_id and session_id are BIGINT. */
-    private function guid(): string
-    {
-        return ((string) time())
-            . str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT)
-            . str_pad((string) random_int(0, 999), 3, '0', STR_PAD_LEFT);
-    }
-
-    /** A query over the dates, with no page size set. */
-    private function results(string $dimension, int $start, int $end)
+    /** The x values a trend's query returns, in order, with no page size set. */
+    private function trend(string $dimension, string $start, string $end): array
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('domClicks');
-        $rsm->setDimensions(array($dimension));
-        $rsm->setTimePeriod('date_range', date('Ymd', $start), date('Ymd', $end));
-        $rsm->setSiteId(self::$siteId);
+        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
+        $rsm->setDimensions([$dimension]);
+        $rsm->setTimePeriod('date_range', $start, $end);
+        $rsm->setSiteId(self::SITE);
         $rsm->setSorts($rsm->sortStringToArray($dimension));
 
-        return $rsm->getResults();
+        $rs = $rsm->getResults();
+
+        $this->assertSame([], (array) $rs->errors, $dimension . ' did not resolve');
+
+        return array_map(fn($row) => (string) $row[$dimension]['value'], $rs->getResultsRows());
+    }
+
+    private static function format(array $instants, string $format): array
+    {
+        return array_map(fn($t) => date($format, $t), $instants);
     }
 
     public function testADailyTrendKeepsItsLastDay(): void
     {
-        $days = self::days();
-        $rs   = $this->results('date', $days[0], end($days));
+        $this->assertSame(self::format(self::days(), 'Ymd'),
+            $this->trend('date', '20260601', '20260608'));
+    }
 
-        $got = array_map(function ($row) {
-            return (string) $row['date']['value'];
-        }, (array) $rs->resultsRows);
+    public function testAnHourlyTrendOfOneDayHasEveryHour(): void
+    {
+        $this->assertSame(self::format(self::hours(), 'YmdH'),
+            $this->trend('dateHour', '20260610', '20260610'));
+    }
 
-        $this->assertSame(array_map(function ($t) {
-            return date('Ymd', $t);
-        }, $days), $got);
+    public function testAnHourlyTrendOverSeveralDaysHasEveryHour(): void
+    {
+        $this->assertSame(
+            array_merge(self::format(self::days(), 'YmdH'), self::format(self::hours(), 'YmdH')),
+            $this->trend('dateHour', '20260601', '20260610'));
+    }
+
+    /** By month and by year a trend is bounded by its period too, not cut to the default page. */
+    public function testAMonthlyAndAYearlyTrendHaveEveryInterval(): void
+    {
+        $this->assertSame(self::format(self::months(), 'Ym'),
+            $this->trend('yearMonth', '20230101', '20250331'));
+        $this->assertSame(['2023', '2024', '2025'], $this->trend('year', '20230101', '20250331'));
     }
 
     /**
-     * A query by anything but date is not a trend: over one day it has no
-     * limit, so a breakdown pages at the result set's default rather than
-     * being cut to one row per day.
+     * A query by anything but time is not a trend, and is not limited by the
+     * period: with no page size it gets the default page, 25 rows, and pages.
      */
     public function testABreakdownOfOneDayPagesRatherThanStoppingAtOneRow(): void
     {
-        $day = self::oneDay()[0];
-        $rs  = $this->results('domElementId', $day, $day);
+        $rs = $this->breakdown('20260610', '20260610');
 
-        $this->assertCount(10, (array) $rs->resultsRows);
-        $this->assertTrue((bool) $rs->more, 'fourteen elements, so there is a next page');
+        $this->assertCount(14, $rs->getResultsRows(), 'all fourteen paths fit one page');
+        $this->assertSame(\OWA\Module\Base\Classes\ResultSetManager::DEFAULT_RESULTS_PER_PAGE, (int) $rs->resultsPerPage);
+        $this->assertFalse((bool) $rs->more);
+    }
+
+    /**
+     * Over several days a table is not cut to the day DIFFERENCE: eight paths,
+     * one a day from 20260601 to 20260608, all come back.
+     */
+    public function testABreakdownOverSeveralDaysIsNotCutToOneRowADay(): void
+    {
+        $rs = $this->breakdown('20260601', '20260608');
+
+        $this->assertCount(8, $rs->getResultsRows());
+        $this->assertSame(\OWA\Module\Base\Classes\ResultSetManager::DEFAULT_RESULTS_PER_PAGE, (int) $rs->resultsPerPage);
+    }
+
+    /** A page size the query names is the page size it gets. */
+    public function testABreakdownKeepsThePageSizeItAsksFor(): void
+    {
+        $rs = $this->breakdown('20260601', '20260608', 3);
+
+        $this->assertCount(3, $rs->getResultsRows());
+        $this->assertTrue((bool) $rs->more);
+    }
+
+    /**
+     * Two filters on one dimension both apply: the paths containing /p1 but
+     * not /p12, of the fourteen /p8../p21 that day.
+     */
+    public function testTwoFiltersOnOneDimensionBothApply(): void
+    {
+        $rs = $this->breakdown('20260610', '20260610', 0, 'pagePath=@/p1,pagePath!@/p12');
+
+        $paths = array_map(fn ($r) => $r['pagePath']['value'], $rs->getResultsRows());
+        sort($paths);
+
+        $this->assertSame(['/p10', '/p11', '/p13', '/p14', '/p15', '/p16', '/p17', '/p18', '/p19'], $paths);
+    }
+
+    private function breakdown(string $start, string $end, int $perPage = 0, string $constraints = '')
+    {
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
+
+        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
+        $rsm->setDimensions(['pagePath']);
+        $rsm->setTimePeriod('date_range', $start, $end);
+
+        if ($constraints) {
+            $rsm->setConstraints($rsm->constraintsStringToArray($constraints));
+        }
+
+        $rsm->setSiteId(self::SITE);
+
+        if ($perPage) {
+            $rsm->setLimit($perPage);
+        }
+
+        return $rsm->getResults();
+    }
+
+    /** The day difference is 1.96 across the change, not 2. */
+    public function testADailyTrendAcrossTheClockChangeKeepsEveryDay(): void
+    {
+        $this->assertSame(self::format(self::springForward(), 'Ymd'),
+            $this->trend('date', '20260307', '20260309'));
     }
 }

@@ -1,34 +1,8 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Updates Application Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class UpdatesApply extends \OWA\Core\Controller {
@@ -39,12 +13,10 @@ class UpdatesApply extends \OWA\Core\Controller {
      * before the rest of the application can be relied on, and the authentication
      * path is part of what may be waiting on it.
      *
-     * This action WAS gated. Gating it made the documented upgrade unusable for a
-     * signed-out admin, which is what #979 reported. base.updates renders
-     * anonymously, so its Apply link carries a nonce minted with no user_id;
-     * createNonce() binds to user_id, so that nonce can never verify once the
-     * admin signs in. The request was turned away, the browser returned to the
-     * login form, and correct credentials appeared to be rejected.
+     * Gating it would make the documented upgrade unusable for a signed-out
+     * admin: base.updates renders anonymously, so its Apply link carries a nonce
+     * minted with no user_id, and createNonce() binds to user_id, so that nonce
+     * can never verify once the admin signs in.
      *
      * WordPress takes the same position for the equivalent step: wp-admin/upgrade.php
      * loads wp-load.php rather than admin.php and calls wp_upgrade() with no
@@ -56,22 +28,62 @@ class UpdatesApply extends \OWA\Core\Controller {
      * make. Weighed against an upgrade path that cannot be completed from the
      * browser, that is the better trade.
      *
-     * `php cli.php cmd=update` (base.updatesApplyCli) remains the route for
+     * `php cli.php cmd=core-update-schema` (base.coreUpdateSchemaCli) remains the route for
      * updates that cannot run over the web; updates 005/006/007/010 require it.
+     *
+     * ONE AT A TIME. Anyone can request this, and a reload during a slow update
+     * would apply the same updates twice at once. A lease (JobLease, in owa_job_lock, which a 1.14 schema already
+     * has) lets one request apply them; another is told they are under way.
+     * An update the web may run is bounded; one that is not runs from the
+     * command line, so the lease outlasts any web run, and a request that died
+     * holding it frees it when it expires.
      */
-    function __construct($params) {
+    const LOCK = 'updates-apply';
 
-        parent::__construct($params);
+    const LOCK_SECONDS = 3600;
+
+    public function action() {
+
+        $lock = new \OWA\Module\Base\Classes\JobLease( self::LOCK );
+
+        if ( ! $lock->acquire( self::LOCK_SECONDS ) ) {
+
+            $this->set( 'error_msg', $this->getMsg( 3313 ) );
+            $this->setView( 'base.error' );
+
+            return;
+        }
+
+        try {
+
+            $this->applyUpdates();
+
+        } finally {
+
+            $lock->release();
+        }
     }
 
-    function action() {
+    /**
+     * @return void
+     */
+    protected function applyUpdates() {
 
         // fetch list of modules that require updates
         $s = \OWA\Core\CoreAPI::serviceSingleton();
 
         $modules = $s->getModulesNeedingUpdates();
-        //print_r($modules);
-        //return;
+
+        // Nothing is applied while a module's tables are in an unknown state (Core\Module::hasUnknownSchemaState()).
+        $unknown = CoreUpdateSchemaCli::unknownStateProblems();
+
+        if ( $unknown ) {
+
+            $this->set( 'error_msg', implode( ' ', $unknown ) );
+            $this->setView( 'base.error' );
+
+            return;
+        }
 
         // foreach do update in order
 
@@ -103,15 +115,12 @@ class UpdatesApply extends \OWA\Core\Controller {
             }
 
             $this->setView('base.error');
-            $this->setViewMethod('delegate');
         } else {
 
             // add data to container
-            $this->set('status_code', 3308);
+            $this->setStatusCode( 3308 );
             $this->set('do', 'base.optionsGeneral');
             $this->setViewMethod('redirect');
         }
     }
 }
-
-?>

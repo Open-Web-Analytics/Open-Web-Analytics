@@ -8,7 +8,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * Which spellings of a request param OWA reads, and where the `owa_` prefix
  * still has to be there.
  *
- * The prefix was ONE setting doing three unrelated jobs:
+ * The prefix, CoreAPI::NS, did three unrelated jobs:
  *
  *   1. cookie names, in a jar shared with the tracked page
  *   2. attribution params a customer puts on their own URLs (owa_source,
@@ -16,13 +16,11 @@ require_once __DIR__ . '/bootstrap_owa.php';
  *   3. OWA's own admin and reporting URLs and form fields
  *
  * Only (3) has nothing to collide with -- OWA owns that whole query string --
- * so only (3) drops the prefix. It is now the 'app_ns' setting, empty, while
- * 'ns' stays 'owa_' and keeps doing (1) and (2). Conflating them is the trap
- * this file exists to catch: RequestContainer ran cookies, $_SESSION and query
- * params through the SAME stripParams() call, so a change aimed at links landed
- * on the cookie jar unless the surfaces were held apart deliberately. The param
- * path has its own resolution loop now; cookies and $_SESSION still go through
- * stripParams(), and still require the prefix.
+ * so only (3) drops the prefix: OWA emits its own names bare, while the prefix
+ * stays 'owa_' and keeps doing (1) and (2). Conflating them is the trap this file
+ * exists to catch: a change aimed at links must not land on the cookie jar.
+ * The param path has its own resolution loop; cookies and $_SESSION go through
+ * stripParams(), and require the prefix.
  *
  * The other half is that stripParams() does not merely rename keys, it FILTERS:
  * anything without the prefix is dropped -- and the param loop keeps that
@@ -30,7 +28,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * application's query string reaching OWA's dispatcher when OWA is embedded in
  * someone else's request. So dropping the prefix cannot mean "accept anything"
  * -- it means accepting bare names only for the entry points that own their
- * query string, identified by instance_role.
+ * query string, identified by request_type.
  */
 final class ParamNamespaceTest extends TestCase
 {
@@ -50,9 +48,9 @@ final class ParamNamespaceTest extends TestCase
         $this->server = $_SERVER;
         $this->cookie = $_COOKIE;
 
-        $_GET    = array();
-        $_POST   = array();
-        $_COOKIE = array();
+        $_GET    = [];
+        $_POST   = [];
+        $_COOKIE = [];
 
         $_SERVER['REQUEST_METHOD'] = 'GET';
         $_SERVER['HTTP_HOST']      = 'owa.example.test';
@@ -86,7 +84,7 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testBareParamsAreReadOnOwaSOwnEndpoints(): void
     {
-        $_GET = array('do' => 'base.reportingHome', 'siteId' => 'abc123');
+        $_GET = ['do' => 'base.reportingHome', 'siteId' => 'abc123'];
 
         $r = $this->container();
 
@@ -101,7 +99,7 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testPrefixedParamsAreStillRead(): void
     {
-        $_GET = array('owa_do' => 'base.reportingHome', 'owa_siteId' => 'abc123');
+        $_GET = ['owa_do' => 'base.reportingHome', 'owa_siteId' => 'abc123'];
 
         $r = $this->container();
 
@@ -116,7 +114,7 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testThePrefixedSpellingWinsACollision(): void
     {
-        $_GET = array('do' => 'base.bare', 'owa_do' => 'base.prefixed');
+        $_GET = ['do' => 'base.bare', 'owa_do' => 'base.prefixed'];
 
         $r = $this->container();
 
@@ -131,7 +129,7 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testThePrefixedSpellingWinsWhenItArrivesFirst(): void
     {
-        $_GET = array('owa_do' => 'base.prefixed', 'do' => 'base.bare');
+        $_GET = ['owa_do' => 'base.prefixed', 'do' => 'base.bare'];
 
         $r = $this->container();
 
@@ -145,7 +143,7 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testBareDoAndActionAreFilteredForIncludeExploits(): void
     {
-        $_GET = array('do' => '../../../../etc/passwd');
+        $_GET = ['do' => '../../../../etc/passwd'];
 
         $r = $this->container();
 
@@ -160,7 +158,7 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testBareActionIsRekeyedLikeThePrefixedForm(): void
     {
-        $_GET = array('action' => 'base.login');
+        $_GET = ['action' => 'base.login'];
 
         $r = $this->container();
 
@@ -183,8 +181,8 @@ final class ParamNamespaceTest extends TestCase
     {
         // exactly what the login form sends: the page URL still says
         // do=base.loginForm, the submitted body says action=base.login.
-        $_GET  = array('owa_do' => 'base.loginForm', 'owa_go' => '');
-        $_POST = array('action' => 'base.login', 'user_id' => 'someone', 'password' => 'x');
+        $_GET  = ['owa_do' => 'base.loginForm', 'owa_go' => ''];
+        $_POST = ['action' => 'base.login', 'user_id' => 'someone', 'password' => 'x'];
         $_SERVER['REQUEST_METHOD'] = 'POST';
 
         $r = $this->container();
@@ -202,8 +200,8 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testTheOrderContractHoldsForThePrefixedSpellingToo(): void
     {
-        $_GET  = array('owa_do' => 'base.loginForm');
-        $_POST = array('owa_action' => 'base.login');
+        $_GET  = ['owa_do' => 'base.loginForm'];
+        $_POST = ['owa_action' => 'base.login'];
         $_SERVER['REQUEST_METHOD'] = 'POST';
 
         $r = $this->container();
@@ -223,11 +221,11 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testTheBeaconIsReadUnderEitherSpelling(): void
     {
-        $bare = array(
+        $bare = [
             'event_type' => 'base.page_request',
             'site_id'    => 'beacon-site',
             'page_url'   => 'https://site.example/p',
-        );
+        ];
 
         $_GET = $bare;
         $r = $this->container();
@@ -237,7 +235,7 @@ final class ParamNamespaceTest extends TestCase
         }
 
         // ...and the same beacon from an older, cached tracker.
-        $_GET = array();
+        $_GET = [];
         foreach ( $bare as $name => $value ) {
             $_GET[ 'owa_' . $name ] = $value;
         }
@@ -255,11 +253,11 @@ final class ParamNamespaceTest extends TestCase
      */
     public function testBeaconBracketParamsSurviveTheStrip(): void
     {
-        $_GET = array( 'owa_ct_line_items' => array( 0 => array( 'li_sku' => 'SKU-1' ) ) );
+        $_GET = [ 'owa_ct_line_items' => [ 0 => [ 'li_sku' => 'SKU-1' ] ] ];
 
         $r = $this->container();
 
-        $this->assertSame( array( 0 => array( 'li_sku' => 'SKU-1' ) ), $r->getParam('ct_line_items') );
+        $this->assertSame( [ 0 => [ 'li_sku' => 'SKU-1' ] ], $r->getParam('ct_line_items') );
     }
 
     /* --------------------------------------------------------------- cookies */
@@ -281,10 +279,9 @@ final class ParamNamespaceTest extends TestCase
     }
 
     /**
-     * The namespace has to be a PREFIX. stripParams() used to test strstr() --
-     * present ANYWHERE -- and then chop four characters off the front anyway,
-     * so a host page's 'my_owa_setting' was both claimed as OWA's and mangled
-     * into a key nobody sent.
+     * The namespace has to be a PREFIX. Matched ANYWHERE, a host page's
+     * 'my_owa_setting' would be claimed as OWA's and mangled into a key nobody
+     * sent.
      */
     public function testACookieThatMerelyContainsTheNamespaceIsNotOwaS(): void
     {
@@ -292,19 +289,18 @@ final class ParamNamespaceTest extends TestCase
 
         $r = $this->container();
 
-        $this->assertSame(array('s'), array_keys($r->owa_cookies));
+        $this->assertSame(['s'], array_keys($r->owa_cookies));
     }
 
     /**
      * A single cookie is the only way to reach the $_COOKIE fallback -- the
-     * raw-header path above needs a ';' -- and that branch used to assign to an
-     * undeclared local, so the cookies went out of scope with the loop and OWA
-     * saw a stateless visitor.
+     * raw-header path above needs a ';' -- so it is tested on its own: a dropped
+     * single cookie makes OWA see a stateless visitor.
      */
     public function testASingleCookieIsNotDropped(): void
     {
         $_SERVER['HTTP_COOKIE'] = 'owa_v=visitor-state';
-        $_COOKIE = array('owa_v' => 'visitor-state');
+        $_COOKIE = ['owa_v' => 'visitor-state'];
 
         $r = $this->container();
 
@@ -320,27 +316,29 @@ final class ParamNamespaceTest extends TestCase
     public function testStripParamsFiltersToPrefixedNamesOnly(): void
     {
         $stripped = \OWA\Core\Lib::stripParams(
-            array('owa_do' => 'x', 'do' => 'y', 'my_owa_thing' => 'z', 'owa_' => 'nameless'),
+            ['owa_do' => 'x', 'do' => 'y', 'my_owa_thing' => 'z', 'owa_' => 'nameless'],
             'owa_'
         );
 
-        $this->assertSame(array('do' => 'x'), $stripped);
+        $this->assertSame(['do' => 'x'], $stripped);
     }
 
     /* -------------------------------------------------------- emitted markup */
 
     /**
-     * What OWA EMITS. Every admin form field name goes through this one helper,
-     * which is why the whole form surface moves together.
+     * What OWA EMITS carries no prefix, and there is no setting to give it
+     * one. The wire namespace is untouched.
      */
-    public function testGetNsReturnsTheAppNamespace(): void
+    public function testOwasOwnNamesHaveNoPrefixSetting(): void
     {
-        $t = new \OWA\Core\Template('base');
-
-        $this->assertSame('', $t->getNs());
+        $this->assertFalse(\OWA\Core\CoreAPI::configSingleton()->isRegistered('base', 'app_ns'));
+        $this->assertArrayNotHasKey('app_ns', (array) (include \OWA\Core\Env::root() . '/modules/Base/settings.php')['settings']);
+        $this->assertFalse(\OWA\Core\CoreAPI::getSetting('base', 'app_ns'), 'no default either: an unknown setting reads false');
+        $this->assertFalse(method_exists(\OWA\Core\CoreAPI::class, 'appNs'));
+        $this->assertFalse(method_exists(\OWA\Core\Template::class, 'getNs'));
         $this->assertSame(
             'owa_',
-            \OWA\Core\CoreAPI::getSetting('base', 'ns'),
+            \OWA\Core\CoreAPI::NS,
             'the wire namespace must not have moved with it'
         );
     }
@@ -356,11 +354,11 @@ final class ParamNamespaceTest extends TestCase
 
         $field = $t->createNonceFormField('base.sitesDelete');
 
-        $this->assertMatchesRegularExpression('/name="' . preg_quote($t->getNs(), '/') . 'nonce"/', $field);
+        $this->assertMatchesRegularExpression('/name="nonce"/', $field);
 
         // and that name, sent as a param, resolves to the 'nonce' OWA reads.
         preg_match('/name="([^"]+)"/', $field, $m);
-        $_GET = array($m[1] => 'the-nonce');
+        $_GET = [$m[1] => 'the-nonce'];
 
         $r = $this->container();
 
@@ -368,14 +366,14 @@ final class ParamNamespaceTest extends TestCase
     }
 
     /**
-     * Link building follows the same namespace as the form fields, so a link
-     * OWA emits is readable by the container OWA builds.
+     * Links carry bare names, as the form fields do, so a link OWA emits is
+     * readable by the container OWA builds.
      */
-    public function testMakeParamStringEmitsTheAppNamespace(): void
+    public function testMakeParamStringEmitsBareNames(): void
     {
         $t = new \OWA\Core\Template('base');
 
-        $qs = $t->makeParamString(array('do' => 'base.reportingHome', 'siteId' => 'abc'), false);
+        $qs = $t->makeParamString(['do' => 'base.reportingHome', 'siteId' => 'abc'], false);
 
         $this->assertSame('do=base.reportingHome&siteId=abc', $qs);
 

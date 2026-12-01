@@ -1,39 +1,34 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Change user password cli Controller
- *
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
 {
+
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
+
+        return [
+            'description' => 'Sets a user\'s password.',
+            'arguments'   => [
+                'user' => [
+                    'type'        => 'user',
+                    'required'    => true,
+                    'description' => 'The user name of the account.',
+                ],
+                'password' => [
+                    'type'        => 'string',
+                    'value'       => '<password>',
+                    'required'    => true,
+                    'description' => 'The new password, at least ' . \OWA\Module\Base\Entity\User::MIN_PASSWORD_LENGTH . ' characters and at most ' . \OWA\Module\Base\Entity\User::MAX_PASSWORD_BYTES . ' bytes.',
+                ],
+            ],
+        ];
+    }
     /**
-     * @var \owa_userManager
+     * @var \OWA\Module\Base\Classes\UserManager
      */
     private $_userManager;
 
@@ -47,24 +42,26 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
 
         $this->setRequiredCapability('edit_settings');
 
-        $this->_userManager = \OWA\Core\CoreAPI::supportClassFactory('base', 'userManager');
+        $this->_userManager = new \OWA\Module\Base\Classes\UserManager();
     }
 
     public function validate()
     {
-        $this->addValidation('user_required', $this->getParam('user'), 'required');
-        $this->addValidation('password_required', $this->getParam('password'), 'required');
-
         $passwordLengthConf = [
             'operator'  => '>=',
-            'length'    => 6,
-            'errorMsg'  => 'Your password must be at least 6 characters in length.',
+            'length'    => \OWA\Module\Base\Entity\User::MIN_PASSWORD_LENGTH,
+            'errorMsg'  => sprintf( 'Your password must be at least %d characters in length.', \OWA\Module\Base\Entity\User::MIN_PASSWORD_LENGTH ),
         ];
 
         // 'stringLength' (not 'required') is the validator that actually reads
         // the operator/length config above; typed as 'required' the length rule
         // silently degraded to a bare non-empty check and short passwords passed.
-        $this->addValidation('password_length', $this->getParam('password'), 'stringLength', $passwordLengthConf);
+        $this->addValidation('password_length', (string) $this->param('password'), 'stringLength', $passwordLengthConf);
+        $this->addValidation('password_max_length', (string) $this->param('password'), 'stringLength', [
+            'operator' => '<=',
+            'length'   => \OWA\Module\Base\Entity\User::MAX_PASSWORD_BYTES,
+            'errorMsg' => \OWA\Module\Base\Entity\User::passwordTooLongMessage(false),
+        ]);
     }
 
     /**
@@ -72,8 +69,8 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
      */
     public function action()
     {
-        $user = $this->getParam('user');
-        $password = $this->getParam('password');
+        $user = $this->param('user');
+        $password = $this->param('password');
 
         $status = $this->_userManager->updateUserPassword([
             'user_id' => $user,
@@ -85,16 +82,11 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
             return;
         }
 
-        \OWA\Core\CoreAPI::notice( "User password update failed." );
+        $this->fail( "User password update failed." );
     }
 
     public function errorAction()
     {
-        $this->setView('base.changeUserPasswordCli');
-        $this->set('msgs', $this->getParam('validation_errors'));
+        \OWA\Core\Controller\Cli::reportInvalidArguments( $this->data['validation_errors'] ?? [] );
     }
 }
-
-
-
-?>

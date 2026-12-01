@@ -7,22 +7,28 @@ reporting safety net for the Phase 3 jQuery migration:
 |-------|----------|------------|----------------|
 | Build integrity | `tests/js/reporting/BundleIntegrity.test.js` | yes (Jest) | the reporting bundle is built from the expected inputs, in the right order |
 | jsdom load | `tests/js/reporting/BundleLoad.test.js` | yes (Jest) | the bundle executes and the OWA objects construct outside a browser |
-| **Real render (this dir)** | `tests/e2e/reporting-dashboard.spec.js` | **no — manual/local** | Flot charts, jqGrid tables, and chosen select menus actually paint on a live logged-in dashboard |
-| **Overlay render (this dir)** | `tests/e2e/overlay-heatmap.spec.js` | **no — manual/local** | the heatmap overlay's control panel + canvas build via jQuery **3.x** on the tracker path (the overlay's biggest untested jQuery surface) |
+| **Real render (this dir)** | `tests/e2e/reporting-dashboard.spec.js` | yes (the `e2e` job) | Flot charts, jqGrid tables, and chosen select menus actually paint on a live logged-in dashboard |
+| **Overlay render (this dir)** | `tests/e2e/overlay-heatmap.spec.js` | yes (the `e2e` job) | the heatmap overlay's control panel + canvas build on the tracker path, with DOM APIs alone (the tracker side carries no jQuery) |
 
 The jsdom layers cannot paint; these Playwright tests drive headless Chromium
 against a live OWA dashboard. As of Phase 3.2 the reporting bundle runs on jQuery
-**3.6.0** (jquery-migrate + a `$.browser`/`$.curCSS` compat shim bridge the
-legacy 1.6/1.8-era plugins, and jqGrid 3.6.5 was replaced by free-jqgrid 4.15.5),
-so the version assertion here (and in the build-integrity test) pins 3.6.0 — a
+**3.6.0** with no compat layer: every plugin it carries runs on jQuery 3 as it
+is. The version assertion here (and in the build-integrity test) pins 3.6.0 — a
 future bump must be a conscious, reviewed change.
 
-## Why this isn't in CI
+## In CI
 
-These tests need a **live, seeded OWA instance** (web server + database), which
-the stateless CI jobs don't provide. They are a local/pre-merge gate. The
-build-integrity and jsdom tests — which need only the built bundle — cover the
-same bundle in CI.
+These tests need a **live, seeded OWA instance** (web server + database). The
+`e2e` job in `.github/workflows/ci.yml` builds the bundles and runs two suites
+against a database service, on MySQL 8.0, MySQL 8.4 and MariaDB 10.11 and 11.8:
+
+- `npm run test:e2e:install` (`playwright.install.config.js`): the install
+  wizard and the CLI installer, each into its own scratch database;
+- `npm run test:e2e:selfhost` (`playwright.selfhost.config.js`): every other
+  spec in this directory, against a throwaway install that
+  `selfhost_harness.php` provisions and serves with `php -S`.
+
+`npm run test:e2e:selfhost` runs the same suite locally.
 
 ## Running
 
@@ -69,8 +75,7 @@ schema** — never a production account. The identifiers are constants shared wi
 The heatmap/player overlay does **not** render on an OWA page — in production
 the report page links to `base.overlayLauncher`, which redirects the browser to
 the *tracked* page with a `#owa_overlay.<params>` anchor. On that page the
-tracker bundle (already on jQuery **3.x**) decodes the anchor and builds the
-overlay DOM. `overlay_harness.html` stands in for that tracked page: it loads
+tracker bundle decodes the anchor and builds the overlay DOM. `overlay_harness.html` stands in for that tracked page: it loads
 the real `dist/owa.tracker.js` **same-origin** with this install and carries the
 anchor, so the tracker's `checkForOverlaySession()` → `startOverlaySession()` →
 dynamic-import of `Heatmap.js` runs exactly as in production.

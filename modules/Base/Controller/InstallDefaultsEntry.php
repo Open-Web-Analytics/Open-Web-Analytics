@@ -1,45 +1,38 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Install Configuration Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class InstallDefaultsEntry extends \OWA\Core\Controller\Install {
-    
-    function action() {
 
+    /** The form, which InstallBase draws again, filled in, when the install fails. */
+    const SCREEN = [ 'template' => 'install_defaults_entry.php', 'vars' => [ 'defaults', 'zone_warning' ] ];
+
+    public function action() {
+
+        $this->set( 'zone_warning', self::zoneWarning() );
         $this->setView('base.install');
-        $this->setSubview('base.installDefaultsEntry');
+        $this->setSubview( 'base.installDefaultsEntry', self::SCREEN );
+    }
+
+    /**
+     * The database's time zone warning, shown by the timezone field: the
+     * database is connected by this step (owa-config.php exists). '' when
+     * named zones convert or the server does not answer.
+     *
+     * @return string
+     */
+    public static function zoneWarning() {
+
+        try {
+
+            return (string) \OWA\Module\Base\Classes\DatabaseRequirement::timeZoneWarning();
+
+        } catch ( \Throwable $e ) {
+
+            return '';
+        }
     }
 }
-
-
-
-?>

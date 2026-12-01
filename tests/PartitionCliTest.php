@@ -1,6 +1,8 @@
 <?php
 
 require_once __DIR__ . '/CliControllerTestCase.php';
+require_once __DIR__ . '/PartitionFixtures.php';
+require_once __DIR__ . '/CapturesLog.php';
 
 /**
  * The partition commands' own decisions: what they accept, what they refuse,
@@ -18,11 +20,12 @@ require_once __DIR__ . '/CliControllerTestCase.php';
  */
 final class PartitionCliTest extends CliControllerTestCase
 {
+    use CapturesLog;
+
     /** @return mixed */
     private function callProtected(object $ctrl, string $method, array $args = [])
     {
         $m = new ReflectionMethod($ctrl, $method);
-        $m->setAccessible(true);
 
         return $m->invokeArgs($ctrl, $args);
     }
@@ -95,12 +98,12 @@ final class PartitionCliTest extends CliControllerTestCase
         $this->assertNotEmpty($budget['reason'], 'a refusal has to be able to explain itself');
 
         $this->assertTrue(
-            $this->callProtected($c, 'withinPartitionBudget', ['owa_request', $budget['limit'], $budget]),
+            $this->callProtected($c, 'withinPartitionBudget', ['owa_event_raw', $budget['limit'], $budget]),
             'a plan exactly at the limit is allowed'
         );
 
         $this->assertFalse(
-            $this->callProtected($c, 'withinPartitionBudget', ['owa_request', $budget['limit'] + 1, $budget]),
+            $this->callProtected($c, 'withinPartitionBudget', ['owa_event_raw', $budget['limit'] + 1, $budget]),
             'one partition over must be refused'
         );
 
@@ -108,7 +111,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $forced = $this->rotate(['force' => 1]);
 
         $this->assertTrue(
-            $this->callProtected($forced, 'withinPartitionBudget', ['owa_request', $budget['limit'] * 100, $budget]),
+            $this->callProtected($forced, 'withinPartitionBudget', ['owa_event_raw', $budget['limit'] * 100, $budget]),
             'force must override the refusal'
         );
     }
@@ -136,15 +139,17 @@ final class PartitionCliTest extends CliControllerTestCase
         $all = $this->callProtected($c, 'factTables', [null]);
 
         $this->assertNotEmpty($all);
-        $this->assertContains('owa_request', $all);
-        $this->assertContains('owa_session', $all);
+        $this->assertContains('owa_event_raw', $all);
+        foreach (\OWA\Module\Base\Classes\Cube\Cubes::existing() as $cube) {
+            $this->assertContains($cube, $all, 'every cube is maintained');
+        }
 
         foreach ($all as $t) {
             $this->assertStringStartsWith('owa_', $t);
         }
 
-        $one = $this->callProtected($c, 'factTables', ['owa_request']);
-        $this->assertSame(['owa_request'], $one);
+        $one = $this->callProtected($c, 'factTables', ['owa_event_raw']);
+        $this->assertSame(['owa_event_raw'], $one);
 
         $this->assertSame(
             [],
@@ -154,32 +159,64 @@ final class PartitionCliTest extends CliControllerTestCase
     }
 
     /**
-     * An unreadable keep is refused; an absent one is not.
+     * Retention is the settings, so the command line cannot set it.
      *
-     * The two mean opposite things. Omitting keep asks to retain everything;
-     * "lots" is a mistake, and treating it as absent would silently turn a
-     * botched retention policy into no retention policy at all.
+     * keep= is refused whatever it says, and a what-if (raw-months, cube-months,
+     * property) is refused without --dry-run: run for real, it would delete what
+     * the settings say to keep. An unreadable what-if is refused even dry.
      */
-    public function testAnUnreadableKeepIsRefusedButAnAbsentOneIsNot()
+    public function testTheCommandLineCannotSetRetention()
     {
-        $before = $this->partitionCount('owa_request');
+        $before = $this->partitionCount('owa_event_raw');
 
-        foreach ([['keep' => 'lots'], ['keep' => '-4'], ['keep' => '0'], ['keep' => '2.5']] as $params) {
-            $this->rotate($params + ['table' => 'owa_request'])->action();
+        foreach ([['keep' => '24'], ['keep' => 'lots'], ['raw-months' => '12'], ['cube-months' => '6'],
+                  ['property' => '1'], ['raw-months' => 'lots', 'dry-run' => 1], ['raw-months' => '-4', 'dry-run' => 1]]
+                 as $params) {
+            $cli = $this->rotate($params + ['table' => 'owa_event_raw']);
+            $cli->doAction();
+
+            // An argument the command will not act on is a usage error.
+            $this->assertSame('failed', $cli->getCliOutcome()['outcome'], json_encode($params) . ' must be refused');
         }
 
-        $this->assertSame(
-            $before,
-            $this->partitionCount('owa_request'),
-            'an unreadable keep must stop the command, not be ignored'
-        );
+        $this->assertSame($before, $this->partitionCount('owa_event_raw'), 'a refusal changes nothing');
+    }
 
-        // Absent is a valid policy, and must be accepted: it reaches the cutoff
-        // resolution path at all only when keep is present.
-        $this->assertNull(
-            $this->callProtected($this->rotate(), 'resolveCutoff', ['']),
-            'nothing to resolve when keep is absent'
-        );
+    /**
+     * partition-drop prunes raw and cubes independently: only=raw leaves every
+     * cube, only=cubes leaves raw, property= is one cube, and anything it
+     * cannot read is refused rather than widened to every table.
+     */
+    public function testDropSelectsRawOrCubesIndependently()
+    {
+        $isCube = fn ($t) => \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor($t) !== '';
+
+        $raw = $this->callProtected($this->drop(['only' => 'raw']), 'selectTables');
+        $this->assertContains('owa_event_raw', $raw);
+        $this->assertSame([], array_values(array_filter($raw, $isCube)), 'only=raw takes no cube');
+
+        $cubes = $this->callProtected($this->drop(['only' => 'cubes']), 'selectTables');
+        $this->assertNotContains('owa_event_raw', $cubes);
+        $this->assertSame($cubes, array_values(array_filter($cubes, $isCube)), 'only=cubes takes nothing else');
+
+        $all = $this->callProtected($this->drop([]), 'selectTables');
+        $this->assertEqualsCanonicalizing(array_merge($raw, $cubes), $all, 'neither, and it is every table as before');
+
+        if ($cubes) {
+            $pid = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor($cubes[0]);
+            $this->assertSame([$cubes[0]], $this->callProtected($this->drop(['property' => $pid]), 'selectTables'));
+        }
+
+        // An unreadable only= and a Property that does not exist are usage errors, before anything is dropped.
+        foreach ([['only' => 'everything'], ['property' => '999999999999']] as $bad) {
+            \OWA\Core\Controller\Cli::$exit_code = 0;
+            $cli = $this->drop($bad + ['older-than' => '20years', 'dry-run' => true]);
+            $cli->doAction();
+            $this->assertSame('failed', $cli->getCliOutcome()['outcome'], json_encode($bad));
+            $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code, json_encode($bad));
+        }
+
+        \OWA\Core\Controller\Cli::$exit_code = 0;
     }
 
     /** A dry run reports and changes nothing, which is what makes it safe to suggest. */
@@ -191,14 +228,67 @@ final class PartitionCliTest extends CliControllerTestCase
             $this->markTestSkipped('Driver cannot partition.');
         }
 
-        $before = $this->partitionCount('owa_request');
-        $rows   = (int) $db->get_row('SELECT COUNT(*) AS n FROM owa_request')['n'];
+        $before  = $this->partitionCount('owa_event_raw');
+        $rows    = (int) $db->get_row('SELECT COUNT(*) AS n FROM owa_event_raw')['n'];
+        $store   = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition')->getTableName();
+        $holding = (int) $db->get_row("SELECT COUNT(*) AS n FROM $store")['n'];
 
-        $this->rotate(['keep' => 24, 'table' => 'owa_request', 'dry-run' => 1])->action();
-        $this->drop(['older-than' => '1month', 'table' => 'owa_request', 'dry-run' => 1])->action();
+        $this->rotate(['raw-months' => 24, 'table' => 'owa_event_raw', 'dry-run' => 1])->action();
+        $this->drop(['older-than' => '1month', 'table' => 'owa_event_raw', 'dry-run' => 1])->action();
 
-        $this->assertSame($before, $this->partitionCount('owa_request'), 'no partition may be added or removed');
-        $this->assertSame($rows, (int) $db->get_row('SELECT COUNT(*) AS n FROM owa_request')['n'], 'no row may be lost');
+        $this->assertSame($before, $this->partitionCount('owa_event_raw'), 'no partition may be added or removed');
+        $this->assertSame($rows, (int) $db->get_row('SELECT COUNT(*) AS n FROM owa_event_raw')['n'], 'no row may be lost');
+        $this->assertSame($holding, (int) $db->get_row("SELECT COUNT(*) AS n FROM $store")['n'],
+            'no visitor may be deleted');
+    }
+
+    /**
+     * The visitor store has its own fixed rule (VisitorExpiry), so rotate runs
+     * it on every run that rotates raw -- with a raw window or without one --
+     * rather than only when raw is shortened. Run dry, so nothing is deleted.
+     */
+    public function testRotateExpiresTheVisitorStoreOnEveryRun()
+    {
+        if (! \OWA\Core\CoreAPI::dbSingleton()->supportsPartitioning()) {
+            $this->markTestSkipped('Driver cannot partition.');
+        }
+
+        $calls = function (array $params): int {
+            $cli = new class($params) extends \OWA\Module\Base\Controller\PartitionRotateCli {
+                public $storeCalls = 0;
+
+                protected function expireVisitorStore(array $tables, $dry_run)
+                {
+                    $this->storeCalls++;
+                }
+            };
+
+            $cli->action();
+
+            return $cli->storeCalls;
+        };
+
+        $this->assertSame(1, $calls(['raw-months' => 24, 'table' => 'owa_event_raw', 'dry-run' => 1]));
+        $this->assertSame(1, $calls(['table' => 'owa_event_raw', 'dry-run' => 1]),
+            'its own rule, not the raw window: it runs either way');
+    }
+
+    /**
+     * A cube's cutoff is its own window, capped at raw's: months dropped from
+     * raw by hand (partition-drop only=raw) stay in the cube.
+     */
+    public function testACubeIsRotatedToItsOwnWindowOnly()
+    {
+        $cli  = new \OWA\Module\Base\Controller\PartitionRotateCli([]);
+        $cube = \OWA\Core\Entity::TABLE_PREFIX . \OWA\Module\Base\Classes\Cube\Cubes::PREFIX . '9990000000000000001';
+        $raw  = \OWA\Module\Base\Classes\Retention::rawTable();
+
+        $this->assertNull($this->callProtected($cli, 'cutoffFor', [$cube, [], 0]), 'no window: the cube keeps everything');
+        $this->assertNull($this->callProtected($cli, 'cutoffFor', [$raw, [], 0]));
+        $this->assertSame(\OWA\Module\Base\Classes\Retention::cutoff(6),
+            $this->callProtected($cli, 'cutoffFor', [$cube, ['cube' => 6], 0]), 'its own window');
+        $this->assertSame(\OWA\Module\Base\Classes\Retention::cutoff(12),
+            $this->callProtected($cli, 'cutoffFor', [$cube, ['cube' => 24], 12]), 'capped at raw\'s');
     }
 
     /**
@@ -210,7 +300,7 @@ final class PartitionCliTest extends CliControllerTestCase
      */
     public function testUnknownGranularityIsRefused()
     {
-        $before = $this->partitionCount('owa_request');
+        $before = $this->partitionCount('owa_event_raw');
 
         foreach (['weekly', '7day', 'tenday', 'hourly', 'yearly'] as $bad) {
             $this->assertFalse(
@@ -218,12 +308,12 @@ final class PartitionCliTest extends CliControllerTestCase
                 "$bad must not be a granularity"
             );
 
-            $this->rotate(['keep' => 24, 'granularity' => $bad, 'table' => 'owa_request'])->action();
+            $this->rotate(['granularity' => $bad, 'table' => 'owa_event_raw'])->doAction();
         }
 
         $this->assertSame(
             $before,
-            $this->partitionCount('owa_request'),
+            $this->partitionCount('owa_event_raw'),
             'a refused granularity must leave the table alone'
         );
     }
@@ -240,6 +330,8 @@ final class PartitionCliTest extends CliControllerTestCase
      * property of the installation, so it is set once with a constant in
      * owa-config.php rather than chosen per invocation. Passing it as an
      * argument must have no effect at all.
+     *
+     * @covers-setting base.partition_max_partitions
      */
     public function testTheBudgetComesFromSettingsNotArguments()
     {
@@ -268,20 +360,31 @@ final class PartitionCliTest extends CliControllerTestCase
         }
     }
 
-    /** The numbers behind the budget are named constants, not literals. */
-    public function testBudgetConstantsAreExposed()
+    /** The numbers behind partitioning are named constants, not literals. */
+    public function testPartitionConstantsAreExposed()
     {
-        $this->assertGreaterThanOrEqual(1, \OWA\Core\Db::PARTITION_BUDGET_RESERVE);
-        $this->assertGreaterThan(0, \OWA\Core\Db::PARTITION_MIN_LIMIT);
+        $this->assertGreaterThan(0, \OWA\Core\Db::PARTITION_COUNT_LIMIT);
         $this->assertGreaterThan(0, \OWA\Core\Db::PARTITION_DETAIL_MONTHS);
         $this->assertGreaterThan(0, \OWA\Core\Db::PARTITION_MAX_YEARS_PER_BLOCK);
+        $this->assertGreaterThan(0, \OWA\Core\Db::CUBE_DAILY_MONTHS);
+    }
 
-        // The floor must not exceed what a derived budget could yield, or it
-        // would silently become the only value this ever returns.
-        $this->assertLessThan(
-            \OWA\Core\Db::PARTITION_COUNT_LIMIT,
-            \OWA\Core\Db::PARTITION_MIN_LIMIT
-        );
+    /**
+     * The ceiling does not move with how many tables a run touches: a ceiling
+     * divided by the number of partitioned tables would let `table=owa_session`
+     * permit several times what the same command without a filter does.
+     */
+    public function testTheCeilingIsTheSameWhateverTheRunTouches()
+    {
+        $c = $this->rotate();
+
+        $all = $this->callProtected($c, 'factTableBudget', []);
+        $one = $this->callProtected($c, 'partitionLimit', [1]);
+        $many = $this->callProtected($c, 'partitionLimit', [50]);
+
+        $this->assertSame($all['limit'], $one['limit']);
+        $this->assertSame($all['limit'], $many['limit'],
+            'the table count is not an input any more');
     }
 
     /**
@@ -290,7 +393,7 @@ final class PartitionCliTest extends CliControllerTestCase
      * The controller's own step, not the database helper it calls: the ordering
      * -- extend, then compact, then drop only if asked -- is what could regress.
      * Lives here rather than in PartitionOperationsTest because constructing a
-     * CLI controller needs the admin_cli instance role this harness boots.
+     * CLI controller needs the cli request type this harness boots.
      */
     public function testCompactTableMergesWithoutDeleting()
     {
@@ -304,7 +407,7 @@ final class PartitionCliTest extends CliControllerTestCase
 
         try {
             $db->query("CREATE TABLE $t (id BIGINT NOT NULL, yyyymmdd INT NOT NULL, PRIMARY KEY (id,yyyymmdd))");
-            $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+            owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
                 date('Ymd', strtotime(date('Ym') . '01 -120 months')),
                 date('Ymd', strtotime(\OWA\Core\Db::partitionLeadBoundary() . ' -1 day')),
                 'monthly'
@@ -351,6 +454,100 @@ final class PartitionCliTest extends CliControllerTestCase
     }
 
     /**
+     * A rotated table: three historical partitions, the current one holding
+     * today, two lead partitions and the catch-all.
+     *
+     * @return string the table
+     */
+    private function rotatedTable(): string
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        if (! $db->supportsPartitioning()) {
+            $this->markTestSkipped('Driver cannot partition.');
+        }
+
+        $t   = 'owa_test_drop_' . $this->tok;
+        $day = fn (int $n) => date('Ymd', strtotime("today $n days"));
+
+        $db->query("CREATE TABLE $t (id BIGINT NOT NULL, yyyymmdd INT NOT NULL, PRIMARY KEY (id,yyyymmdd))");
+        owa_test_partition_table($t, [
+            'p' . $day(-120) => $day(-90),
+            'p' . $day(-90)  => $day(-60),
+            'p' . $day(-60)  => $day(-30),
+            'p' . $day(-30)  => $day(1),
+            'p' . $day(1)    => $day(30),
+            'p' . $day(30)   => $day(60),
+        ]);
+
+        return $t;
+    }
+
+    /** @return list<string> */
+    private function partitionNames(string $t): array
+    {
+        return array_column(\OWA\Core\CoreAPI::dbSingleton()->getPartitionSpans($t), 'name');
+    }
+
+    /**
+     * Only historical partitions count towards "all": a rotated table always
+     * has its current and lead partitions, so counting those let a drop of
+     * every historical partition through without --force.
+     */
+    public function testDroppingEveryHistoricalPartitionOfARotatedTableNeedsForce()
+    {
+        $t = $this->rotatedTable();
+
+        try {
+            $before = $this->partitionNames($t);
+            $cutoff = \OWA\Module\Base\Controller\PartitionsCli::resolveCutoff('1d');
+
+            $out = $this->logDuring(fn () => $this->assertSame(0,
+                $this->callProtected($this->drop(['older-than' => '1d']), 'dropOlderThan', [$t, $cutoff, false])));
+
+            $this->assertSame($before, $this->partitionNames($t), 'refused: nothing dropped');
+            $this->assertStringContainsString("$t: $cutoff would drop all 3 historical partitions", $out, 'the preview says how many');
+            $this->assertStringContainsString('re-run with --force', $out);
+
+            $this->assertSame(3, $this->callProtected($this->drop(['older-than' => '1d', 'force' => 1]), 'dropOlderThan', [$t, $cutoff, false]));
+            $this->assertSame(array_slice($before, 3), $this->partitionNames($t), 'the current and lead partitions are kept');
+        } finally {
+            \OWA\Core\CoreAPI::dbSingleton()->query("DROP TABLE IF EXISTS $t");
+        }
+    }
+
+    /** partition-rotate drops to its retention windows: no --force, which the scheduled job cannot pass. */
+    public function testARotateWhoseRetentionDropsEveryHistoricalPartitionDropsThem()
+    {
+        $t = $this->rotatedTable();
+
+        try {
+            $before = $this->partitionNames($t);
+            $cutoff = \OWA\Module\Base\Controller\PartitionsCli::resolveCutoff('1d');
+
+            $this->assertSame(3, $this->callProtected($this->rotate(), 'dropOlderThan', [$t, $cutoff, false]));
+            $this->assertSame(array_slice($before, 3), $this->partitionNames($t), 'the current and lead partitions are kept');
+        } finally {
+            \OWA\Core\CoreAPI::dbSingleton()->query("DROP TABLE IF EXISTS $t");
+        }
+    }
+
+    public function testADropThatKeepsSomeHistoryNeedsNoForce()
+    {
+        $t = $this->rotatedTable();
+
+        try {
+            $before = $this->partitionNames($t);
+            $cutoff = \OWA\Module\Base\Controller\PartitionsCli::resolveCutoff('45days');
+
+            $this->assertSame(2, $this->callProtected($this->drop(['older-than' => '45days']), 'dropOlderThan', [$t, $cutoff, false]));
+            $this->assertSame(array_slice($before, 2), $this->partitionNames($t));
+        } finally {
+            \OWA\Core\CoreAPI::dbSingleton()->query("DROP TABLE IF EXISTS $t");
+        }
+    }
+
+    /**
      * A finer granularity trades tail detail for recent detail.
      *
      * Moving to quarter-month multiplies the detail window, which on a
@@ -371,7 +568,7 @@ final class PartitionCliTest extends CliControllerTestCase
 
         try {
             $db->query("CREATE TABLE $t (id BIGINT NOT NULL, yyyymmdd INT NOT NULL, PRIMARY KEY (id,yyyymmdd))");
-            $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makeTieredPartitionRanges(
+            owa_test_partition_table($t, owa_test_tiered_ranges(
                 date('Ymd', strtotime(date('Ym') . '01 -180 months')),
                 \OWA\Core\Db::partitionLeadBoundary(),
                 'monthly',
@@ -417,16 +614,12 @@ final class PartitionCliTest extends CliControllerTestCase
     }
 
     /**
-     * partition-init is a one-time conversion, not a maintenance command.
-     *
-     * Everything it could usefully do to an already-partitioned table belongs to
-     * another command: extending the lead and coarsening the tail is exactly
-     * partition-rotate, and applying a granularity would convert only the
-     * periods being added, leaving the rest as they were -- a silent, partial
-     * reorganisation. So it reports and skips, and names the command that does
-     * the job being asked for.
+     * Over the ceiling, a real reorganize compacts the tail and re-plans. A
+     * dry run plans against what that compaction would leave: it reports the
+     * same compaction and the same rewrites as the real run, and changes
+     * nothing.
      */
-    public function testInitLeavesAnAlreadyPartitionedTableAlone()
+    public function testADryRunOverTheCeilingReportsTheRealRunsPlan()
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
@@ -434,38 +627,61 @@ final class PartitionCliTest extends CliControllerTestCase
             $this->markTestSkipped('Driver cannot partition.');
         }
 
-        $t = 'owa_test_initonce_' . $this->tok;
+        $t = 'owa_test_ceiling_' . $this->tok;
 
         try {
             $db->query("CREATE TABLE $t (id BIGINT NOT NULL, yyyymmdd INT NOT NULL, PRIMARY KEY (id,yyyymmdd))");
-
-            // A deliberately stale layout: short lead, fine tail. A maintaining
-            // command would change all of it.
-            $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
-                date('Ymd', strtotime(date('Ym') . '01 -60 months')),
-                date('Ymd', strtotime(date('Ym') . '01 +1 month')),
-                'monthly'
+            owa_test_partition_table($t, owa_test_tiered_ranges(
+                date('Ymd', strtotime(date('Ym') . '01 -180 months')),
+                \OWA\Core\Db::partitionLeadBoundary(),
+                'monthly',
+                \OWA\Core\Db::PARTITION_DETAIL_MONTHS
             ));
 
-            $before = array_map(
-                fn($s) => $s['name'] . ':' . $s['less_than'],
-                $db->getPartitionSpans($t)
+            $before = $db->getPartitionSpans($t);
+            $wanted = $db->repartitionTable($t, 'quarter-month', true)['planned'];
+
+            // One under what quarter-month needs: the plan is over the ceiling,
+            // and merging the tail makes room.
+            $reorganize = function (array $params) use ($t, $wanted) {
+                $c = new class($params) extends \OWA\Module\Base\Controller\PartitionReorganizeCli {
+                    public static $table;
+                    public static $limit;
+                    protected function factTables($only = null) { return [self::$table]; }
+                    protected function factTableBudget() { return ['limit' => self::$limit, 'reason' => 'test']; }
+                };
+                $c::$table = $t;
+                $c::$limit = $wanted - 1;
+
+                $lines = [];
+
+                foreach (explode("\n", $this->logDuring(fn () => $c->action())) as $line) {
+                    if (($at = strpos($line, $t . ':')) !== false) {
+                        $lines[] = substr($line, $at);
+                    }
+                }
+
+                return [$lines, $c->getCliOutcome()];
+            };
+
+            list($dry, $dry_outcome) = $reorganize(['granularity' => 'quarter-month', 'dry-run' => true]);
+
+            $this->assertSame($before, $db->getPartitionSpans($t), 'the dry run changes nothing');
+            $this->assertSame('ok', $dry_outcome['outcome'], implode("\n", $dry));
+            $this->assertStringContainsString('Merging old periods to make room.', implode("\n", $dry));
+            $this->assertStringContainsString('would reshape', implode("\n", $dry));
+            $this->assertStringContainsString('would rewrite', implode("\n", $dry));
+            $this->assertStringNotContainsString('refusing', implode("\n", $dry));
+
+            list($real, $real_outcome) = $reorganize(['granularity' => 'quarter-month']);
+
+            $this->assertSame('ok', $real_outcome['outcome'], implode("\n", $real));
+            $this->assertNotSame($before, $db->getPartitionSpans($t));
+            $this->assertSame(
+                $real,
+                str_replace(['would reshape', 'would rewrite'], ['reshaping', 'rewrote'], $dry),
+                'the dry run reports the real run\'s plan'
             );
-
-            // Neither a plain run nor one asking for a different granularity may
-            // touch it.
-            foreach ([[], ['granularity' => 'half-month'], ['months-ahead' => '24']] as $params) {
-
-                $ctrl = new \OWA\Module\Base\Controller\PartitionInitCli($params + ['table' => $t]);
-                $ctrl->action();
-
-                $this->assertSame(
-                    $before,
-                    array_map(fn($s) => $s['name'] . ':' . $s['less_than'], $db->getPartitionSpans($t)),
-                    'init must not modify a partitioned table, whatever it is asked for: ' . json_encode($params)
-                );
-            }
-
         } finally {
             $db->query("DROP TABLE IF EXISTS $t");
         }
@@ -517,7 +733,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $out = $this->report($this->layout());
 
         $this->assertStringContainsString('owa_x: 25 partitions (24 bounded + catch-all)', $out);
-        $this->assertStringContainsString('13% of budget', $out, '25 of 200');
+        $this->assertStringContainsString('13% of the ceiling', $out, '25 of 200');
         $this->assertStringContainsString('2024-01-01 to 2026-01-01', $out);
         $this->assertStringContainsString('granularity   monthly', $out);
         $this->assertStringContainsString('empty', $out);
@@ -529,7 +745,7 @@ final class PartitionCliTest extends CliControllerTestCase
         }
     }
 
-    /** An unpartitioned table gets one line and the command that fixes it. */
+    /** An unpartitioned table gets one line. */
     public function testStatusDescribesAnUnpartitionedTable()
     {
         $out = $this->report($this->layout([
@@ -539,7 +755,7 @@ final class PartitionCliTest extends CliControllerTestCase
         ]));
 
         $this->assertSame(
-            'owa_x: not partitioned. Run cmd=partition-init to convert it.',
+            'owa_x: not partitioned.',
             $out,
             'nothing else is knowable, so nothing else is said'
         );
@@ -571,7 +787,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $this->assertStringContainsString('half-month    24 partitions', $out);
         $this->assertStringContainsString('granularity   half-month', $out,
             'the granularity is the head, not the tail');
-        $this->assertStringContainsString('merged to fit the budget', $out);
+        $this->assertStringContainsString('Older periods have been merged', $out);
         $this->assertStringContainsString('OWA_PARTITION_DETAIL_MONTHS', $out,
             'name the setting that governs it');
 
@@ -580,14 +796,14 @@ final class PartitionCliTest extends CliControllerTestCase
     /** Counts read as English, singular and plural, in the tiers and the lead. */
     public function testStatusCountsReadAsEnglish()
     {
-        $one = $this->callProtected($this->statusCli(), 'describeTiers', [$this->layout([
+        $one = $this->callProtected($this->statusCli(), 'describeTiers', ['owa_x', $this->layout([
             'tiers' => [['period' => '1 year', 'count' => 1, 'start' => '20250101', 'end' => '20260101']],
         ])]);
 
         $this->assertStringContainsString('1 partition,', $one[0]);
         $this->assertStringNotContainsString('1 partitions,', $one[0]);
 
-        $many = $this->callProtected($this->statusCli(), 'describeTiers', [$this->layout()]);
+        $many = $this->callProtected($this->statusCli(), 'describeTiers', ['owa_x', $this->layout()]);
         $this->assertStringContainsString('24 partitions,', $many[0]);
 
         $lead = $this->callProtected($this->statusCli(), 'describeLead', [$this->layout(['lead' => 1, 'ahead' => 1])]);
@@ -677,7 +893,7 @@ final class PartitionCliTest extends CliControllerTestCase
             list($limit, $total, $expected) = $case;
 
             $this->assertStringContainsString(
-                $expected . ' of budget',
+                $expected . ' of the ceiling',
                 $this->report($this->layout(['total' => $total]), ['limit' => $limit, 'reason' => 'x']),
                 "total $total of limit $limit"
             );
@@ -700,7 +916,7 @@ final class PartitionCliTest extends CliControllerTestCase
             ['limit' => 200, 'reason' => 'x'],
         ]));
 
-        $this->assertStringContainsString('2 of 3 fact tables partitioned', $out);
+        $this->assertStringContainsString('2 of 3 fact tables and cubes partitioned', $out);
         $this->assertStringContainsString('Not partitioned: owa_c', $out);
         $this->assertStringContainsString('ACTION: owa_b has run out of lead', $out);
         $this->assertStringNotContainsString('shortest lead runs out', $out,
@@ -718,10 +934,12 @@ final class PartitionCliTest extends CliControllerTestCase
             ['limit' => 200, 'reason' => 'x'],
         ]));
 
-        $this->assertStringContainsString('2 of 2 fact tables partitioned, 42 partitions in total', $out);
+        $this->assertStringContainsString('2 of 2 fact tables and cubes partitioned, 42 partitions in total', $out);
         $this->assertStringContainsString('covering 2020-01-01 to 2027-01-01', $out,
             'the overall range spans the widest of the tables');
         $this->assertStringContainsString('31 days from now', $out, 'the shortest lead sets the deadline');
+        $this->assertStringContainsString('rotate-partitions job runs it daily', $out,
+            'the scheduler runs partition-rotate; nothing is to be added to cron');
         $this->assertStringContainsString(
             (new DateTimeImmutable('+31 days'))->format('Y-m-d'), $out
         );
@@ -729,7 +947,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $this->assertStringNotContainsString('Not partitioned', $out);
     }
 
-    /** Nothing partitioned at all: init, and no deadline to invent. */
+    /** Nothing partitioned at all: no deadline to invent. */
     public function testStatusSummaryWhenNothingIsPartitioned()
     {
         $bare = $this->layout([
@@ -741,8 +959,8 @@ final class PartitionCliTest extends CliControllerTestCase
             ['limit' => 200, 'reason' => 'x'],
         ]));
 
-        $this->assertStringContainsString('0 of 2 fact tables partitioned, 0 partitions in total.', $out);
-        $this->assertStringContainsString('cmd=partition-init converts them', $out);
+        $this->assertStringContainsString('0 of 2 fact tables and cubes partitioned, 0 partitions in total.', $out);
+        $this->assertStringContainsString('Not partitioned: owa_a, owa_b.', $out);
         $this->assertStringNotContainsString('covering', $out, 'no range to report');
         $this->assertStringNotContainsString('deadline', $out);
         $this->assertStringNotContainsString('ACTION', $out);
@@ -762,7 +980,7 @@ final class PartitionCliTest extends CliControllerTestCase
 
         $this->assertSame(
             $all['limit'],
-            $this->callProtected($this->statusCli(['table' => 'owa_session']), 'factTableBudget')['limit'],
+            $this->callProtected($this->statusCli(['table' => 'owa_event_raw']), 'factTableBudget')['limit'],
             'filtering the report must not change the budget'
         );
 
@@ -821,7 +1039,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $summary = implode("\n", $this->callProtected($ctrl, 'summarise', [$layouts, $budget]));
 
         $this->assertStringContainsString(
-            sprintf('of %d fact tables partitioned', count($tables)),
+            sprintf('of %d fact tables and cubes partitioned', count($tables)),
             $summary
         );
     }
@@ -834,5 +1052,45 @@ final class PartitionCliTest extends CliControllerTestCase
             $this->callProtected($this->statusCli(), 'factTables', ['owa_user']),
             'partitioning applies to the fact tables only'
         );
+    }
+
+    /** Named on the command line, a table that is not partitioned is a usage error, and nothing is reported. */
+    public function testStatusOfATableItDoesNotPartitionIsAUsageError()
+    {
+        \OWA\Core\Controller\Cli::$exit_code = 0;
+
+        $cli = $this->statusCli(['table' => 'owa_user']);
+        $log = $this->logDuring(fn () => $cli->doAction());
+
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertStringContainsString('"owa_user" is not a partitioned table. Partitioning applies to: ', $log);
+        $this->assertStringNotContainsString('Partition status,', $log);
+    }
+
+    /**
+     * A module's partitioned entity is maintained in the shape it is created
+     * in: the daily lead it declares is found by its table name, as Base's are.
+     */
+    public function testAModuleEntitysDailyLeadIsFoundByItsTableName()
+    {
+        require_once __DIR__ . '/fixtures/TestFixtureModule.php';
+        require_once __DIR__ . '/fixtures/TestFixtureLeadProbe.php';
+
+        $module = (new ReflectionClass(\OWA\Module\TestFixture\Module::class))->newInstanceWithoutConstructor();
+        $module->name = \OWA\Module\TestFixture\Module::NAME;
+        $module->registerEntity('lead_probe');
+
+        $s = \OWA\Core\CoreAPI::serviceSingleton();
+        $s->modules[$module->name] = $module;
+
+        try {
+            $table = \OWA\Core\CoreAPI::entityFactory('test_fixture.lead_probe')->getTableName();
+
+            $this->assertSame(\OWA\Module\TestFixture\Entity\LeadProbe::MONTHS,
+                $this->callProtected($this->rotate(), 'dailyLeadMonths', [$table]));
+        } finally {
+            unset($s->modules[$module->name]);
+        }
     }
 }

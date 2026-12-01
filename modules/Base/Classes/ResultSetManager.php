@@ -1,127 +1,138 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Result Set Manager
  *
  * Responsible for creating a data result set from various metrics and dimensions
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.3.0
+ *
+ * @phpstan-import-type Row from \OWA\Core\Db
+ * @phpstan-import-type Bindings from \OWA\Core\Db
+ * @phpstan-import-type DimensionEntry from \OWA\Module\Base\Classes\DimensionRegistry
+ * @phpstan-import-type ResultRow from \OWA\Module\Base\Classes\PaginatedResultSet
+ * @phpstan-import-type RelatedDimensions from \OWA\Module\Base\Classes\PaginatedResultSet
+ * @phpstan-import-type RelatedMetrics from \OWA\Module\Base\Classes\PaginatedResultSet
+ * @phpstan-type Constraint array{name: string, value: mixed, operator: string, key?: string}
+ * @phpstan-type Segment array{metrics: array<string, Constraint>, dimensions: array<string, Constraint>}
+ * @phpstan-type Sort array{0: string, 1: string}
  */
 
 class ResultSetManager extends \OWA\Core\Base {
 
     /**
-     * The params of the caller, either a report or graph
-     *
-     * @var array
+     * The page size of a query by anything but date or dateHour that names
+     * none: what a Table widget and a REST call without resultsPerPage get,
+     * whatever the period.
      */
-    var $params = array();
+    const DEFAULT_RESULTS_PER_PAGE = 25;
+
+    /**
+     * The constraint a time period bounds the clock with (setTimePeriod()):
+     * unix seconds, start and end. Not a dimension; applyConstraint() reads
+     * it against the cube's `ts`.
+     */
+    const TIME_BOUND = 'timestamp';
+
+    /**
+     * The params of the caller, either a report or graph: constraints
+     * (name => Constraint), orderby (Sorts), offset, period (a TimePeriod)
+     *
+     * @var array<string, mixed>
+     */
+    public $params = [];
 
     /**
      * The lables for calculated measures
      *
-     * @var array
+     * @var array<string, string|null>
      */
-    var $labels = array();
+    public $labels = [];
 
     /**
      * Data Access Object
      *
-     * @var object
+     * @var \OWA\Core\Db
      */
-    var $db;
+    public $db;
 
     /**
      * The dimensions to groupby
      *
-     * @var array
+     * @var list<string>
      */
-    var $dimensions = array();
+    public $dimensions = [];
 
+    /** @var int|string|null */
+    public $page = 1;
+    /** @var int|string|null rows per page */
+    public $limit;
     /**
-     * The Number of Dimensions to groupby
-     *
-     * @var integer
+     * The constraint operators, in the order a clause is tested against them,
+     * and what each means. The first found in a clause is the one it means, so
+     * a value may contain any operator that comes later.
      */
-    var $dimensionCount;
+    const CONSTRAINT_OPERATORS = [
+        '==' => 'is',
+        '!=' => 'is not',
+        '>=' => 'is at least',
+        '<=' => 'is at most',
+        '>'  => 'is greater than',
+        '<'  => 'is less than',
+        '=~' => 'matches the regular expression',
+        '!~' => 'does not match the regular expression',
+        '=@' => 'contains',
+        '!@' => 'does not contain',
+    ];
 
-    /**
-     * The table/column or denormalized dimensions
-     * associated with this metric
-     *
-     * @var array
-     */
-    var $denormalizedDimensions = array();
-
-    var $_default_offset = 0;
-    var $page = 1;
-    var $limit;
-    var $order;
-    var $format;
-    var $constraint_operators = array('==','!=','>=', '<=', '>', '<', '=~', '!~', '=@','!@');
-    var $related_entities = array();
-    var $related_dimensions = array();
-    var $related_metrics = array();
-    var $resultSet;
-    var $base_table;
-    var $metrics = array();
-    var $metricsByTable = array();
-    var $childMetrics = array();
-    var $calculatedMetrics = array();
-    var $query_params = array();
-    var $baseEntity;
-    var $metricObjectsByEntityMap = array();
-    var $metricObjectsCache = array();
-    var $errors = array();
+    /** @var list<string> The keys of CONSTRAINT_OPERATORS, set by the constructor. */
+    public $constraint_operators = [];
+    /** @var \OWA\Module\Base\Classes\PaginatedResultSet */
+    public $resultSet;
+    /** @var list<string> the metrics asked for */
+    public $metrics = [];
+    /** @var list<string> the children of calculated metrics added to the select, removed from the result */
+    public $childMetrics = [];
+    /** @var array<string, \OWA\Core\Metric> name => the calculated metric */
+    public $calculatedMetrics = [];
+    /** @var array<string, mixed> the request as the result set's URLs carry it */
+    public $query_params = [];
+    /** @var \OWA\Core\Entity|null the cube entity, set by loadBaseEntity() */
+    public $baseEntity;
+    /** @var array<string, \OWA\Core\Metric> metric name => the metric object, set by loadMetric() */
+    public $metricObjects = [];
+    /** @var list<string> */
+    public $errors = [];
 
     /**
      * Errors that mean the REQUEST is malformed, as opposed to noise.
      *
-     * Kept apart from $errors because most entries there are routine: a
-     * denormalized dimension such as productName resolves only against certain
-     * entities, so lookupDimension() records "not a registered dimension" during
-     * perfectly ordinary product reports. Measured -- it fires twice in a clean
-     * run of the suite with no bad input anywhere.
+     * Kept apart from $errors because entries there can be routine: an
+     * unknown sort column, a calculated metric as a constraint.
      *
      * So "any error" cannot gate the query; only these can.
      *
-     * @var array
+     * @var list<string>
      */
-    var $request_errors = array();
-    var $formatters = array();
-    var $segment;
-    var $pagination;
-    var $resolution = 'day';
-    var $timePeriod;
-    var $all_columns = [];
+    public $request_errors = [];
+    /** @var array<string, callable(mixed): mixed> data type => formatter */
+    public $formatters = [];
+    /** @var Segment|null */
+    public $segment;
+    /** @var string day, month or year */
+    public $resolution = 'day';
+    /** @var \OWA\Module\Base\Classes\TimePeriod|null */
+    public $timePeriod;
+    /** @var array<string, mixed> */
+    public $all_columns = [];
     
 
-    function __construct($db = '') {
+    /**
+     * @param \OWA\Core\Db|'' $db the data access object; '' for the singleton
+     */
+    public function __construct($db = '') {
+
+        $this->constraint_operators = array_keys( self::CONSTRAINT_OPERATORS );
 
         if ($db) {
             $this->db = $db;
@@ -129,29 +140,38 @@ class ResultSetManager extends \OWA\Core\Base {
             $this->db = \OWA\Core\CoreAPI::dbSingleton();
         }
 
-        $this->formatters = array(
+        $this->formatters = [
             //'yyyymmdd' => array($this, 'dateFormatter'),
-            'timestamp'        => array($this, 'formatSeconds'),
-            'percentage'     => array($this, 'formatPercentage'),
-            'integer'         => array($this, 'numberFormatter'),
-            'boolean'         => array($this, 'booleanFormatter'),
-            'currency'        => array($this, 'formatCurrency')
-        );
+            'timestamp'        => [$this, 'formatSeconds'],
+            'percentage'     => [$this, 'formatPercentage'],
+            'integer'         => [$this, 'numberFormatter'],
+            'boolean'         => [$this, 'booleanFormatter'],
+            'milliseconds'    => [$this, 'formatMilliseconds'],
+            'datetime'        => [$this, 'formatDateTime'],
+            'currency'        => [$this, 'formatCurrency'],
+            'decimal'         => [$this, 'formatDecimal']
+        ];
         
-        $this->resultSet = \OWA\Core\CoreAPI::supportClassFactory('base', 'paginatedResultSet');
+        $this->resultSet = new \OWA\Module\Base\Classes\PaginatedResultSet();
 
-        return parent::__construct();
+        parent::__construct();
     }
 
 
-    function setConstraint($name, $value, $operator = '') {
+    /**
+     * @param  string $name
+     * @param  mixed  $value
+     * @param  string $operator
+     * @return void
+     */
+    public function setConstraint($name, $value, $operator = '') {
 
         if (empty($operator)) {
             $operator = '=';
         }
 
         if ( ! \OWA\Core\Lib::isEmpty( $value ) ) {
-            $this->params['constraints'][$name] = array('operator' => $operator, 'value' => $value, 'name' => $name);
+            $this->params['constraints'][$name] = ['operator' => $operator, 'value' => $value, 'name' => $name];
         }
     }
 
@@ -168,23 +188,29 @@ class ResultSetManager extends \OWA\Core\Base {
      * unfiltered request: "source==" produced the full unfiltered total, and the
      * Source Detail report showed the same visit count for every source with no
      * error anywhere. Reported the same way an unknown sort column is.
+     *
+     * @param  list<array{name: string, value: mixed, operator: string}>|null $array as parseConstraintsString() makes them
+     * @return void
      */
-    function setConstraints($array) {
+    public function setConstraints($array) {
 
         if (is_array($array)) {
 
             if ( ! isset($this->params['constraints']) ) {
-                $this->params['constraints'] = array();
+                $this->params['constraints'] = [];
             }
+
+            // How many times each name has come up in this list.
+            $seen = [];
 
             foreach ($array as $constraint) {
 
                 if ( \OWA\Core\Lib::isEmpty( $constraint['value'] ) ) {
 
                     $this->addRequestError( sprintf(
-                        'The "%s" constraint was given no value. Refusing to run the '
+                        \OWA\Core\CoreAPI::t( 'The "%s" constraint was given no value. Refusing to run the '
                         . 'query unconstrained -- a missing value is not a request for '
-                        . 'everything.',
+                        . 'everything.' ),
                         $constraint['name']
                     ) );
 
@@ -198,41 +224,515 @@ class ResultSetManager extends \OWA\Core\Base {
                  * again for the aggregates, so the same misspelling would be
                  * reported twice.
                  *
-                 * It used to fall through applyConstraint() doing nothing, so
-                 * the query ran WITHOUT that filter and answered with the
-                 * unconstrained total -- the identical failure the check above
-                 * exists to stop, differing only in cause: a misspelled name
-                 * rather than a lost value. Measured before this,
-                 * `bogusDimension==direct` returned exactly what no constraint
-                 * at all returned, while a valid name matching nothing
-                 * correctly returned none.
+                 * Ignored, the query would run WITHOUT that filter and answer
+                 * with the unconstrained total -- the failure the check above
+                 * exists to stop, from a misspelled name rather than a lost
+                 * value.
                  */
                 if ( ! $this->isDimension( $constraint['name'] )
                      && ! $this->isMetric( $constraint['name'] ) ) {
 
                     $this->addRequestError( sprintf(
-                        '"%s" is not a dimension or a metric, so it cannot be constrained '
+                        \OWA\Core\CoreAPI::t( '"%s" is not a dimension or a metric, so it cannot be constrained '
                         . 'on. Refusing to run the query unconstrained -- an unknown name '
-                        . 'is not a request for everything.',
+                        . 'is not a request for everything.' ),
                         $constraint['name']
                     ) );
 
                     continue;
                 }
 
-                $this->setConstraint($constraint['name'], $constraint['value'], $constraint['operator']);
+                /*
+                 * A metric is tested on its aggregate (HAVING). "(not set)" is
+                 * an empty test, which only a dimension has, and a calculated
+                 * metric has no aggregate of its own. Refused here: at query
+                 * time the query would run without the filter.
+                 */
+                if ( $this->isMetric( $constraint['name'] ) ) {
+
+                    if ( self::emptyTestFor( $constraint ) ) {
+
+                        $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t( '%s is a metric; only a dimension can be %s.' ),
+                            $constraint['name'], self::NOT_SET_LABEL ) );
+
+                        continue;
+                    }
+
+                    if ( $this->isCalculatedMetric( $constraint['name'] ) ) {
+
+                        $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
+                            '"%s" is calculated from other metrics, so it cannot be constrained on.' ), $constraint['name'] ) );
+
+                        continue;
+                    }
+                }
+
+                // A Yes/No dimension takes Yes or No, with is or is not (booleanConstraint()).
+                $entry = $this->isDimension( $constraint['name'] ) ? ( $this->dimensionRegistry()->all()[ $constraint['name'] ] ?? null ) : null;
+
+                if ( ( $entry['data_type'] ?? null ) === 'boolean' && self::emptyTestFor( $constraint ) ) {
+
+                    $this->addRequestError( sprintf( self::booleanEmptyTestRefusal(), $entry['label'] ?? $constraint['name'], self::NOT_SET_LABEL ) );
+
+                    continue;
+                }
+
+                if ( ( $entry['data_type'] ?? null ) === 'boolean' && ! self::emptyTestFor( $constraint ) ) {
+
+                    $flag = self::booleanConstraint( $constraint['operator'] ?? '', $constraint['value'] );
+
+                    if ( ! is_array( $flag ) ) {
+
+                        $this->addRequestError( sprintf( $flag, $entry['label'] ?? $constraint['name'] ) );
+
+                        continue;
+                    }
+                }
+
+                if ( in_array( $constraint['operator'] ?? '', [ '=~', '!~' ], true ) ) {
+
+                    $problem = self::regexProblem( (string) $constraint['value'] );
+
+                    if ( $problem !== null ) {
+
+                        $this->addRequestError( sprintf(
+                            \OWA\Core\CoreAPI::t( 'The "%1$s" pattern was refused: %2$s' ), $constraint['name'], $problem ) );
+
+                        continue;
+                    }
+                }
+
+                /*
+                 * A name given twice in one request is two filters, and both
+                 * apply: pagePath=@/blog,pagePath!@/blog/tag is the blog without
+                 * its tag pages. Constraints are kept by name, so the second
+                 * replaced the first and the numbers came out wider than asked,
+                 * with no error -- from filter pills, a saved report, or a
+                 * widget's filter on a dimension its report also filters.
+                 *
+                 * The first keeps the name as its key, so getConstraint() still
+                 * finds it, and replaces one set earlier, as it always has.
+                 */
+                $name = $constraint['name'];
+                $seen[ $name ] = isset( $seen[ $name ] ) ? $seen[ $name ] + 1 : 0;
+
+                if ( $seen[ $name ] === 0 ) {
+
+                    $this->setConstraint( $name, $constraint['value'], $constraint['operator'] );
+
+                } else {
+
+                    $key = $name . '#' . $seen[ $name ];
+
+                    // 'key' keeps it apart in the query too (Db::where()).
+                    $this->params['constraints'][ $key ] = [
+                        'operator' => $constraint['operator'] ?: '=',
+                        'value'    => $constraint['value'],
+                        'name'     => $name,
+                        'key'      => $key,
+                    ];
+                }
             }
         }
     }
 
-    function setSiteId($siteId) {
+    /**
+     * Whether a group that contains a repeat is itself repeated, at any depth:
+     * (a+)+, (a*)*, ((ab)+)+. Escapes and character classes are skipped, since
+     * a + inside [...] or after \\ is a literal.
+     *
+     * @param string $pattern
+     * @return bool
+     */
+    private static function repeatsARepeat( $pattern ) {
+
+        $stack = [ false ];   // per open group: does it contain a repeat
+        $len   = strlen( $pattern );
+
+        for ( $i = 0; $i < $len; $i++ ) {
+
+            $c = $pattern[ $i ];
+
+            if ( $c === '\\' ) {
+
+                $i++;
+
+                continue;
+            }
+
+            if ( $c === '[' ) {
+
+                // To the closing ], allowing a ] first in the class and escapes inside it.
+                $i += ( isset( $pattern[ $i + 1 ] ) && $pattern[ $i + 1 ] === '^' ) ? 2 : 1;
+                $i += ( isset( $pattern[ $i ] ) && $pattern[ $i ] === ']' ) ? 1 : 0;
+
+                while ( $i < $len && $pattern[ $i ] !== ']' ) {
+
+                    $i += $pattern[ $i ] === '\\' ? 2 : 1;
+                }
+
+                continue;
+            }
+
+            $repeat = $c === '+' || $c === '*' || $c === '{';
+
+            if ( $c === '(' ) {
+
+                $stack[] = false;
+
+            } elseif ( $c === ')' && count( $stack ) > 1 ) {
+
+                $inner    = array_pop( $stack );
+                $next     = $pattern[ $i + 1 ] ?? '';
+                $repeated = $next === '+' || $next === '*' || $next === '{';
+
+                if ( $inner && $repeated ) {
+
+                    return true;
+                }
+
+                if ( $inner || $repeated ) {
+
+                    $stack[ count( $stack ) - 1 ] = true;
+                }
+
+            } elseif ( $repeat ) {
+
+                $stack[ count( $stack ) - 1 ] = true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Inline flags both engines read: (?i), (?m), (?s), (?x), and turning them off.
+     */
+    const PORTABLE_REGEX_FLAGS = 'imsx-';
+
+    /**
+     * Why a pattern that PCRE accepts would not run the same on every
+     * supported server, or null.
+     *
+     * The pattern is validated with PCRE, which is what MariaDB runs REGEXP
+     * with; MySQL 8 runs it with ICU. Refused: the constructs ICU rejects or
+     * reads differently -- the old [[:<:]] and [[:>:]] word boundaries,
+     * branch reset (?|, \K, recursion and subroutine calls, conditionals,
+     * backtracking verbs (*...), callouts, Python-style (?P...) and
+     * quote-named (?'n') groups, \g and \k references, \C, \N and \o,
+     * inline flags other than i, m, s and x, and a [ or && inside a
+     * character class, which ICU reads as a nested set or an intersection.
+     * Possessive quantifiers, atomic groups, lookaround, named groups
+     * (?<n>...), \Q...\E and POSIX classes such as [[:digit:]] run on both.
+     *
+     * @param string $pattern
+     * @return string|null
+     */
+    private static function unportableConstruct( $pattern ) {
+
+        $len      = strlen( $pattern );
+        $mysql    = ', which MySQL\'s regular expressions do not support.';
+        $in_class = false;
+
+        for ( $i = 0; $i < $len; $i++ ) {
+
+            $c = $pattern[ $i ];
+
+            if ( $c === '\\' ) {
+
+                $next = $pattern[ $i + 1 ] ?? '';
+
+                if ( $next === 'Q' && ! $in_class ) {
+
+                    // Literal to \E, or to the end.
+                    $end = strpos( $pattern, '\\E', $i + 2 );
+                    $i   = $end === false ? $len : $end + 1;
+
+                    continue;
+                }
+
+                if ( $next === 'g' || $next === 'k' ) {
+
+                    return \OWA\Core\CoreAPI::t( 'it uses a backreference.' );
+                }
+
+                if ( in_array( $next, [ 'K', 'C', 'N', 'o' ], true ) ) {
+
+                    return 'it uses \\' . $next . $mysql;
+                }
+
+                $i++;
+
+                continue;
+            }
+
+            if ( $in_class ) {
+
+                if ( $c === '[' && ( $pattern[ $i + 1 ] ?? '' ) === ':' ) {
+
+                    $end  = strpos( $pattern, ':]', $i + 2 );
+                    $name = $end === false ? '' : substr( $pattern, $i + 2, $end - $i - 2 );
+
+                    if ( $name === '<' || $name === '>' ) {
+
+                        return 'it uses [[:<:]] or [[:>:]]' . $mysql . ' Use \\b.';
+                    }
+
+                    if ( $end !== false ) {
+
+                        $i = $end + 1;
+
+                        continue;
+                    }
+                }
+
+                if ( $c === '[' || ( $c === '&' && ( $pattern[ $i + 1 ] ?? '' ) === '&' ) ) {
+
+                    return 'it puts an unescaped [ or && inside a character class, which MySQL reads as a '
+                         . 'nested set or an intersection. Escape it as \\[ or \\&.';
+                }
+
+                // A ] first in the class was stepped over on the way in.
+                if ( $c === ']' ) {
+
+                    $in_class = false;
+                }
+
+                continue;
+            }
+
+            if ( $c === '[' ) {
+
+                $in_class = true;
+
+                // A ] straight after [ or [^ is a literal member, not the end.
+                $i += ( $pattern[ $i + 1 ] ?? '' ) === '^' ? 1 : 0;
+                $i += ( $pattern[ $i + 1 ] ?? '' ) === ']' ? 1 : 0;
+
+                continue;
+            }
+
+            if ( $c !== '(' ) {
+
+                continue;
+            }
+
+            $after = substr( $pattern, $i + 1, 4 );
+
+            if ( $after !== '' && $after[0] === '*' ) {
+
+                return 'it uses a (*...) verb' . $mysql;
+            }
+
+            if ( $after === '' || $after[0] !== '?' ) {
+
+                continue;
+            }
+
+            $kind = $after[1] ?? '';
+
+            if ( $kind === '|' ) {
+
+                return 'it uses a branch reset group (?|...)' . $mysql;
+            }
+
+            if ( $kind === 'R' || $kind === '&' || ctype_digit( $kind )
+                 || ( ( $kind === '+' || $kind === '-' ) && ctype_digit( $after[2] ?? '' ) )
+                 || substr( $after, 1, 2 ) === 'P>' ) {
+
+                return 'it calls a group or the whole pattern recursively' . $mysql;
+            }
+
+            if ( substr( $after, 1, 2 ) === 'P=' ) {
+
+                return \OWA\Core\CoreAPI::t( 'it uses a backreference.' );
+            }
+
+            if ( $kind === '(' ) {
+
+                return 'it uses a conditional group (?(...)...)' . $mysql;
+            }
+
+            if ( $kind === 'P' || $kind === "'" || $kind === 'C' ) {
+
+                return sprintf( 'it uses (?%s%s', $kind, $mysql );
+            }
+
+            if ( in_array( $kind, [ ':', '=', '!', '<', '>', '#' ], true ) ) {
+
+                continue;
+            }
+
+            // Inline flags: (?flags) or (?flags:...).
+            if ( preg_match( '/\G\(\?\^?([A-Za-z-]*)[:)]/', $pattern, $m, 0, $i ) ) {
+
+                $flags = $m[1];
+
+                if ( strspn( $flags, self::PORTABLE_REGEX_FLAGS ) !== strlen( $flags )
+                     || strpos( $m[0], '^' ) !== false ) {
+
+                    return 'it uses inline flags other than i, m, s and x' . $mysql;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** The longest a report's query may run, in seconds. */
+    const QUERY_SECONDS = 60;
+
+    /** The longest pattern a =~ or !~ filter may send. */
+    const MAX_REGEX_LENGTH = 256;
+
+    /** The largest repeat bound, as in {n} or {n,m}, a pattern may use. */
+    const MAX_REGEX_BOUND = 100;
+
+    /**
+     * Why a =~ / !~ pattern is refused, or null when it may run.
+     *
+     * The pattern runs in the database, against every row of the period, for
+     * anyone who can view the report. A nested quantifier such as (a+)+ or a
+     * backreference makes the match backtrack exponentially on a row that
+     * almost matches, and MariaDB puts no time limit on a REGEXP. These are
+     * the constructs that do that; the patterns reports use (anchors,
+     * alternation, classes, a bounded repeat) are untouched.
+     *
+     * So is syntax only one of the two engines runs: see unportableConstruct().
+     *
+     * @param string $pattern
+     * @return string|null
+     */
+    public static function regexProblem( $pattern ) {
+
+        if ( strlen( $pattern ) > self::MAX_REGEX_LENGTH ) {
+
+            return sprintf( \OWA\Core\CoreAPI::t( 'it is longer than %d characters.' ), self::MAX_REGEX_LENGTH );
+        }
+
+        // Before compiling: PCRE's own answer to some of these (\C, for one)
+        // depends on the PCRE version, and the reason given should not.
+        $unportable = self::unportableConstruct( $pattern );
+
+        if ( $unportable !== null ) {
+
+            return $unportable;
+        }
+
+        // \x01 as the delimiter, so a / in a path pattern needs no escaping.
+        if ( @preg_match( "\x01" . $pattern . "\x01u", '' ) === false ) {
+
+            return \OWA\Core\CoreAPI::t( 'it is not a valid regular expression.' );
+        }
+
+        if ( preg_match( '/\\\\[1-9]/', $pattern ) ) {
+
+            return \OWA\Core\CoreAPI::t( 'it uses a backreference.' );
+        }
+
+        if ( self::repeatsARepeat( $pattern ) ) {
+
+            return \OWA\Core\CoreAPI::t( 'it repeats a group that itself repeats, such as (a+)+.' );
+        }
+
+        if ( preg_match_all( '/\{\s*(\d+)\s*(?:,\s*(\d*)\s*)?\}/', $pattern, $m, PREG_SET_ORDER ) ) {
+
+            foreach ( $m as $bound ) {
+
+                if ( (int) $bound[1] > self::MAX_REGEX_BOUND
+                     || ( isset( $bound[2] ) && $bound[2] !== '' && (int) $bound[2] > self::MAX_REGEX_BOUND ) ) {
+
+                    return sprintf( \OWA\Core\CoreAPI::t( 'it repeats more than %d times.' ), self::MAX_REGEX_BOUND );
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Narrow the query to one Profile of its Property.
+     *
+     * A constraint, as any dimension filter is. Without a propertyId the
+     * Profile also names the Property whose cube is read, and whose dimensions
+     * the query may name (dimensionRegistry()).
+     *
+     * @param  string $siteId
+     * @return void
+     */
+    public function setSiteId($siteId) {
 
         //used for urls
         $this->query_params['siteId'] = $siteId;
         $this->setConstraint('siteId', $siteId);
     }
 
-    function getSiteId() {
+    /**
+     * The Property this query is of: its cube holds every Profile in it, and
+     * its custom dimensions are dimensions of this query.
+     *
+     * @param string $propertyId
+     * @return void
+     */
+    public function setPropertyId( $propertyId ) {
+
+        $this->query_params['propertyId'] = (string) $propertyId;
+    }
+
+    /** @var string the Property whose dimensions this query may name, if set apart; see setVocabularyProperty() */
+    private $vocabulary_property_id = '';
+
+    /**
+     * Whose dimensions the names in this query are, before it is told which
+     * Property and Profile it reads.
+     *
+     * For a caller that validates names (setConstraints(), setSegment()) before
+     * it sets the Property and the siteId filter, as ReportQueryRunner does. The
+     * siteId filter is applied last on purpose: setSiteId() then replaces any
+     * siteId constraint the request itself carried. Setting the siteId first
+     * to get its Property's vocabulary would let that constraint win instead.
+     * So the Property is named here for the vocabulary alone, and filters
+     * nothing.
+     *
+     * @param string $propertyId
+     * @return void
+     */
+    public function setVocabularyProperty( $propertyId ) {
+
+        $this->vocabulary_property_id = (string) $propertyId;
+    }
+
+    /**
+     * The dimensions this query may name: the modules' and its Property's
+     * custom ones (Classes\DimensionRegistry).
+     *
+     * Of the Property setVocabularyProperty() named, else the one the query
+     * reads (propertyIdForRequest()). With neither, the modules' alone.
+     *
+     * @return \OWA\Module\Base\Classes\DimensionRegistry
+     */
+    public function dimensionRegistry() {
+
+        return \OWA\Module\Base\Classes\DimensionRegistry::forProperty(
+            $this->vocabulary_property_id !== ''
+                ? $this->vocabulary_property_id
+                : $this->propertyIdForRequest() );
+    }
+
+    /**
+     * The Profile this query is narrowed to: the siteId constraint, which
+     * setSiteId() sets, else $params['siteId'].
+     *
+     * @return mixed|void nothing when neither is set
+     */
+    public function getSiteId() {
+
+        $constraint = $this->getConstraint( 'siteId' );
+
+        if ( is_array( $constraint ) && isset( $constraint['value'] ) ) {
+
+            return $constraint['value'];
+        }
 
         if ( isset( $this->params['siteId'] ) ) {
 
@@ -240,55 +740,179 @@ class ResultSetManager extends \OWA\Core\Base {
         }
     }
 
-    function constraintsStringToArray($string) {
+    /**
+     * @param  string|null $string
+     * @return list<array{name: string, value: string, operator: string}>|void nothing for an empty string
+     */
+    public function constraintsStringToArray($string) {
 
         if ($string) {
-            //print_r($string);
             // add string to query params array for use in URLs.
             $this->query_params['constraints'] = $string;
 
             return $this->parseConstraintsString($string);
         }
     }
-	
-	/**
+    
+    /**
      * Transforms a comma separated string of constraints into array
      * The string format is used in REST API calls.
+     *
+     * @param  string|null $string
+     * @return list<array{name: string, value: string, operator: string}>
      */
-    function parseConstraintsString($string) {
+    public function parseConstraintsString($string) {
 
-        $constraints = explode(',', $string);
-        $constraint_array = array();
+        $constraints = explode(',', (string) $string);
+        $constraint_array = [];
 
         foreach($constraints as $constraint) {
 
-            foreach ($this->constraint_operators as $operator) {
+            // Nothing between two commas, or after the last, says nothing.
+            if ( trim( $constraint ) === '' ) {
 
-                if (strpos($constraint, $operator)) {
+                continue;
+            }
 
-                    list ($name, $value) = explode($operator, $constraint);
-                    $constraint_array[] = array('name' => $name, 'value' => html_entity_decode($value), 'operator' => $operator);
-                    break;
-                }
+            // At the first operator: the value may hold one too. As written,
+            // less the escapes constraintValue() adds: stored values are the
+            // text that was sent, so a filter on "Tom &amp; Jerry" means those
+            // characters.
+            $clause = ConstraintParts::clause( $constraint );
+
+            if ( $clause !== null ) {
+
+                $constraint_array[] = [ 'name' => $clause['name'], 'value' => $clause['value'], 'operator' => $clause['operator'] ];
+
+            } else {
+
+                // Refused, not dropped: dropped, the query ran without it.
+                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
+                    '"%s" is not a constraint: it needs a name, an operator and a value.' ), $constraint ) );
             }
         }
 
         return $constraint_array;
     }
 
-    function getConstraints() {
+    /**
+     * A value as a constraints string holds it: each % as %25 and each comma
+     * as %2C, so a comma in a value does not end its clause. A link carries
+     * the string urlencoded as well: PHP's decoding of the query string
+     * removes that, and parseConstraintsString() these.
+     *
+     * @param  string $value
+     * @return string
+     */
+    public static function constraintValue( $value ) {
+
+        return str_replace( [ '%', ',' ], [ '%25', '%2C' ], (string) $value );
+    }
+
+    /**
+     * A constraint's value with constraintValue()'s escapes read back. Any
+     * other % is the value's own.
+     *
+     * @param  string $value
+     * @return string
+     */
+    public static function readConstraintValue( $value ) {
+
+        return (string) preg_replace_callback( '/%(25|2C)/i', static function ( $m ) {
+
+            return $m[1] === '25' ? '%' : ',';
+        }, (string) $value );
+    }
+
+    /**
+     * @return array<string, Constraint> key => constraint
+     */
+    public function getConstraints() {
 
         return $this->params['constraints'];
     }
 
-    function getConstraint( $key ) {
+    /**
+     * @param  string $key
+     * @return Constraint|void
+     */
+    public function getConstraint( $key ) {
 
         if ( isset( $this->params['constraints'][$key] ) ) {
             return $this->params['constraints'][$key];
         }
     }
 
-    function applyConstraints( $constraints = '', $db = '', $entity = '') {
+    /**
+     * An entity, bound to the Property this request names when it needs to be.
+     *
+     * THE CUBE HAS NO ONE TABLE. There is one per Property (Cube\Cubes), so
+     * `Entity\Event` is a shape rather than a table and its getTableName()
+     * throws until something says which Property. This is the place that knows:
+     * a query names its Property, or a siteId whose Property it is.
+     *
+     * Every entity in a query goes through here, so the binding cannot be
+     * forgotten at one of the seven places an entity is built. An entity that
+     * is not the cube is returned exactly as entityFactory() made it.
+     *
+     * An unresolvable Property leaves the entity UNBOUND on purpose: the next
+     * getTableName() throws, which is a loud failure rather than a query
+     * against the wrong Property's cube.
+     *
+     * @param  string $entity_name
+     * @return \OWA\Core\Entity
+     */
+    protected function entityFor( $entity_name ) {
+
+        $entity = \OWA\Core\CoreAPI::entityFactory( $entity_name );
+
+        if ( ! method_exists( $entity, 'bindToProperty' ) ) {
+
+            return $entity;
+        }
+
+        $property_id = $this->propertyIdForRequest();
+
+        if ( $property_id !== '' ) {
+
+            $entity->bindToProperty( $property_id );
+        }
+
+        return $entity;
+    }
+
+    /**
+     * The Property this query is of: the one set, or else the siteId's.
+     *
+     * @return string the Property id, or ''
+     */
+    protected function propertyIdForRequest() {
+
+        if ( ! empty( $this->query_params['propertyId'] ) ) {
+
+            return (string) $this->query_params['propertyId'];
+        }
+
+        return \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $this->siteIdForRequest() );
+    }
+
+    /**
+     * The Profile this query is narrowed to, if any (getSiteId()).
+     *
+     * @return string
+     */
+    protected function siteIdForRequest() {
+
+        return (string) $this->getSiteId();
+    }
+
+    /**
+     * @param  array<string, Constraint>|'' $constraints '' for the query's own
+     * @param  \OWA\Core\Db|''              $db          '' for this manager's
+     * @param  \OWA\Core\Entity|''          $entity      '' for the base entity
+     * @return void
+     */
+    public function applyConstraints( $constraints = '', $db = '', $entity = '') {
 
         if ( !$db ) {
             $db = $this->db;
@@ -297,17 +921,121 @@ class ResultSetManager extends \OWA\Core\Base {
         if ( ! $constraints ) {
             $constraints = $this->getConstraints();
         }
-        //owa_coreAPI::debug(print_r($constraints, true));
         foreach ($constraints as $k => $constraint) {
 
             $this->applyConstraint($constraint, $db, $entity);
         }
+
+        $this->applySharedMetricCondition( $db );
     }
-	
-	/**
-     * Generate constraint clause using metrics and dimensions
+
+    /**
+     * The metrics' shared condition (sharedMetricCondition()) as a WHERE test
+     * on the query this manager runs.
+     *
+     * @param \OWA\Core\Db $db
+     * @return void
      */
-    function applyConstraint( $constraint, $db = '', $entity= '') {
+    public function applySharedMetricCondition( $db ) {
+
+        /*
+         * The metrics' own condition, when they all share one, in the WHERE
+         * clause too. Page Views by page path counts page_view rows; tested
+         * only inside the count, every path with any event came back, the
+         * ones nobody viewed at 0. In the WHERE clause they do not, and every
+         * count is what it was. Not a constraint: nobody asked for it, so a
+         * report does not say it (internal, unlike the request's own).
+         */
+        $shared = $db === $this->db && ! $this->segment ? $this->sharedMetricCondition() : null;
+
+        if ( $shared ) {
+
+            $db->where( $shared[0], $shared[1], $shared[2], 'owa_metric_condition' );
+        }
+    }
+
+    /**
+     * The condition every metric of the query counts by, as a WHERE test --
+     * [qualified column, value, operator] -- or null when any metric counts
+     * every row or two count by different conditions. A ratio is its two
+     * metrics: pages per session is page views over sessions, and sessions
+     * have no condition.
+     *
+     * @return array{0: string, 1: mixed, 2: string}|null
+     */
+    public function sharedMetricCondition() {
+
+        if ( ! $this->baseEntity || empty( $this->metrics ) ) {
+
+            return null;
+        }
+
+        $objects = $this->metricObjects;
+        $names   = [];
+
+        /*
+         * Every metric the statement reads: the ones asked for, and any a
+         * filter (HAVING) or a sort names. Page views by page path filtered
+         * on eventCount>1 counts every event of a path, and keeping only
+         * page_view rows would change that count.
+         */
+        $read = (array) $this->metrics;
+
+        foreach ( (array) $this->getConstraints() as $constraint ) {
+
+            if ( isset( $constraint['name'] ) && $this->isMetric( $constraint['name'] ) ) {
+
+                $read[] = $constraint['name'];
+            }
+        }
+
+        foreach ( (array) ( $this->params['orderby'] ?? [] ) as $sort ) {
+
+            if ( isset( $sort[0] ) && $this->isMetric( $sort[0] ) ) {
+
+                $read[] = $sort[0];
+            }
+        }
+
+        foreach ( array_unique( $read ) as $name ) {
+
+            if ( array_key_exists( $name, $this->calculatedMetrics ) ) {
+
+                $names = array_merge( $names, (array) $this->calculatedMetrics[ $name ]->getChildMetrics() );
+
+            } else {
+
+                $names[] = $name;
+            }
+        }
+
+        $shared = null;
+
+        foreach ( array_unique( $names ) as $name ) {
+
+            $where = isset( $objects[ $name ] ) && method_exists( $objects[ $name ], 'conditionWhere' )
+                ? $objects[ $name ]->conditionWhere() : null;
+
+            if ( ! $where || ( $shared !== null && $where !== $shared ) ) {
+
+                return null;
+            }
+
+            $shared = $where;
+        }
+
+        return $shared;
+    }
+    
+    /**
+     * Generate constraint clause using metrics and dimensions
+     *
+     * @param  Constraint             $constraint
+     * @param  \OWA\Core\Db|''        $db     the query it is applied to
+     * @param  \OWA\Core\Entity|''    $entity '' for the base entity
+     * @return void
+     */
+    public function applyConstraint( $constraint, $db = '', $entity= '') {
 
         if ( ! $entity ) {
             $entity = $this->baseEntity;
@@ -315,38 +1043,124 @@ class ResultSetManager extends \OWA\Core\Base {
 
         // A constraint with NO VALUE is refused, not quietly ignored.
         //
-        // Db::where() skips a constraint whose value isEmpty(), so an empty one
-        // used to mean "no filter" -- the query ran unconstrained and returned
-        // the full total with no error anywhere. That is the worst possible
-        // default for reporting: a lost parameter is indistinguishable from a
-        // request for everything.
+        // Db::where() skips a constraint whose value isEmpty(), so an empty one would
+        // mean "no filter": the query would run unconstrained and return the full total
+        // with no error anywhere, and a lost parameter would be indistinguishable from
+        // a request for everything -- "source==" reaches here whenever owa_source goes
+        // missing from the request.
         //
-        // It is not hypothetical. "source==" reached this method whenever
-        // owa_source went missing from the request -- a cache layer was found
-        // stripping it -- and the Source Detail report happily showed the same
-        // unfiltered visit count for every source.
-        //
-        // Refused the same way an unknown sort column already is, so the caller
-        // sees an error instead of plausible wrong numbers.
+        // Refused the same way an unknown sort column is, so the caller sees an error
+        // instead of plausible wrong numbers.
         if ( \OWA\Core\Lib::isEmpty( $constraint['value'] ) ) {
 
             $this->addError( sprintf(
-                '%s constraint was given no value. Refusing to run the query '
-                . 'unconstrained -- a missing value is not a request for everything.',
-                $constraint['name']
-            ) );
+                \OWA\Core\CoreAPI::t( 'The %s constraint has no value.' ), $constraint['name'] ) );
 
             return;
+        }
+
+        /*
+         * The period's clock bound, in seconds, on the cube's `ts`: the edge
+         * stamp in microseconds. The end second is counted whole.
+         */
+        if ( $constraint['name'] === self::TIME_BOUND && is_array( $constraint['value'] ) ) {
+
+            $db->where( $entity->getTableAlias() . '.ts', [
+                'start' => (int) $constraint['value']['start'] * 1000000,
+                'end'   => (int) $constraint['value']['end'] * 1000000 + 999999,
+            ], 'BETWEEN', $constraint['key'] ?? null );
+
+            return;
+        }
+
+        /*
+         * `==(not set)` AND `!=(not set)` ARE THE EMPTY TEST, not a comparison.
+         *
+         * "(not set)" is the label formatDimensionValue() gives NULL and '';
+         * it is never stored. So these two select on emptiness -- both states --
+         * and `!=` loses the null tolerance a negation otherwise gets, which
+         * would keep exactly the rows it is asked to drop.
+         */
+        $unary = self::emptyTestFor( $constraint );
+
+        if ( $unary && $this->isMetric( $constraint['name'] ) ) {
+
+            $this->addError( sprintf( \OWA\Core\CoreAPI::t( '%s is a metric; only a dimension can be %s.' ),
+                $constraint['name'], self::NOT_SET_LABEL ) );
+            return;
+        }
+
+        if ( $unary ) {
+
+            $constraint['operator'] = $unary;
         }
 
         if ( $this->isDimension( $constraint['name'] ) ) {
 
             $dim = $this->lookupDimension($constraint['name'], $entity);
 
+            $data_type = $dim['data_type'] ?? null;
+
+            /*
+             * The empty test by type. A Yes/No dimension has no unset state to
+             * test (false is NULL), and a number column compared with '' casts
+             * it to 0, so there "(not set)" is NULL alone.
+             */
+            if ( $unary && $data_type === 'boolean' ) {
+
+                $this->addError( sprintf( self::booleanEmptyTestRefusal(), $dim['label'] ?? $constraint['name'], self::NOT_SET_LABEL ) );
+                return;
+            }
+
+            if ( $unary && in_array( $data_type, self::NUMERIC_DIMENSION_TYPES, true ) ) {
+
+                $constraint['operator'] = $unary === 'empty' ? 'null' : 'notnull';
+            }
+
+            if ( ! $unary && is_scalar( $constraint['value'] ) && ! in_array( $constraint['operator'], [ '=~', '!~' ], true ) ) {
+
+                // "(unknown)" is how the sentinel a build could not resolve is
+                // shown; in a joined dimension it is one part of the value.
+                $constraint['value'] = str_replace( self::UNKNOWN_LABEL,
+                    \OWA\Module\Base\Classes\V2Event::UNRESOLVED, (string) $constraint['value'] );
+
+                // A stored word, given as it is shown in the locale in use.
+                if ( ! empty( $dim['label_set'] ) ) {
+
+                    $constraint['value'] = \OWA\Module\Base\Classes\StoredLabels::stored( $dim['label_set'], $constraint['value'] );
+                }
+            }
+
+            // A date typed into a date-and-time dimension: the day's span of epoch seconds.
+            if ( ! $unary && $data_type === 'datetime' ) {
+
+                $day = self::daySpan( $constraint['value'] );
+
+                if ( $day !== null ) {
+
+                    $this->applyDayConstraint( $db, $dim['column'], $constraint, $day );
+                    return;
+                }
+            }
+
+            // A Yes/No dimension, filtered in the words its cells show; a request's is checked in setConstraints().
+            if ( ! $unary && $data_type === 'boolean' ) {
+
+                $flag = self::booleanConstraint( $constraint['operator'], $constraint['value'] );
+
+                if ( ! is_array( $flag ) ) {
+
+                    $this->addError( sprintf( $flag, $dim['label'] ?? $constraint['name'] ) );
+                    return;
+                }
+
+                [ $constraint['operator'], $constraint['value'] ] = $flag;
+            }
+
             $col = $dim['column'];
             $constraint['name'] = $col;
 
-            $db->where($constraint['name'], $constraint['value'], $constraint['operator']);
+            $db->where($constraint['name'], $constraint['value'], $constraint['operator'], $constraint['key'] ?? null);
         }
 
         if ( $this->isMetric( $constraint['name'] ) ) {
@@ -356,251 +1170,288 @@ class ResultSetManager extends \OWA\Core\Base {
             // if not calculated
             if ( ! $m->isCalculated() ) {
                 $col = $m->getSelectWithNoAlias();
-                $db->having($col, $constraint['value'], $constraint['operator']);
+                $db->having($col, $constraint['value'], $constraint['operator'], $constraint['key'] ?? null);
             } else {
 
-                $this->addError( 'Cannot add a calculated metric to a constraint.' );
+                $this->addError( \OWA\Core\CoreAPI::t( 'A calculated metric cannot be a constraint.' ) );
             }
         }
     }
 
-    function setSegment($segment) {
+    /**
+     * A constraint on a boolean dimension as the column holds it: [operator,
+     * value], or why it is refused, a sprintf() format for the dimension's label.
+     *
+     * The value is what its cells show: Yes or No (in the page's language and
+     * in English), or true and false, or 1 and 0, in any case. The flags hold
+     * 1 for true and 0 or NULL for false, so Yes is `== 1` and No is `!= 1`,
+     * which Db::where() widens to NULL. Compared as written, "Yes" against an
+     * integer column is cast to 0, and the filter selected the false rows.
+     * Only is and is not mean anything here.
+     *
+     * @param  string $operator
+     * @param  mixed  $value
+     * @return array{0: string, 1: int}|string
+     */
+    public static function booleanConstraint( $operator, $value ) {
+
+        $v   = mb_strtolower( trim( (string) $value ) );
+        $yes = in_array( $v, [ '1', 'true', 'yes', mb_strtolower( \OWA\Core\CoreAPI::t( 'Yes' ) ) ], true );
+        $no  = in_array( $v, [ '0', 'false', 'no', mb_strtolower( \OWA\Core\CoreAPI::t( 'No' ) ) ], true );
+
+        if ( ! in_array( $operator, [ '==', '=', '!=' ], true ) ) {
+
+            return \OWA\Core\CoreAPI::t( '%s is Yes or No, so it can only be filtered with is or is not.' );
+        }
+
+        if ( $yes === $no ) {
+
+            return sprintf( \OWA\Core\CoreAPI::t( '%%s is Yes or No; "%s" is neither.' ), str_replace( '%', '%%', (string) $value ) );
+        }
+
+        return ( $yes xor $operator === '!=' ) ? [ '==', 1 ] : [ '!=', 1 ];
+    }
+
+    /**
+     * The Db operator a constraint's empty test maps to, or '' if it is not one.
+     *
+     * @param array<string, mixed> $constraint name, value, operator
+     * @return string 'empty', 'notempty' or ''
+     */
+    public static function emptyTestFor( array $constraint ) {
+
+        // A BETWEEN constraint's value is array( 'start', 'end' ), never the label.
+        if ( ! isset( $constraint['value'] ) || ! is_scalar( $constraint['value'] )
+            || trim( (string) $constraint['value'] ) !== self::NOT_SET_LABEL ) {
+
+            return '';
+        }
+
+        switch ( isset( $constraint['operator'] ) ? $constraint['operator'] : '' ) {
+
+            case '==':
+                return 'empty';
+
+            case '!=':
+                return 'notempty';
+        }
+
+        return '';
+    }
+
+    /** Dimension data types whose empty test is NULL alone: '' compares as 0. */
+    const NUMERIC_DIMENSION_TYPES = [ 'integer', 'decimal', 'datetime', 'yyyymmdd', 'yyyymm', 'yyyymmddhh', 'timestamp' ];
+
+    /**
+     * Why a Yes/No dimension cannot take the empty test: a sprintf() format
+     * for the dimension's label and the (not set) label.
+     *
+     * @return string
+     */
+    public static function booleanEmptyTestRefusal() {
+
+        return \OWA\Core\CoreAPI::t( '%1$s is Yes or No, so it cannot be %2$s. Filter on Yes or No.' );
+    }
+
+    /**
+     * A yyyymmdd value as the day's first and last epoch second in the
+     * configured timezone, or null when it is not a date.
+     *
+     * Eight digits only: an epoch second of this century has ten, so a value
+     * of eight is a date.
+     *
+     * @param  mixed $value
+     * @return array{0: int, 1: int}|null
+     */
+    public static function daySpan( $value ) {
+
+        if ( ! is_scalar( $value ) || ! preg_match( '/^(\d{4})(\d{2})(\d{2})$/', trim( (string) $value ), $m )
+             || ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) ) {
+
+            return null;
+        }
+
+        $start = new \DateTimeImmutable( sprintf( '%s-%s-%s 00:00:00', $m[1], $m[2], $m[3] ),
+            new \DateTimeZone( date_default_timezone_get() ) );
+
+        return [ $start->getTimestamp(), $start->modify( '+1 day' )->getTimestamp() - 1 ];
+    }
+
+    /**
+     * A comparison with a day on a column of epoch seconds: is the day, before
+     * it, after it, and the inclusive forms.
+     *
+     * @param  \OWA\Core\Db $db
+     * @param  string $column
+     * @param  Constraint $constraint
+     * @param  array{0: int, 1: int} $day
+     * @return void
+     */
+    private function applyDayConstraint( $db, $column, $constraint, array $day ) {
+
+        [ $first, $last ] = $day;
+        $key = $constraint['key'] ?? $column;
+
+        switch ( $constraint['operator'] ) {
+
+            case '!=':
+                $db->whereSql( $key, sprintf( '( %1$s < ? OR %1$s > ? OR %1$s IS NULL )', $column ), [ $first, $last ] );
+                return;
+
+            case '<':
+                $db->where( $column, $first, '<', $key );
+                return;
+
+            case '<=':
+                $db->where( $column, $last, '<=', $key );
+                return;
+
+            case '>':
+                $db->where( $column, $last, '>', $key );
+                return;
+
+            case '>=':
+                $db->where( $column, $first, '>=', $key );
+                return;
+
+            default:
+                $db->where( $column, [ 'start' => $first, 'end' => $last ], 'BETWEEN', $key );
+        }
+    }
+
+    /**
+     * @param  string $segment a constraints string, optionally after dynamic::
+     * @return void
+     */
+    public function setSegment($segment) {
 
         $this->query_params['segment'] = $segment;
+
+        /*
+         * A saved segment (id::) is not implemented. Refused: with no
+         * conditions read, the query would run over everybody.
+         */
+        if ( substr($segment, 0, 4) === 'id::') {
+
+            $this->addRequestError( \OWA\Core\CoreAPI::t( 'A saved segment (id::) is not supported. Send its conditions as dynamic::.' ) );
+
+            return;
+        }
 
         if ( substr($segment, 0, 9) === 'dynamic::') {
 
             $segment = substr($segment, 9);
-
-        } elseif ( substr($segment, 0, 4) === 'id::') {
-            // look up segment from db
         }
 
         $parsed = $this->parseConstraintsString( $segment );
-        $metrics = array();
-        $dimensions = array();
+        $dimensions = [];
 
         foreach ( $parsed as $item ) {
 
             if ( $this->isMetric( $item['name'] ) ) {
-                $metrics[$item['name']] = $item;
 
-                // add to all metrics or dimensions array - needed to determin base entity
-                /*
-if ( ! in_array($item['name'], $this->allMetrics) ) {
-                    $this->allMetrics[] = $item['name'];
-                }
+                // Not implemented: the segment's query selects on dimensions only.
+                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
+                    '"%s" is a metric; a segment can select only on dimensions.' ), $item['name'] ) );
 
-                if ( ! in_array($item['name'], $this->allDimensions) ) {
-                    $this->allDimensions[] = $item['name'];
-                }
-*/
+            } elseif ( in_array( $item['operator'] ?? '', [ '=~', '!~' ], true )
+                    && ( $problem = self::regexProblem( (string) $item['value'] ) ) !== null ) {
+
+                // Run in the database as a filter's pattern is, so refused as one is (setConstraints()).
+                $this->addRequestError( sprintf(
+                    \OWA\Core\CoreAPI::t( 'The "%1$s" pattern was refused: %2$s' ), $item['name'], $problem ) );
 
             } elseif ($this->isDimension( $item['name'] ) ) {
                 $dimensions[$item['name']] = $item;
+
+            } else {
+
+                /*
+                 * Refused, as an unknown constraint name is (setConstraints()).
+                 * Dropped, it took that condition out of the segment and the
+                 * query answered for everybody the rest of it selects.
+                 */
+                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
+                    '"%s" is not a dimension or a metric, so a segment cannot select on it.' ),
+                    $item['name'] ) );
             }
         }
 
-        $this->segment = array('metrics' => $metrics, 'dimensions' => $dimensions);
+        $this->segment = ['metrics' => [], 'dimensions' => $dimensions];
     }
 
-    function getSegment() {
+    /**
+     * @return Segment|null
+     */
+    public function getSegment() {
 
         return $this->segment;
     }
 
-    function getMetricNamesFromSegment() {
-
-        if ( isset($this->segment['metrics'] ) ) {
-
-            return array_keys($this->segment['metrics']);
-        } else {
-
-            return array();
-        }
-    }
-
-    function getDimensionNamesFromSegment() {
+    /**
+     * @return list<string>
+     */
+    public function getDimensionNamesFromSegment() {
 
         if ( isset( $this->segment['dimensions'] ) ) {
 
             return array_keys( $this->segment['dimensions'] );
         } else {
-            return array();
+            return [];
         }
     }
 
-    function chooseBaseEntity() {
+    /**
+     * The cube entity the query reads, once the metrics it names are built.
+     *
+     * Null when it names no metric, and null with a request error when a
+     * metric or dimension it names is not one.
+     *
+     * @return \OWA\Core\Entity|null
+     */
+    public function loadBaseEntity() {
 
-        $metric_imps = array();
+        foreach ( array_unique( array_merge( $this->metrics, $this->getMetricNamesFromConstraints() ) ) as $metric_name ) {
 
-        // load metric implementations
-        $all_metrics = $this->metrics;
+            if ( ! $this->loadMetric( $metric_name ) ) {
 
-        // add in metrics from segment if present
-        if ( isset($this->segment['metrics'] ) ) {
+                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t( '"%s" cannot be queried here.' ), $metric_name ) );
 
-            //$all_metrics = array_unique( array_merge( $this->metrics, $this->getMetricNamesFromSegment() ) );
-        }
-
-        // add metrics from constraints
-        $all_metrics = array_unique( array_merge( $this->metrics, $this->getMetricNamesFromConstraints() ) );
-
-        // get all metric implmentations so we can see what entities we have to choose from
-        foreach ($all_metrics as $metric_name) {
-
-            $metric_imps = array_merge($this->getMetricEntities($metric_name), $metric_imps);
-        }
-
-        \OWA\Core\CoreAPI::debug('pre-reduce set of entities to choose from: '.print_r($metric_imps, true));
-
-        $entities = array();
-
-        // reduce metric entities. this will give us the fact tables to choose from.
-        $reconciled = array();
-
-        foreach ($metric_imps as $metric_name => $mimp) {
-
-            if (empty($entities)) {
-                $entities = $mimp;
-            }
-
-            $entities = $this->reduceTables($mimp, $entities);
-
-            if (empty($entities)) {
-
-                /*
-                 * A REQUEST error, and it names the metric that broke the set.
-                 *
-                 * Every metric can be computed from one or more fact tables,
-                 * and a query is answered from ONE of them -- so a combination
-                 * is only askable if the metrics share a table. `domClicks`
-                 * comes from the click table alone; `visits` from the session
-                 * or the request; there is no table that has both, so asking
-                 * for them together is not a thin result, it is not a question.
-                 *
-                 * It used to be addError(), which puts it with the routine
-                 * misses that reports swallow -- so an impossible set came back
-                 * as an empty or nonsensical report with nothing said. A
-                 * request error is refused and explained, like an unknown
-                 * constraint name.
-                 */
-                return $this->addRequestError( self::incompatibleMessage(
-                    $metric_name, $reconciled, 'metric' ) );
-            }
-
-            $reconciled[] = $metric_name;
-        }
-
-        \OWA\Core\CoreAPI::debug('post-reduce set of entities to choose from: '.print_r($entities, true));
-
-        // check summary level of entities
-        $niceness = array();
-
-        foreach ($entities as $entity) {
-
-            $niceness[$entity] = \OWA\Core\CoreAPI::entityFactory($entity)->getSummaryLevel();
-        }
-
-        // sort the fact table list by summary level
-        arsort($niceness);
-
-        \OWA\Core\CoreAPI::debug('Entities summary levels: '.print_r($niceness, true));
-
-        $entity_count = count($niceness);
-        $i = 1;
-        //check entities for dimension relations
-        foreach ($niceness as $entity_name => $summary_level) {
-
-            $error = false;
-
-            // check dimensions in segment for relation to base entity.
-            if ( isset( $this->segment['dimensions'] ) ) {
-
-                //$dims = array_unique( array_merge( $this->dimensions, $this->getDimensionNamesFromSegment() ) );
-                $segment_dims = $this->getDimensionNamesFromSegment();
-
-                foreach ($segment_dims as $segment_dim) {
-
-                    $check = $this->isDimensionRelated($segment_dim, $entity_name);
-
-                    // is the realtionship check fails then move onto the next entity.
-                    if (!$check) {
-                        $error = true;
-                        \OWA\Core\CoreAPI::debug("Segment dimension $dimension is not related to $entity_name. Moving on to next entity...");
-                        break;
-                    } else {
-                        // set related dimensions. this is needed for joins.
-                        \OWA\Core\CoreAPI::debug("Segment Dimension: $segment_dim is related to $entity_name.");
-                    }
-                }
-            }
-
-            //cycle through each dimension from dim list and those found in constraints.
-            $dims = array_unique( array_merge( $this->dimensions, $this->getDimensionsFromConstraints() ) );
-
-            \OWA\Core\CoreAPI::debug(sprintf('Dimensions: %s',print_r($this->dimensions, true)));
-
-            \OWA\Core\CoreAPI::debug(sprintf('Checking the following dimensions for relation to %s: %s',$entity_name, print_r($dims, true)));
-
-            foreach ($dims as $dimension) {
-
-                $check = $this->isDimensionRelated($dimension, $entity_name);
-
-                // is the realtionship check fails then move onto the next entity.
-                if (!$check) {
-                    $error = true;
-                    \OWA\Core\CoreAPI::debug("$dimension is not related to $entity_name. Moving on to next entity...");
-                    break;
-                } else {
-                    // set related dimensions. this is needed for joins.
-                    $dim_array = $this->getDimensionByEntityName($dimension, $entity_name);
-
-                    $this->setRelatedDimension( $dim_array );
-                    \OWA\Core\CoreAPI::debug("Dimension: $dimension is related to $entity_name.");
-                }
-            }
-
-            // is no error then everythig is related and we are good to go.
-            if (!$error) {
-                \OWA\Core\CoreAPI::debug('optimal base entity is: '.$entity_name);
-                $this->baseEntity = \OWA\Core\CoreAPI::entityFactory($entity_name);
-                return $this->baseEntity;
-            }
-
-            if ($i === $entity_count) {
-
-                /*
-                 * Same shape as the metric case above, and the same reason for
-                 * being a REQUEST error: the base entity has to satisfy every
-                 * metric AND every dimension, and constraints contribute their
-                 * dimensions to this list too. When no fact table is related to
-                 * all of them the question cannot be answered -- and answering
-                 * it with an empty grid and a debug line meant the reader saw a
-                 * report that looked merely uneventful.
-                 */
-                $this->addRequestError( self::incompatibleMessage(
-                    $dimension,
-                    array_merge( array_keys( (array) $metric_imps ),
-                        array_diff( $dims, array( $dimension ) ) ),
-                    'dimension' ) );
-            } else {
-                $i++;
+                return null;
             }
         }
+
+        if ( ! $this->metricObjects ) {
+
+            return null;
+        }
+
+        $entity = $this->entityFor( \OWA\Core\Module::FACT_ENTITY );
+
+        $dimensions = array_merge( $this->getDimensionNamesFromSegment(), $this->dimensions,
+            $this->getDimensionsFromConstraints() );
+
+        foreach ( array_unique( $dimensions ) as $dimension ) {
+
+            if ( ! $this->lookupDimension( $dimension, $entity ) ) {
+
+                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t( '"%s" cannot be queried here.' ), $dimension ) );
+
+                return null;
+            }
+        }
+
+        return $this->baseEntity = $entity;
     }
 
-    function setRelatedDimension($dimension) {
+    /**
+     * @return list<string>
+     */
+    public function getDimensionsFromConstraints() {
 
-        $this->related_dimensions[$dimension['name']] = $dimension;
-    }
-
-    function getDimensionsFromConstraints() {
-
-        $dims = array();
+        $dims = [];
 
         $constraints = $this->getConstraints();
-        //print_r($constraints);
         if (!empty($constraints)) {
 
             foreach ($constraints as $carray) {
@@ -614,9 +1465,12 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         return $dims;
     }
 
-    function getMetricNamesFromConstraints() {
+    /**
+     * @return list<string>
+     */
+    public function getMetricNamesFromConstraints() {
 
-        $metrics = array();
+        $metrics = [];
         foreach ($this->getConstraints() as $k => $constraint) {
 
             if ( $this->isMetric( $constraint['name'] ) ) {
@@ -627,368 +1481,134 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         return $metrics;
     }
 
-    function isDimensionRelated($dimension_name, $entity_name) {
+    /**
+     * Build a metric's object, and a calculated metric's children.
+     *
+     * @param  string $metric_name
+     * @return bool whether the name is a registered metric
+     */
+    public function loadMetric( $metric_name ) {
 
-        $entity = \OWA\Core\CoreAPI::entityFactory($entity_name);
+        $classes = \OWA\Core\CoreAPI::serviceSingleton()->getMetricClasses( $metric_name );
 
-        $dimension = $this->lookupDimension($dimension_name, $entity);
+        if ( ! $classes ) {
 
-        // lookupDimension() returns null when the name does not resolve AGAINST
-        // THIS ENTITY. That is a routine outcome, not an error case: it looks
-        // for a denormalized dimension on this entity, then the
-        // related_dimensions cache, then the global (non-denormalized)
-        // registry. A denormalized dimension such as productName lives only
-        // under its own entity (base.commerce_line_item_fact), so checking it
-        // against base.request finds nothing in any of the three.
-        //
-        // And the callers do exactly that on purpose -- they loop every
-        // requested dimension against every candidate entity looking for one
-        // that fits them all, so most pairings are expected to miss. Without
-        // this guard each of those misses fell through to the array access
-        // below and logged "Trying to access array offset on value of type
-        // null", which is why the warning appeared on ordinary report
-        // requests rather than only on bad input.
-        //
-        // Not related is the correct answer here, and it is what the callers
-        // already assumed -- they test `if (!$check)`, which treated the
-        // implicit null the same way. Returning false makes the contract match
-        // the method name.
-        //
-        // Strictly this branch is redundant: the isset() below already stops
-        // the warning and the trailing return already yields false, and a
-        // mutation test confirms removing it changes nothing observable. It
-        // stays for the DEBUG LOG. Without it an unregistered name falls
-        // through to "Could not find a foreign key for productName in
-        // base.request", which sends the reader looking for a missing foreign
-        // key when the real problem is that the dimension does not exist.
-        if ( ! $dimension ) {
-            \OWA\Core\CoreAPI::debug("Dimension: $dimension_name did not resolve, so it is not related to $entity_name");
             return false;
         }
 
-        // isset() guards a dimension array that has no 'denormalized' key at
-        // all. The strict === true is kept deliberately: only a real boolean
-        // true counts, exactly as before.
-        if ( isset( $dimension['denormalized'] ) && $dimension['denormalized'] === true ) {
-            //$this->related_dimensions[$dimension['name']] = $dimension;
-            \OWA\Core\CoreAPI::debug("Dimension: $dimension_name is denormalized into $entity_name");
-            return true;
-        } else {
+        foreach ( $classes as $map ) {
 
-            $fk = $this->getDimensionForeignKey($dimension, $entity);
+            $m = \OWA\Core\CoreAPI::metricFactory( $map['class'], $map['params'] );
 
-            if ($fk) {
-                \OWA\Core\CoreAPI::debug("Dimension: $dimension_name is related to $entity_name");
-                //$this->related_dimensions[$dimension['name']] = $dimension;
-                return true;
-            } else {
-                \OWA\Core\CoreAPI::debug("Could not find a foreign key for $dimension_name in $entity_name");
-            }
-        }
+            if ( $m->isCalculated() ) {
 
-        // Was an implicit null before. Every caller tests the result for
-        // truthiness, so this changes no behaviour -- it just stops a method
-        // named is...() from answering a question with null.
-        return false;
-    }
+                $this->addCalculatedMetric( $m );
 
-    function getMetricEntities($metric_name) {
-        \OWA\Core\CoreAPI::debug("getting metric entities for $metric_name");
+                foreach ( $m->getChildMetrics() as $child_name ) {
 
-        //get the class implementations
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-        $classes = $s->getMetricClasses($metric_name);
-
-        $entities = array();
-
-        // cycles through metric classes and get their entity names
-        foreach ($classes as $name => $map) {
-            $m = \OWA\Core\CoreAPI::metricFactory($map['class'], $map['params']);
-
-            // check to see if this is a calculated metric
-            if ($m->isCalculated()) {
-
-                foreach ($m->getChildMetrics() as $cmetric_name) {
-                    $this->addCalculatedMetric($m);
-                    $entities = array_merge($this->getMetricEntities($cmetric_name), $entities);
+                    $this->loadMetric( $child_name );
                 }
 
             } else {
-                $this->metricObjectsByEntityMap[$m->getEntityName()][$metric_name] = $m;
-                $entities[$metric_name][] = $m->getEntityName();
+
+                // A money metric's input is expressed in this Property's currency,
+                // resolved here, before any query is being built.
+                $property_id = $this->propertyIdForRequest();
+                $m->setPropertyId( $property_id, \OWA\Module\Base\Classes\Currency::ofProperty( $property_id ) );
+
+                $this->metricObjects[ $metric_name ] = $m;
             }
-
         }
 
-        return $entities;
-    }
-
-    function reduceTables($new, $old) {
-
-        return array_intersect($new, $old);
-    }
-
-    /**
-     * Why a field cannot join the ones already reconciled.
-     *
-     * NAMES BOTH SIDES. "This combination cannot be queried" tells a reader
-     * nothing they can act on; "domClicks cannot be combined with visits,
-     * uniqueVisitors" tells them which one to take out. The offender is the
-     * field being added when the set of possible fact tables became empty, and
-     * the others are what it has to be compatible with.
-     *
-     * @param string $offender
-     * @param array  $with fields already reconciled
-     * @param string $kind metric|dimension
-     * @return string
-     */
-    public static function incompatibleMessage( $offender, array $with, $kind ) {
-
-        $with = array_values( array_filter( array_unique( $with ) ) );
-
-        if ( ! $with ) {
-
-            return sprintf( '"%s" cannot be queried here.', $offender );
-        }
-
-        return sprintf(
-            'Illegal combination: the %s "%s" cannot be combined with %s. Each of these is '
-          . 'recorded in a different place, and one query is answered from one fact table -- '
-          . 'so no query can return them together. Remove one side or put them in separate '
-          . 'widgets.',
-            $kind,
-            $offender,
-            '"' . implode( '", "', $with ) . '"' );
+        return true;
     }
 
     /**
-     * The first field that makes a combination impossible, and what it clashes
-     * with -- or null when the combination is fine.
-     *
-     * Fields are added in order, so the offender is the one being added when
-     * the possible fact tables run out. That is the same order the query engine
-     * reduces in, which is what makes the answer match what would actually
-     * happen.
-     *
-     * @param array $metrics
-     * @param array $dimensions
-     * @return array|null {name, with, kind}
+     * @param  string $name
+     * @return bool
      */
-    public function firstIncompatible( array $metrics, array $dimensions = array() ) {
+    public function isDimension( $name ) {
 
-        $seen = array();
-
-        foreach ( array( 'metric' => $metrics, 'dimension' => $dimensions ) as $kind => $fields ) {
-
-            foreach ( $fields as $field ) {
-
-                $field = trim( (string) $field );
-
-                if ( $field === '' ) {
-
-                    continue;
-                }
-
-                $candidate = $seen;
-                $candidate[ $kind ][] = $field;
-
-                $ok = $this->compatibleEntities(
-                    isset( $candidate['metric'] ) ? $candidate['metric'] : array(),
-                    isset( $candidate['dimension'] ) ? $candidate['dimension'] : array() );
-
-                if ( ! $ok ) {
-
-                    return array(
-                        'name' => $field,
-                        'kind' => $kind,
-                        'with' => array_merge(
-                            isset( $seen['metric'] ) ? $seen['metric'] : array(),
-                            isset( $seen['dimension'] ) ? $seen['dimension'] : array() ),
-                    );
-                }
-
-                $seen = $candidate;
-            }
-        }
-
-        return null;
+        return $this->dimensionRegistry()->has( $name );
     }
 
     /**
-     * The fact tables that could answer for ALL of these metrics at once.
-     *
-     * Empty means the combination cannot be queried -- there is no one table
-     * holding them, so no single query can return them together.
-     *
-     * The same reduction getResults() performs, exposed so it can be ASKED
-     * rather than discovered by running a query and getting nothing. The
-     * custom report builder uses it twice: to refuse an impossible set at save
-     * time, and to stop offering metrics that would make one.
-     *
-     * Dimensions narrow it further, because the base entity has to be related
-     * to every one of them as well -- which is the second reduction
-     * getResults() performs, and the reason a dimension can be as impossible as
-     * a metric. Constraint dimensions belong in the same list: the engine folds
-     * them in with getDimensionsFromConstraints().
-     *
-     * @param array $names metric names
-     * @param array $dimensions dimension names, including any from constraints
-     * @return array entity names, empty when the combination is illegal
+     * @param  string $name
+     * @return bool
      */
-    public function compatibleEntities( array $names, array $dimensions = array() ) {
-
-        $imps = array();
-
-        foreach ( $names as $name ) {
-
-            $name = trim( (string) $name );
-
-            if ( $name === '' ) {
-
-                continue;
-            }
-
-            $imps = array_merge( $this->getMetricEntities( $name ), $imps );
-        }
-
-        $entities = array();
-
-        foreach ( $imps as $mimp ) {
-
-            if ( empty( $entities ) ) {
-
-                $entities = $mimp;
-            }
-
-            $entities = $this->reduceTables( $mimp, $entities );
-
-            if ( empty( $entities ) ) {
-
-                return array();
-            }
-        }
-
-        $entities = array_values( array_unique( $entities ) );
-
-        foreach ( $dimensions as $dimension ) {
-
-            $dimension = trim( (string) $dimension );
-
-            if ( $dimension === '' ) {
-
-                continue;
-            }
-
-            $entities = array_values( array_filter( $entities,
-                function ( $entity ) use ( $dimension ) {
-
-                    return (bool) $this->isDimensionRelated( $dimension, $entity );
-                } ) );
-
-            if ( empty( $entities ) ) {
-
-                return array();
-            }
-        }
-
-        return $entities;
-    }
-
-    function getDimensionForeignKey($dimension, $entity) {
-
-        if ($dimension) {
-            //$entity = ;
-            $dim = $dimension;
-            $fk = array();
-            // check for foreign key column by name if dimension specifies one
-            //print_r($dim);
-            if ( isset($dim['foreign_key_name']) && ! empty($dim['foreign_key_name'])) {
-                // get foreign key col by
-                if ($entity->isForeignKeyColumn($dim['foreign_key_name'])){
-                    $fk = array('col' => $dim['foreign_key_name'], 'entity' => $entity);
-                }
-
-            } else {
-                // if not check for foreign key by entity name
-                //check to see if the metric's entity has a foreign key to the dimenesion table.
-                $fk = array();
-
-                $fkcol = $entity->getForeignKeyColumn($dim['entity']);
-                \OWA\Core\CoreAPI::debug("Foreign Key check: ". print_r($fkcol, true));
-                if ($fkcol) {
-                    $fk['col'] = $fkcol;
-                    $fk['entity'] = $entity;
-                }
-            }
-
-            return $fk;
-        }
-    }
-
-    function isDimension( $name ) {
-
-        $dims = \OWA\Core\CoreAPI::getAllDimensions();
-        //print_r($dims);
-        return in_array( $name, array_keys( $dims ) );
-    }
-
-    function isMetric( $name ) {
+    public function isMetric( $name ) {
 
         $metrics = \OWA\Core\CoreAPI::getAllMetrics();
         return in_array( $name, array_keys( $metrics ) );
     }
 
-    function getDimensionByEntityName($dim_name, $entity_name) {
+    /**
+     * Whether a registered metric is computed from others (a ratio, a
+     * difference) rather than aggregated from a column.
+     *
+     * @param  string $name
+     * @return bool
+     */
+    protected function isCalculatedMetric( $name ) {
 
-        $entity = \OWA\Core\CoreAPI::entityFactory($entity_name);
-        return $this->lookupDimension($dim_name, $entity);
+        foreach ( (array) \OWA\Core\CoreAPI::serviceSingleton()->getMetricClasses( $name ) as $map ) {
+
+            if ( \OWA\Core\CoreAPI::metricFactory( $map['class'], $map['params'] )->isCalculated() ) {
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
-     * Retrieves dimension given a name and associated fact table entity.
+     * A dimension of the entity, its column behind the entity's alias, or
+     * null when the name is not one.
      *
-     * @param $name string the name of the dimension
-     * @param $entity    object    the entity object
-     * @return array
+     * @param string           $name   the name of the dimension
+     * @param \OWA\Core\Entity $entity the entity object
+     * @return DimensionEntry|null
      */
-    function lookupDimension($name, $entity) {
+    public function lookupDimension($name, $entity) {
 
-        // check for denormalized
-        $service = \OWA\Core\CoreAPI::serviceSingleton();
-        $dim = $service->getDenormalizedDimension($name, $entity->getName());
+        $dim = $this->dimensionRegistry()->denormalized( $name, $entity->getName() );
 
-        if ($dim) {
-            //apply table aliasing to dimension column
-            $dim['column'] = $entity->getTableAlias().'.'.$dim['column'];
-        } else {
+        if ( ! $dim ) {
 
-            // check for normalized dim
-            if (array_key_exists($name, $this->related_dimensions)) {
-                $dim = $this->related_dimensions[$name];
-            } else {
+            $msg = "$name is not a registered dimension.";
+            \OWA\Core\CoreAPI::debug( $msg );
+            $this->addError( $msg );
 
-                $dim = $service->getDimension($name);
-
-                if ($dim) {
-                    $dimEntity = \OWA\Core\CoreAPI::entityFactory($dim['entity']);
-                    // alias needs to use fk name in case there are two joins on the
-                    // same table. This is also used in addRelation method
-                    $alias = $dimEntity->getTableAlias().'_via_'.$dim['foreign_key_name'];
-                    //$dim['column'] = $dimEntity->getTableAlias().'.'.$dim['column'];
-                    $dim['column'] = $alias.'.'.$dim['column'];
-                } else {
-                    $msg = "$name is not a registered dimension.";
-                    \OWA\Core\CoreAPI::debug($msg);
-                    $this->addError($msg);
-                }
-
-            }
+            return null;
         }
+
+        /*
+         * A dimension registered as an EXPRESSION already carries its own
+         * SQL, with %1$s wherever the alias belongs. Writing the alias in
+         * FRONT of it -- which is what every column dimension needs -- turns
+         * CONCAT(...) into event.CONCAT(...), and MySQL reads that as a call
+         * to a function named CONCAT in a schema named event.
+         */
+        /*
+         * Two arguments, because a date part reading the clock needs the
+         * timezone as well as the alias. An expression that does not use
+         * the second simply ignores it, which is how one substitution
+         * serves both kinds.
+         */
+        $dim['column'] = ! empty( $dim['expression'] )
+            ? sprintf( $dim['column'], $entity->getTableAlias(),
+                \OWA\Module\Base\Classes\DimensionExpression::timezone() )
+            : $entity->getTableAlias().'.'.$dim['column'];
 
         return $dim;
     }
 
-    function setLimit($value) {
+    /**
+     * @param  int|string|null $value rows per page; empty leaves it
+     * @return void
+     */
+    public function setLimit($value) {
 
         if (!empty($value)) {
 
@@ -996,26 +1616,11 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         }
     }
 
-    function setOrder($value) {
-
-        if (!empty($value)) {
-            $this->params['order'] = $value;
-        }
-    }
-
-    function getOrder() {
-
-        if (array_key_exists('order', $this->params)) {
-            return $this->params['order'];
-        }
-    }
-
-    function setSort($column, $order) {
-
-        //$this->params['orderby'][] = array($this->getColumnName($column), $order);
-    }
-
-    function setSorts($array) {
+    /**
+     * @param  array<Sort>|null $array as sortStringToArray() makes them
+     * @return void
+     */
+    public function setSorts($array) {
 
         if (is_array($array)) {
 
@@ -1028,7 +1633,10 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         }
     }
 
-    function applySorts() {
+    /**
+     * @return void
+     */
+    public function applySorts() {
 
         $sorts = $this->params['orderby'];
 
@@ -1040,26 +1648,38 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
 
                 if ( $this->isMetric( $sort[0] ) ) {
                     $sort_metric = $this->getMetricImplementation($sort[0]);
-                    if ( $sort_metric->isCalculated() ) {
+                    if ( $sort_metric->isDifference() ) {
 
-                        $child_metrics = $sort_metric->getChildMetrics();
-                        $formula = $sort_metric->getFormula();
+                        // In SQL, for the reason a ratio is; a side with no rows
+                        // is zero, as the value treats it.
+                        $minuend    = $this->getMetricImplementation( $sort_metric->getMinuend() )->getSelect();
+                        $subtrahend = $this->getMetricImplementation( $sort_metric->getSubtrahend() )->getSelect();
 
-                        // replace metric names with unique identifiers
-                        // so that follow on replacement doesn't clobber anything.
-                        foreach ($child_metrics as $child) {
+                        $sort_col = sprintf( 'COALESCE((%s), 0) - COALESCE((%s), 0)',
+                            $minuend[0], $subtrahend[0] );
 
-                            $formula = str_replace($child, '__'.$child, $formula);
+                    } elseif ( $sort_metric->isRatio() ) {
+
+                        /*
+                         * Rendered into SQL, because a sort has to happen on
+                         * the server: computing the value in PHP and sorting
+                         * that would order the page rather than the result.
+                         *
+                         * NULLIF, so a zero denominator is not an error, and
+                         * COALESCE, so it sorts as the 0 the value is.
+                         */
+                        $numerator   = $this->getMetricImplementation( $sort_metric->getNumerator() )->getSelect();
+                        $denominator = $this->getMetricImplementation( $sort_metric->getDenominator() )->getSelect();
+
+                        $sort_col = sprintf( 'COALESCE((%s) / NULLIF((%s), 0), 0)',
+                            $numerator[0], $denominator[0] );
+
+                        if ( $sort_metric->getPrecision() !== null ) {
+
+                            $sort_col = sprintf( 'round(%s, %d)',
+                                $sort_col, $sort_metric->getPrecision() );
                         }
 
-                        // now replace the names with select statements.
-                        foreach ($child_metrics as $child) {
-                            $child_metric = $this->getMetricImplementation( $child );
-                            $select = $child_metric->getSelect();
-                            $formula = str_replace('__'.$child, $select[0], $formula);
-                        }
-
-                        $sort_col = $formula;
                     } else {
 
                         $select = $sort_metric->getSelect();
@@ -1074,7 +1694,7 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
                 }
 
                 if ( $sort_col === null ) {
-                    $this->addError( $sort[0] . " is not a valid column to sort on" );
+                    $this->addError( sprintf( \OWA\Core\CoreAPI::t( '%s is not a valid sort column.' ), $sort[0] ) );
                     continue;
                 }
 
@@ -1083,7 +1703,11 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
          }
     }
 
-    function sortStringToArray($string) {
+    /**
+     * @param  string|null $string
+     * @return array<string, Sort>|void nothing for an empty string
+     */
+    public function sortStringToArray($string) {
 
         if ($string) {
 
@@ -1092,7 +1716,7 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
 
             $sorts = explode(',', $string);
 
-            $sort_array = array();
+            $sort_array = [];
 
             foreach ($sorts as $sort) {
 
@@ -1104,7 +1728,6 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
                     $order = 'ASC';
                 }
 
-                //$col_name = $this->getColumnName($column);
                 $check = $this->isSortValid($column);
 
                 if ($check) {
@@ -1125,59 +1748,53 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         }
     }
 
-    function isSortValid($needle) {
+    /**
+     * @param  string $needle
+     * @return bool
+     */
+    public function isSortValid($needle) {
 
         $haystack = array_merge($this->metrics, $this->dimensions);
         return in_array($needle, $haystack);
     }
 
-    function setPage($value) {
+    /**
+     * @param  int|string|null $value empty leaves it
+     * @return void
+     */
+    public function setPage($value) {
 
         if (!empty($value)) {
 
             $this->page = $value;
-
-            if (!empty($this->pagination)) {
-                $this->pagination->setPage($value);
-            }
         }
     }
 
-    function setOffset($value) {
+    /**
+     * @param  int|string|null $value empty leaves it
+     * @return void
+     */
+    public function setOffset($value) {
 
         if (!empty($value)) {
             $this->params['offset'] = $value;
         }
     }
 
-    function setFormat($value) {
-        if (!empty($value)) {
-            $this->format;
-            $this->params['result_format'] = $value;
-        }
-    }
-
-    function setPeriod($value) {
+    /**
+     * @param  \OWA\Module\Base\Classes\TimePeriod $value
+     * @return void
+     */
+    public function setPeriod($value) {
         if (!empty($value)) {
             $this->params['period'] = $value;
         }
     }
     
-    function setTimeResolution( $value ) {
-      
-      $map = [
-        'day',
-        'month',
-        'year'
-      ];
-      
-      if ( in_array( $value, $map ) ) {
-        
-        $this->resolution = $value;
-      }
-    }
-    
-    function getTimeResolution() {
+    /**
+     * @return string
+     */
+    public function getTimeResolution() {
       
       return $this->resolution;
     }
@@ -1185,45 +1802,71 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
     /**
      * The rows a query can return over the period when it names no page size.
      *
-     * By date, one per day with both ends counted. The day difference alone
-     * is one short -- a week of days is seven apart and eight long -- and
-     * sorted by date the row it cut was today's.
+     * By date, one per day with both ends counted; by dateHour, 24 per day.
+     * The day the clocks go back is still 24 values of dateHour: its repeated
+     * hour groups as one. The day difference alone is one short -- a week of
+     * days is seven apart and eight long -- and sorted by date the row it cut
+     * was today's. By yearMonth or year, the days too: a period has no more
+     * months or years than days.
      *
-     * Any other query keeps the day difference, which over one day is 0 and
-     * so no limit at all.
+     * A query by anything else is paginated instead (DEFAULT_RESULTS_PER_PAGE,
+     * computeDimensionalRows()), and does not reach here.
      *
      * @return int|float
      */
-    function timePeriodRows() {
+    public function timePeriodRows() {
 
         $difference = $this->timePeriod->getDaysDifference();
 
-        if ( in_array( 'date', $this->dimensions, true ) ) {
+        // Fractional across a daylight-saving change: a midnight-to-midnight
+        // difference, in seconds, over 86400.
+        $days = (int) round( $difference ) + 1;
 
-            // Fractional across a daylight-saving change: a midnight-to-midnight
-            // difference, in seconds, over 86400.
-            return (int) round( $difference ) + 1;
+        if ( in_array( 'dateHour', $this->dimensions, true ) ) {
+
+            return $days * 24;
         }
 
-        return $difference;
+        return $days;
     }
 
-    function setTimePeriod($period_name = '', $startDate = null, $endDate = null, $startTime = null, $endTime = null) {
+    /** The dimensions a trend is drawn over: one row per interval of the period. */
+    const TREND_AXES = [ 'date', 'dateHour', 'yearMonth', 'year' ];
+
+    /**
+     * Whether the query is by a trend's axis (TREND_AXES), so bounded by the period rather than paged.
+     *
+     * @return bool
+     */
+    public function isByDate() {
+
+        return (bool) array_intersect( self::TREND_AXES, (array) $this->dimensions );
+    }
+
+    /**
+     * @param  string|null     $period_name
+     * @param  int|string|null $startDate yyyymmdd
+     * @param  int|string|null $endDate   yyyymmdd
+     * @param  int|string|null $startTime unix time
+     * @param  int|string|null $endTime   unix time
+     * @return void
+     */
+    public function setTimePeriod($period_name = '', $startDate = null, $endDate = null, $startTime = null, $endTime = null) {
       
       $map = false;
       
       if ($startDate && $endDate) {
       
           $period_name = 'date_range';
-          $map = array('startDate' => $startDate, 'endDate' => $endDate);
+          $map = ['startDate' => $startDate, 'endDate' => $endDate];
           $dimension_name = 'date';
           $format = 'yyyymmdd';
       
       } elseif ($startTime && $endTime) {
       
           $period_name = 'time_range';
-          $map = array('startTime' => $startTime, 'endTime' => $endTime);
-          $dimension_name = 'timestamp';
+          $map = ['startTime' => $startTime, 'endTime' => $endTime];
+          $dimension_name = self::TIME_BOUND;
           $format = 'timestamp';
       
       } else {
@@ -1243,7 +1886,7 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
       if ( $period_name ) {
 
         // create timePeriod class
-        $this->timePeriod = \OWA\Core\CoreAPI::supportClassFactory('base', 'timePeriod');
+        $this->timePeriod = new \OWA\Module\Base\Classes\TimePeriod();
 
         $this->timePeriod->set($period_name, $map);
         
@@ -1254,36 +1897,29 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         $end = $this->timePeriod->endDate->get($format);
       
         // set time period constraint for query
-        $this->setConstraint($dimension_name, array('start' => $start, 'end' => $end), 'BETWEEN');
+        $this->setConstraint($dimension_name, ['start' => $start, 'end' => $end], 'BETWEEN');
 
         // A TIME bound also gets a closed DATE bound, derived here.
         //
-        // The fact tables are RANGE-partitioned on yyyymmdd, so a predicate that
-        // names only `timestamp` cannot prune -- and it is unselective enough
-        // that the optimiser abandons the timestamp index too. Measured on a
-        // live table:
+        // The fact tables are RANGE-partitioned on yyyymmdd, so a predicate that names
+        // only `timestamp` cannot prune -- and it is unselective enough that the
+        // optimiser abandons the timestamp index too. An OPEN lower bound on yyyymmdd
+        // still reads everything from that day onwards; the bound has to be closed at
+        // both ends to prune to a span.
         //
-        //   timestamp > X                          all partitions, no index, 405,217 rows
-        //   yyyymmdd >= D AND timestamp > X        all from D,     no index, 351,937 rows
-        //   yyyymmdd BETWEEN D-1 AND D AND ts > X  1 partition,    yyyymmdd,   4,080 rows
-        //
-        // Note the middle row: an OPEN lower bound still reads everything from D
-        // onwards. The bound has to be closed at both ends to prune to a span.
-        //
-        // Derived in the query builder rather than left to whoever writes the
-        // report, because a report author has no reason to know the physical
-        // partitioning -- and because this is the seam a non-SQL reporting
-        // backend would override with its own pruning predicate. Putting it in
-        // the reports instead would tie it to the star schema.
+        // Derived in the query builder rather than left to whoever writes the report,
+        // because a report author has no reason to know the physical partitioning --
+        // and because this is the seam a non-SQL reporting backend would override with
+        // its own pruning predicate.
         //
         // The date is computed from the same timestamps in the same timezone the
-        // yyyymmdd column was written in, so a range spanning midnight yields
-        // two days and still prunes to those two partitions.
-        if ( $dimension_name === 'timestamp' && $start && $end ) {
+        // yyyymmdd column was written in, so a range spanning midnight yields two days
+        // and still prunes to those two partitions.
+        if ( $dimension_name === self::TIME_BOUND && $start && $end ) {
 
             $this->setConstraint(
                 'date',
-                array( 'start' => date( 'Ymd', (int) $start ), 'end' => date( 'Ymd', (int) $end ) ),
+                [ 'start' => date( 'Ymd', (int) $start ), 'end' => date( 'Ymd', (int) $end ) ],
                 'BETWEEN'
             );
         }
@@ -1301,7 +1937,7 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         // this_week and the rest already align, and adding a redundant timestamp
         // bound to them would risk excluding rows whose yyyymmdd and timestamp
         // disagree at a timezone edge.
-        if ( $dimension_name === 'date' && $this->timePeriod ) {
+        if ( $dimension_name === 'date' ) {
 
             $startTs = $this->timePeriod->startDate->getTimestamp();
             $endTs   = $this->timePeriod->endDate->getTimestamp();
@@ -1324,92 +1960,85 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
             if ( ( $endTs - $startTs ) < 86400 && date( 'His', $startTs ) !== '000000' ) {
 
                 $this->setConstraint(
-                    'timestamp',
-                    array( 'start' => $startTs, 'end' => $endTs ),
+                    self::TIME_BOUND,
+                    [ 'start' => $startTs, 'end' => $endTs ],
                     'BETWEEN'
                 );
             }
         }
-  		}
-    }
-
-    function setStartDate($date) {
-
-        if (!empty($date)) {
-            $this->params['startDate'] = $date;
         }
     }
 
-    function setEndDate($date) {
-        if (!empty($date)) {
-            $this->params['endDate'] = $date;
-        }
-    }
+    /**
+     * @param  array<Row>|null $results
+     * @return list<ResultRow>
+     */
+    public function applyMetaDataToResults( $results ) {
 
-    function applyMetaDataToResults( $results ) {
-
-        $new_rows = array();
+        $new_rows = [];
         
         if ( $results ) {
 
-	        foreach ($results as $row) {
-	
-	            $new_rows[] = $this->applyMetaDataToSingleResultRow( $row );
-	        }
+            foreach ($results as $row) {
+    
+                $new_rows[] = $this->applyMetaDataToSingleResultRow( $row );
+            }
         }
 
         return $new_rows;
     }
 
-    function applyMetaDataToSingleResultRow($row) {
+    /**
+     * @param  Row $row
+     * @return ResultRow name => cell
+     */
+    public function applyMetaDataToSingleResultRow($row) {
 
-        $new_row = array();
+        $new_row = [];
 
         foreach ($row as $k => $v) {
 
             /*
-             * Reset per key.
+             * Reset per key. The row can hold a key that is neither metric nor
+             * dimension -- a calculated metric's children arrive without having been asked
+             * for -- and $type and $data_type would otherwise describe the PREVIOUS column.
              *
-             * These were assigned only inside the two branches below, and the
-             * row can hold a key that is neither: a calculated metric's
-             * children arrive in the result without having been asked for, so
-             * they reach the else branch. Left over from the previous
-             * iteration, $type and $data_type then described the PREVIOUS
-             * column -- a child metric following a date dimension was reported
-             * as a dimension and run through the date formatter. On the first
-             * key there was nothing to inherit and PHP warned about an
-             * undefined variable instead, which is how this was found.
-             *
-             * Null is what the else branch means: no metadata is applied at
-             * this stage, as the comment there says.
+             * Null is what the else branch means: no metadata is applied at this stage, as
+             * the comment there says.
              */
             $type      = null;
             $data_type = null;
+            $precision = null;
+            $label_set = null;
 
             if (in_array($k, $this->dimensions)) {
                 $type = 'dimension';
                 $dim = $this->lookupDimension($k, $this->baseEntity);
                 $data_type = $dim['data_type'];
+                $label_set = $dim['label_set'] ?? null;
             } elseif (in_array($k, $this->metrics)){
                 $type = 'metric';
-                $data_type = $this->getMetric($k)->getDataType();
+                $metric = $this->getMetric($k);
+                $data_type = $metric->getDataType();
+                $precision = $metric->getPrecision();
             }
             else {
                 // can't throw exception here as the metrics are sometimes used to geenrate calculated metrics
                 // therefor no meta data is applied as this stage.
-                //throw new Exception($k.' is not a metric or dimension. Check the configuration!');
             }
 
 
 
-            $new_row[$k] = array(
+            $new_row[$k] = [
                 'result_type' => $type,
                 'name'           => $k,
                 'value'       => $v,
                 'formatted_value' => $type === 'dimension'
-                                     ? $this->formatDimensionValue( $data_type, $v )
-                                     : $this->formatValue($data_type, $v),
-                'label' => $this->getLabel($k), 'data_type' => $data_type);
+                                     ? ( $label_set !== null
+                                         ? \OWA\Module\Base\Classes\StoredLabels::shown( $label_set, $this->formatDimensionValue( $data_type, $v ) )
+                                         : $this->formatDimensionValue( $data_type, $v ) )
+                                     : $this->formatValue($data_type, $v, $precision),
+                'label' => $this->getLabel($k), 'data_type' => $data_type];
         }
 
         return $new_row;
@@ -1426,11 +2055,6 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
      * render time keeps one copy of the decision, changeable without touching
      * data, and translatable later.
      *
-     * 1.x had no such renderer, which is why the write path grew sentinels
-     * instead -- Geolocation and RefererHandlers each wrote the literal string
-     * so that something would appear in a report. Both stop now that this
-     * exists.
-     *
      * Empty string counts as absent alongside null, because it renders as
      * nothing either way and rows already carry both.
      *
@@ -1439,34 +2063,104 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
      */
     const NOT_SET_LABEL = '(not set)';
 
-    function formatDimensionValue( $data_type, $value ) {
+    /**
+     * And a value the PIPELINE could not work out reads as "(unknown)".
+     *
+     * A different statement from absence, which is why it gets a different
+     * word. "(not set)" says the row carried nothing; this says a build had
+     * something to read and could not reach an answer -- a visitor whose
+     * acquisition was never captured, or an event whose prior_sessions never
+     * arrived. Folding the two onto one label would lose the distinction that
+     * Classes\V2Event::UNRESOLVED exists to record.
+     *
+     * The sentinel is a control byte, so without this it would render as
+     * NOTHING: a blank axis label and an unlabelled pie slice. Every cube column
+     * that resolves can emit it, source and medium included.
+     */
+    const UNKNOWN_LABEL = '(unknown)';
+
+    /**
+     * @param  string|null $data_type
+     * @param  mixed       $value
+     * @return mixed
+     */
+    public function formatDimensionValue( $data_type, $value ) {
 
         if ( $value === null || $value === '' ) {
 
             return self::NOT_SET_LABEL;
         }
 
+        if ( $value === \OWA\Module\Base\Classes\V2Event::UNRESOLVED ) {
+
+            return self::UNKNOWN_LABEL;
+        }
+
+        /*
+         * A dimension built from several columns can carry the sentinel in ONE
+         * of its parts -- `(unknown) / referral` is a true statement about a
+         * session whose source never resolved but whose medium did. The
+         * whole-value comparison above cannot see that, and the pair would
+         * render as ` / `.
+         *
+         * Only a joined dimension can reach this. V2Event::strip() removes
+         * control bytes from every observed value, and a pass writes the
+         * sentinel alone or not at all, so no single column holds it beside
+         * other text.
+         */
+        if ( strpos( (string) $value, \OWA\Module\Base\Classes\V2Event::UNRESOLVED ) !== false ) {
+
+            return str_replace( \OWA\Module\Base\Classes\V2Event::UNRESOLVED,
+                self::UNKNOWN_LABEL, (string) $value );
+        }
+
+        // A decimal dimension (a custom dimension's value) shows every place it
+        // was recorded with: the decimal formatter is a metric's, to its precision.
+        if ( $data_type === 'decimal' ) {
+
+            return $value;
+        }
+
         return $this->formatValue( $data_type, $value );
     }
 
-    function formatValue($type, $value) {
+    /**
+     * @param  string|null $type a data type
+     * @param  mixed       $value
+     * @param  int|null    $precision a decimal metric's places (Metric::getPrecision()); null for 2
+     * @return mixed the formatter's answer; the value itself when the type has none
+     */
+    public function formatValue($type, $value, $precision = null) {
 
-        if (array_key_exists($type, $this->formatters)) {
+        if ( $type === 'decimal' ) {
 
-            $formatter = $this->formatters[$type];
-
-        } else {
-            $s = \OWA\Core\CoreAPI::serviceSingleton();
-            $formatter = $s->getFormatter($type);
+            return $this->formatDecimal( $value, $precision );
         }
 
-        // If we found a formatter, use it
-        if (!empty($formatter)) {
+        if ($type !== null && array_key_exists($type, $this->formatters)) {
 
-            $value = call_user_func($formatter, $value);
+            $value = call_user_func($this->formatters[$type], $value);
         }
 
         return $value;
+    }
+
+    /**
+     * A decimal in the locale in use, to the metric's places: 2.33 in English,
+     * 2,33 in German. NULL stays NULL, as numberFormatter() keeps it.
+     *
+     * @param  mixed    $value
+     * @param  int|null $precision decimal places; null for 2
+     * @return mixed
+     */
+    public function formatDecimal( $value, $precision = null ) {
+
+        if ( $value === null || $value === '' || ! is_numeric( $value ) ) {
+
+            return $value;
+        }
+
+        return \OWA\Core\Strings::formatNumber( $value, $precision === null ? 2 : (int) $precision );
     }
 
     /**
@@ -1476,55 +2170,168 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
      * row NULL for false rather than writing 0, so an unformatted pie slice is
      * labelled with an empty string and a grid cell shows nothing at all --
      * which reads as missing data rather than as "no".
+     *
+     * @param  mixed $value
+     * @return string
      */
-    function booleanFormatter($value) {
+    public function booleanFormatter($value) {
 
-        return ! empty( $value ) ? 'Yes' : 'No';
+        return ! empty( $value ) ? \OWA\Core\CoreAPI::t( 'Yes' ) : \OWA\Core\CoreAPI::t( 'No' );
     }
 
-    function numberFormatter($value) {
-	if(is_null($value)){
+    /**
+     * @param  mixed $value
+     * @return mixed null as it came
+     */
+    public function numberFormatter($value) {
+    if(is_null($value)){
             return $value;
         }
-        return number_format($value);
+        return \OWA\Core\Strings::formatNumber( $value );
     }
 
-    function formatSeconds($value) {
+    /**
+     * Epoch seconds as a date and time: "Nov 10, 11:04 AM", the year added
+     * when it is not this one.
+     *
+     * In PHP's default zone, which Settings sets from base.timezone at boot:
+     * the zone `date` was written in at ingest. A value that is not a number
+     * is returned as it came.
+     *
+     * @param int|string|null $value epoch seconds
+     * @return string|null
+     */
+    public function formatDateTime( $value ) {
 
-        return date("G:i:s",mktime(0,0,($value)));
+        if ( ! is_numeric( $value ) ) {
+
+            return $value;
+        }
+
+        $ts = (int) $value;
+
+        return date( date( 'Y', $ts ) === date( 'Y' ) ? 'M j, g:i A' : 'M j, Y, g:i A', $ts );
     }
 
-    function formatPercentage($value) {
+    /**
+     * Seconds as a duration, in formatMilliseconds()'s format.
+     *
+     * @param int|float|string|null $value seconds
+     * @return string|null
+     */
+    public function formatSeconds($value) {
 
-        return number_format($value * 100, 2).'%';
+        if ( $value === null || $value === '' ) {
+
+            return $value;
+        }
+
+        return $this->formatMilliseconds( $value * 1000 );
     }
 
-    function formatCurrency($value) {
+    /**
+     * Milliseconds as a duration.
+     *
+     * THE STORED VALUE STAYS MILLISECONDS, which is what the beacon carries --
+     * `engagement_msec`, accrued on the device. Only the display converts, so
+     * this is
+     * the same rule "(not set)" follows: the row holds the observation and the
+     * renderer decides how to say it.
+     *
+     * A day or more reads as days plus h:mm:ss (25 hours is "1d 1:00:00"),
+     * since a sum across a reporting period passes a day routinely.
+     *
+     * @param int|null $value milliseconds
+     * @return string|null
+     */
+    public function formatMilliseconds($value) {
 
+        if ( $value === null || $value === '' ) {
+
+            return $value;
+        }
+
+        $seconds = (int) round( $value / 1000 );
+
+        $days    = intdiv( $seconds, 86400 );
+        $hours   = intdiv( $seconds % 86400, 3600 );
+        $minutes = intdiv( $seconds % 3600, 60 );
+        $rest    = $seconds % 60;
+
+        if ( $days ) {
+
+            return sprintf( '%dd %d:%02d:%02d', $days, $hours, $minutes, $rest );
+        }
+
+        if ( $hours ) {
+
+            return sprintf( '%d:%02d:%02d', $hours, $minutes, $rest );
+        }
+
+        return sprintf( '%d:%02d', $minutes, $rest );
+    }
+
+    /**
+     * NULL STAYS NULL, like numberFormatter above: a value the query did not
+     * return is not shown as 0.00%.
+     *
+     * @param  mixed $value
+     * @return mixed null as it came
+     */
+    public function formatPercentage($value) {
+
+        if ( $value === null ) {
+
+            return $value;
+        }
+
+        return \OWA\Core\Strings::formatPercent( $value, 2 );
+    }
+
+    /**
+     * NULL stays NULL, for the same reason formatPercentage does.
+     *
+     * @param  mixed $value
+     * @return mixed
+     */
+    public function formatCurrency($value) {
+
+        if ( $value === null ) {
+
+            return $value;
+        }
+
+        // The Property's currency, which is what its revenue was recorded in.
         return \OWA\Core\Lib::formatCurrency(
                 $value,
                 \OWA\Core\CoreAPI::getSetting( 'base', 'currencyLocal' ),
-                \OWA\Core\CoreAPI::getSetting( 'base', 'currencyISO3' )
+                \OWA\Module\Base\Classes\Currency::ofProperty( $this->propertyIdForRequest() )
         );
     }
 
     /**
      * Sets an individual label
      * return the key so that it can be nested
-     * @return $key string
+     *
+     * @param  string      $key
+     * @param  string|null $label
+     * @return string $key
      */
-    function addLabel($key, $label) {
+    public function addLabel($key, $label) {
 
         $this->labels[$key] = $label;
         return $key;
     }
 
-    function getLabel($key = '') {
+    /**
+     * @param  string $key
+     * @return string|null|void
+     */
+    public function getLabel($key = '') {
 
         if (array_key_exists($key, $this->labels)) {
             return $this->labels[$key];
         } else {
-            //owa_coreAPI::debug("No label found for $key.");
         }
 
     }
@@ -1532,42 +2339,44 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
     /**
      * Retrieve the labels of the measures
      *
+     * @return array<string, string|null>
      */
-    function getLabels() {
+    public function getLabels() {
 
         return $this->labels;
     }
 
     /**
-     * Sets an individual label
-     * return the key so that it can be nested
-     * @return $key string
-     */
-    function setLabel($label) {
-
-        $this->labels[$this->getName()] = $label;
-    }
-
-    /**
      * Set the labels of the measures
      *
+     * @param  array<string, string|null> $array
+     * @return void
      */
-    function setLabels($array) {
+    public function setLabels($array) {
 
         $this->labels = $array;
     }
 
-    function getPeriod() {
+    /**
+     * @return \OWA\Module\Base\Classes\TimePeriod
+     */
+    public function getPeriod() {
 
         return $this->params['period'];
     }
 
-    function getLimit() {
+    /**
+     * @return int|string|null
+     */
+    public function getLimit() {
 
         return $this->limit;
     }
     
-    function getPage() {
+    /**
+     * @return int|string|null
+     */
+    public function getPage() {
 
         return $this->page;
     }
@@ -1577,15 +2386,22 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
      *
      * Retrieves dimension info from service layer and checks to see if
      * dimension is denromalized or if it is a valid relation
+     *
+     * @param  string $name
+     * @return void
      */
-    function setDimension($name) {
+    public function setDimension($name) {
 
         if ($name) {
             $this->dimensions[] = $name;
         }
     }
 
-    function setDimensions($array) {
+    /**
+     * @param  list<string>|null $array
+     * @return void
+     */
+    public function setDimensions($array) {
 
         if ($array) {
 
@@ -1596,14 +2412,22 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         }
     }
 
-    function dimensionsStringToArray($string) {
+    /**
+     * @param  string $string comma-separated
+     * @return list<string>
+     */
+    public function dimensionsStringToArray($string) {
 
         // add string to query params array for use in URLs.
         $this->query_params['dimensions'] = $string;
         return explode(',', $string);
     }
 
-    function metricsStringToArray($string) {
+    /**
+     * @param  string $string comma-separated
+     * @return list<string>
+     */
+    public function metricsStringToArray($string) {
 
         // add string to query params array for use in URLs.
         $this->query_params['metrics'] = $string;
@@ -1611,15 +2435,12 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
     }
 
 
-    function dimensionsArrayToString($array) {
-
-        return implode(',', $array);
-    }
-
     /**
      * Applies dimensional sql to dao object
+     *
+     * @return void
      */
-    function applyDimensions() {
+    public function applyDimensions() {
 
         foreach ($this->dimensions as $dimension_name) {
             $dim = $this->lookupDimension($dimension_name, $this->baseEntity);
@@ -1631,123 +2452,48 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         }
     }
 
-    function applyJoins() {
+    /**
+     * Orders the rows by every dimension of the query, after the sorts it
+     * names, so each group has one place in the order. A page is then the
+     * same rows on every request: without it, a query with no sort, or one
+     * whose sort ties, comes back in whatever order the server groups it, and
+     * the next page can repeat rows of the last and skip others.
+     *
+     * @return void
+     */
+    public function applyTieBreak() {
 
-        foreach($this->related_dimensions as $dim) {
-            $this->addRelation($dim);
+        $sorted = [];
+
+        foreach ( (array) ( $this->params['orderby'] ?? [] ) as $sort ) {
+
+            if ( isset( $sort[0] ) ) {
+
+                $sorted[ $sort[0] ] = true;
+            }
+        }
+
+        foreach ( $this->dimensions as $dimension_name ) {
+
+            if ( isset( $sorted[ $dimension_name ] ) ) {
+
+                continue;
+            }
+
+            $dim = $this->lookupDimension( $dimension_name, $this->baseEntity );
+
+            if ( ! empty( $dim['column'] ) ) {
+
+                $this->db->orderBy( $dim['column'], 'ASC' );
+            }
         }
     }
 
-    function getBaseEntity() {
-        return $this->baseEntity;
-    }
-
-    function addRelation($dim, $db = '', $entity = '') {
-
-            if ( ! $db ) {
-
-                $db = $this->db;
-            }
-
-            if ( ! $entity ) {
-                $entity = $this->getBaseEntity();
-            }
-
-            // if denomalized, skip
-            if ($dim['denormalized'] === true) {
-                return;
-            }
-
-            // have already determined base enttiy at this point so use that.
-            $fk = $this->getDimensionForeignKey($dim, $entity);
-            //print_r($fk);
-            //print $fk;
-            if ($fk) {
-
-                // create dimension entity
-                $dimEntity = \OWA\Core\CoreAPI::entityFactory($dim['entity']);
-                // get foreign key column
-                //$bm = $this->getBaseMetric();
-                //$fpk_col = $bm->entity->getProperty($fk);
-                $fpk_col = $fk['entity']->getProperty($fk['col']);
-                //$fpk_col = $this->baseEntity->getProperty($fk['col']);
-
-                //print_r($fk['col']);
-                $fpk = $fpk_col->getForeignKey();
-                // add join
-                //print_r($fpk);
-                // needed to make joins unique in cases where there are
-                // two joins onthe same table using different foreign keys.
-                $alias = $dimEntity->getTableAlias().'_via_'.$dim['foreign_key_name'];
-                //$this->db->join(OWA_SQL_JOIN, $dimEntity->getTableName(), $dimEntity->getTableAlias(), $fk['entity']->getTableAlias().'.'.$fk['col'], $dimEntity->getTableAlias().'.'.$fpk[1]);
-                $db->join(OWA_SQL_JOIN, $dimEntity->getTableName(), $alias, $fk['entity']->getTableAlias().'.'.$fk['col'], $alias.'.'.$fpk[1]);
-
-                //$this->addColumn($dim['name'], $dimEntity->getTableAlias().'.'.$dim['column']);
-                $this->addColumn($dim['name'], $alias.'.'.$dim['column']);
-
-            } else {
-                // add error result set
-                \OWA\Core\CoreAPI::debug(sprintf('%s metric does not have relation to dimension %s', $fk['entity']->getName(), $dim['name']));
-            }
-
-    }
-
-    // remove
-    function addMetric($metric_name, $child = false) {
-
-        $ret = false;
-
-        $m = $this->getMetric($metric_name);
-
-        if (!$m) {
-            $m = \OWA\Core\CoreAPI::metricFactory($metric_name);
-
-            if ($m) {
-
-
-                // necessary if the metric was first added as a child but later added as a parent.
-                if (!$child) {
-
-                    if (array_key_exists($metric_name, $this->childMetrics)) {
-                        unset ($this->childMetrics[$metric_name]);
-                    }
-                } else {
-                    // add child metrics to child metric maps
-                    // check to see if it wasn't already added as a non-child metric.
-                    if (!array_key_exists($metric_name, $this->metrics)){
-                        $this->childMetrics[$metric_name] = $metric_name;
-                    }
-                }
-
-                // check to see if this is a calculated metric
-                if ($m->isCalculated()) {
-
-                    return $this->addCalculatedMetric($m);
-                }
-
-                if ($this->checkForFactTableRelation($m)) {
-
-                    $this->metrics[$metric_name] = $m;
-                    $this->metricsByTable[$m->getTableName()] = $metric_name;
-                    $this->addSelect($m->getSelect());
-                    $this->addLabel($m->getName(), $m->getLabel());
-
-                    $ret = true;
-                }
-
-            } else {
-                $this->addError("$metric_name is not a metric.");
-            }
-        } else {
-            $ret =  true;
-        }
-
-
-
-        return $ret;
-    }
-
-    function addCalculatedMetric($calc_metric_obj) {
+    /**
+     * @param  \OWA\Core\Metric $calc_metric_obj
+     * @return void
+     */
+    public function addCalculatedMetric($calc_metric_obj) {
 
         // add label of calculated metric obj
         $this->addLabel($calc_metric_obj->getName(),$calc_metric_obj->getLabel());
@@ -1756,47 +2502,45 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
 
     }
 
-    function getCalculatedMetricByName($name) {
+    /**
+     * @param  string $name
+     * @return \OWA\Core\Metric
+     */
+    public function getCalculatedMetricByName($name) {
 
         return $this->calculatedMetrics[$name];
     }
 
-    function addSelect($select_array) {
-
-        $this->params['selects'][] = $select_array;
-    }
-
-    //depricated?
-    function getSelects() {
-
-        if (array_key_exists('selects', $this->params)) {
-            return $this->params['selects'];
-        }
-    }
-
-    // can only be called after base entity is determined.
-    function getMetricImplementation($metric_name) {
+    /**
+     * Can only be called after loadBaseEntity().
+     *
+     * @param  string $metric_name
+     * @return \OWA\Core\Metric
+     */
+    public function getMetricImplementation($metric_name) {
 
         if (!array_key_exists($metric_name, $this->calculatedMetrics)) {
 
-            return $this->metricObjectsByEntityMap[$this->baseEntity->getName()][$metric_name];
+            return $this->metricObjects[$metric_name];
 
         } else {
             return $this->getCalculatedMetricByName($metric_name);
         }
     }
-	
-	// generates select statment from metrics
-    function applyMetrics() {
-        //print_r($this->metrics);
+    
+    /**
+     * Generates select statment from metrics
+     *
+     * @return void
+     */
+    public function applyMetrics() {
         foreach($this->metrics as $k => $metric_name) {
 
             if (!array_key_exists($metric_name, $this->calculatedMetrics)) {
 
-                $m = $this->metricObjectsByEntityMap[$this->baseEntity->getName()][$metric_name];
+                $m = $this->metricObjects[$metric_name];
 
                 $select = $m->getSelect();
-                //print_r ($select);
                 $this->db->selectColumn($select[0], $select[1]);
             } else {
                 $m = $this->getCalculatedMetricByName($metric_name);
@@ -1815,9 +2559,8 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
                     // check to see if the metric has already been added
                     if (!in_array($child_name, $this->metrics)) {
 
-                        $child = $this->metricObjectsByEntityMap[$this->baseEntity->getName()][$child_name];
+                        $child = $this->metricObjects[$child_name];
                         $select = $child->getSelect();
-                        //print_r ($select[0]);
                         $this->db->selectColumn($select[0], $select[1]);
                         // needed so we can remove this temp metric later
                         $this->childMetrics[] = $child_name;
@@ -1828,29 +2571,6 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         }
     }
 
-    function getFormat() {
-
-        if (array_key_exists('result_format', $this->params)) {
-            return $this->params['result_format'];
-        }
-    }
-
-    function getColumnName($string) {
-
-        //$string = trim($string);
-        if (array_key_exists($string, $this->related_dimensions)) {
-            return $this->related_dimensions[$string]['column'];
-        }
-
-        if (array_key_exists($string, $this->related_metrics)) {
-            return $string;
-        }
-
-
-        //return $string;
-
-    }
-
     /**
      * Sets a metric's column name into the all_columns map
      *
@@ -1858,8 +2578,12 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
      * constraint column names can be looked up fro ma single map.
      *
      * NEEDED???
+     *
+     * @param  string $name
+     * @param  mixed  $col
+     * @return void
      */
-    function addColumn($name, $col) {
+    public function addColumn($name, $col) {
 
         $this->all_columns[$name] = $col;
     }
@@ -1874,33 +2598,74 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
      *
      * Reserved for what a caller can fix by sending a different request.
      * Routine internal misses stay in addError().
+     *
+     * @param  string $msg
+     * @return void
      */
-    function addRequestError($msg) {
+    public function addRequestError($msg) {
 
         $this->request_errors[] = $msg;
 
         $this->addError($msg);
     }
 
-    /** Whether the request is malformed, so no query should run. */
-    function hasRequestErrors() {
+    /**
+     * Whether the request is malformed, so no query should run.
+     *
+     * @return bool
+     */
+    public function hasRequestErrors() {
 
         return ! empty( $this->request_errors );
     }
 
-    function addError($msg) {
+    /**
+     * @param  string $msg
+     * @return void
+     */
+    public function addError($msg) {
 
         $this->errors[] = $msg;
         \OWA\Core\CoreAPI::debug($msg);
     }
     
-    function computeAggregates( $bm ) {
-	    
-	    // creates join statements to dim tables from dimension.
-        $this->applyJoins();
-        
-        // generates where clause based on metrics and dimensions
-        $this->applyConstraints();
+    /**
+     * @param \OWA\Core\Entity $bm the base entity
+     * @return Row|null the totals
+     */
+    public function computeAggregates( $bm ) {
+
+        /*
+         * A FILTER ON A METRIC KEEPS GROUPS, so the totals are of the groups it
+         * keeps. As HAVING on this query, which has no GROUP BY, it tested the
+         * grand total: pageViews>50 by page path gave the total of every page,
+         * or no total at all. The groups are found by the grid's own grouping
+         * and the totals read only their rows (keptGroupsCondition()), so a
+         * distinct count is distinct across them, not a sum of each group's.
+         */
+        $metric_constraints = $this->dimensions ? $this->metricConstraints() : [];
+
+        if ( $metric_constraints ) {
+
+            foreach ( array_diff_key( (array) $this->getConstraints(), $metric_constraints ) as $constraint ) {
+
+                $this->applyConstraint( $constraint, $this->db );
+            }
+
+            $this->applySharedMetricCondition( $this->db );
+
+            $kept = $this->keptGroupsCondition( $bm );
+
+            if ( $kept ) {
+
+                $this->db->whereSql( 'owa_kept_groups', $kept[0], $kept[1] );
+            }
+
+        } else {
+
+            // generates where clause based on metrics and dimensions
+            $this->applyConstraints();
+        }
         
         // generates select statement from metrics
         $this->applyMetrics();
@@ -1908,35 +2673,417 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         // generates from clause or a subselect if segment is specified
         if ( $this->segment ) {
             
-            $this->db->selectFrom( $this->generateSegmentQuery( $bm ), $bm->getTableAlias() );
+            [ $segment_sql, $segment_bindings ] = $this->segmentQuery( $bm );
+            $this->db->selectFrom( $segment_sql, $bm->getTableAlias(), $segment_bindings );
         
         } else {
         
             $this->db->selectFrom($bm->getTableName(), $bm->getTableAlias());
         }
 
-        // generate aggregate results
-        $results = $this->db->getOneRow();
+        /*
+         * AS OF WHEN. Every cube row carries built_at, the moment the build
+         * wrote its partition, so the newest one among the rows this report
+         * reads is what its numbers are "as of" -- a report reads the cube,
+         * and the cube moves only when a build runs. MAX, not MIN: settled
+         * partitions are not rebuilt because they are complete, so their older
+         * build times say nothing about staleness.
+         *
+         * Carried on the query already being run, so it costs no statement of
+         * its own. Not under a segment, whose subselect names its own columns.
+         */
+        $as_of = ! $this->segment && method_exists( $bm, 'getPropertyId' ) && $bm->getPropertyId() !== '';
+
+        if ( $as_of ) {
+
+            $this->db->selectColumn( sprintf( 'MAX(%s.built_at)', $bm->getTableAlias() ), 'owa_as_of' );
+        }
+
+        // Bounded as the rows are: the same filter and period shape this query.
+        $db      = $this->db;
+        $results = $db->withSelectTimeLimit( self::QUERY_SECONDS, function () use ( $db ) {
+            return $db->getOneRow();
+        } );
+
+        if ( $as_of && is_array( $results ) && array_key_exists( 'owa_as_of', $results ) ) {
+
+            $this->resultSet->asOf = $results['owa_as_of']
+                ? intdiv( (int) $results['owa_as_of'], 1000000 ) : null;
+
+            unset( $results['owa_as_of'] );
+        }
         
         return $results;
     }
     
-    function computeDimensionalRows( $bm ) {
-	    
-	    // creates join statements to dim tables from dimension.
-        $this->applyJoins();
-        
+    /**
+     * The request's constraints on metrics, by their key.
+     *
+     * @return array<string, Constraint>
+     */
+    public function metricConstraints() {
+
+        $out = [];
+
+        foreach ( (array) $this->getConstraints() as $key => $constraint ) {
+
+            if ( isset( $constraint['name'] ) && $this->isMetric( $constraint['name'] ) ) {
+
+                $out[ $key ] = $constraint;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The rows of the groups the metric constraints keep, as a WHERE test:
+     * array( SQL, bindings ), or null when there are no dimensions to group by.
+     *
+     * The row's key (groupKeySql()) IN the keys of the grid's own groups
+     * (groupKeysQuery()), HAVING included.
+     *
+     * @param \OWA\Core\Entity $bm the base entity
+     * @return array{0: string, 1: list<mixed>}|null
+     */
+    public function keptGroupsCondition( $bm ) {
+
+        $key   = $this->groupKeySql();
+        $inner = $key ? $this->groupKeysQuery() : null;
+
+        if ( ! $inner ) {
+
+            return null;
+        }
+
+        return [ sprintf( '%s IN (SELECT owa_group_key FROM (%s) owa_kept)', $key, $inner[0] ), $inner[1] ];
+    }
+
+    /**
+     * A row's group as SQL: every dimension's column, each marked as a value
+     * ('v' and the value) or as NULL ('n'), joined by CHAR(31). A group whose
+     * dimension is unset has a key like any other, and never the key of one
+     * holding ''. Null with no dimensions.
+     *
+     * @return string|null
+     */
+    public function groupKeySql() {
+
+        $parts = [];
+
+        foreach ( $this->groupColumns() as $column ) {
+
+            $parts[] = sprintf( "COALESCE(CONCAT('v', %s), 'n')", $column );
+        }
+
+        return $parts ? sprintf( OWA_SQL_GROUP_KEY, implode( ', ', $parts ) ) : null;
+    }
+
+    /**
+     * A result row's group key, as groupKeySql() computes it in SQL.
+     *
+     * @param ResultRow    $row        a row of resultsRows: name => cell
+     * @param list<string> $dimensions the dimensions it is grouped by
+     * @return string
+     */
+    public static function groupKeyOf( array $row, array $dimensions ) {
+
+        $parts = [];
+
+        foreach ( $dimensions as $name ) {
+
+            $value   = isset( $row[ $name ] ) && is_array( $row[ $name ] ) ? $row[ $name ]['value'] : null;
+            $parts[] = $value === null ? 'n' : 'v' . (string) $value;
+        }
+
+        return implode( "\x1f", $parts );
+    }
+
+    /**
+     * The columns of the query's dimensions, in their order.
+     *
+     * @return list<string>
+     */
+    private function groupColumns() {
+
+        $columns = [];
+
+        foreach ( (array) $this->dimensions as $dimension_name ) {
+
+            $dim = $this->lookupDimension( $dimension_name, $this->baseEntity );
+
+            if ( $dim ) {
+
+                $columns[] = $dim['column'];
+            }
+        }
+
+        return $columns;
+    }
+
+    /**
+     * The query's groups as SQL selecting each one's key (groupKeySql()) as
+     * owa_group_key: its FROM, WHERE, GROUP BY and HAVING, without the
+     * pagination. array( SQL, bindings ), or null when there are no
+     * dimensions to group by or no table to read.
+     *
+     * @return array{0: string, 1: list<mixed>}|null
+     */
+    public function groupKeysQuery() {
+
+        $bm  = $this->baseEntity ?: $this->loadBaseEntity();
+        $key = $bm ? $this->groupKeySql() : null;
+
+        if ( ! $key ) {
+
+            return null;
+        }
+
+        // The alias written in, not passed: passed, it is escaped, which opens a connection.
+        $inner = \OWA\Core\CoreAPI::dbFactory();
+        $inner->selectColumn( $key . ' AS owa_group_key' );
+
+        foreach ( $this->groupColumns() as $column ) {
+
+            $inner->groupBy( $column );
+        }
+
+        // The grid's WHERE and HAVING, the HAVING now over its groups.
+        foreach ( (array) $this->getConstraints() as $constraint ) {
+
+            $this->applyConstraint( $constraint, $inner );
+        }
+
+        $shared = ! $this->segment ? $this->sharedMetricCondition() : null;
+
+        if ( $shared ) {
+
+            $inner->where( $shared[0], $shared[1], $shared[2], 'owa_metric_condition' );
+        }
+
+        if ( $this->segment ) {
+
+            [ $segment_sql, $segment_bindings ] = $this->segmentQuery( $bm );
+            $inner->selectFrom( $segment_sql, $bm->getTableAlias(), $segment_bindings );
+
+        } else {
+
+            $inner->selectFrom( $bm->getTableName(), $bm->getTableAlias() );
+        }
+
+        // And the groups the rows are restricted to or exclude, so a count of them is the rows'.
+        $this->applyGroupConditions( $inner );
+
+        $sql = $inner->generateSelectQuerySql();
+
+        return [ $sql, $inner->getBindings() ];
+    }
+
+    /**
+     * How many groups -- rows, unpaged -- the query has: at most $cap + 1
+     * when a cap is given, so a count past it costs no more than reading that
+     * far.
+     *
+     * @param  int|null $cap
+     * @return int
+     */
+    public function countGroups( $cap = null ) {
+
+        $inner = $this->groupKeysQuery();
+
+        if ( ! $inner ) {
+
+            return 0;
+        }
+
+        $limit = $cap === null ? '' : ' LIMIT ' . ( max( 0, (int) $cap ) + 1 );
+
+        $db  = \OWA\Core\CoreAPI::dbSingleton();
+        $row = $db->withSelectTimeLimit( self::QUERY_SECONDS, function () use ( $db, $inner, $limit ) {
+            return $db->get_row( sprintf( 'SELECT COUNT(*) AS n FROM (%s%s) owa_groups', $inner[0], $limit ), $inner[1] );
+        } );
+
+        return (int) ( $row['n'] ?? 0 );
+    }
+
+    /** The pages a total is counted through, past the one asked for: as far as a pager offers to go. */
+    const COUNT_PAGES_AHEAD = 10;
+
+    /**
+     * The result set's total of rows (PaginatedResultSet::setTotalRows()): the
+     * rows to this page's end where there is no next, else the groups
+     * counted, up to COUNT_PAGES_AHEAD pages past this one.
+     *
+     * @return void
+     */
+    private function countPages() {
+
+        $per    = (int) $this->getLimit();
+        $offset = $per * ( max( 1, (int) $this->getPage() ) - 1 );
+
+        if ( $per < 1 ) {
+
+            return;
+        }
+
+        if ( ! $this->resultSet->more ) {
+
+            $returned = (int) $this->resultSet->resultsReturned;
+
+            // A page past the last row says nothing of where they end: counted.
+            $this->resultSet->setTotalRows( $returned || ! $offset ? $offset + $returned : $this->countGroups(), false );
+
+            return;
+        }
+
+        $cap = $offset + $per * self::COUNT_PAGES_AHEAD;
+        $n   = $this->countGroups( $cap );
+
+        $this->resultSet->setTotalRows( max( $offset + $per + 1, min( $n, $cap ) ), $n > $cap );
+    }
+
+    /** @var string[]|null the group keys the rows are restricted to; see restrictToGroups() */
+    private $group_keys = null;
+
+    /** @var ResultSetManager|null the query whose groups the rows leave out; see excludeGroupsOf() */
+    private $excluded_groups_of = null;
+
+    /** @var array{0: int, 1: int}|null [ offset, count ] of the rows to read; see setRowWindow() */
+    private $row_window = null;
+
+    /** @var bool whether the totals are left unread; see setRowsOnly() */
+    private $rows_only = false;
+
+    /**
+     * Only the rows of these groups (groupKeyOf()). A NULL dimension value is
+     * a key like any other, and a request's own filter on the dimension stays.
+     *
+     * @param string[] $keys
+     * @return void
+     */
+    public function restrictToGroups( array $keys ) {
+
+        $this->group_keys = array_values( array_unique( array_map( 'strval', $keys ) ) );
+    }
+
+    /**
+     * Only the rows of groups $other has none of: by its FROM, WHERE and
+     * HAVING (groupKeysQuery()), over all its rows, not a page of them.
+     *
+     * @param ResultSetManager $other grouped by the same dimensions
+     * @return void
+     */
+    public function excludeGroupsOf( ResultSetManager $other ) {
+
+        $this->excluded_groups_of = $other;
+    }
+
+    /**
+     * Read $count rows from row $offset, with no read-ahead: the result set
+     * holds all of them, and has no next page.
+     *
+     * @param int $offset
+     * @param int $count  at least 1
+     * @return void
+     */
+    public function setRowWindow( $offset, $count ) {
+
+        $this->row_window = [ max( 0, (int) $offset ), max( 1, (int) $count ) ];
+        $this->limit      = $this->row_window[1];
+        $this->page       = 1;
+    }
+
+    /**
+     * Leave the totals (aggregates) unread: the caller uses the rows only.
+     *
+     * @param  bool $rows_only
+     * @return void
+     */
+    public function setRowsOnly( $rows_only = true ) {
+
+        $this->rows_only = (bool) $rows_only;
+    }
+
+    /**
+     * restrictToGroups() and excludeGroupsOf() as WHERE tests on the rows'
+     * query.
+     *
+     * @param \OWA\Core\Db $db
+     * @return void
+     */
+    public function applyGroupConditions( $db ) {
+
+        if ( $this->group_keys === null && ! $this->excluded_groups_of ) {
+
+            return;
+        }
+
+        $key = $this->groupKeySql();
+
+        if ( ! $key ) {
+
+            return;
+        }
+
+        if ( $this->group_keys !== null ) {
+
+            if ( $this->group_keys ) {
+
+                $db->whereSql( 'owa_group_keys', sprintf( '%s IN (%s)', $key,
+                    implode( ', ', array_fill( 0, count( $this->group_keys ), '?' ) ) ), $this->group_keys );
+
+            } else {
+
+                $db->whereSql( 'owa_group_keys', '1 = 0' );
+            }
+        }
+
+        if ( $this->excluded_groups_of ) {
+
+            $inner = $this->excluded_groups_of->groupKeysQuery();
+
+            if ( $inner ) {
+
+                $db->whereSql( 'owa_excluded_groups', sprintf( '%s NOT IN (SELECT owa_group_key FROM (%s) owa_excluded)',
+                    $key, $inner[0] ), $inner[1] );
+            }
+        }
+    }
+
+    /**
+     * @param  \OWA\Core\Entity $bm the base entity
+     * @return list<Row>|null the page's rows, and the read-ahead; null for none
+     */
+    public function computeDimensionalRows( $bm ) {
+
+        /*
+         * A query by anything but a trend's axis that names no page size gets
+         * DEFAULT_RESULTS_PER_PAGE, and pages. Without it the date range below
+         * would limit by the period -- one row a day, a sound bound only for a
+         * query BY day -- and a breakdown over the last seven days would stop
+         * at six rows and say there were no more.
+         */
+        if ( ! $this->getLimit() && ! $this->isByDate() ) {
+
+            $this->setLimit( self::DEFAULT_RESULTS_PER_PAGE );
+        }
+
         // apply dimensional SQL
         $this->applyDimensions();
+
+        $this->applyTieBreak();
 
         $this->applyMetrics();
         
         $this->applyConstraints();
 
+        $this->applyGroupConditions( $this->db );
+
         // set from table
         if ( $this->segment ) {
             
-            $this->db->selectFrom( $this->generateSegmentQuery( $bm ), $bm->getTableAlias() );
+            [ $segment_sql, $segment_bindings ] = $this->segmentQuery( $bm );
+            $this->db->selectFrom( $segment_sql, $bm->getTableAlias(), $segment_bindings );
             
         } else {
             
@@ -1955,13 +3102,16 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
             $this->resultSet->setPage( $this->page );
         }
         
-        // if there is a limit set then respect the limit and try to paginate the results by over querying
-        if ( $this->getLimit() ) {
-	        
-            // query for more than we need
-            \OWA\Core\CoreAPI::debug('applying limit of: ' . $this->getLimit() );
-            
-            $this->db->limit( $this->getLimit() * 10 );
+        if ( $this->row_window ) {
+
+            // setRowWindow(): these rows, no read-ahead.
+            $this->db->limit( $this->row_window[1] );
+
+        // A page, and one row past it to know there is a next. How many
+        // there are in all is counted apart (countPages()).
+        } elseif ( $this->getLimit() ) {
+
+            $this->db->limit( $this->getLimit() + 1 );
             
         } else {
           
@@ -1989,38 +3139,49 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
           $this->db->limit( $this->getLimit() );
         }
         
-        if ( ! empty( $this->page ) ) {
+        if ( $this->row_window ) {
+
+            $this->db->offset( $this->row_window[0] );
+
+        } elseif ( ! empty( $this->page ) ) {
 
             $this->db->offset( $this->calculateOffset() );
             
         } else {
-	        
+            
             $this->page = 1;
         }
 
-        $results = $this->db->getAllRows();
-        
+        // Bounded: the filter, period and dimensions are the viewer's choice.
+        $db      = $this->db;
+        $results = $db->withSelectTimeLimit( self::QUERY_SECONDS, function () use ( $db ) {
+            return $db->getAllRows();
+        } );
+
         return $results;
     }
     
-    function calculateOffset() {
-		
-		if ( $this->page > 1 ) {
-		
-        	return $this->limit * ( $this->page - 1 );
+    /**
+     * @return int|float
+     */
+    public function calculateOffset() {
+        
+        if ( $this->page > 1 ) {
+        
+            return $this->limit * ( $this->page - 1 );
         
         } else {
-	        
-	        return 0;
+            
+            return 0;
         }
     }
 
-   	/**
+    /**
      * Generates a reporting result set using metrics and dimension
      *
-     * @return paginatedResultSet obj
+     * @return \OWA\Module\Base\Classes\PaginatedResultSet
      */
-    function getResults() {
+    public function getResults() {
 
         /*
          * A malformed request is not run at all.
@@ -2041,9 +3202,23 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
             return $this->resultSet;
         }
 
-		// determin the best fact table ot use forthe query based on
-		// the metrics and dimensions requested
-        $bm = $this->chooseBaseEntity();
+        $bm = $this->loadBaseEntity();
+
+        /*
+         * NEVER QUERY A CUBE THAT DOES NOT EXIST. The report controllers and the
+         * REST route ask first, so a request reaching here for a Property with
+         * no cube came from somewhere that did not -- a custom report preview,
+         * or a caller yet to be written. Answered the same way: no rows, and
+         * the reason.
+         */
+        if ( $bm && method_exists( $bm, 'getPropertyId' ) && $bm->getPropertyId() !== ''
+                && ! \OWA\Module\Base\Classes\Cube\Cubes::exists( $bm->getPropertyId() ) ) {
+
+            $this->resultSet->notReady = \OWA\Module\Base\Classes\Cube\Status::readinessOfProperty(
+                $bm->getPropertyId() );
+
+            return $this->resultSet;
+        }
 
         if ( $bm ) {
 
@@ -2052,37 +3227,36 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
             \OWA\Core\CoreAPI::debug("Using $bname as fact table entity for this result set.");
 
             // generate aggregate results
-            $results = $this->computeAggregates( $bm );
+            $results = $this->rows_only ? null : $this->computeAggregates( $bm );
             
             // merge into result set
             if ( $results ) {
-	            
+                
                 $this->resultSet->aggregates = array_merge( $this->applyMetaDataToSingleResultRow( $results ), $this->resultSet->aggregates );
             }
-			
-			$dresults = [];
+            
+            $dresults = [];
             // setup dimensional query if dimensions were specified in query
             if ( ! empty( $this->dimensions ) ) {
-				
-				// Apply sorts
+                
+                // Apply sorts
                 if ( array_key_exists( 'orderby', $this->params ) ) {
                 
                     $sorts = $this->params['orderby'];
                     
                     // apply sort by
                     if ($sorts) {
-	                    
+                        
                         $this->applySorts();
                     
                         foreach ($sorts as $sort) {
-                            //$this->db->orderBy($sort[0], $sort[1]);
                             $this->resultSet->sortColumn = $sort[0];
                             
                             if (isset($sort[1])){
-	                            
+                                
                                 $this->resultSet->sortOrder = strtolower($sort[1]);
                             } else {
-	                            
+                                
                                 $this->resultSet->sortOrder = 'asc';
                             }
                         }
@@ -2103,17 +3277,27 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
                 // controllers sets a sort, so no shipped report ever took the
                 // unsorted path. Found by reporting-facets.spec.js, which asks
                 // for a breakdown without one.
-                $dresults = $this->computeDimensionalRows( $bm );
+                $dresults = (array) $this->computeDimensionalRows( $bm );
 
-                // paginate the results
-                $dresults = $this->applyMetaDataToResults( $dresults );
+                /*
+                 * The row past the page says there is a next, and is not shown:
+                 * generate() keeps the first getLimit() rows, so only those
+                 * are formatted.
+                 */
+                $per      = (int) $this->getLimit();
+                $dresults = $per > 0
+                    ? array_merge( $this->applyMetaDataToResults( array_slice( $dresults, 0, $per ) ),
+                        array_slice( $dresults, $per ) )
+                    : $this->applyMetaDataToResults( $dresults );
 
                 // generate dimensional results
                 $this->resultSet->generate( $dresults, $this->query_params, [
-	                
-	                'resultsPerPage' => $this->getlimit(),
-	                'page'			 => $this->getPage()
+                    
+                    'resultsPerPage' => $this->getlimit(),
+                    'page'           => $this->getPage()
                 ] );
+
+                $this->countPages();
                 
             }
 
@@ -2125,98 +3309,32 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
               
             $this->resultSet = $this->computeCalculatedMetrics( $this->resultSet );
         }
-		
-		// set any metric/dimension combination errors
+        
+        // set any metric/dimension combination errors
         $this->resultSet->errors = $this->errors;
         $this->resultSet->request_errors = $this->request_errors;
-		
-		/*
-		 * Related dimensions and metrics, WHEN there is a base entity.
-		 *
-		 * There is not when the combination asked for is impossible: nothing
-		 * serves clicks and visits at once, so the reduction produces no
-		 * entity and $bm is null. The request error saying so has just been
-		 * put on the result set two lines up -- and then this dereferenced the
-		 * null and the whole request died as a 500 with an empty body, which
-		 * is how an answerable "these cannot be asked for together" became an
-		 * unexplained failure.
-		 *
-		 * Empty is the honest answer: with no table chosen, nothing is related
-		 * to it. The reader gets the request error instead.
-		 */
-        $this->resultSet->setRelatedDimensions( $bm ? $this->getAllRelatedDimensions( $bm ) : array() );
+        
+        // None when the query named something that is not a metric or a dimension.
+        $this->resultSet->setRelatedDimensions( $bm ? $this->relatedDimensions() : [] );
 
-        $this->resultSet->setRelatedMetrics( $bm ? $this->getAllRelatedMetrics( $bm ) : array() );
+        $this->resultSet->currencyExponent = Currency::exponent( Currency::ofProperty( $this->propertyIdForRequest() ) );
+
+        $this->resultSet->setRelatedMetrics( $bm ? $this->relatedMetrics() : [] );
 
         return $this->resultSet;
     }
     
-  	/**
-     * Generates a data result set using DB object directly
-     *
-     * @return paginatedResultSet obj
+
+    /**
+     * @param  \OWA\Core\Entity $base_entity
+     * @return array{0: string|null, 1: list<scalar|null>} the segment's subselect, in
+     *         parentheses, and the values of its placeholders in order; [null, []]
+     *         without a segment
      */
-    function queryResults() {
-
-        // get paginated result set object
-	
-        if (array_key_exists('orderby', $this->params)) {
-            $sorts = $this->params['orderby'];
-            // apply sort by
-            if ($sorts) {
-                $this->applySorts();
-                foreach ($sorts as $sort) {
-                    //$this->db->orderBy($sort[0], $sort[1]);
-                    $this->resultSet->sortColumn = $sort[0];
-                    if (isset($sort[1])){
-                        $this->resultSet->sortOrder = strtolower($sort[1]);
-                    } else {
-                        $this->resultSet->sortOrder = 'asc';
-                    }
-                }
-            }
-        }
-
-        // add period info
-        if (array_key_exists('period', $this->params) && ! empty( $this->params['period'])) {
-	       
-	        $this->resultSet->setPeriodInfo($this->params['period']->getAllInfo());
-		}
-        
-		// add any errors that should be returned in the result set
-        $this->resultSet->errors = $this->errors;
-        $this->resultSet->request_errors = $this->request_errors;
-        
-        if ( ! empty( $this->limit ) ) {
-	        
-            // query for more than we need
-            \OWA\Core\CoreAPI::debug('applying limit of: ' . $this->limit );
-            
-            $this->db->limit( $this->limit * 10 );
-        }
-
-        if ( ! empty( $this->page ) ) {
-
-            $this->db->offset( $this->calculateOffset() );
-            
-        }
-
-        $results = $this->db->getAllRows();
-        
-        // generate dimensional results
-        $this->resultSet->generate( $results, $this->query_params, [
-	                
-	                'resultsPerPage' => $this->getlimit(),
-	                'page'	=> $this->getPage()
-                ] );
-		
-        return $this->resultSet;
-    }
-
-    function generateSegmentQuery( $base_entity ) {
+    public function segmentQuery( $base_entity ) {
 
         $segment = $this->getSegment();
-        $segment_entity = \OWA\Core\CoreAPI::entityFactory($base_entity->getName());
+        $segment_entity = $this->entityFor($base_entity->getName());
         $segment_entity->setTableAlias( $segment_entity->getTableAlias() . '_segment');
 
         if ( $segment ) {
@@ -2225,31 +3343,13 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
             $db->select( $segment_entity->getTableAlias().'.*' );
             $db->from( $segment_entity->getTableName(), $segment_entity->getTableAlias() );
 
-            if ( isset( $segment['metrics'] ) ) {
-
-                //$this->applyConstraints( $segment['metrics'], $db);
-            }
-
             if ( isset( $segment['dimensions'] ) ) {
-                //print_r($segment);
-                foreach ($segment['dimensions'] as $k => $dim) {
 
-                    $check = $this->isDimensionRelated($dim['name'], $segment_entity->getName() );
-                    if ( $check ) {
-                        $dimension = $this->lookupDimension($dim['name'], $segment_entity);
-
-                        if ( ! isset($dimension['denormalized'] ) || $dimension['denormalized'] != true ) {
-                            $this->addRelation($dimension, $db, $segment_entity);
-                        }
-                    }
-                }
-                //print_r( $segment['dimensions'] );
                 $this->applyConstraints( $segment['dimensions'], $db, $segment_entity);
 
                 // apply siteId, startDate, and endDate constraints
-                $constraint_names = array('siteId', 'date');
-                $constraints_apply = array();
-                //print_r($this->params['constraints']);
+                $constraint_names = ['siteId', 'date'];
+                $constraints_apply = [];
                 foreach ( $constraint_names as $name ) {
 
                     $con = $this->getConstraint( $name );
@@ -2263,75 +3363,61 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
                 }
             }
 
-            return sprintf('(%s)', $db->generateSelectQuerySql() );
+            $sql = $db->generateSelectQuerySql();
+
+            return [ sprintf('(%s)', $sql ), $db->getBindings() ];
         }
 
+        return [ null, [] ];
     }
 
-    function computeCalculatedMetrics($rs) {
+    /**
+     * @param  \OWA\Module\Base\Classes\PaginatedResultSet $rs
+     * @return \OWA\Module\Base\Classes\PaginatedResultSet $rs
+     */
+    public function computeCalculatedMetrics($rs) {
 
         foreach ($this->calculatedMetrics as $cm) {
 
+            if ( $cm->isDifference() ) {
+
+                $value = $cm->computeDifference(
+                    $rs->getAggregateMetric( $cm->getMinuend() ),
+                    $rs->getAggregateMetric( $cm->getSubtrahend() ) );
+
+                $rs->setAggregateMetric( $cm->getName(), $value, $cm->getLabel(),
+                    $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value, $cm->getPrecision() ) );
+
+                foreach ( $rs->getRowCount() > 0 ? $rs->resultsRows : [] as $k => $row ) {
+
+                    $v = $cm->computeDifference(
+                        $row[ $cm->getMinuend() ]['value'] ?? null,
+                        $row[ $cm->getSubtrahend() ]['value'] ?? null );
+
+                    $rs->appendRow( $k, 'metric', $cm->getName(), $v, $cm->getLabel(),
+                        $cm->getDataType(), $this->formatValue( $cm->getDataType(), $v, $cm->getPrecision() ) );
+                }
+
+                continue;
+            }
+
             // add aggregate metric
-            $formula = $cm->getFormula();
-            $div_by_zero = false;
+            if ( $cm->isRatio() ) {
 
-            //owa_coreAPI::debug( "checking calculated metrics..." );
-            //owa_coreAPI::debug( $rs->aggregates );
-            foreach ($cm->getChildMetrics() as $metric_name) {
+                $value = $cm->computeRatio(
+                    $rs->getAggregateMetric( $cm->getNumerator() ),
+                    $rs->getAggregateMetric( $cm->getDenominator() ) );
 
-                $ag_value = $rs->getAggregateMetric($metric_name);
+                $rs->setAggregateMetric( $cm->getName(), $value, $cm->getLabel(),
+                    $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value, $cm->getPrecision() ) );
 
-                if (empty($ag_value) || $ag_value == 0) {
-                    $ag_value = 0;
-                    $div_by_zero = true;
-                }
+                $this->appendRatioRows( $rs, $cm );
 
-                $formula = str_replace($metric_name, $ag_value, $formula);
+                continue;
             }
 
-            if ( ! $div_by_zero ) {
-                $value = $this->evalFormula($formula);
-            } else {
-                $value = 0;
-            }
-
-            $rs->setAggregateMetric($cm->getName(), $value, $cm->getLabel(), $cm->getDataType(), $this->formatValue($cm->getDataType(), $value));
-
-            // add dimensional metric
-
-            if ($rs->getRowCount() > 0) {
-
-                foreach ($rs->resultsRows as $k => $row) {
-
-                    // add aggregate metric
-                    $formula = $cm->getFormula();
-                    $row_div_by_zero = false;
-                    foreach ($cm->getChildMetrics() as $metric_name) {
-
-                        if (array_key_exists($metric_name, $row)) {
-                            $row_value = $row[$metric_name]['value'];
-                        } else {
-                            $row_value = '';
-                        }
-                        if (empty($row_value) || $row_value == 0) {
-                            $row_value = 0;
-                            $row_div_by_zero = true;
-                        }
-
-                        $formula = str_replace($metric_name, $row_value, $formula);
-
-                    }
-
-                    if ( ! $row_div_by_zero ) {
-                        $value = $this->evalFormula($formula);
-                    } else {
-                        $value = 0;
-                    }
-
-                    $rs->appendRow($k, 'metric', $cm->getName(), $value, $cm->getLabel(), $cm->getDataType(), $this->formatValue($cm->getDataType(), $value));
-                }
-            }
+            // Every calculated metric is a difference or a ratio: a formula is
+            // refused when the metric is built (ConfigurableMetric).
         }
 
         // clean up by removing child metrics before returning the result set.
@@ -2343,188 +3429,132 @@ if ( ! in_array($item['name'], $this->allMetrics) ) {
         return $rs;
     }
 
-    function evalFormula($formula) {
+    /**
+     * A ratio's value on every row of a breakdown.
+     *
+     * The same division as the aggregate, per row. A row with no denominator
+     * is 0, as computeRatio() answers.
+     *
+     * @param  \OWA\Module\Base\Classes\PaginatedResultSet $rs
+     * @param  \OWA\Core\Metric $cm
+     * @return void
+     */
+    protected function appendRatioRows( $rs, $cm ) {
 
-        //safety first. should only be computing numbers.
-            $formula = str_replace('$','', $formula);
+        if ( $rs->getRowCount() < 1 ) {
 
-            // need parens and @ to handle divsion by zero errors
-            $formula = '$value = ('.$formula.');';
-            //print $formula;
-            // calc
-            @ eval($formula);
+            return;
+        }
 
-            if (!$value) {
-                $value = 0;
-            }
+        $numerator   = $cm->getNumerator();
+        $denominator = $cm->getDenominator();
 
-            return $value;
+        foreach ( $rs->resultsRows as $k => $row ) {
+
+            $value = $cm->computeRatio(
+                array_key_exists( $numerator, $row )   ? $row[ $numerator ]['value']   : null,
+                array_key_exists( $denominator, $row ) ? $row[ $denominator ]['value'] : null );
+
+            $rs->appendRow( $k, 'metric', $cm->getName(), $value, $cm->getLabel(),
+                $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value, $cm->getPrecision() ) );
+        }
     }
 
     /**
-     * Return the approraite metric implementation for the baseEntity
-     * Must be called after the base entity has been determined
+     * A metric's object, built if the query did not name it.
      *
      * @param    string    $name    the name of the metric
-     *
+     * @return   \OWA\Core\Metric
      */
-    function getMetric($name) {
+    public function getMetric($name) {
 
-        // check to see if the entity object map is loaded
         if ( ! in_array( $name, $this->metrics ) ) {
-            // if not load it forthat metric
-            $this->getMetricEntities($name);
+
+            $this->loadMetric( $name );
         }
 
-        return $this->metricObjectsByEntityMap[$this->baseEntity->getName()][$name];
-
+        return $this->metricObjects[$name];
     }
 
-    function setQueryStringParam($name, $string) {
+    /**
+     * The dimensions a query can group by, by family, each with what the
+     * choosers show: its description, its family's name and its value type.
+     * An internal dimension (the heatmap's) is queryable and not offered.
+     *
+     * @return RelatedDimensions
+     */
+    public function relatedDimensions() {
 
-            $this->query_params[$name] = $string;
-    }
+        $dims = [];
 
-    function getAllRelatedDimensions($entity) {
+        foreach ( $this->dimensionRegistry()->onEntity( \OWA\Core\Module::FACT_ENTITY ) as $ddim ) {
 
-        // No entity, nothing related to it. See the caller: this is reached
-        // with null when the metric/dimension combination has no base table.
-        if ( ! $entity ) {
+            if ( ! empty( $ddim['internal'] ) ) {
 
-            return array();
-        }
-
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-        $dims = array();
-        $denormalized_dims = $s->denormalizedDimensions;
-
-        foreach ( $denormalized_dims as $ddim_imp) {
-
-            foreach ( $ddim_imp as $k => $ddim) {
-
-                if ($k === $entity->getName()) {
-                    $dims[ $ddim['family'] ][] = array( 'name' => $ddim['name'], 'label' => $ddim['label'] );
-                }
+                continue;
             }
-        }
 
-        $normalized_dims = $s->dimensions;
-
-        /*
-         * Keyed name => entity => registration, like denormalizedDimensions
-         * above, so both loops have the same shape.
-         *
-         * One entry per NAME rather than per entity: the question here is only
-         * whether the entity being reported on can reach the dimension, so the
-         * first definition that relates answers it and the rest would be
-         * duplicates in the picker.
-         */
-        foreach ( $normalized_dims as $k => $ndim_implementations ) {
-
-            /*
-             * The LAST registration, which is exactly what the flat registry
-             * held after overwriting itself. Deliberate: retaining every entity
-             * is a storage change, and nothing an existing caller sees may move
-             * because of it. Considering all of them here would put userName --
-             * registered normalized against seven entities with no foreign key,
-             * and broken for that reason -- into four more pickers than it
-             * reaches today, which is widening a defect rather than preserving
-             * behaviour.
-             *
-             * A caller that wants a specific entity's definition asks for it by
-             * entity; this one is answering "what can this report reach", and
-             * its answer must not change here.
-             */
-            foreach ( array( end( $ndim_implementations ) ) as $ndim ) {
-
-                // check to see if realation exists with dim's speficied foreign key
-                $fk = $ndim['foreign_key_name'];
-                if ( $fk ) {
-
-                    $col_exists = $entity->getProperty($fk);
-
-                } else {
-                    // check to see if there is any foreign key to the dim's entity
-                    $col_exists = $entity->getForeignKeyColumn( $ndim['entity'] );
-                }
-
-                if ( $col_exists ) {
-                    $dims[ $ndim['family'] ][] = array( 'name' => $ndim['name'], 'label' => $ndim['label'] );
-
-                    break;
-                }
-            }
+            $dims[ $ddim['family'] ][] = [
+                'name'        => $ddim['name'],
+                'label'       => $ddim['label'],
+                'description' => (string) ( $ddim['description'] ?? '' ),
+                'group_label' => FieldGroups::label( $ddim['family'] ),
+                'data_type'   => (string) ( $ddim['data_type'] ?? '' ),
+            ];
         }
 
         return $dims;
     }
 
-    function getAllRelatedMetrics( $entity ) {
+    /**
+     * The metrics a query can ask for, by group: every metric, but a
+     * calculated one only when each of its children is a metric of its own.
+     *
+     * Each carries its metric_type so the grid can tell a count, whose rows
+     * are each a share of the total, from a ratio or an average, whose rows
+     * are not.
+     *
+     * @return RelatedMetrics
+     */
+    public function relatedMetrics() {
 
-        // No entity, nothing related to it -- same reason as
-        // getAllRelatedDimensions().
-        if ( ! $entity ) {
+        $all       = \OWA\Core\CoreAPI::serviceSingleton()->getAllMetrics();
+        $built     = [];
+        $plain     = [];
+        $related   = [];
 
-            return array();
-        }
+        foreach ( $all as $metric_name => $implementations ) {
 
-        $related_metrics = array();
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-        $all_metrics = $s->getAllMetrics();
-        $entity_name = $entity->getName();
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-        $metricsByEntity = $s->getMap('metricsByEntity');
-        foreach ($all_metrics as $metric_name => $implementations) {
-
-            foreach ($implementations as $implementation) {
+            foreach ( $implementations as $implementation ) {
 
                 $m = \OWA\Core\CoreAPI::metricFactory( $implementation['class'], $implementation['params'] );
 
-                if ( $m->isCalculated() ) {
+                $built[] = [ $metric_name, $implementation, $m ];
 
-                    $children = $m->getChildMetrics();
-                    $error = false;
-                    foreach( $children as $child ) {
+                if ( ! $m->isCalculated() ) {
 
-                        if ( ! isset($metricsByEntity[$entity_name][$child])) {
-
-                            $error = true;
-                        }
-                    }
-
-                    if ( ! $error ) {
-
-                        $related_metrics[$implementation['group']][] = array(
-                            'name'             => $metric_name,
-                            'label'         => $implementation['label'],
-                            'description'    => $implementation['description'],
-                            'group'            => $implementation['group']
-                        );
-
-                        continue;
-                    }
-
-
-                } else {
-
-                    if ( $entity_name === $m->getEntityName() ) {
-
-                        $related_metrics[$implementation['group']][] = array(
-                            'name'             => $metric_name,
-                            'label'         => $implementation['label'],
-                            'description'    => $implementation['description'],
-                            'group'            => $implementation['group']
-                        );
-
-                        continue;
-                    }
+                    $plain[ $implementation['name'] ] = true;
                 }
             }
         }
 
-        return $related_metrics;
+        foreach ( $built as list( $metric_name, $implementation, $m ) ) {
+
+            if ( $m->isCalculated() && array_diff( $m->getChildMetrics(), array_keys( $plain ) ) ) {
+
+                continue;
+            }
+
+            $related[ $implementation['group'] ][] = [
+                'name'        => $metric_name,
+                'label'       => $implementation['label'],
+                'description' => $implementation['description'],
+                'group'       => $implementation['group'],
+                'group_label' => FieldGroups::label( $implementation['group'] ),
+                'metric_type' => $implementation['params']['metric_type'] ?? ''
+            ];
+        }
+
+        return $related;
     }
-
 }
-
-?>

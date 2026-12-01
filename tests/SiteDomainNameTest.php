@@ -7,18 +7,8 @@ require_once __DIR__ . '/bootstrap_owa.php';
 /**
  * getDomainName() must answer for a domain stored without a scheme.
  *
- * It used to be guarded by `strpos( $domain, '://' )` and fall off the end when
- * there was none, returning NULL. That mattered because owa_site already holds
- * both shapes, and it is about to hold only the bare one: a domain is not a URL,
- * and storing a scheme was load-bearing only while a site's identity was
- * md5( domain ), where http:// and https:// produced two unrelated sites for a
- * single website.
- *
- * The failure was silent rather than loud. Its one caller builds
- * '://' . $domain to test whether a URL already points at the site before
- * rewriting domain aliases; with a null that becomes a search for '://' alone,
- * which matches every absolute URL, so the guard passes and alias resolution is
- * skipped entirely.
+ * owa_site holds both shapes on an upgraded install, and stores only the bare
+ * one going forward: a domain is not a URL.
  */
 final class SiteDomainNameTest extends TestCase
 {
@@ -36,12 +26,11 @@ final class SiteDomainNameTest extends TestCase
 
     public function testABareDomainIsReturnedRatherThanNull(): void
     {
-        /* The regression. Everything else here already worked. */
+        /* A domain with no scheme. */
         $this->assertSame(
             'example.com',
             $this->siteWithDomain( 'example.com' )->getDomainName(),
-            'A domain stored without a scheme must still resolve, or domain-alias rewriting '
-            . 'silently stops running for that site.' );
+            'A domain stored without a scheme must still resolve.' );
     }
 
     public function testASchemeIsStrippedWhenPresent(): void
@@ -59,8 +48,7 @@ final class SiteDomainNameTest extends TestCase
     {
         /*
          * The property the migration depends on: stripping schemes from stored
-         * values must not change what this method answers, or every site using
-         * domain aliases would shift at once.
+         * values must not change what this method answers.
          */
         $this->assertSame(
             $this->siteWithDomain( 'https://example.com' )->getDomainName(),
@@ -70,8 +58,8 @@ final class SiteDomainNameTest extends TestCase
     public function testAnEmptyDomainAnswersEmptyNotNull(): void
     {
         /*
-         * Empty rather than null, so the caller's '://' . $domain stays a
-         * string. Note the entity ignores falsy writes to string columns, so
+         * Empty rather than null, so a caller always has a string. Note the
+         * entity ignores falsy writes to string columns, so
          * this is the un-set case rather than a set-to-empty one.
          */
         $this->assertSame( '', $this->siteWithDomain( '' )->getDomainName() );
@@ -85,13 +73,9 @@ final class SiteDomainNameTest extends TestCase
     }
 
     /**
-     * THE INSTALLER NOW WRITES THE BARE SHAPE, so this column stops gaining new
-     * rows with a scheme in them.
-     *
-     * The wizard asked for the scheme in a select and prefixed it onto what was
-     * typed -- while the CLI installer stored the domain as given, so the two
-     * install paths disagreed about what a domain is. The select is gone and
-     * whatever is typed is normalised instead.
+     * THE INSTALLER WRITES THE BARE SHAPE, so this column gains no new rows
+     * with a scheme in them: the wizard and the CLI installer both normalise
+     * whatever is typed.
      *
      * @dataProvider installerDomainProvider
      */
@@ -99,20 +83,24 @@ final class SiteDomainNameTest extends TestCase
     {
         $this->assertSame(
             $stored,
-            \OWA\Module\Base\Controller\InstallBase::domainOnly( $typed ) );
+            \OWA\Module\Base\Classes\SiteManager::domainOnly( $typed ) );
     }
 
     public static function installerDomainProvider(): array
     {
-        return array(
-            'a bare domain is left alone'  => array( 'example.com', 'example.com' ),
-            'https is stripped'            => array( 'https://example.com', 'example.com' ),
-            'http is stripped'             => array( 'http://example.com', 'example.com' ),
-            'a trailing slash goes'        => array( 'https://example.com/', 'example.com' ),
-            'a subdomain survives'         => array( 'https://sub.example.co.uk', 'sub.example.co.uk' ),
-            'surrounding space goes'       => array( '  example.com  ', 'example.com' ),
-            'a port is not a scheme'       => array( 'example.com:8080', 'example.com:8080' ),
-        );
+        return [
+            'a bare domain is left alone'  => [ 'example.com', 'example.com' ],
+            'https is stripped'            => [ 'https://example.com', 'example.com' ],
+            'http is stripped'             => [ 'http://example.com', 'example.com' ],
+            'a trailing slash goes'        => [ 'https://example.com/', 'example.com' ],
+            'a subdomain survives'         => [ 'https://sub.example.co.uk', 'sub.example.co.uk' ],
+            'surrounding space goes'       => [ '  example.com  ', 'example.com' ],
+            'a port is not a scheme'       => [ 'example.com:8080', 'example.com:8080' ],
+            'a scheme in capitals'         => [ 'HTTPS://Example.com/', 'Example.com' ],
+            'a port after a scheme stays'  => [ 'http://localhost:8080/', 'localhost:8080' ],
+            'two schemes, two slashes'     => [ 'https://http://example.com//', 'example.com' ],
+            'another scheme is not http'   => [ 'ftp://example.com', 'ftp://example.com' ],
+        ];
     }
 
     /**
@@ -124,9 +112,9 @@ final class SiteDomainNameTest extends TestCase
      */
     public function testWhatTheInstallerStoresSurvivesTheRoundTrip(): void
     {
-        foreach ( array( 'example.com', 'https://example.com/', 'sub.example.co.uk' ) as $typed ) {
+        foreach ( [ 'example.com', 'https://example.com/', 'sub.example.co.uk' ] as $typed ) {
 
-            $stored = \OWA\Module\Base\Controller\InstallBase::domainOnly( $typed );
+            $stored = \OWA\Module\Base\Classes\SiteManager::domainOnly( $typed );
 
             $this->assertSame(
                 $stored,

@@ -1,10 +1,5 @@
 <?php
 namespace OWA\Module\Base\Controller;
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
 /**
  * Keep a fixed window of data: add the periods ahead, drop the ones behind.
  *
@@ -21,20 +16,86 @@ namespace OWA\Module\Base\Controller;
  * Where the lead is refused for want of open files, it is retried after the
  * drop, since dropping is what frees them.
  *
- *   cmd=partition-rotate                          retain everything; merge old
- *                                                 periods to stay within budget
- *   cmd=partition-rotate keep=24                  keep two years, twelve ahead
- *   cmd=partition-rotate keep=12 months-ahead=6   a shorter lead
- *   cmd=partition-rotate keep=36 --dry-run        report the plan, change nothing
+ * HOW MUCH IS KEPT IS A SETTING, NOT AN ARGUMENT (Classes\Retention):
+ * raw_retention_months for raw and every other event table, and each
+ * Property's cube_retention_months for its cube. Both 0 by default, which
+ * keeps everything: the lead is maintained and old periods are merged, never
+ * dropped. No merge crosses a table's cutoff (Db::planPartitionCompaction()).
+ * The visitor store has its own fixed rule instead: a visitor not
+ * seen for 14 months, with no event left in raw, is deleted
+ * (expireVisitorStore()), so a cube rebuild never loses an acquisition.
  *
- * Run it monthly:
- *   0 4 1 * *  php /path/to/owa/cli.php cmd=partition-rotate keep=24
+ * There is no keep=. A command-line window that differed from the settings
+ * would delete what they say to keep, or name data already gone. A what-if is
+ * a dry run, and a one-off prune is partition-drop:
  *
- * partition-init, partition-drop and partition-reorganize remain for the
- * one-off jobs: converting an installation that predates partitioning, a single
- * ad-hoc prune, changing granularity. Rotation is the routine.
+ *   cmd=partition-rotate                          apply the settings
+ *   cmd=partition-rotate --dry-run                what the settings would do now
+ *   cmd=partition-rotate --dry-run raw-months=12 cube-months=6 property=<id>
+ *                                                 what those values would do
+ *   cmd=partition-rotate months-ahead=6           a shorter lead
+ *
+ * Scheduled daily as rotate-partitions; nothing has to be added to cron.
+ * After the drops it queues a rebuild for any cube whose window reaches
+ * further back than it holds (Retention::backfills()).
+ *
+ * partition-drop and partition-reorganize remain for the one-off jobs: a
+ * single ad-hoc prune, changing granularity. Rotation is the routine.
  */
 class PartitionRotateCli extends PartitionsCli {
+
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
+
+        return [
+            'description' => 'Adds the partitions ahead, merges old periods, and drops what the retention settings say not to keep. Runs on the scheduler daily as rotate-partitions. How much is kept is set by raw_retention_months and each Property\'s cube_retention_months.',
+            'arguments'   => [
+                'months-ahead' => [
+                    'type'        => 'integer',
+                    'min'         => 1,
+                    'default'     => \OWA\Core\Db::PARTITION_MONTHS_AHEAD,
+                    'description' => 'How many months of future partitions to keep.',
+                ],
+                'granularity' => [
+                    'type'        => 'select',
+                    'options'     => [ 'monthly', 'half-month', 'quarter-month', 'daily' ],
+                    'description' => 'Granularity for new lead partitions. Defaults to what each table is on.',
+                ],
+                'table' => [
+                    'type'        => 'string',
+                    'value'       => '<name>',
+                    'description' => 'Rotate only this table.',
+                ],
+                '--force' => [
+                    'type'        => 'flag',
+                    'description' => 'Proceed when a table would go over the partition ceiling, or carve a cube\'s populated partition into days.',
+                ],
+                '--dry-run' => [
+                    'type'        => 'flag',
+                    'description' => 'Report what a run would do now, and change nothing.',
+                ],
+                'raw-months' => [
+                    'type'        => 'integer',
+                    'min'         => 0,
+                    'description' => 'With --dry-run: what keeping n months of raw events would do. 0 keeps everything.',
+                ],
+                'cube-months' => [
+                    'type'        => 'integer',
+                    'min'         => 0,
+                    'description' => 'With --dry-run: what keeping n months in the cubes would do. 0 keeps everything.',
+                ],
+                'property' => [
+                    'type'        => 'property',
+                    'description' => 'With --dry-run and cube-months=: try the window on this Property\'s cube.',
+                ],
+                'keep' => [
+                    'retired' => 'keep= is gone: retention is the raw_retention_months setting, and '
+                        . 'cube_retention_months per Property. To try a window, --dry-run raw-months=N; '
+                        . 'to prune now, cmd=partition-drop.',
+                ],
+            ],
+        ];
+    }
 
     /**
      * How long this job's lock should be trusted without proof of life.
@@ -48,13 +109,9 @@ class PartitionRotateCli extends PartitionsCli {
      *
      * WHAT MAKES A ROTATE SLOW IS DATA REWRITTEN, NOT PARTITIONS COUNTED.
      * Extending the lead is ONE `REORGANIZE PARTITION pmax INTO (...)` however
-     * many periods it creates -- measured here at 1.52s to create 31 of them --
-     * and its cost is proportional to what is sitting in the catch-all. Each
+     * many periods it creates -- and its cost is proportional to what is sitting in the catch-all. Each
      * merge is a separate REORGANIZE over the partitions it combines. Drops are
      * not counted at all: DROP PARTITION discards a file and returns.
-     *
-     * Charging per partition created was wrong twice over, and produced a lease
-     * of 2.6 hours for that 1.52-second extension.
      *
      * Row counts come from information_schema and are estimates, which is
      * appropriate: this is an estimate, and an exact COUNT(*) over a large
@@ -78,7 +135,7 @@ class PartitionRotateCli extends PartitionsCli {
             $through = \OWA\Core\Db::partitionLeadBoundary();
             $budget  = $this->factTableBudget();
 
-            foreach ( $this->factTables( $this->getParam( 'table' ) ?: null ) as $table ) {
+            foreach ( $this->factTables( $this->param( 'table' ) ) as $table ) {
 
                 if ( ! $db->isPartitioned( $table ) ) {
 
@@ -86,7 +143,7 @@ class PartitionRotateCli extends PartitionsCli {
                 }
 
                 $granularity = $db->inferPartitionGranularity( $table ) ?: 'monthly';
-                $sizes       = array();
+                $sizes       = [];
                 $catch_all   = 0;
 
                 foreach ( $db->listPartitions( $table ) as $p ) {
@@ -113,11 +170,11 @@ class PartitionRotateCli extends PartitionsCli {
                 // One statement per merge, over the partitions it combines.
                 $compact = $db->planPartitionCompaction( $table, $budget['limit'] );
 
-                foreach ( (array) ( $compact['merges'] ?? array() ) as $merge ) {
+                foreach ( (array) ( $compact['merges'] ?? [] ) as $merge ) {
 
                     $statements++;
 
-                    foreach ( (array) ( $merge['names'] ?? array() ) as $name ) {
+                    foreach ( (array) ( $merge['names'] ?? [] ) as $name ) {
 
                         $rows += isset( $sizes[ $name ] ) ? $sizes[ $name ] : 0;
                     }
@@ -135,13 +192,12 @@ class PartitionRotateCli extends PartitionsCli {
     }
 
     /**
-     * The lease arithmetic, separated so it can be tested at sizes this
-     * installation does not have.
+     * The lease arithmetic, separated so it can be tested at any size.
      *
      * Two minutes per statement covers fixed overhead and lock acquisition.
      * Five minutes per million rows rewritten is around sixty times the
-     * ~5s/million measured when this partitioning was built -- the margin a
-     * crash-recovery timeout should carry. Scaled smoothly rather than rounded
+     * time a rewrite takes -- the margin a crash-recovery timeout should
+     * carry. Scaled smoothly rather than rounded
      * up per million, so a few hundred rows do not cost the same as a million.
      * Half an hour floor, so a rotate with nothing to do still tolerates a slow
      * instance.
@@ -158,7 +214,7 @@ class PartitionRotateCli extends PartitionsCli {
         return max( 1800, $seconds );
     }
 
-    function action() {
+    public function action() {
 
         if ( ! $this->assertPartitioningSupported() ) {
 
@@ -166,54 +222,18 @@ class PartitionRotateCli extends PartitionsCli {
         }
 
         $db      = \OWA\Core\CoreAPI::dbSingleton();
-        $dry_run = (bool) $this->getParam( 'dry-run' );
-        $keep    = $this->getParam( 'keep' );
+        $dry_run = $this->param( 'dry-run' );
+        $whatif  = $this->whatIf( $dry_run );
 
-        // keep is optional. Without it nothing is ever deleted: the lead is
-        // maintained and old periods are merged into coarser ones to stay within
-        // the open-file budget. That is a complete, safe policy for an
-        // installation that wants to retain everything -- partition count stops
-        // being a reason to discard data.
-        $cutoff = null;
+        if ( $whatif === false ) {
 
-        if ( $keep !== null && $keep !== '' ) {
-
-            if ( ! ctype_digit( (string) $keep ) || (int) $keep < 1 ) {
-
-                return $this->refuse(
-                    'keep must be a number of months to retain, such as keep=24. '
-                  . 'Omit it entirely to retain everything.'
-                );
-            }
-
-            // Expressed as a period rather than a date on purpose. A fixed date
-            // in a scheduled job stops pruning the moment it is passed, and does
-            // so silently.
-            $cutoff = $this->resolveCutoff( (int) $keep . 'months' );
-
-            if ( ! $cutoff ) {
-
-                return $this->refuse( sprintf( 'Could not work out a cutoff for keep=%s.', $keep ) );
-
-                return;
-            }
+            return;
         }
 
-        $months_ahead = $this->getParam( 'months-ahead' );
-        $months_ahead = $months_ahead === null || $months_ahead === ''
-            ? \OWA\Core\Db::PARTITION_MONTHS_AHEAD
-            : max( 1, (int) $months_ahead );
+        $months_ahead = (int) $this->param( 'months-ahead' );
+        $granularity  = $this->param( 'granularity' );
 
-        $granularity = $this->getParam( 'granularity' ) ?: null;
-
-        if ( $granularity !== null && ! \OWA\Core\Db::isPartitionGranularity( $granularity ) ) {
-
-            return $this->refuse( sprintf(
-                'Unknown granularity "%s". Use one of: daily, quarter-month, half-month, monthly.', $granularity
-            ) );
-        }
-
-        $tables = $this->factTables( $this->getParam( 'table' ) ?: null );
+        $tables = $this->factTables( $this->param( 'table' ) );
 
         if ( ! $tables ) {
 
@@ -223,29 +243,31 @@ class PartitionRotateCli extends PartitionsCli {
         $through = \OWA\Core\Db::partitionLeadBoundary( $months_ahead );
         $budget  = $this->factTableBudget();
 
-        \OWA\Core\CoreAPI::notice( $cutoff
+        $raw_months = array_key_exists( 'raw', $whatif ) ? $whatif['raw'] : \OWA\Module\Base\Classes\Retention::rawMonths();
+        $raw_cutoff = \OWA\Module\Base\Classes\Retention::cutoff( $raw_months );
+
+        \OWA\Core\CoreAPI::notice( $raw_cutoff
             ? sprintf(
-                'Rotating: keeping %s month(s) of data (nothing before %s), and %d month(s) of '
-              . 'partitions ahead (through %s).',
-                $keep, $cutoff, $months_ahead, $through )
+                'Rotating: keeping %d month%s of event data (nothing before %s)%s, each reporting cube '
+              . 'to its own window, and %d month%s of partitions ahead (through %s).',
+                $raw_months, $raw_months === 1 ? '' : 's', $raw_cutoff, array_key_exists( 'raw', $whatif ) ? ' [what-if]' : '',
+                $months_ahead, $months_ahead === 1 ? '' : 's', $through )
             : sprintf(
-                'Rotating: RETAINING EVERYTHING (no keep given, so nothing will be dropped), '
-              . 'and %d month(s) of partitions ahead (through %s). Old periods are merged, not '
-              . 'deleted, to stay within the partition budget.',
-                $months_ahead, $through )
+                'Rotating: RETAINING ALL EVENT DATA (raw_retention_months is not set)%s, each reporting cube to its '
+              . 'own window, and %d month%s of partitions ahead (through %s). Old periods are merged, not '
+              . 'deleted, to stay within the partition ceiling.',
+                array_key_exists( 'raw', $whatif ) ? ' [what-if]' : '', $months_ahead, $months_ahead === 1 ? '' : 's', $through )
         );
 
         $rotated = 0;
 
         foreach ( $tables as $table ) {
 
-            // Rotation maintains a table; it does not convert one. The first
-            // partitioning rewrites the whole table, which is minutes of I/O on
-            // a busy installation and has no place firing out of cron.
+            // Rotation maintains a partitioned table; it does not partition one.
             if ( ! $db->isPartitioned( $table ) ) {
 
                 \OWA\Core\CoreAPI::notice( sprintf(
-                    '%s is not partitioned; run partition-init once first. Skipping.', $table
+                    '%s is not partitioned. Skipping.', $table
                 ) );
 
                 continue;
@@ -253,17 +275,30 @@ class PartitionRotateCli extends PartitionsCli {
 
             $rotated++;
 
+            /*
+             * The daily part of the cube's lead, before the rest of the lead
+             * work -- it is the same lead, so this is not a separate budget.
+             * Merging frees a
+             * month of partitions before anything consumes one, so a run peaks
+             * near its starting count and a run that dies part way leaves the
+             * table below where it started rather than over budget.
+             */
+            $this->mergeExpiredCubeDays( $table, $dry_run );
+
             $table_granularity = $granularity ?: ( $db->inferPartitionGranularity( $table ) ?: 'monthly' );
 
             // Ahead first: see the class comment.
             $extended = $this->extendTableLead( $table, $table_granularity, $through, $budget, $dry_run );
 
+            $cutoff = $this->cutoffFor( $table, $whatif, $raw_months );
+
             // Coarsen old periods so partition count stays under the budget
             // without deleting anything. This is what allows a table to hold
-            // decades of history within a modest open-file allowance.
-            $this->compactTable( $table, $budget, $dry_run );
+            // decades of history within a modest open-file allowance. No merge
+            // crosses the cutoff, so the drop below can reach it.
+            $this->compactTable( $table, $budget, $dry_run, $cutoff ? (string) $cutoff : null );
 
-            $dropped = $cutoff ? $this->dropOlderThan( $table, $cutoff, $dry_run ) : 0;
+            $dropped = $cutoff ? $this->dropOlderThan( $table, (string) $cutoff, $dry_run ) : 0;
 
             // Dropping frees the open files the lead was refused for, so a
             // refusal is worth revisiting once the old periods have gone.
@@ -274,28 +309,230 @@ class PartitionRotateCli extends PartitionsCli {
             if ( ! $extended && $dropped && ! $dry_run ) {
 
                 \OWA\Core\CoreAPI::notice( sprintf(
-                    '%s: retrying the lead now that %d partition(s) have gone.', $table, $dropped
+                    '%s: retrying the lead now that %d partition%s gone.', $table, $dropped,
+                    $dropped === 1 ? ' has' : 's have'
                 ) );
 
                 $this->extendTableLead( $table, $table_granularity, $through, $budget, $dry_run );
             }
+
+            /*
+             * Carve last, because it is the only step that adds partitions
+             * without freeing any -- and after the lead exists, so the month it
+             * carves is one that extendTableLead() has already created.
+             */
+            $this->carveCubeMonths( $table, $budget, $dry_run );
+        }
+
+        if ( $rotated ) {
+
+            $this->expireVisitorStore( $tables, $dry_run );
+            $this->queueBackfills( $whatif, $dry_run );
         }
 
         // Skipping every table is not success. Left as 'ok', a scheduled rotate
-        // on an installation that never ran partition-init would report a clean
-        // history forever while doing nothing at all -- exactly the silent
-        // failure this command exists to prevent, moved one level up. 'refused'
-        // rather than 'failed' so the occurrence is still consumed and the job
-        // is not retried every minute.
+        // over unpartitioned tables would report a clean history while doing
+        // nothing. 'refused' rather than 'failed' so the occurrence is still
+        // consumed and the job is not retried every minute.
         if ( ! $rotated ) {
 
             return $this->refuse( sprintf(
-                'Nothing to rotate: %s. Run cmd=partition-init once, in a maintenance '
-              . 'window, and this will start doing its job.',
+                'Nothing to rotate: %s.',
                 count( $tables ) === 1
                     ? 'that table is not partitioned'
                     : 'no fact table is partitioned'
             ) );
         }
+    }
+
+    /**
+     * The what-if values of a dry run, or false when the arguments were refused.
+     *
+     * raw-months, cube-months and property= describe a window to try, so they
+     * are accepted only with --dry-run.
+     *
+     * @param bool $dry_run
+     * @return array<string, int|string>|false raw => months, cube => months, property => id
+     */
+    protected function whatIf( $dry_run ) {
+
+        $out = [];
+
+        foreach ( [ 'raw-months' => 'raw', 'cube-months' => 'cube' ] as $param => $key ) {
+
+            $value = $this->param( $param );
+
+            if ( $value === null ) {
+
+                continue;
+            }
+
+            if ( ! $dry_run ) {
+
+                $this->usageError( sprintf(
+                    '%s is a what-if and needs --dry-run. Retention is applied from the settings: '
+                  . 'raw_retention_months, and cube_retention_months per Property.', $param ) );
+
+                return false;
+            }
+
+            $out[ $key ] = (int) $value;
+        }
+
+        $property = $this->param( 'property' );
+
+        if ( $property !== null ) {
+
+            if ( ! $dry_run ) {
+
+                $this->usageError( 'property= is a what-if and needs --dry-run, with cube-months=.' );
+
+                return false;
+            }
+
+            $out['property'] = (string) $property;
+        }
+
+        if ( $out ) {
+
+            \OWA\Core\CoreAPI::notice( 'What-if: nothing is changed, and the stored settings are not.' );
+        }
+
+        return $out;
+    }
+
+    /**
+     * The cutoff one table is rotated to: its window from the settings, or the
+     * what-if's.
+     *
+     * @param string $table
+     * @param array<string, int|string> $whatif from whatIf()
+     * @param int    $raw_months the raw window in force for this run
+     * @return int|null yyyymmdd
+     */
+    protected function cutoffFor( $table, array $whatif, $raw_months ) {
+
+        $property_id = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table );
+
+        if ( $property_id === '' ) {
+
+            return \OWA\Module\Base\Classes\Retention::cutoff( $raw_months );
+        }
+
+        $cube = array_key_exists( 'cube', $whatif )
+                && ( ! isset( $whatif['property'] ) || $whatif['property'] === (string) $property_id )
+            ? $whatif['cube'] : null;
+
+        return \OWA\Module\Base\Classes\Retention::cutoff(
+            \OWA\Module\Base\Classes\Retention::cubeMonths( $property_id, $raw_months, $cube ) );
+    }
+
+    /**
+     * Queue the rebuild each cube is owed by a window longer than it holds.
+     *
+     * @param array<string, int|string> $whatif
+     * @param bool  $dry_run
+     * @return void
+     */
+    protected function queueBackfills( array $whatif, $dry_run ) {
+
+        $cubes = [];
+
+        if ( array_key_exists( 'cube', $whatif ) ) {
+
+            foreach ( array_keys( \OWA\Module\Base\Classes\Cube\Cubes::existing() ) as $pid ) {
+
+                if ( ! isset( $whatif['property'] ) || $whatif['property'] === (string) $pid ) {
+
+                    $cubes[ (string) $pid ] = $whatif['cube'];
+                }
+            }
+        }
+
+        $owed = \OWA\Module\Base\Classes\Retention::backfills( $cubes,
+            array_key_exists( 'raw', $whatif ) ? $whatif['raw'] : null );
+
+        foreach ( $owed as $b ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                '%s: %s rebuilt from %d to %d (about %d event%s, roughly %d-%d minutes), so it covers its window.',
+                $b['table'], $dry_run ? 'would be' : 'queued to be', $b['from'], $b['to'], $b['events'],
+                \OWA\Core\Lib::plural( (int) $b['events'], '', 's' ),
+                $b['minutes'][0], $b['minutes'][1] ) );
+        }
+
+        if ( $owed && ! $dry_run ) {
+
+            \OWA\Module\Base\Classes\Retention::enqueueBackfills( $owed );
+        }
+    }
+
+    /**
+     * Delete the visitor-store rows raw no longer refers to.
+     *
+     * The store's own rule, not a retention setting: a row goes once its
+     * visitor was last seen more than 14 months ago AND raw holds none of their
+     * events, because a cube rebuild reads acquisition from the store for every
+     * event raw still has. On every run where raw is rotated, so a store left
+     * behind by an earlier run catches up; while raw keeps everything nothing
+     * is eligible, and the check is one loose index scan and an empty indexed
+     * read. See Classes\VisitorExpiry.
+     *
+     * @param string[] $tables
+     * @param bool     $dry_run
+     * @return void
+     */
+    protected function expireVisitorStore( array $tables, $dry_run ) {
+
+        $raw = \OWA\Module\Base\Classes\VisitorExpiry::rawTable();
+
+        if ( ! in_array( $raw, $tables, true )
+          || ! \OWA\Core\CoreAPI::dbSingleton()->isPartitioned( $raw ) ) {
+
+            return;
+        }
+
+        $month = \OWA\Module\Base\Classes\VisitorExpiry::cutoff(
+            \OWA\Module\Base\Classes\VisitorExpiry::oldestRawMonth(),
+            \OWA\Module\Base\Classes\VisitorExpiry::now() );
+
+        if ( $month === null ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                '%s is empty, so the visitor store is left alone.', $raw ) );
+
+            return;
+        }
+
+        $store = \OWA\Module\Base\Classes\VisitorExpiry::table();
+        $since = sprintf( '%04d-%02d', intdiv( $month, 100 ), $month % 100 );
+        $what  = function ( $n ) use ( $since, $raw ) {
+
+            return sprintf( '%d visitor%s last seen before %s with no event left in %s',
+                $n, \OWA\Core\Lib::plural( (int) $n, '', 's' ), $since, $raw );
+        };
+
+        if ( $dry_run ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                '%s: would delete %s.',
+                $store, $what( \OWA\Module\Base\Classes\VisitorExpiry::countExpired( $month ) ) ) );
+
+            return;
+        }
+
+        $deleted = \OWA\Module\Base\Classes\VisitorExpiry::deleteAll(
+            $month, function () { $this->heartbeat(); } );
+
+        if ( $deleted === false ) {
+
+            $this->fail( sprintf(
+                'Deleting from %s was refused. Its rows stay until the next run.', $store ) );
+
+            return;
+        }
+
+        \OWA\Core\CoreAPI::notice( sprintf(
+            '%s: deleted %s.', $store, $what( $deleted ) ) );
     }
 }

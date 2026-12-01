@@ -1,5 +1,6 @@
 {
     "title": "Visitor Loyalty",
+    "description": "Sessions by how many sessions the visitor had before.",
     "widgets": [
         {
             "type": "trend",
@@ -8,16 +9,15 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {visits.formatted} visits from all sources."
+            }
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "priorVisitCount",
-                "sort": "priorVisitCount",
+                "dimensions": "priorSessionCount",
+                "sort": "priorSessionCount",
                 "resultsPerPage": 25
             }
         }

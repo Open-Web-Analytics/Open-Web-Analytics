@@ -1,92 +1,108 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Prune Event Queues Archive CLI Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.6.0
  */
 
 class PruneEventQueueArchivesCli extends \OWA\Core\Controller\Cli {
 
-    function __construct($params) {
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
 
-        $this->setRequiredCapability('edit_modules');
-        return parent::__construct($params);
+        return [
+            'description' => 'Deletes archived files of the file-based event queues.',
+            'arguments'   => [
+                'queues' => [
+                    'type'        => 'string',
+                    'value'       => '<name>',
+                    'list'        => true,
+                    'description' => 'The queues to prune. Defaults to every registered queue.',
+                ],
+                'interval' => [
+                    'type'        => 'duration',
+                    'min'         => 1,
+                    'default'     => 86400,
+                    'description' => 'Age beyond which an archive is deleted.',
+                ],
+                '--scheduled' => [
+                    'type'        => 'flag',
+                    'description' => 'Set by the scheduler. Deletes only archives older than raw_retention_months, and none when it is not set; interval= is ignored.',
+                ],
+            ],
+        ];
     }
 
-    function action() {
+    public function __construct($params) {
 
-        if ( $this->getParam( 'queues' ) ) {
+        $this->setRequiredCapability('edit_modules');
+        parent::__construct($params);
+    }
 
-            $queues = $this->getParam( 'queues' );
+    /**
+     *   cli.php cmd=prune-event-queue-archives [queues=a,b] [interval=<seconds>]
+     *
+     * Archived batches older than interval (a day by default), of every
+     * registered queue that keeps an archive, or of those named.
+     *
+     * Scheduled (prune-tracker-ingest-archive), the age is raw's retention
+     * window instead: an archived batch is kept as long as the events in it
+     * would be, so with raw_retention_months unset nothing is deleted.
+     */
+    public function action() {
+
+        if ( $this->param( 'scheduled' ) ) {
+
+            $keep_from = \OWA\Module\Base\Classes\Retention::rawCutoffTimestamp();
+
+            if ( $keep_from === null ) {
+
+                return;
+            }
+
+            $interval = max( 0, time() - $keep_from );
 
         } else {
 
-            $queues = 'incoming_tracking_events,processing';
+            $interval = (int) $this->param( 'interval' );
         }
 
-        if ( $this->getParam( 'interval' ) ) {
+        $known = array_values( array_unique( array_merge(
+            array_keys( (array) \OWA\Core\CoreAPI::serviceSingleton()->getMap( 'event_queues' ) ),
+            [ \OWA\Module\Base\Classes\TrackerIngest::QUEUE ] ) ) );
 
-            $interval = $this->getParam( 'interval' );
+        $queues = $this->param( 'queues' ) ?? array_keys( (array) \OWA\Core\CoreAPI::serviceSingleton()->getMap( 'event_queues' ) );
 
-        } else {
+        // Every name is checked before anything is pruned.
+        foreach ( $queues as $queue_name ) {
 
-            $interval = 3600*24;
+            if ( ! in_array( $queue_name, $known, true ) ) {
+
+                return $this->usageError( sprintf( 'Unknown queue: %s. Queues: %s.', $queue_name, implode( ', ', $known ) ) );
+            }
         }
 
-        // pull list of event queues to process from command line
-        $queues = $this->getParam( 'queues' );
+        foreach ( $queues as $queue_name ) {
 
-        if ( $queues ) {
-            // parse command line
-            $queues = explode( ',', (string) $this->getParam( 'queues' ) );
+            // The intake is built from its setting, not its registration.
+            $q = $queue_name === \OWA\Module\Base\Classes\TrackerIngest::QUEUE
+                ? \OWA\Module\Base\Classes\TrackerIngest::queue()
+                : \OWA\Core\CoreAPI::getEventQueue( $queue_name );
 
-        } else {
+            // The intake's file fallback (TrackerIngest::fallback()) archives what it forwards.
+            $fallback = $queue_name === \OWA\Module\Base\Classes\TrackerIngest::QUEUE
+                ? \OWA\Module\Base\Classes\TrackerIngest::fallback() : null;
 
-            // get whatever queues are registered by modules
-            $s = \OWA\Core\CoreAPI::serviceSingleton();
-            $queues = array_keys( $s->getMap('event_queues') );
-        }
+            foreach ( [ $q, $fallback ] as $each ) {
 
-        if ( $queues ) {
+                if ( $each && method_exists( $each, 'pruneArchive' ) ) {
 
-            foreach ( $queues as $queue_name ) {
+                    $pruned = (int) $each->pruneArchive( $interval );
 
-                \OWA\Core\CoreAPI::notice( "About to prune archive of event queue: $queue_name");
-
-                $q = \OWA\Core\CoreAPI::getEventQueue($queue_name);
-
-                if ( $q->connect() ) {
-                    $q->pruneArchive( $interval );
+                    \OWA\Core\CoreAPI::notice( sprintf( 'Pruned %d archived file%s of event queue %s.',
+                        $pruned, $pruned === 1 ? '' : 's', $queue_name ) );
                 }
             }
         }
     }
 }
-
-?>

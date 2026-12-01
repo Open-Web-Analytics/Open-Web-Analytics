@@ -1,10 +1,5 @@
 <?php
 namespace OWA\Module\Base\Controller;
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
 /**
  * What the scheduler is doing, and why a job is not running.
  *
@@ -21,29 +16,56 @@ namespace OWA\Module\Base\Controller;
  *
  * Nothing here alerts; a human has to run it. Real alerting is the ping-hook and
  * mail-on-failure route, deliberately out of scope for now.
+ *
+ * @phpstan-import-type Row from \OWA\Core\Db
+ * @phpstan-import-type JobRegistration from \OWA\Core\Module
+ * @phpstan-import-type CronFields from \OWA\Core\Cron
+ * @phpstan-import-type Section from \OWA\Module\Base\Classes\SystemHealth
  */
 class ScheduleStatusCli extends SchedulerCli {
 
-    /**
-     * How late an occurrence must be before it counts as behind rather than
-     * merely waiting for the next tick. One occurrence, or a quarter of an hour,
-     * whichever is longer -- so a daily job has to miss a whole day, and an
-     * every-minute job is flagged inside fifteen minutes.
-     */
-    const MIN_GRACE = 900;
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
 
-    function action() {
+        return [
+            'description' => 'Reports what the scheduler is doing and, for a job that is behind, the first cause that explains it. Read-only.',
+            'arguments'   => [
+                'format' => [
+                    'type'        => 'select',
+                    'options'     => [ 'markdown' ],
+                    'description' => 'Print the registered jobs as a Markdown table instead.',
+                ],
+            ],
+        ];
+    }
+
+    /** See JobStatus::MIN_GRACE. */
+    const MIN_GRACE = \OWA\Module\Base\Classes\JobStatus::MIN_GRACE;
+
+    /** Runs while schema updates are pending, and reports them. */
+    public function needsCurrentSchema() {
+
+        return false;
+    }
+
+    public function action() {
+
+        if ( $this->getParam( 'format' ) === 'markdown' ) {
+
+            $this->write( $this->markdown() );
+
+            return;
+        }
 
         $now     = time();
         $jobs    = $this->jobs();
         $state   = $this->allState();
-        $enabled = (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'scheduler_enabled' );
-        $pending = \OWA\Core\CoreAPI::isUpdateRequired();
+        $pending = \OWA\Core\CoreAPI::isSchemaUpdateRequired();
 
-        $lines = array( sprintf(
-            'Scheduler status, %s (%s). %d job(s) registered.',
-            $this->readable( $now ), $this->timezone(), count( $jobs )
-        ) );
+        $lines = [ sprintf(
+            'Scheduler status, %s (%s). %d job%s registered.',
+            $this->readable( $now ), $this->timezone(), count( $jobs ), \OWA\Core\Lib::plural( count( $jobs ), '', 's' )
+        ) ];
 
         // One source for this string, shared with the admin banner and the
         // install page -- an installation told two different cron lines depending
@@ -51,17 +73,29 @@ class ScheduleStatusCli extends SchedulerCli {
         $lines[] = 'Expected cron entry:  '
                  . \OWA\Module\Base\Classes\SchedulerHealth::cronLine();
 
-        if ( ! $enabled ) {
+        $role = \OWA\Core\ServerRole::current();
+
+        if ( ! $role->runsScheduler() ) {
 
             $lines[] = '';
-            $lines[] = 'The scheduler is DISABLED by OWA_SCHEDULER_ENABLED. No job will run.';
+            $lines[] = sprintf( 'This server (role %s) does not run the scheduler: the full server runs these jobs.',
+                $role->name() );
         }
 
         if ( $pending ) {
 
+            $while = array_keys( array_filter( $jobs, static fn ( $job ) => ! empty( $job['while_updates_pending'] ) ) );
+
             $lines[] = '';
-            $lines[] = 'ACTION: schema updates are pending, so the dispatcher refuses every job. '
-                     . 'Apply them with cmd=update. Nothing below will run until you do.';
+            $lines[] = sprintf( \OWA\Core\CoreAPI::t( 'ACTION: schema updates are pending, so the dispatcher runs only %s. Apply them with cmd=core-update-schema. No other job below runs until you do.' ),
+                       $while ? implode( ', ', $while ) : \OWA\Core\CoreAPI::t( '(none)' ) );
+        }
+
+        if ( ! $pending && \OWA\Core\CoreAPI::isUpdateRequired() ) {
+
+            $lines[] = '';
+            $lines[] = 'NOTE: an update is pending that changes no schema -- a new tracker. Jobs still run; the admin '
+                     . 'screens wait for the update, and Profiles\' tracking bundles are from the last one. Apply it with cmd=core-update-schema.';
         }
 
         // Any state row is proof the dispatcher has run at least once, because
@@ -79,38 +113,175 @@ class ScheduleStatusCli extends SchedulerCli {
 
             $lines[] = '';
             $lines   = array_merge( $lines, $this->describeJob(
-                $name, $job, $state[ $name ] ?? null, $now, $enabled, $pending, $ever, $last_activity
+                $name, $job, $state[ $name ] ?? null, $now, $pending, $ever, $last_activity
             ) );
         }
 
         $lines = array_merge( $lines, $this->describeOrphans( $jobs, $state ) );
+        $lines = array_merge( $lines, $this->describeQueue() );
+        $lines = array_merge( $lines, $this->describeIntake() );
         $lines = array_merge( $lines, $this->summarise( $jobs, $state, $ever, $last_activity, $now ) );
 
         $this->write( $lines );
     }
 
     /**
-     * One job's block.
+     * This install's jobs as a Markdown table:
+     *
+     *   php cli.php cmd=schedule-status format=markdown
+     *
+     * The schedule is this install's: spread jobs land on a minute derived from
+     * it, and OWA_SCHEDULED_JOBS is applied. The wiki's table is the same one
+     * over the registrations alone, with spread schedules described as spread
+     * (tests/tools/wiki/sections/jobs.php).
      *
      * @return string[]
      */
-    protected function describeJob( $name, $job, $row, $now, $enabled, $pending, $ever, $last_activity ) {
+    protected function markdown() {
+
+        return self::markdownTable( $this->jobs(), function ( $job ) {
+            return $this->isDisabled( $job ) ? 'off' : \OWA\Core\Cron::describe( $job['schedule'] );
+        } );
+    }
+
+    /**
+     * A job's retry policy in words (Classes\RetryPolicy::describe()).
+     *
+     * @param JobRegistration $job
+     * @return string
+     */
+    public static function retriesInWords( $job ) {
+
+        return \OWA\Module\Base\Classes\RetryPolicy::describe(
+            \OWA\Module\Base\Controller\ScheduleRunCli::retryPolicyFor( $job ),
+            \OWA\Module\Base\Classes\RetryPolicy::KIND_RECURRING );
+    }
+
+    /**
+     * Jobs as a Markdown table: name, the command line it runs, the schedule
+     * in words as $schedule gives it, the description, and its retries.
+     *
+     * @param array<string, JobRegistration> $jobs keyed by name
+     * @param callable $schedule  job => the schedule in words
+     * @return string[]
+     */
+    public static function markdownTable( array $jobs, callable $schedule ) {
+
+        $lines = [ '| Job | Runs | Schedule | What it does | Retries |', '|---|---|---|---|---|' ];
+        $cell  = fn ( $v ) => str_replace( [ '|', "\n" ], [ '\\|', ' ' ], (string) $v );
+
+        foreach ( $jobs as $name => $job ) {
+
+            $args = [ $job['command'] ];
+
+            foreach ( (array) ( $job['params'] ?? [] ) as $k => $v ) {
+                $args[] = $k . '=' . $v;
+            }
+
+            $lines[] = sprintf( '| `%s` | `%s` | %s | %s | %s |', $name, $cell( implode( ' ', $args ) ),
+                $cell( $schedule( $job ) ), $cell( $job['description'] ?? '' ), $cell( self::retriesInWords( $job ) ) );
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The one-off job queue, drained after the recurring jobs:
+     * its counts, and what Classes\SystemHealth finds wrong with it -- the
+     * same findings the System Health screen shows.
+     *
+     * @return string[]
+     */
+    protected function describeQueue() {
+
+        $section = \OWA\Module\Base\Classes\SystemHealth::queue();
+        $q       = $section['stats'];
+
+        $lines = [ '', 'Queued jobs' ];
+
+        $lines[] = sprintf( '  due %d, delayed %d, running %d, failed %d, done %d',
+            $q['due'], $q['delayed'], $q['running'], $q['failed'], $q['done'] );
+
+        return array_merge( $lines, self::problemLines( $section ) );
+    }
+
+    /**
+     * The tracker-ingest intake: only when something is
+     * wrong -- a backlog, dead letters, a drain that has hung.
+     *
+     * @return string[]
+     */
+    protected function describeIntake() {
+
+        $lines = self::problemLines( \OWA\Module\Base\Classes\SystemHealth::intake() );
+
+        return $lines ? array_merge( [ '', 'Tracker ingest' ], $lines ) : [];
+    }
+
+    /**
+     * A section's findings that are not green, as status lines.
+     *
+     * @param  Section $section
+     * @return list<string>
+     */
+    private static function problemLines( array $section ) {
+
+        $lines = [];
+
+        foreach ( $section['findings'] as $f ) {
+
+            if ( $f['level'] === 'green' ) {
+
+                continue;
+            }
+
+            $lines[] = sprintf( '  %s: %s: %s', $f['level'] === 'red' ? 'WARNING' : 'NOTE', $f['label'], $f['detail'] );
+
+            if ( $f['command'] ) {
+
+                $lines[] = '    ' . $f['command'];
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * One job's block.
+     *
+     * @param string          $name
+     * @param JobRegistration $job
+     * @param Row|null        $row  its state row
+     * @param int             $now
+     * @param bool            $pending  a schema update is pending
+     * @param bool            $ever  any job has a state row
+     * @param int             $last_activity  the latest last_run_at of any job
+     * @return string[]
+     */
+    protected function describeJob( $name, $job, $row, $now, $pending, $ever, $last_activity ) {
 
         $db     = \OWA\Core\CoreAPI::dbSingleton();
         $lock   = $db->getJobLock( $name );
         $parsed = $this->parsedSchedule( $job );
 
-        $lines = array( sprintf(
+        $lines = [ sprintf(
             '%s    %s (%s)',
             $name,
             $this->isDisabled( $job ) ? 'off' : \OWA\Core\Cron::describe( $job['schedule'] ),
             $job['source']
-        ) );
+        ) ];
+
+        if ( ( $job['description'] ?? '' ) !== '' ) {
+
+            $lines[] = '  does         ' . $job['description'];
+        }
 
         $lines[] = sprintf( '  runs         %s%s',
             $job['command'],
             $job['params'] ? ' ' . $this->encodeParams( $job['params'] ) : ' (no arguments)'
         );
+
+        $lines[] = '  retries      ' . self::retriesInWords( $job );
 
         if ( $parsed ) {
 
@@ -136,8 +307,10 @@ class ScheduleStatusCli extends SchedulerCli {
                 $lines[] = sprintf( '               %s', $row['last_message'] );
             }
 
-            $lines[] = sprintf( '  history      %d run(s), %d failed',
-                (int) ( $row['run_count'] ?? 0 ), (int) ( $row['failure_count'] ?? 0 ) );
+            $runs = (int) ( $row['run_count'] ?? 0 );
+
+            $lines[] = sprintf( '  history      %d run%s, %d failed',
+                $runs, $runs === 1 ? '' : 's', (int) ( $row['failure_count'] ?? 0 ) );
 
             // The arguments a run used are recorded, so a change is visible
             // BEFORE it takes effect rather than diagnosed afterwards.
@@ -152,7 +325,7 @@ class ScheduleStatusCli extends SchedulerCli {
             }
         }
 
-        $reason = $this->diagnose( $name, $job, $row, $lock, $parsed, $now, $enabled, $pending, $ever, $last_activity );
+        $reason = $this->diagnose( $name, $job, $row, $lock, $parsed, $now, $pending, $ever, $last_activity );
 
         if ( $reason ) {
 
@@ -163,139 +336,24 @@ class ScheduleStatusCli extends SchedulerCli {
     }
 
     /**
-     * Why is this job not running? The first cause that holds, in order.
+     * Why is this job not running? See JobStatus::diagnose(), which the Reporting
+     * Cube screen asks too, so the two cannot tell different stories.
      *
-     * @return string|null  null when there is nothing to say
+     * @param string          $name
+     * @param JobRegistration $job
+     * @param Row|null        $row  its state row
+     * @param Row|null        $lock  its lock row
+     * @param CronFields|null $parsed  its schedule
+     * @param int             $now
+     * @param bool            $pending  a schema update is pending
+     * @param bool            $ever  any job has a state row
+     * @param int             $last_activity  the latest last_run_at of any job
+     * @return string|null
      */
-    protected function diagnose( $name, $job, $row, $lock, $parsed, $now, $enabled, $pending, $ever, $last_activity ) {
+    protected function diagnose( $name, $job, $row, $lock, $parsed, $now, $pending, $ever, $last_activity ) {
 
-        // Global causes outrank everything: nothing else can be true while they
-        // are, and they are already stated at the top of the report.
-        if ( $pending || ! $enabled ) {
-
-            return null;
-        }
-
-        if ( ! \OWA\Core\CoreAPI::serviceSingleton()->getCliCommandClass( $job['command'] ) ) {
-
-            // Reachable for a job registered in code naming a command that has
-            // since been removed; config entries are refused before they get
-            // this far.
-            return sprintf(
-                'Names command "%s", which is not registered, so it can never run.', $job['command']
-            );
-        }
-
-        if ( $this->isDisabled( $job ) ) {
-
-            return null;   // not behind; deliberately not running
-        }
-
-        if ( $parsed === null ) {
-
-            return sprintf(
-                'The schedule "%s" cannot be read, so this job will never run. It is deliberately '
-              . 'not given a default.', $job['schedule']
-            );
-        }
-
-        if ( $lock && (int) $lock['expires_at'] > $now ) {
-
-            return sprintf( 'Running now, since %s.', $this->readable( $lock['acquired_at'] ) );
-        }
-
-        if ( $lock ) {
-
-            return sprintf(
-                'A lock from %s is still present and its lease expired at %s -- the run holding it '
-              . 'died. It will be taken over on the next tick, or drop it now with '
-              . 'cmd=schedule-run --force-release job=%s',
-                $this->readable( $lock['acquired_at'] ), $this->readable( $lock['expires_at'] ), $name
-            );
-        }
-
-        // Is it actually behind, or just waiting for the next tick?
-        $slot = \OWA\Core\Cron::dueSlot(
-            $parsed, $row ? (int) $row['last_run_slot'] : 0, $now, $this->timezone()
-        );
-
-        if ( $slot === null ) {
-
-            return null;   // up to date
-        }
-
-        $next     = \OWA\Core\Cron::nextAfter( $parsed, $slot, $this->timezone() );
-        $interval = $next ? $next - $slot : self::MIN_GRACE;
-        $last     = $row ? (int) $row['last_run_slot'] : 0;
-
-        // Has a WHOLE occurrence been missed, or has this one merely just come
-        // due? Measuring "how long since the newest missed occurrence" would be
-        // wrong: a daily job forty days behind still has a slot from this
-        // morning, and would read as minutes late rather than weeks.
-        $missed_earlier = $last > 0
-            && \OWA\Core\Cron::dueSlot( $parsed, $last, $slot - 60, $this->timezone() ) !== null;
-
-        if ( ! $missed_earlier && $now - $slot <= self::MIN_GRACE ) {
-
-            return null;   // due, but within the tolerance of a normal tick
-        }
-
-        // Lateness runs from when it SHOULD have next run after its last
-        // satisfied occurrence, which is what a person means by "overdue by".
-        $late = $this->howLate( $last > 0 ? max( 60, $now - ( $last + $interval ) ) : $now - $slot );
-
-        if ( $row && (int) $row['last_finished_at'] && (int) $row['last_finished_at'] < (int) $row['last_run_at'] ) {
-
-            return sprintf(
-                'Overdue by %s. The last run started %s and never finished -- a fatal error or the '
-              . 'process being killed, which nothing inside PHP could have caught.',
-                $late, $this->readable( $row['last_run_at'] )
-            );
-        }
-
-        if ( $row && (int) $row['last_failure_at'] > (int) $row['last_success_at'] ) {
-
-            return sprintf(
-                'Overdue by %s. Failing since %s: %s. It is retried at every tick.',
-                $late, $this->readable( $row['last_failure_at'] ), $row['last_message'] ?: 'no message recorded'
-            );
-        }
-
-        if ( $row && $row['last_status'] === 'refused' ) {
-
-            return sprintf(
-                'Overdue by %s. The last run declined to act: %s',
-                $late, $row['last_message'] ?: 'no reason recorded'
-            );
-        }
-
-        // Everything a running dispatcher could be doing about this job has been
-        // excluded, which is what makes the remaining conclusion sound rather
-        // than a guess.
-        if ( ! $ever ) {
-
-            return sprintf(
-                'Overdue by %s, and no job has EVER recorded a run -- the dispatcher has not run at '
-              . 'all. That almost always means the cron entry is missing or wrong. Add:  %s',
-                $late, \OWA\Module\Base\Classes\SchedulerHealth::cronLine()
-            );
-        }
-
-        if ( $last_activity && $now - $last_activity < self::MIN_GRACE ) {
-
-            return sprintf(
-                'Overdue by %s, but another job ran at %s, so the dispatcher is alive. The problem '
-              . 'is specific to this job.',
-                $late, $this->readable( $last_activity )
-            );
-        }
-
-        return sprintf(
-            'Overdue by %s and nothing above explains it. The dispatcher does not appear to be '
-          . 'running -- the last activity of any kind was %s. Check the cron entry:  %s',
-            $late, $this->readable( $last_activity ),
-            \OWA\Module\Base\Classes\SchedulerHealth::cronLine()
-        );
+        return \OWA\Module\Base\Classes\JobStatus::diagnose(
+            $name, $job, $row, $lock, $parsed, $now, $pending, $ever, $last_activity );
     }
 
     /**
@@ -304,17 +362,7 @@ class ScheduleStatusCli extends SchedulerCli {
      */
     protected function howLate( $seconds ) {
 
-        if ( $seconds >= 86400 ) {
-
-            return sprintf( '%d day(s)', intdiv( $seconds, 86400 ) );
-        }
-
-        if ( $seconds >= 3600 ) {
-
-            return sprintf( '%d hour(s)', intdiv( $seconds, 3600 ) );
-        }
-
-        return sprintf( '%d minute(s)', max( 1, intdiv( $seconds, 60 ) ) );
+        return \OWA\Module\Base\Classes\JobStatus::howLate( $seconds );
     }
 
     /**
@@ -323,6 +371,8 @@ class ScheduleStatusCli extends SchedulerCli {
      * Kept rather than deleted, so a job that vanished through a config typo is
      * visible instead of silently gone.
      *
+     * @param array<string, JobRegistration> $jobs
+     * @param array<int|string, Row> $state
      * @return string[]
      */
     protected function describeOrphans( $jobs, $state ) {
@@ -331,10 +381,10 @@ class ScheduleStatusCli extends SchedulerCli {
 
         if ( ! $orphans ) {
 
-            return array();
+            return [];
         }
 
-        $lines = array( '', sprintf( 'Orphaned (%d) -- no longer registered, never run, kept for their history:', count( $orphans ) ) );
+        $lines = [ '', sprintf( 'Orphaned (%d) -- no longer registered, never run, kept for their history:', count( $orphans ) ) ];
 
         foreach ( $orphans as $name => $row ) {
 
@@ -349,11 +399,16 @@ class ScheduleStatusCli extends SchedulerCli {
     }
 
     /**
+     * @param array<string, JobRegistration> $jobs
+     * @param array<int|string, Row> $state
+     * @param bool $ever  any job has a state row
+     * @param int  $last_activity  the latest last_run_at of any job
+     * @param int  $now
      * @return string[]
      */
     protected function summarise( $jobs, $state, $ever, $last_activity, $now ) {
 
-        $lines = array( '' );
+        $lines = [ '' ];
 
         if ( ! $jobs ) {
 
@@ -370,20 +425,18 @@ class ScheduleStatusCli extends SchedulerCli {
         }
 
         $lines[] = sprintf(
-            '%d job(s) registered. Last activity of any kind: %s.',
-            count( $jobs ), $this->readable( $last_activity )
+            '%d job%s registered. Last activity of any kind: %s.',
+            count( $jobs ), \OWA\Core\Lib::plural( count( $jobs ), '', 's' ), $this->readable( $last_activity )
         );
 
-        // A hint about a job that could exist, rather than a report about one
-        // that does: queue processing is not shipped registered, because whether
-        // to drain at all depends on the installation.
-        if ( \OWA\Core\CoreAPI::getSetting( 'base', 'queue_events' ) ) {
+        // Queued beacons are ingested only by drain-tracker-ingest.
+        if ( \OWA\Module\Base\Classes\TrackerIngest::isQueued() ) {
 
             $drains = false;
 
             foreach ( $jobs as $job ) {
 
-                if ( stripos( $job['command'], 'queue' ) !== false ) {
+                if ( $job['command'] === 'drain-tracker-ingest' && ! $this->isDisabled( $job ) ) {
 
                     $drains = true;
                 }
@@ -391,8 +444,8 @@ class ScheduleStatusCli extends SchedulerCli {
 
             if ( ! $drains ) {
 
-                $lines[] = 'NOTE: event queueing is enabled but no job drains the queue. If nothing else '
-                         . 'processes it, add one -- see OWA_SCHEDULED_JOBS in owa-config.php.';
+                $lines[] = 'NOTE: beacons are queued (OWA_QUEUE_TRACKING_EVENTS) but no job runs drain-tracker-ingest, '
+                         . 'so nothing ingests them. See OWA_SCHEDULED_JOBS in owa-config.php.';
             }
         }
 

@@ -1,6 +1,7 @@
 {
     "title": "Page Types",
-    "metrics": "visits,pageViews",
+    "description": "Sessions and page views by content group.",
+    "metrics": "sessions,pageViews",
     "widgets": [
         {
             "type": "trend",
@@ -10,15 +11,14 @@
                 "dimensions": "date",
                 "sort": "date"
             },
-            "chartMetric": "pageViews",
-            "headline": "There were {pageViews.formatted} page views for all page types."
+            "chartMetric": "pageViews"
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "pageType",
+                "dimensions": "contentGroup",
                 "sort": "pageViews-",
                 "resultsPerPage": 25
             }

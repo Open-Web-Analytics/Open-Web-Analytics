@@ -12,10 +12,26 @@ namespace OWA\Module\Base\Controller;
  * It deliberately does NOT touch the Profiles beneath it. A Profile's name is a
  * published API field (/v1/sites emits it, and the WordPress plugin labels its
  * picker with it), so renaming a Property must not cascade into one.
+ *
+ * @phpstan-import-type FieldSet from \OWA\Module\Base\Classes\Settings
  */
 class PropertyEdit extends \OWA\Core\AdminController {
 
-    function __construct( $params ) {
+    // edit_sites on the Property acted on, not on the request's siteId;
+    // create_properties when there is none.
+    use \OWA\Core\PropertyScopedAccess;
+
+    /**
+     * No propertyId: the form makes a new Property, whatever the siteId.
+     *
+     * @return bool
+     */
+    protected function createsProperty() {
+
+        return (string) $this->getParam( 'propertyId' ) === '';
+    }
+
+    public function __construct( $params ) {
 
         parent::__construct( $params );
 
@@ -32,14 +48,13 @@ class PropertyEdit extends \OWA\Core\AdminController {
          * deleted.
          */
         $this->addValidation( 'name', trim( (string) $this->getParam( 'name' ) ), 'required',
-            array( 'errorMsg' => 'A Property needs a name -- it is what the site selector groups by.' ) );
+            [ 'errorMsg' => \OWA\Core\CoreAPI::t( 'Name is required.' ) ] );
 
         /*
          * A web Property needs a domain.
          *
          * It is the origin a tracking request is accepted or refused on, so a
-         * web Property without one has nothing to check against -- the field
-         * was optional and quietly load-bearing. An APP Property is identified
+         * web Property without one has nothing to check against. An APP Property is identified
          * by its Profiles' bundle ids instead, so it is not asked for one.
          *
          * The TYPE is read the way the save reads it: from the stored row when
@@ -50,9 +65,28 @@ class PropertyEdit extends \OWA\Core\AdminController {
         if ( $this->propertyTypeFor( $this->getParam( 'propertyId' ) )
              === \OWA\Module\Base\Entity\Property::TYPE_WEB ) {
 
-            $this->addValidation( 'domain', trim( (string) $this->getParam( 'domain' ) ), 'required',
-                array( 'errorMsg' => 'A website Property needs a domain -- it is the origin a '
-                    . 'tracking request is accepted or refused on.' ) );
+            $this->addValidation( 'domain', \OWA\Module\Base\Classes\SiteManager::domainOnly( $this->getParam( 'domain' ) ), 'required',
+                [ 'errorMsg' => \OWA\Core\CoreAPI::t( 'Domain is required.' ) ] );
+
+            // One live Property per host. An archived Property being edited holds none.
+            $taken = $this->isArchivedProperty( $this->getParam( 'propertyId' ) ) ? ''
+                : \OWA\Module\Base\Classes\SiteManager::domainTakenMessage( $this->getParam( 'domain' ), (string) $this->getParam( 'propertyId' ) );
+
+            if ( $taken !== '' ) {
+
+                $this->addValidationError( 'domain', $taken );
+            }
+        }
+
+        // Each setting the screen would store, checked against its declaration.
+        foreach ( self::scopedFieldSets() as $set ) {
+
+            foreach ( \OWA\Module\Base\Classes\SettingsForm::scopedProblems(
+                          $set, 'property', (string) $this->getParam( 'propertyId' ),
+                          $this->getParam( 'config' ), $this->getParam( 'override' ) ) as $name => $problem ) {
+
+                $this->addValidationError( $name, $problem );
+            }
         }
 
         /*
@@ -62,20 +96,20 @@ class PropertyEdit extends \OWA\Core\AdminController {
         if ( $this->getParam( 'propertyId' ) ) {
 
             $this->addValidation( 'propertyId', $this->getParam( 'propertyId' ), 'entityExists',
-                array(
+                [
                     'entity'   => 'base.property',
                     'column'   => 'id',
-                    'errorMsg' => 'That Property no longer exists.',
-                ) );
+                    'errorMsg' => \OWA\Core\CoreAPI::t( 'That Property does not exist.' ),
+                ] );
         }
     }
 
-    function action() {
+    public function action() {
 
         $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
 
         $name        = trim( (string) $this->getParam( 'name' ) );
-        $domain      = trim( (string) $this->getParam( 'domain' ) );
+        $domain      = \OWA\Module\Base\Classes\SiteManager::domainOnly( $this->getParam( 'domain' ) );
         $description = (string) $this->getParam( 'description' );
 
         $propertyId = $this->getParam( 'propertyId' );
@@ -116,9 +150,9 @@ class PropertyEdit extends \OWA\Core\AdminController {
              * ensureOrganization() creates it on first need, so this works on
              * an install that has somehow never had one.
              */
-            $sm = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'siteManager' );
+            $sm = new \OWA\Module\Base\Classes\SiteManager();
 
-            $propertyId = $property->generateId( 'property:' . $name . ':' . uniqid( '', true ) );
+            $propertyId = \OWA\Core\Lib::randomId( \OWA\Core\Lib::useNarrowGuid() );
 
             $property->set( 'id', $propertyId );
             $property->set( 'organization_id', $sm->ensureOrganization() );
@@ -130,9 +164,48 @@ class PropertyEdit extends \OWA\Core\AdminController {
             $property->create();
         }
 
+        // Each setting the screen shows, stored here or not by its Override switch.
+        foreach ( self::scopedFieldSets() as $set ) {
+
+            \OWA\Module\Base\Classes\SettingsForm::saveScoped(
+                $set, 'property', (string) $propertyId,
+                (array) $this->getParam( 'config' ), (array) $this->getParam( 'override' ) );
+        }
+
+        // Its tag settings reach every Profile under it: one queued publish.
+        \OWA\Module\Base\Classes\TrackerBundle::scheduleFullPublish();
+
         $this->set( 'propertyId', $propertyId );
-        $this->setRedirectAction( 'base.propertyProfile' );
-        $this->set( 'status_code', 3201 );
+
+        /*
+         * A new Property goes on to the form that adds its first Profile, with
+         * the Property already chosen. It collects nothing until it has one.
+         */
+        if ( $this->getParam( 'propertyId' ) ) {
+
+            $this->setRedirectAction( 'base.propertyProfile' );
+            $this->setStatusCode( 3201 );
+
+        } else {
+
+            $this->setRedirectAction( 'base.sitesProfile' );
+            $this->setStatusCode( 3212 );
+        }
+    }
+
+    /**
+     * The fieldsets the Property screen shows below its own fields.
+     *
+     * @return array<FieldSet>
+     */
+    private static function scopedFieldSets() {
+
+        return array_merge(
+            [
+                \OWA\Module\Base\Classes\SettingsForm::registeredFieldSet( 'base.propertyAttribution' ),
+                \OWA\Module\Base\Classes\SettingsForm::registeredFieldSet( 'base.propertyReporting' ),
+            ],
+            \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'tracking_tag' ) );
     }
 
     /**
@@ -178,11 +251,71 @@ class PropertyEdit extends \OWA\Core\AdminController {
             : \OWA\Module\Base\Entity\Property::TYPE_WEB;
     }
 
-    function errorAction() {
+    /**
+     * Whether the Property being edited is archived; false when creating.
+     *
+     * @param  string $propertyId
+     * @return bool
+     */
+    private function isArchivedProperty( $propertyId ) {
 
-        $this->setRedirectAction( 'base.propertyProfile' );
-        $this->set( 'error_msg', implode( ' ', (array) $this->getValidationErrorMsgs() ) );
+        if ( ! $propertyId ) {
+
+            return false;
+        }
+
+        $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+        $property->load( $propertyId );
+
+        return $property->wasPersisted() && $property->isArchived();
+    }
+
+    /**
+     * The form again, as it was sent, with the reasons it was refused.
+     *
+     * Rendered here, as SitesEditSettings does, not redirected: a redirect
+     * carries only scalar values, so the settings and their Override switches
+     * would be lost.
+     */
+    public function errorAction() {
+
+        $propertyId = $this->getParam( 'propertyId' );
+        $property   = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+
+        if ( $propertyId ) {
+
+            $property->load( $propertyId );
+        }
+
+        $shown = $property->_getProperties();
+
+        foreach ( [ 'name' => 'name', 'domain' => 'domain', 'description' => 'description',
+                         'propertyType' => 'property_type' ] as $param => $column ) {
+
+            if ( $this->getParam( $param ) !== null ) {
+
+                $shown[ $column ] = (string) $this->getParam( $param );
+            }
+        }
+
+        // A new Property's kind is chosen on the form, so the one asked for is shown.
+        if ( ! $propertyId ) {
+
+            $shown['property_type'] = $this->requestedType();
+        }
+
+        $this->set( 'property', $shown );
+        $this->set( 'propertyId', $propertyId );
+        $this->set( 'profileCount', \OWA\Module\Base\Controller\PropertyProfile::countLiveProfiles( $propertyId ) );
+        $this->set( 'posted', [
+            'config'   => (array) $this->getParam( 'config' ),
+            'override' => (array) $this->getParam( 'override' ),
+        ] );
+
+        $siteId = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ), $propertyId );
+
+        $this->set( 'error_code', 3002 );
+        $this->settingsChrome( [ 'siteId' => $siteId ], '', $propertyId );
+        $this->setSubview( 'base.propertyProfile', PropertyProfile::screen( $propertyId ) );
     }
 }
-
-?>

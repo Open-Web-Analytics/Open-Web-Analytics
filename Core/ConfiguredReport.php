@@ -1,27 +1,12 @@
 <?php
 namespace OWA\Core;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
 /**
  * The controller every configured report is rendered by.
  *
- * A config-driven report controller never did anything but name a subview, a
- * title, and a bag of values for that subview to read -- so there is one
- * controller here and the differences live in JSON. This class is what makes
- * 35 near-identical files unnecessary rather than what replaces them.
+ * A configured report names a subview, a title, and a bag of values for that
+ * subview to read -- so there is one controller here and the differences live in
+ * JSON.
  *
  * It deliberately does NOT interpret the settings bag. Those keys are the
  * subview's vocabulary, not this class's -- a subview reads what it needs and
@@ -33,11 +18,6 @@ namespace OWA\Core;
  * modules' reports run on -- and because a file named Report*.php under
  * modules/Base/Controller is, correctly, treated as a report by the
  * characterization harness.
- *
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
  */
 class ConfiguredReport extends \OWA\Core\ReportController {
 
@@ -49,7 +29,19 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * nothing anywhere saying why. The settings bag inside is deliberately not
      * checked -- see the class comment.
      */
-    const KNOWN_KEYS = array( 'title', 'titleSuffix', 'params', 'metrics', 'widgets', 'settings', 'deprecated', 'metricSets' );
+    const KNOWN_KEYS = [ 'title', 'description', 'titleSuffix', 'params', 'metrics', 'widgets', 'settings', 'deprecated', 'metricSets', 'capability' ];
+
+    /**
+     * Top-level keys with a type, checked in this order: key => [ type test,
+     * the error when a value set fails it ]. `description` is one sentence
+     * saying what the report shows; the wiki's report list reads it.
+     */
+    const TYPED_KEYS = [
+        'description' => [ 'is_string', '"description" must be a string' ],
+        'settings'    => [ 'is_array', '"settings" must be an object' ],
+        'params'      => [ 'is_array', '"params" must be an object of parameter name => options' ],
+        'capability'  => [ 'is_string', '"capability" must be a capability name' ],
+    ];
 
     /**
      * How many rows a table CARD shows when it names no page size.
@@ -69,7 +61,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * Column formatters a grid widget may name.
      *
      * A NAME, never a function. Formatters are implemented in the grid widget
-     * (jQuery.fn.fmatter in owa.resultSetExplorer.js) and a definition selects
+     * (OWA.dataGrid.formatters in owa.resultSetExplorer.js) and a definition selects
      * one; the definition cannot carry code, which is the gate on report
      * configuration ever being user-authored. Same reason excludeColumns is a
      * list of names rather than a fragment of script.
@@ -78,46 +70,64 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * is refused, so a typo reads as an error rather than as an unformatted
      * column.
      */
-    const KNOWN_FORMATTERS = array( 'attributionList' );
+    const KNOWN_FORMATTERS = [ 'attributionList' ];
 
     /**
-     * Metric lists a widget can ask for by NAME instead of spelling out.
-     *
-     * `"metrics": "@activeGoalCompletions"` resolves per site, because the
-     * metrics only exist per site: one per goal the site has configured. A
-     * static list cannot say that, and it is the only thing standing between
-     * the goals report and being a definition like the rest.
-     *
-     * Whitelisted for the same reason formatters are -- the value reaches a
-     * query -- and kept deliberately small. A report that wants an arbitrary
-     * derived list wants a controller.
+     * The widget types report_widgets.php draws. An unknown type draws an
+     * empty frame, so it is refused. CustomReports::WIDGET_TYPES is the
+     * subset the builder offers.
      */
-    const KNOWN_METRIC_SOURCES = array( 'activeGoalCompletions' );
+    const WIDGET_TYPES = [ 'trend', 'trend-card', 'metric-boxes', 'pie', 'report-links', 'heatmap-link', 'grid', 'grid-card' ];
 
     /**
      * The renderer every configured report uses.
      *
-     * Fixed here rather than named by each definition. It was a definition key
-     * while the conversion was in progress and reports still rendered through
-     * a dozen different subviews; all 53 named this one by the end, so it was
-     * a required field with exactly one legal value.
-     *
-     * Removing it is not only tidiness: a report definition is meant to become
-     * something a user can author, and a definition that names a renderer can
-     * point at any view in the tree. Widgets already own their own rendering,
-     * which is what makes this safe to fix.
+     * Fixed here rather than named by each definition: a report definition is meant
+     * to become something a user can author, and a definition that names a
+     * renderer could point at any view in the tree. Widgets own their own
+     * rendering.
      */
     const SUBVIEW = 'base.reportWidgets';
 
-    /** @var array the decoded definition */
-    private $definition = array();
+    /** Draws cube data, so it is not drawn for a Property with no cube yet. */
+    protected $reads_reporting_data = true;
+
+    /** @var array<string, mixed> the decoded definition */
+    private $definition = [];
+
+    /** @var string the shipped report this is, whose reader's own version is drawn instead; '' for none */
+    private $shipped_id = '';
 
     /**
-     * @param array $definition a decoded report definition
+     * Draw the reader's own version of this shipped report, when they have
+     * one on the Property being drawn (Classes\ReportOverrides). Decided in
+     * action(), once pre() has signed the reader in and resolved the
+     * Property.
+     *
+     * @param  string $report_id
+     * @return void
+     */
+    public function setShippedReport( $report_id ) {
+
+        $this->shipped_id = (string) $report_id;
+    }
+
+    /**
+     * The definition's `capability`, when it names one, replaces view_reports
+     * as the capability a reader needs. A module's report may declare its own.
+     *
+     * @param array<string, mixed> $definition a decoded report definition
+     * @return void
      */
     public function setDefinition( array $definition ) {
 
         $this->definition = $definition;
+
+        if ( isset( $definition['capability'] ) && is_string( $definition['capability'] )
+             && $definition['capability'] !== '' ) {
+
+            $this->setRequiredCapability( $definition['capability'] );
+        }
     }
 
     /**
@@ -137,7 +147,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             return 'a report definition must be an object';
         }
 
-        foreach ( array( 'title' ) as $required ) {
+        foreach ( [ 'title' ] as $required ) {
 
             if ( ! isset( $definition[ $required ] ) || $definition[ $required ] === '' ) {
 
@@ -149,25 +159,29 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
         if ( $unknown ) {
 
-            return sprintf( 'unknown key(s) %s; a report definition may use %s',
+            return sprintf( 'unknown key%s %s; a report definition may use %s', \OWA\Core\Lib::plural( count( $unknown ), '', 's' ),
                 implode( ', ', $unknown ), implode( ', ', self::KNOWN_KEYS ) );
         }
 
-        if ( isset( $definition['settings'] ) && ! is_array( $definition['settings'] ) ) {
+        foreach ( self::TYPED_KEYS as $key => [ $isType, $message ] ) {
 
-            return '"settings" must be an object';
+            if ( isset( $definition[ $key ] ) && ! $isType( $definition[ $key ] ) ) {
+
+                return $message;
+            }
         }
 
-        if ( isset( $definition['params'] ) && ! is_array( $definition['params'] ) ) {
-
-            return '"params" must be an object of parameter name => options';
-        }
-
-        foreach ( (array) ( $definition['widgets'] ?? array() ) as $i => $widget ) {
+        foreach ( (array) ( $definition['widgets'] ?? [] ) as $i => $widget ) {
 
             if ( ! is_array( $widget ) || empty( $widget['type'] ) ) {
 
                 return sprintf( 'widget %s needs a "type"', $i );
+            }
+
+            if ( ! in_array( $widget['type'], self::WIDGET_TYPES, true ) ) {
+
+                return sprintf( 'widget %s: "%s" is not a widget type; the types are %s', $i,
+                    is_string( $widget['type'] ) ? $widget['type'] : gettype( $widget['type'] ), implode( ', ', self::WIDGET_TYPES ) );
             }
 
             if ( isset( $widget['more'] ) && empty( $widget['more']['reportId'] ) ) {
@@ -176,13 +190,21 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             }
 
             /*
-             * A list of column names, never a fragment of JavaScript.
-             *
-             * This used to be echoed raw into a JS array literal, so the
-             * definitions carried their own quoting -- "'pageUrl'". A string
-             * here would be interpolated again the moment someone restored
-             * that, so the format refuses one outright.
+             * A list of column names, never a fragment of JavaScript, so the format
+             * refuses a string outright.
              */
+            // Names, never targets: see ROW_ACTIONS.
+            if ( isset( $widget['rowActions'] ) && ( ! is_array( $widget['rowActions'] )
+                     || array_filter( $widget['rowActions'], function ( $n ) {
+                            return ! is_string( $n ) || ! preg_match( '/^[a-z][a-zA-Z]*$/', $n ); } ) ) ) {
+                return sprintf( 'widget %s: "rowActions" must be a list of action names', $i );
+            }
+            // `compare: false` keeps the report's comparison out of the widget's query.
+            if ( isset( $widget['compare'] ) && $widget['compare'] !== false ) {
+
+                return sprintf( 'widget %s: "compare" can only be false', $i );
+            }
+
             if ( isset( $widget['excludeColumns'] ) && ! is_array( $widget['excludeColumns'] ) ) {
 
                 return sprintf( 'widget %s: "excludeColumns" must be a list of column names', $i );
@@ -190,8 +212,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             /*
              * `formatters` maps a column to the NAME of a formatter the widget
-             * implements. The value it replaces was a JavaScript function
-             * carried in a controller and echoed raw into the page.
+             * implements, never to code.
              */
             if ( isset( $widget['formatters'] ) ) {
 
@@ -247,28 +268,6 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             }
 
             /*
-             * A widget may name a derived metric list rather than spell one
-             * out. Checked here so a typo is a definition error at load rather
-             * than a query for a metric named "@activeGoalCompletion".
-             */
-            if ( isset( $widget['query']['metrics'] )
-                && is_string( $widget['query']['metrics'] )
-                && strpos( $widget['query']['metrics'], '@' ) === 0 ) {
-
-                $source = substr( $widget['query']['metrics'], 1 );
-
-                if ( ! in_array( $source, self::KNOWN_METRIC_SOURCES, true ) ) {
-
-                    return sprintf(
-                        'widget %s: "%s" is not a metric source this report can resolve; it has %s',
-                        $i, $source,
-                        implode( ', ', array_map(
-                            static function ( $n ) { return '@' . $n; },
-                            self::KNOWN_METRIC_SOURCES ) ) );
-                }
-            }
-
-            /*
              * There is ONE way to constrain a widget, and it adds.
              *
              * `query` is merged over the report-wide defaults with a union, so
@@ -297,7 +296,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
              */
             $error = self::constraintsError(
                 isset( $widget['constraints'] ) ? $widget['constraints'] : null,
-                (array) ( $definition['params'] ?? array() ),
+                (array) ( $definition['params'] ?? [] ),
                 sprintf( 'widget %s: ', $i ) );
 
             if ( $error !== '' ) {
@@ -315,9 +314,9 @@ class ConfiguredReport extends \OWA\Core\ReportController {
              * dispatcher with no id, which answers "no reportId was given" --
              * a 400 where the author expected a report.
              */
-            foreach ( (array) ( $widget['links'] ?? array() ) as $j => $link ) {
+            foreach ( (array) ( $widget['links'] ?? [] ) as $j => $link ) {
 
-                foreach ( array( 'reportId', 'label' ) as $required ) {
+                foreach ( [ 'reportId', 'label' ] as $required ) {
 
                     if ( empty( $link[ $required ] ) ) {
 
@@ -328,11 +327,10 @@ class ConfiguredReport extends \OWA\Core\ReportController {
                 /*
                  * Parameters to carry to the target report.
                  *
-                 * `document` links to domstreams and dom-clicks, and both are
+                 * `document` links to dom-clicks, which is
                  * ABOUT a page -- so a link that carried only a reportId would
                  * land on a report constrained on a parameter it was not given,
-                 * which is now refused outright. A plain reportId is still the
-                 * common case and stays optional.
+                 * which is refused. A plain reportId is the common case.
                  *
                  * A flat map of name => value, values interpolated from the
                  * report's own declared parameters. Never nested and never
@@ -391,10 +389,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
         /*
          * Which metric sets this report offers, and in what order.
          *
-         * Absent means the site's own -- Site Usage, e-commerce when the site
-         * setting is on, and one per active goal group. That is what every
-         * definition does today and stays the default, so this key only ever
-         * narrows or replaces.
+         * Absent means the site's own -- Site Usage, and e-commerce when the site
+         * setting is on -- so this key only ever narrows or replaces.
          *
          * Two shapes, deliberately not mixable:
          *
@@ -468,7 +464,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          */
         return self::constraintsError(
             isset( $definition['settings']['constraints'] ) ? $definition['settings']['constraints'] : null,
-            (array) ( $definition['params'] ?? array() ),
+            (array) ( $definition['params'] ?? [] ),
             '' );
     }
 
@@ -479,16 +475,21 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * cannot drift into accepting different things -- a widget constraint
      * reading an undeclared parameter fails as loudly as a report's.
      *
-     * @param mixed $constraints the declared value; a string is used as-is
-     * @param array $declared the report's declared params
+     * @param mixed $constraints the declared value: parts (Classes\ConstraintParts), or nothing
+     * @param array<mixed> $declared the report's declared params
      * @param string $where a prefix naming the widget, empty for the report
      * @return string the first problem found, or '' if there is none
      */
     private static function constraintsError( $constraints, array $declared, $where ) {
 
-        if ( ! is_array( $constraints ) ) {
+        if ( $constraints === null ) {
 
             return '';
+        }
+
+        if ( ! is_array( $constraints ) ) {
+
+            return sprintf( '%s"constraints" must be a list of parts, not %s', $where, gettype( $constraints ) );
         }
 
         foreach ( $constraints as $i => $part ) {
@@ -496,6 +497,30 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             if ( ! is_array( $part ) || empty( $part['dimension'] ) ) {
 
                 return sprintf( '%sconstraint %s needs a "dimension"', $where, $i );
+            }
+
+            $operator = $part['operator'] ?? '==';
+
+            if ( ! is_string( $operator ) ) {
+
+                return sprintf( '%sconstraint on "%s" has an operator that is not a string', $where, $part['dimension'] );
+            }
+
+            if ( isset( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
+
+                if ( array_key_exists( 'fromParam', $part ) || array_key_exists( 'value', $part ) ) {
+
+                    return sprintf( '%sconstraint on "%s" is "%s", which takes no value',
+                        $where, $part['dimension'], $part['operator'] );
+                }
+
+                continue;
+            }
+
+            if ( ! isset( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS[ $operator ] ) ) {
+
+                return sprintf( '%sconstraint on "%s" has the unknown operator "%s"',
+                    $where, $part['dimension'], $operator );
             }
 
             if ( ! array_key_exists( 'fromParam', $part ) && ! array_key_exists( 'value', $part ) ) {
@@ -518,29 +543,230 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     }
 
     /**
-     * Declare exactly what the controller this replaces declared.
+     * A trend's query for the period being reported on.
      *
-     * The order is the order those controllers used -- subview, then title,
-     * then the settings -- so that a setting named "title" would lose to the
-     * title, as it did before. Nothing relies on that today; it is simply not
-     * this change's business to alter it.
+     * When the chart's axis is one day, a trend by `date` is a single point,
+     * so it is charted by hour: `date` becomes `dateHour` as the x dimension
+     * and in a sort that names it. A breakdown after the x dimension, and a
+     * trend over anything but `date`, are left as they are.
+     *
+     * The AXIS, not the dates queried: on a Sunday "this week" is one day,
+     * but its axis is the whole week (TimePeriod::getAxisEndDate()), and by
+     * hour that put today's hours in the first 24 of 168.
+     *
+     * @param  array<string, mixed> $query  a trend widget's query
+     * @param  object|null $period the report's TimePeriod
+     * @return array<string, mixed>
      */
-    function action() {
+    public static function trendQuery( array $query, $period ) {
 
-        $d = $this->definition;
+        if ( ! $period ) {
+
+            return $query;
+        }
+
+        $start = $period->getStartDate()->getYyyymmdd();
+
+        if ( $start !== $period->getEndDate()->getYyyymmdd() || $start !== $period->getAxisEndDate() ) {
+
+            return $query;
+        }
+
+        $dims = array_map( 'trim', explode( ',', (string) ( $query['dimensions'] ?? '' ) ) );
+
+        if ( $dims[0] !== 'date' ) {
+
+            return $query;
+        }
+
+        $dims[0] = 'dateHour';
+
+        $query['dimensions'] = implode( ',', $dims );
+
+        if ( isset( $query['sort'] ) && preg_match( '/^date(-?)$/', trim( (string) $query['sort'] ), $m ) ) {
+
+            $query['sort'] = 'dateHour' . $m[1];
+        }
+
+        return $query;
+    }
+
+    /**
+     * What a grid row can lead to, by name: a definition lists the names
+     * ("rowActions": ["heatmap", "clicks"]) and never a target, so it cannot
+     * point a row anywhere the code does not.
+     *
+     * Each action names where it goes -- a report, or the overlay launcher --
+     * and which of the row's dimensions fill its parameters. `first` is a
+     * dimension the grid must be grouped by FIRST for the action to apply:
+     * a heatmap is of one page, and a row of pagePathPlusQuery is one page;
+     * a row of pagePath has pathHeatmap, which draws every query string's
+     * clicks on the path with none. Modules add theirs through the report_row_actions filter.
+     * `description` says what the action opens, for the wiki. A `label` is
+     * shown translated (OWA.translate()), catalogued from here
+     * (Strings::LABEL_TABLES).
+     */
+    const ROW_ACTIONS = [
+        'heatmap' => [
+            'label'     => 'Heatmap',
+            'description' => 'The page itself, in a new window, with its clicks drawn over it.',
+            'action'    => 'base.overlayLauncher',
+            'params'    => [ 'pagePathPlusQuery' => 'pagePathPlusQuery' ],
+            'first'     => 'pagePathPlusQuery',
+            'newWindow' => true,
+        ],
+        'pathHeatmap' => [
+            'label'     => 'Heatmap',
+            'description' => 'The page at the path, in a new window, with the clicks of every query string of it drawn over it.',
+            'action'    => 'base.overlayLauncher',
+            'params'    => [ 'pagePath' => 'pagePath' ],
+            'first'     => 'pagePath',
+            'newWindow' => true,
+        ],
+        'clicks' => [
+            'label'    => 'Element clicks',
+            'description' => "Dom Clicks for the page's path: clicks by element id and tag.",
+            'reportId' => 'dom-clicks',
+            'params'   => [ 'pagePath' => 'pagePath' ],
+        ],
+        'paths' => [
+            'label'    => 'Previous and next pages',
+            'description' => "Page Detail for the page's path: its page views and sessions, and the pages viewed before and after it.",
+            'reportId' => 'document',
+            'params'   => [ 'pagePath' => 'pagePath' ],
+        ],
+    ];
+
+    /**
+     * The row actions a report offers, through the report_row_actions filter.
+     *
+     * @return array<array<string, mixed>> name => action
+     */
+    public static function rowActions() {
+
+        return array_filter( (array) \OWA\Core\CoreAPI::filter( 'report_row_actions', self::ROW_ACTIONS ),
+            'is_array' );
+    }
+
+    /**
+     * A widget's rowActions names as the actions they name. A name nothing
+     * registers -- a module's, with the module off -- is left out.
+     *
+     * @param  array<string, mixed> $widget
+     * @return list<array<string, mixed>> of action + 'id'
+     */
+    public static function resolveRowActions( array $widget ) {
+
+        $known = self::rowActions();
+        $out   = [];
+
+        foreach ( (array) ( $widget['rowActions'] ?? [] ) as $name ) {
+
+            if ( is_string( $name ) && isset( $known[ $name ] ) ) {
+
+                $out[] = [ 'id' => $name ] + $known[ $name ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Each report-links widget's links, through the report_links filter.
+     *
+     * The filter gets the links, the report id and the widget id, so a module
+     * can add a link to a report it does not own -- a page's recordings on
+     * Page Detail, say -- or remove one. Before interpolation, so
+     * an added link may use the report's placeholders ({pagePath}). A widget
+     * the filter leaves empty is dropped rather than drawn as an empty list.
+     *
+     * @param  array<mixed> $widgets
+     * @param  string $reportId
+     * @return list<mixed>
+     */
+    public static function filterReportLinks( array $widgets, $reportId ) {
+
+        $out = [];
+
+        foreach ( $widgets as $widget ) {
+
+            if ( is_array( $widget ) && ( $widget['type'] ?? '' ) === 'report-links' ) {
+
+                $widget['links'] = array_values( array_filter(
+                    (array) \OWA\Core\CoreAPI::filter( 'report_links',
+                        (array) ( $widget['links'] ?? [] ),
+                        (string) $reportId, (string) ( $widget['id'] ?? '' ) ),
+                    'is_array' ) );
+
+                if ( ! $widget['links'] ) {
+
+                    continue;
+                }
+            }
+
+            $out[] = $widget;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Declare the subview, then the title, then the settings, so a setting named
+     * "title" loses to the title.
+     *
+     * @return void
+     */
+    public function action() {
+
+        /*
+         * The reader's own version, in the shipped one's place. The shipped
+         * definition's capability still applies: setDefinition() took it, and
+         * an override cannot declare one (CustomReports::validate()).
+         */
+        if ( $this->shipped_id !== '' ) {
+
+            $override = \OWA\Module\Base\Classes\ReportOverrides::forReader(
+                $this->shipped_id,
+                (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' ),
+                // pre()'s answer, in the view data. Not $this->get(), which reads the request.
+                (string) ( $this->data['currentPropertyId'] ?? '' ) );
+
+            if ( $override !== null ) {
+
+                if ( $override['definition'] ) {
+
+                    $this->definition = $override['definition'];
+                }
+
+                $this->set( 'report_override', [
+                    'id'    => $override['id'],
+                    'stale' => $override['stale'],
+                    'error' => $override['error'],
+                ] );
+            }
+        }
+
+        $d = self::translated( $this->definition );
 
         $values = $this->resolveParams();
 
         /*
-         * Neither view is named by the definition.
-         *
-         * ReportController::pre() already sets the outer view to base.report,
-         * and four converted reports used to restate it -- kept during the
-         * conversion so a definition could produce a byte-identical result to
-         * the controller it replaced. That is done, and restating a default is
-         * just a way for the two to disagree later.
+         * Neither view is named by the definition: ReportController::pre() sets the
+         * outer view to base.report, and restating a default is a way for the two to
+         * disagree.
          */
-        $this->setSubview( self::SUBVIEW );
+        $this->setSubview( self::SUBVIEW, [
+            'template' => 'report_widgets.php',
+            /*
+             * Passed through, not interpreted: the template knows what a trend
+             * and a grid are. The constraint and the metrics are report-wide,
+             * so every widget looks at the same rows and measures them the
+             * same way; metricSets are the sets the widgets are drawn once
+             * each for (Core\MetricSets). custom_report_id is set only for a
+             * user-authored report, deprecated on almost none.
+             */
+            'vars'     => [ 'widgets', 'deprecated', 'constraints', 'metrics', 'metricSets', 'custom_report_id' ],
+        ] );
 
         /*
          * Metric sets, if this report chooses its own.
@@ -553,14 +779,9 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             $sets = self::resolveMetricSets(
                 self::interpolateDeep( $d['metricSets'], $values ),
-                (array) $this->get( 'metricSets' ) );
+                (array) ( $this->data['metricSets'] ?? [] ) );
 
             $this->set( 'metricSets', $sets );
-
-            $tabs = \OWA\Core\MetricSets::toLegacyTabs( $sets );
-
-            $this->set( 'tabs', $tabs );
-            $this->set( 'tabs_json', json_encode( $tabs ) );
         }
 
         /*
@@ -571,11 +792,9 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          * getDefinitionError() has to be able to check them.
          */
         /*
-         * Report-wide, like the constraint and for the same reason: every
-         * widget in a report asks for the same metrics -- measured across all
-         * 13 multi-widget reports, without exception. Holding it once is also
-         * what lets a metric set replace it in ONE place rather than rewriting
-         * every widget's query.
+         * Report-wide, like the constraint: every widget in a report asks for the
+         * same metrics, and holding it once lets a metric set replace it in ONE
+         * place rather than rewriting every widget's query.
          */
         if ( isset( $d['metrics'] ) ) {
 
@@ -587,11 +806,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          * because a widget's own constraint is ADDED to this one and so has to
          * exist before the widgets are.
          */
-        $constraints = isset( $d['settings']['constraints'] ) ? $d['settings']['constraints'] : '';
-
-        $constraints = is_array( $constraints )
-            ? self::buildConstraints( $constraints, $values )
-            : self::interpolate( (string) $constraints, $values );
+        $constraints = \OWA\Module\Base\Classes\ConstraintParts::toText(
+            (array) ( $d['settings']['constraints'] ?? [] ), $values );
 
         if ( isset( $d['deprecated'] ) ) {
 
@@ -600,16 +816,19 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
         if ( isset( $d['widgets'] ) ) {
 
-            $this->set( 'widgets', self::resolveMetricSources( self::interpolateDeep(
-                self::resolveWidgetConstraints( (array) $d['widgets'], $constraints, $values ),
-                $values ), $this->getParam( 'siteId' ) ) );
+            $widgets = self::filterReportLinks(
+                (array) $d['widgets'], (string) $this->getParam( 'reportId' ) );
+
+            $this->set( 'widgets', array_values( self::interpolateDeep(
+                self::resolveWidgetConstraints( $widgets, $constraints, $values ),
+                $values ) ) );
         }
 
         $this->setTitle(
             self::interpolate( $d['title'], $values ),
             self::interpolate( isset( $d['titleSuffix'] ) ? $d['titleSuffix'] : '', $values ) );
 
-        foreach ( (array) ( isset( $d['settings'] ) ? $d['settings'] : array() ) as $key => $value ) {
+        foreach ( (array) ( isset( $d['settings'] ) ? $d['settings'] : [] ) as $key => $value ) {
 
             if ( $key === 'constraints' ) {
 
@@ -637,29 +856,25 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * about, so the value behind it is required: `document` constrained on
      * pagePath is not a page report without a page.
      *
-     * It used to fail silently either way. buildConstraints() emitted
-     * `pagePath==` for an absent value -- a constraint no fact row carries, so
-     * the widget returned nothing and said nothing about why. Dropping the
-     * empty clause instead is worse: the query then has no constraint at all
-     * and the report renders SITE-WIDE data under a "Page Detail" heading,
-     * which reads as real.
-     *
-     * So the caller checks this before rendering and refuses. Only constraint
+     * Without it an absent value fails silently either way: `pagePath==` is a
+     * constraint no fact row carries, so the widget returns nothing; dropping
+     * the empty clause renders SITE-WIDE data under a "Page Detail" heading,
+     * which reads as real. So the caller checks this before rendering and
+     * refuses. Only constraint
      * parameters are collected -- one read solely by a title is cosmetic, and
      * a missing one should not take the report down.
      *
-     * @param array $definition
+     * @param array<string, mixed> $definition
      * @return array<int,string> declared parameter names, in definition order
      */
     public static function constraintParams( array $definition ) {
 
-        $names = array();
+        $names = [];
 
         $collect = static function ( $constraints ) use ( &$names ) {
 
             if ( ! is_array( $constraints ) ) {
 
-                // A plain string constrains on nothing that varies.
                 return;
             }
 
@@ -676,7 +891,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
         $collect( $definition['settings']['constraints'] ?? null );
 
-        foreach ( (array) ( $definition['widgets'] ?? array() ) as $widget ) {
+        foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
             $collect( ( (array) $widget )['constraints'] ?? null );
         }
@@ -684,7 +899,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
         // Declared params only: a constraint naming something the definition
         // never declared is an authoring error, and getDefinitionError is
         // where that belongs -- not a 400 blamed on the request.
-        $declared = array_keys( (array) ( $definition['params'] ?? array() ) );
+        $declared = array_keys( (array) ( $definition['params'] ?? [] ) );
 
         return array_values( array_unique( array_intersect( $names, $declared ) ) );
     }
@@ -701,9 +916,9 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      */
     private function resolveParams() {
 
-        $values = array();
+        $values = [];
 
-        foreach ( (array) ( isset( $this->definition['params'] ) ? $this->definition['params'] : array() ) as $name => $spec ) {
+        foreach ( (array) ( isset( $this->definition['params'] ) ? $this->definition['params'] : [] ) as $name => $spec ) {
 
             // A definition decoded with json_decode($s, true) hands this an
             // array, which is how the dispatcher reads one. Cast anyway: decoded
@@ -713,10 +928,9 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             $value = (string) $this->getParam( $name );
 
             /*
-             * Three of the detail reports lowercase before constraining --
-             * ad, adType and campaign -- because the dimension is stored
-             * lowercased. Dropping that would make "Google" and "google"
-             * different ads.
+             * For a dimension stored lowercased: a parameter that arrives as
+             * "Google" would otherwise match no row stored as "google". A
+             * definition asks for it with `lowercase`; no shipped report does.
              */
             if ( ! empty( $spec['lowercase'] ) ) {
 
@@ -730,6 +944,42 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     }
 
     /**
+     * A definition with what a reader sees in the locale in use: the
+     * Strings::REPORT_KEYS of the report and Strings::REPORT_WIDGET_KEYS of
+     * each widget. Translated before {name} is replaced, so a translation keeps
+     * the placeholder.
+     *
+     * @param  array<string, mixed> $definition a decoded report definition
+     * @return array<string, mixed>
+     */
+    public static function translated( array $definition ) {
+
+        foreach ( \OWA\Core\Strings::REPORT_KEYS as $key ) {
+
+            if ( isset( $definition[ $key ] ) && is_string( $definition[ $key ] ) && $definition[ $key ] !== '' ) {
+
+                $definition[ $key ] = \OWA\Core\Strings::translate( $definition[ $key ] );
+            }
+        }
+
+        if ( isset( $definition['widgets'] ) && is_array( $definition['widgets'] ) ) {
+
+            foreach ( $definition['widgets'] as $i => $widget ) {
+
+                foreach ( \OWA\Core\Strings::REPORT_WIDGET_KEYS as $key ) {
+
+                    if ( is_array( $widget ) && isset( $widget[ $key ] ) && is_string( $widget[ $key ] ) && $widget[ $key ] !== '' ) {
+
+                        $definition['widgets'][ $i ][ $key ] = \OWA\Core\Strings::translate( $widget[ $key ] );
+                    }
+                }
+            }
+        }
+
+        return $definition;
+    }
+
+    /**
      * Replace {name} with a parameter's value.
      *
      * Deliberately only substitution -- no filters, no expressions. The one
@@ -738,7 +988,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * that has to be evaluated.
      *
      * @param mixed $template
-     * @param array $values
+     * @param array<string, string> $values
      * @return string
      */
     private static function interpolate( $template, array $values ) {
@@ -766,7 +1016,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      * integer like resultsPerPage stays an integer.
      *
      * @param mixed $value
-     * @param array $values
+     * @param array<string, string> $values
      * @return mixed
      */
     private static function interpolateDeep( $value, array $values ) {
@@ -785,23 +1035,6 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     }
 
     /**
-     * Fold each widget's own constraint into its query.
-     *
-     * ADDED to the report's rather than replacing it: a widget that narrows to
-     * one medium still wants every other row the report was already limited
-     * to, and a widget author should not have to restate the report's
-     * constraint to add one of their own.
-     *
-     * Joining here rather than in the template keeps the two kinds of value
-     * encoded in one place -- see buildConstraints() -- and means the template
-     * receives a widget whose query is already complete.
-     *
-     * @param array $widgets
-     * @param string $reportConstraints the already-built report-wide string
-     * @param array $values
-     * @return array the widgets, with `constraints` folded into `query`
-     */
-    /**
      * The sets this report offers, from what it declared and what the site has.
      *
      * A list NAMES the site's sets and keeps the order it was written in, so a
@@ -811,9 +1044,9 @@ class ConfiguredReport extends \OWA\Core\ReportController {
      *
      * An object DECLARES this report's own, used as written.
      *
-     * @param array $declared the definition's `metricSets`, interpolated
-     * @param array $site     what ReportController::pre() already resolved
-     * @return array<string, array>
+     * @param array<mixed> $declared the definition's `metricSets`, interpolated
+     * @param array<mixed> $site     what ReportController::pre() already resolved
+     * @return array<mixed>
      */
     private static function resolveMetricSets( array $declared, array $site ) {
 
@@ -827,14 +1060,11 @@ class ConfiguredReport extends \OWA\Core\ReportController {
              * `!== ''` before issuing makeAreaChart, the same way `traffic`
              * suppresses its metric boxes. Filling one in would hand a chart to
              * a set that asked for none.
-             *
-             * The warning this looked like it should fix was in the renderer
-             * assuming the key, and is fixed there.
              */
             return $declared;
         }
 
-        $out = array();
+        $out = [];
 
         foreach ( $declared as $name ) {
 
@@ -848,65 +1078,25 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     }
 
     /**
-     * Replace a widget's named metric list with the site's actual metrics.
+     * Fold each widget's own constraint into its query.
      *
-     * A widget whose list resolves to nothing is DROPPED rather than rendered
-     * empty: asking for no metrics returns no columns, and a headed panel with
-     * no boxes in it reads as a broken report rather than as a site that has
-     * not configured any goals. The controller this replaced made the same
-     * choice with `if ($view->goal_metrics)`.
+     * ADDED to the report's rather than replacing it: a widget that narrows to
+     * one medium still wants every other row the report was already limited
+     * to, and a widget author should not have to restate the report's
+     * constraint to add one of their own.
      *
-     * @param array<int,array> $widgets
-     * @param string $siteId
-     * @return array<int,array> re-indexed, since a dropped widget leaves a hole
+     * Joined here rather than in the template: parts become text in one place
+     * (Classes\ConstraintParts::toText()), and the template receives a widget
+     * whose query is already complete.
+     *
+     * @param  array<mixed>          $widgets
+     * @param  string                $reportConstraints the report's, as text
+     * @param  array<string, string> $values            parameter name => value
+     * @return list<array<mixed>>
      */
-    private static function resolveMetricSources( array $widgets, $siteId ) {
-
-        $out = array();
-
-        foreach ( $widgets as $widget ) {
-
-            $declared = isset( $widget['query']['metrics'] ) ? $widget['query']['metrics'] : null;
-
-            if ( ! is_string( $declared ) || strpos( $declared, '@' ) !== 0 ) {
-
-                $out[] = $widget;
-                continue;
-            }
-
-            // Dispatch on the NAME, not on "it must be the only one" -- that
-            // holds today and stops holding the moment a second source exists,
-            // silently resolving the wrong list.
-            switch ( substr( $declared, 1 ) ) {
-
-                case 'activeGoalCompletions':
-                    $metrics = \OWA\Core\MetricSets::activeGoalCompletions( $siteId );
-                    break;
-
-                default:
-                    // getDefinitionError() rejects an unknown source before a
-                    // report can be loaded, so reaching this means the
-                    // whitelist grew without a case being added for it.
-                    $metrics = '';
-                    break;
-            }
-
-            if ( $metrics === '' ) {
-
-                continue;
-            }
-
-            $widget['query']['metrics'] = $metrics;
-
-            $out[] = $widget;
-        }
-
-        return $out;
-    }
-
     private static function resolveWidgetConstraints( array $widgets, $reportConstraints, array $values ) {
 
-        $out = array();
+        $out = [];
 
         foreach ( $widgets as $widget ) {
 
@@ -914,22 +1104,23 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             if ( isset( $widget['constraints'] ) ) {
 
-                $own = is_array( $widget['constraints'] )
-                    ? self::buildConstraints( $widget['constraints'], $values )
-                    : self::interpolate( (string) $widget['constraints'], $values );
+                $own = \OWA\Module\Base\Classes\ConstraintParts::toText( (array) $widget['constraints'], $values );
 
-                $query = (array) ( isset( $widget['query'] ) ? $widget['query'] : array() );
+                $query = (array) ( isset( $widget['query'] ) ? $widget['query'] : [] );
 
                 /*
                  * Empty parts are dropped rather than joined, so a report with
                  * no constraint of its own does not hand the widget a string
-                 * with a leading comma -- an empty first clause, which is what
-                 * the template this replaces emitted for one of these three.
+                 * with a leading comma -- an empty first clause.
                  */
                 $query['constraints'] = implode( ',',
-                    array_filter( array( $reportConstraints, $own ), 'strlen' ) );
+                    array_filter( [ $reportConstraints, $own ], static fn ( $part ) => (string) $part !== '' ) );
 
                 $widget['query'] = $query;
+
+                // Kept apart so an empty widget does not blame the reader's
+                // filters for its own (OWA.dataGrid.emptyText).
+                $widget['ownConstraints'] = $own;
 
                 unset( $widget['constraints'] );
             }
@@ -938,45 +1129,5 @@ class ConfiguredReport extends \OWA\Core\ReportController {
         }
 
         return $out;
-    }
-
-    /**
-     * Build a constraint string from its parts.
-     *
-     * Structured rather than a string with placeholders, because the two kinds
-     * of value are encoded differently: a value taken from the request is
-     * urlencoded, a literal is not. Expressed as one template string, that
-     * difference would have to be spelled with a filter -- and every author
-     * would have to remember which side of the '==' they were on.
-     *
-     * `constraints` may still be a plain string, which is used as-is. Most
-     * reports constrain on nothing that varies.
-     *
-     * @param array $parts
-     * @param array $values
-     * @return string
-     */
-    private static function buildConstraints( array $parts, array $values ) {
-
-        $out = array();
-
-        foreach ( $parts as $part ) {
-
-            $operator = isset( $part['operator'] ) ? $part['operator'] : '==';
-
-            if ( array_key_exists( 'fromParam', $part ) ) {
-
-                $name  = $part['fromParam'];
-                $value = urlencode( isset( $values[ $name ] ) ? $values[ $name ] : '' );
-
-            } else {
-
-                $value = isset( $part['value'] ) ? $part['value'] : '';
-            }
-
-            $out[] = $part['dimension'] . $operator . $value;
-        }
-
-        return implode( ',', $out );
     }
 }

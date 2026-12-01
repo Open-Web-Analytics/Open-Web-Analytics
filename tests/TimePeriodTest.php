@@ -78,15 +78,39 @@ final class TimePeriodTest extends TestCase
         foreach ([
             'today', 'yesterday', 'this_week', 'this_month', 'this_year',
             'last_week', 'last_month', 'last_year', 'last_seven_days',
-            'last_thirty_days', 'same_day_last_week', 'same_week_last_year',
-            'same_month_last_year', 'date_range',
+            'last_28_days', 'last_thirty_days', 'last_90_days', 'quarter_to_date', 'date_range',
         ] as $name) {
             $this->assertTrue($tp->isValid($name), "$name should be a valid period");
         }
 
-        foreach (['day', 'week', 'month', 'year', 'hour', 'last_24_hours', ''] as $name) {
+        // Retired: comparison does what these did.
+        foreach (['day', 'week', 'month', 'year', 'hour', 'last_24_hours', '',
+                  'same_day_last_week', 'same_week_last_year', 'same_month_last_year'] as $name) {
             $this->assertFalse($tp->isValid($name), "$name should not be a valid period");
         }
+    }
+
+    /**
+     * set() refuses a period it has no dates for, with the message a request
+     * naming it gets, rather than handing Date '' for a timestamp.
+     */
+    public function testSetRefusesAnUnknownPeriod()
+    {
+        foreach (['all_time', 'garbage'] as $name) {
+            $tp = \OWA\Core\CoreAPI::supportClassFactory('base', 'timePeriod');
+
+            try {
+                $tp->set($name);
+                $this->fail("set('$name') was accepted");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame('"' . $name . '" is not a reporting period.', $e->getMessage());
+            }
+        }
+
+        $tp = \OWA\Core\CoreAPI::supportClassFactory('base', 'timePeriod');
+        $tp->set('last_seven_days');
+
+        $this->assertSame('last_seven_days', $tp->get());
     }
 
     /** A range with no dates falls back to today rather than to nothing. */
@@ -221,9 +245,9 @@ final class TimePeriodTest extends TestCase
     }
 
     /**
-     * Normalizing must not have changed what a well-formed map resolves to.
-     * This is the regression half: the guard is only worth having if the
-     * ordinary cases still land on exactly the same dates.
+     * Normalizing must not change what a well-formed map resolves to: the guard
+     * is only worth having if the ordinary cases still land on exactly the
+     * same dates.
      */
     public function testAWellFormedMapIsUnaffectedByNormalization()
     {
@@ -263,10 +287,9 @@ final class TimePeriodTest extends TestCase
      * ---------------------------------------------------------------------
      * Date ranges have to be complete and ordered.
      *
-     * A range is both bounds or neither. One bound alone was not refused: the
-     * missing one resolved to today, so ?endDate=20260810 asked for "up to the
-     * 10th" and got a window running from today BACKWARDS to the 10th. The
-     * report then rendered that inverted window without complaint.
+     * A range is both bounds or neither. With one bound alone the missing one
+     * would resolve to today, so ?endDate=20260810 would ask for "up to the
+     * 10th" and get a window running from today BACKWARDS to the 10th.
      *
      * getRangeError() is static and touches no settings, so it holds without a
      * database -- which is what lets both the web and REST paths ask before
@@ -315,8 +338,7 @@ final class TimePeriodTest extends TestCase
             'ordered range'          => [ [ 'startDate' => '20260801', 'endDate' => '20260810' ] ],
             'ordered range, named'   => [ [ 'period' => 'date_range', 'startDate' => '20260801', 'endDate' => '20260810' ] ],
 
-            // Equal bounds are a single day, which is how ReportVisitorsRoster
-            // asks for one. The rule is start <= end, not start < end.
+            // Equal bounds are a single day. The rule is start <= end, not start < end.
             'single day'             => [ [ 'period' => 'date_range', 'startDate' => '20260801', 'endDate' => '20260801' ] ],
             'single day, no period'  => [ [ 'startDate' => '20260801', 'endDate' => '20260801' ] ],
 
@@ -336,6 +358,30 @@ final class TimePeriodTest extends TestCase
     {
         $this->assertSame( '', \OWA\Module\Base\Classes\TimePeriod::getRangeError( $map ),
             'this map describes a usable request and must not be refused' );
+    }
+
+    /** The reasons are shown to the user, so they are translated. */
+    public function testTheRangeReasonsAreTranslated()
+    {
+        \OWA\Core\Strings::useTranslations( [
+            'A date range needs a start date and an end date.' => 'Ein Zeitraum braucht Anfang und Ende.',
+            'The start date (%1$s) is after the end date (%2$s).' => 'Anfang (%1$s) nach Ende (%2$s).',
+            'Compared to: %s' => 'Verglichen mit: %s',
+            '"%s" is not a comparison.' => '"%s" ist kein Vergleich.',
+        ] );
+
+        try {
+            $tp = \OWA\Module\Base\Classes\TimePeriod::class;
+
+            $this->assertSame( 'Ein Zeitraum braucht Anfang und Ende.', $tp::getRangeError( [ 'period' => 'date_range' ] ) );
+            $this->assertSame( 'Anfang (20260810) nach Ende (20260801).',
+                $tp::getRangeError( [ 'startDate' => '20260810', 'endDate' => '20260801' ] ) );
+            $this->assertSame( 'Verglichen mit: Ein Zeitraum braucht Anfang und Ende.',
+                $tp::getCompareError( [ 'compare' => 'date_range' ] ) );
+            $this->assertSame( '"x" ist kein Vergleich.', $tp::getCompareError( [ 'compare' => 'x' ] ) );
+        } finally {
+            \OWA\Core\Strings::useTranslations( null );
+        }
     }
 
     /**

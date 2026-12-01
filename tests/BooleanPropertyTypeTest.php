@@ -10,15 +10,13 @@ use OWA\Module\Base\Classes\TrackingEventHelpers as Helpers;
  * The boolean flags must not be able to write NULL.
  *
  * A boolean column that also holds NULL has three values, and each groups
- * separately: a report counting is_browser = 0 silently misses every NULL row.
- * is_repeat_visitor did exactly this from 2015 until 8d24fc65 -- its callback
- * fell off the end returning null, and nothing turned that into false.
+ * separately: a report counting a flag = 0 silently misses every NULL row --
+ * a callback that falls off the end returns null.
  *
- * Two independent guards stop it now, and they are worth telling apart because
- * only one of them was ever the thing that broke:
+ * Two independent guards stop it:
  *
- *   - required + default_value false. This is what actually closed the hole,
- *     once a falsy default stopped being skipped by a truthy test.
+ *   - required + default_value false: a falsy default, applied rather than
+ *     skipped by a truthy test.
  *   - data_type boolean, which re-resolves a null AFTER the callback runs.
  *
  * These tests pin both, and show the second one is not decoration: with the
@@ -28,15 +26,18 @@ use OWA\Module\Base\Classes\TrackingEventHelpers as Helpers;
 final class BooleanPropertyTypeTest extends TestCase
 {
     /** The three flags whose callback can fall off the end returning null. */
-    private const FLAGS = array( 'is_browser', 'is_robot', 'is_entry_page',
-                                 'is_repeat_visitor' );
+    /*
+     * The session and visitor markers: they arrive FROM the wire, where a
+     * boolean's three states actually bite.
+     */
+    private const FLAGS = [ 'is_new_session_start', 'is_new_visitor_created' ];
 
     private function runPipeline( array $definition )
     {
         $helpers = new Helpers();
         $event   = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'event' );
 
-        $helpers->setTrackerProperties( $event, array( 'probe' => $definition ) );
+        $helpers->setTrackerProperties( $event, [ 'probe' => $definition ] );
 
         return $event->get( 'probe' );
     }
@@ -52,7 +53,15 @@ final class BooleanPropertyTypeTest extends TestCase
 
     public function testEveryBooleanFlagDeclaresItsType(): void
     {
-        $server = Helpers::serverProperties();
+        /*
+         * Every group, not just the derived one: the two flags are CLIENT
+         * properties, and what is checked is the declaration of a boolean,
+         * wherever it is declared.
+         */
+        $server = array_merge(
+            Helpers::requestProperties(),
+            Helpers::clientProperties(),
+            Helpers::serverProperties() );
 
         foreach ( self::FLAGS as $flag ) {
 
@@ -71,7 +80,15 @@ final class BooleanPropertyTypeTest extends TestCase
      */
     public function testEveryBooleanFlagIsRequiredWithAFalseDefault(): void
     {
-        $server = Helpers::serverProperties();
+        /*
+         * Every group, not just the derived one: the two flags are CLIENT
+         * properties, and what is checked is the declaration of a boolean,
+         * wherever it is declared.
+         */
+        $server = array_merge(
+            Helpers::requestProperties(),
+            Helpers::clientProperties(),
+            Helpers::serverProperties() );
 
         foreach ( self::FLAGS as $flag ) {
 
@@ -91,12 +108,12 @@ final class BooleanPropertyTypeTest extends TestCase
 
     public function testANullDerivationBecomesFalseNotNull(): void
     {
-        $value = $this->runPipeline( array(
+        $value = $this->runPipeline( [
             'required'      => true,
             'data_type'     => 'boolean',
             'default_value' => false,
-            'callbacks'     => array( array( self::class, 'fallsOffTheEnd' ) ),
-        ) );
+            'callbacks'     => [ [ self::class, 'fallsOffTheEnd' ] ],
+        ] );
 
         $this->assertFalse( $value );
         $this->assertNotNull(
@@ -110,11 +127,11 @@ final class BooleanPropertyTypeTest extends TestCase
      */
     public function testTheDefaultAloneAlreadyHandlesTheNull(): void
     {
-        $value = $this->runPipeline( array(
+        $value = $this->runPipeline( [
             'required'      => true,
             'default_value' => false,
-            'callbacks'     => array( array( self::class, 'fallsOffTheEnd' ) ),
-        ) );
+            'callbacks'     => [ [ self::class, 'fallsOffTheEnd' ] ],
+        ] );
 
         $this->assertFalse( $value );
     }
@@ -125,18 +142,40 @@ final class BooleanPropertyTypeTest extends TestCase
      */
     public function testWithNoDefaultTheDeclaredTypeIsWhatStopsTheNull(): void
     {
-        $typed = $this->runPipeline( array(
+        $typed = $this->runPipeline( [
             'required'  => true,
             'data_type' => 'boolean',
-            'callbacks' => array( array( self::class, 'fallsOffTheEnd' ) ),
-        ) );
+            'callbacks' => [ [ self::class, 'fallsOffTheEnd' ] ],
+        ] );
 
-        $untyped = $this->runPipeline( array(
+        $untyped = $this->runPipeline( [
             'required'  => true,
-            'callbacks' => array( array( self::class, 'fallsOffTheEnd' ) ),
-        ) );
+            'callbacks' => [ [ self::class, 'fallsOffTheEnd' ] ],
+        ] );
 
         $this->assertFalse( $typed, 'the declared type should have resolved the null' );
         $this->assertNull( $untyped, 'without either guard a null reaches the column' );
+    }
+
+    /**
+     * A beacon's values arrive as strings: "false", "no", "off", "0" and ""
+     * are false, in any case; any other string is true.
+     */
+    public function testABooleanReadsFalseSpellingsAsFalse(): void
+    {
+        foreach ( [ '0', 'false', 'FALSE', 'False', 'off', 'Off', 'no', 'NO', '', ' false ' ] as $string ) {
+
+            $this->assertFalse( Helpers::setDataType( $string, 'boolean' ), var_export( $string, true ) . ' read as true' );
+        }
+
+        foreach ( [ '1', 'true', 'TRUE', 'yes', 'on', 'anything' ] as $string ) {
+
+            $this->assertTrue( Helpers::setDataType( $string, 'boolean' ), var_export( $string, true ) . ' read as false' );
+        }
+
+        $this->assertFalse( Helpers::setDataType( null, 'boolean' ) );
+        $this->assertFalse( Helpers::setDataType( 0, 'boolean' ) );
+        $this->assertTrue( Helpers::setDataType( 1, 'boolean' ) );
+        $this->assertTrue( Helpers::setDataType( true, 'boolean' ) );
     }
 }

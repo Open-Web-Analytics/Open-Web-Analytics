@@ -1,46 +1,23 @@
 <?php
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 namespace OWA\Module\Base\Entity;
 
 /**
  * User to Site Relation Entity
- * 
- * @author      Daniel Pötzinger <poetzinger@aoemedia.de>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * One row per grant: a user's access to a Profile, by their numeric ids.
+ * The UNIQUE index (GRANT_INDEX) holds a pair to one row; Update107 adds it
+ * to an existing table.
  */
-
 class SiteUser extends \OWA\Core\Entity {
+
+    /** The UNIQUE index on (site_id, user_id). */
+    const GRANT_INDEX = 'site_user_unique';
 
     public function __construct() {
         $this->setTableName('site_user');
         $this->setProperty( new \OWA\Module\Base\Classes\DbColumn( 'site_id' , OWA_DTD_BIGINT ) );
         $this->setProperty( new \OWA\Module\Base\Classes\DbColumn( 'user_id' , OWA_DTD_INT ) );
+        $this->addUniqueIndex( self::GRANT_INDEX, [ 'site_id', 'user_id' ] );
     }
-
-
-
 }
-
-?>

@@ -6,6 +6,7 @@ const {
     adminLogin,
     logout,
     clickAndWait,
+    ui,
 } = require('./fixtures');
 
 /**
@@ -65,9 +66,9 @@ test.describe('admin: authentication (login / logout)', () => {
     test('the admin fixture user can authenticate and reach the admin UI', async ({ page }) => {
         await adminLogin(page);
         // Post-login lands on base.reportingHome, which redirects to the last
-        // Profile's dashboard. base.sites is gone -- the roster of Profiles is
-        // the site control's fan-out now, and its "add new" is the affordance
-        // an admin (edit_sites) gets and an analyst never does.
+        // Profile's dashboard. The roster of Profiles is the site control's
+        // fan-out, and its "add new" is the affordance an admin (edit_sites) gets
+        // and an analyst never does.
         /*
          * The account menu, not the word "Logout".
          *
@@ -76,7 +77,7 @@ test.describe('admin: authentication (login / logout)', () => {
          * The toggle is a better signal anyway: it is rendered only for an
          * authenticated request.
          */
-        await expect(page.locator('#owa_userMenuToggle')).toBeVisible();
+        await expect(page.getByRole('button', { name: /^Account: / })).toBeVisible();
         await expect(page.locator('#owa_siteControl')).toBeVisible();
         await expect(
             page.locator('#owa_siteControlPanel a.owa_siteControlAdd').first()
@@ -94,12 +95,35 @@ test.describe('admin: authentication (login / logout)', () => {
 
     test('logout ends the session', async ({ page }) => {
         await adminLogin(page);
-        await expect(page.locator('#owa_userMenuToggle')).toBeVisible();
+        await expect(page.getByRole('button', { name: /^Account: / })).toBeVisible();
 
         await logout(page);
 
         // After logout, hitting an admin screen must bounce to the login form
         // rather than render the users list (the session is gone).
+        await gotoAction(page, 'base.users');
+        await expect(page.locator('input[name="password"]')).toBeVisible();
+    });
+
+    test('a logout link without a nonce asks first and leaves the session', async ({ page }) => {
+        await adminLogin(page);
+
+        await page.goto('?owa_do=base.logout', { waitUntil: 'networkidle' });
+        await expect(page.getByRole('heading', { name: 'Do you want to log out?' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible();
+
+        // Still signed in.
+        await gotoAction(page, 'base.users');
+        await expect(page.getByRole('button', { name: /^Account: / })).toBeVisible();
+        await expect(page.locator('input[name="password"]')).toHaveCount(0);
+
+        // The page's own button signs out.
+        await page.goto('?owa_do=base.logout', { waitUntil: 'networkidle' });
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.getByRole('button', { name: 'Log out' }).click(),
+        ]);
+        await expect(page.locator('input[name="password"]')).toBeVisible();
         await gotoAction(page, 'base.users');
         await expect(page.locator('input[name="password"]')).toBeVisible();
     });
@@ -170,6 +194,121 @@ test.describe('admin: options update (revertible, snapshot + restore)', () => {
     });
 });
 
+test.describe('admin: a settings save keeps the Property and the period', () => {
+
+    /**
+     * An install-wide save came back on the first Property and the default
+     * period: the form posts with both on its url and the redirect left them
+     * behind. Saved unchanged, so the install is as it was.
+     */
+    test('saving the general settings lands on them with the same Property and period', async ({ page }) => {
+        await adminLogin(page);
+
+        await page.goto(`?owa_do=base.report&owa_reportId=dashboard&owa_siteId=${FIXTURE.siteId}`
+            + '&owa_period=last_seven_days', { waitUntil: 'networkidle' });
+
+        const param = (url, name) => {
+            const q = new URL(url, page.url()).searchParams;
+            return q.get(name) ?? q.get(`owa_${name}`);
+        };
+
+        const gear = await page.locator('#owa_railItem_settings').getAttribute('href');
+        const propertyId = param(gear, 'propertyId');
+        expect(propertyId, 'the Settings gear names the Property').toBeTruthy();
+        expect(param(gear, 'period'), 'the Settings gear keeps the period').toBe('last_seven_days');
+
+        await page.goto(gear, { waitUntil: 'networkidle' });
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('button[name="action"][value="base.optionsUpdate"]').click(),
+        ]);
+
+        expect(param(page.url(), 'do')).toBe('base.optionsGeneral');
+        expect(param(page.url(), 'propertyId')).toBe(propertyId);
+        expect(param(page.url(), 'period')).toBe('last_seven_days');
+        await expect(page.locator('body')).toContainText('Options saved.');
+
+        // And the way back to the reports is of the same period.
+        const back = await page.locator('#owa_railItem_dashboard, .owa_railItem[href*="reportId=dashboard"]').first()
+            .getAttribute('href');
+        expect(param(back, 'period'), back).toBe('last_seven_days');
+        expect(param(back, 'propertyId') || param(back, 'siteId'), back).toBeTruthy();
+    });
+
+    /**
+     * The settings column linked with the Property alone, and a screen's own
+     * links and form actions with nothing, so the period was gone one click
+     * past the gear and a save landed on the default period. Every screen in
+     * the column, and every link and form on it, keeps both.
+     */
+    test('every settings screen, and every link and form on it, keeps the period', async ({ page }) => {
+        test.setTimeout(240_000);
+        await adminLogin(page);
+
+        await page.goto(`?owa_do=base.report&owa_reportId=dashboard&owa_siteId=${FIXTURE.siteId}`
+            + '&owa_period=last_seven_days', { waitUntil: 'networkidle' });
+        await page.goto(await page.locator('#owa_railItem_settings').getAttribute('href'), { waitUntil: 'networkidle' });
+
+        const screens = await page.locator('#owa_navColumn a').evaluateAll((as) =>
+            as.map((a) => ({ label: a.textContent.trim(), href: a.href })));
+        expect(screens.length).toBeGreaterThan(5);
+
+        const losing = [];
+
+        for (const screen of screens) {
+            if (!/[?&]period=last_seven_days(&|$)/.test(screen.href)) {
+                losing.push(`${screen.label}: its column link ${screen.href}`);
+                continue;
+            }
+
+            await page.goto(screen.href, { waitUntil: 'networkidle' });
+
+            losing.push(...await page.evaluate((label) => {
+                const keeps = (u) => /[?&](owa_)?period=last_seven_days(&|$)/.test(u);
+                // The attribute: a field named "action" shadows form.action. No
+                // attribute posts to the screen's own url.
+                const target = (f) => new URL(f.getAttribute('action') || location.href, location.href).href;
+                // A form posting to an Ajax action is not navigation: its URL
+                // carries no state (Template::makeAjaxLink()).
+                const ajax = (u) => /[?&](owa_)?do=[^&]*Ajax(&|$)/.test(u);
+                const forms = [...document.querySelectorAll('.owa_hierarchyContent form')]
+                    .filter((f) => !ajax(target(f)) && !keeps(target(f)))
+                    .map((f) => `${label}: a form posting to ${target(f)}`);
+                const links = [...document.querySelectorAll('.owa_hierarchyContent a[href*="do="]')]
+                    .filter((a) => !keeps(a.href))
+                    .map((a) => `${label}: "${a.textContent.trim()}" ${a.href}`);
+                return [...forms, ...links];
+            }, screen.label));
+        }
+
+        expect(losing).toEqual([]);
+    });
+
+    /**
+     * The Property's details form posts to a link of its own, which carried
+     * no period. Saved unchanged.
+     */
+    test('saving the Property\'s details lands on them with the same period', async ({ page }) => {
+        await adminLogin(page);
+
+        await page.goto(`?owa_do=base.report&owa_reportId=dashboard&owa_siteId=${FIXTURE.siteId}`
+            + '&owa_period=last_seven_days', { waitUntil: 'networkidle' });
+        await page.goto(await page.locator('#owa_railItem_settings').getAttribute('href'), { waitUntil: 'networkidle' });
+
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('#owa_navColumn a[href*="do=base.propertyProfile"]').first().click(),
+        ]);
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('input[type="submit"][value="Save Property"]').click(),
+        ]);
+
+        const q = new URL(page.url()).searchParams;
+        expect(q.get('period') ?? q.get('owa_period'), page.url()).toBe('last_seven_days');
+    });
+});
+
 test.describe('admin: site CRUD', () => {
 
     test('add a site, edit its profile, then delete it', async ({ page }) => {
@@ -185,13 +324,10 @@ test.describe('admin: site CRUD', () => {
             page.locator('input[name="submit_btn"][value="Save Profile"]').click(),
         ]);
 
-        // sitesAdd redirects to base.reportingHome now. The roster is the site
-        // control's fan-out -- base.sites is gone -- so that is where what was
-        // just created has to show up.
-        //
-        // Matched without asserting visibility on purpose: the fan-out only
-        // un-hides the profile list of the CURRENT Property, and a site added
-        // on a new domain gets a Property of its own.
+        // sitesAdd redirects to the new Profile's Tracking Tag. The site
+        // control's fan-out lists Properties, so that is where the new Property
+        // has to show up, and its Profile is on the Property's Observation
+        // Profiles roster.
         await page.goto('?', { waitUntil: 'networkidle' });
 
         // The typed name and domain land on the PROPERTY. The Profile is named
@@ -213,28 +349,31 @@ test.describe('admin: site CRUD', () => {
         await expect(propertyRow.locator('.owa_siteControlDomain'))
             .toContainText(newSiteHost);
 
-        // Its Profiles hang off the list keyed on the same index.
-        const propertyIndex = await propertyRow.getAttribute('data-property-index');
-        const profileRow = page.locator(
-            `.owa_siteControlProfiles ul[data-property-index="${propertyIndex}"] li.owa_siteControlItem`,
-        );
-        await expect(profileRow, 'the new Property should have exactly one Profile')
-            .toHaveCount(1);
+        // The links are built by makeLink(), which prefixes params with the app
+        // namespace when one is configured -- so accept either spelling.
+        const paramOf = (href, name) => {
+            const params = new URL(href, page.url()).searchParams;
+            return params.get(`owa_${name}`) || params.get(name);
+        };
+
+        const propertyId = paramOf(
+            await propertyRow.locator('a.owa_siteControlEdit').getAttribute('href'), 'propertyId');
+        expect(propertyId, 'the site control must expose the new Property id').toBeTruthy();
+
+        const openRoster = () => gotoAction(page, 'base.propertyProfiles', `&owa_propertyId=${propertyId}`);
+        const profileRows = () => page.locator('table.owa_propertyProfiles tbody tr');
+
+        await openRoster();
+        await expect(profileRows(), 'the new Property should have exactly one Profile').toHaveCount(1);
 
         // --- EDIT --------------------------------------------------------------
-        // Read the identifier off the control rather than deriving it. site_id
-        // used to be md5(domain-as-typed), so the spec could compute what the
-        // admin UI would store; identifiers are minted now, so the only thing
-        // that knows this site's id is the page that just rendered it.
-        const editHref = await profileRow
-            .locator('a[href*="base.sitesProfile"]')
-            .first()
-            .getAttribute('href');
-        const editParams = new URL(editHref, page.url()).searchParams;
-        // The link is built by makeLink(), which prefixes params with the app
-        // namespace when one is configured -- so accept either spelling.
-        const createdSiteId = editParams.get('owa_siteId') || editParams.get('siteId');
-        expect(createdSiteId, 'the site control must expose the new site id').toBeTruthy();
+        // Read the identifier off the roster rather than deriving it: identifiers
+        // are minted, so the only thing that knows this site's id is the page that
+        // just rendered it.
+        const createdSiteId = paramOf(
+            await profileRows().locator('a', { hasText: 'Details' }).getAttribute('href'), 'siteId');
+        expect(createdSiteId, 'the roster must expose the new site id').toBeTruthy();
+        await expect(profileRows()).toContainText(createdSiteId);
 
         const newName = 'OWA E2E Renamed Profile';
         await gotoAction(page, 'base.sitesProfile', `&owa_siteId=${createdSiteId}&owa_edit=1`);
@@ -245,12 +384,14 @@ test.describe('admin: site CRUD', () => {
             page.waitForNavigation({ waitUntil: 'networkidle' }),
             page.locator('input[name="submit_btn"][value="Save Profile"]').click(),
         ]);
+        // The save returns to this Profile's details, not the add form.
+        await expect(page.locator('.panel_headline')).toHaveText('Profile Details');
+        await expect(page.locator('input[name="name"]')).toHaveValue(newName);
 
+        await openRoster();
+        await expect(profileRows(), 'renaming a Profile must not rename its Property')
+            .toContainText(newName);
         await page.goto('?', { waitUntil: 'networkidle' });
-        await expect(
-            page.locator('.owa_siteControlProfiles li.owa_siteControlItem', { hasText: newName }),
-            'renaming a Profile must not rename its Property',
-        ).toHaveCount(1);
         await expect(propertyRow, 'the Property keeps its own name').toHaveCount(1);
 
         // --- DELETE ------------------------------------------------------------
@@ -263,23 +404,35 @@ test.describe('admin: site CRUD', () => {
         const deleteButton = page.locator('input[value="Delete Profile"]');
         await expect(deleteButton).toBeVisible();
 
-        // A real modal now, not window.confirm(). The old alert could not say
-        // what was kept as opposed to destroyed -- and Playwright DISMISSES
-        // native dialogs by default, so a test driving the delete passed while
-        // deleting nothing.
+        // A real modal, not window.confirm(): Playwright DISMISSES native dialogs
+        // by default, so a test driving a native confirm would pass while deleting
+        // nothing.
         await deleteButton.click();
 
         const confirmDialog = page.locator('#owa_confirmDialog');
         await expect(confirmDialog).toBeVisible();
 
-        // It has to say what actually happens: this is archived, not destroyed.
-        await expect(confirmDialog).toContainText('restore');
+        // It has to say what actually happens: archived, not destroyed, and its
+        // history stays in the Property's reports. No restore is promised.
+        await expect(confirmDialog).toContainText('is kept');
+        await expect(confirmDialog).not.toContainText('restore');
 
         // Cancel is the default answer to a destructive question, so it must
         // really cancel.
         await page.locator('.owa_confirmCancel').click();
         await expect(confirmDialog).toBeHidden();
         await expect(page.locator('input[value="Delete Profile"]')).toBeVisible();
+        await expect(deleteButton, 'focus is back on what asked').toBeFocused();
+
+        // A modal named by its question, which Escape answers no to.
+        await deleteButton.click();
+        const named = page.getByRole('dialog', { name: 'Delete this Observation Profile?' });
+        await expect(named).toBeVisible();
+        await expect(named.getByRole('button', { name: 'Cancel' })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(named).toBeHidden();
+        await expect(deleteButton).toBeFocused();
+        expect(paramOf(page.url(), 'do')).toBe('base.sitesProfile');
 
         await deleteButton.click();
         await expect(page.locator('#owa_confirmDialog')).toBeVisible();
@@ -289,11 +442,11 @@ test.describe('admin: site CRUD', () => {
             page.locator('.owa_confirmProceed').click(),
         ]);
 
-        // Gone from the fan-out.
+        // Back on the roster it was deleted from, which does not list it.
+        expect(paramOf(page.url(), 'do')).toBe('base.propertyProfiles');
+        await expect(profileRows()).toHaveCount(0);
+
         await page.goto('?', { waitUntil: 'networkidle' });
-        await expect(
-            page.locator('.owa_siteControlProfiles li.owa_siteControlItem', { hasText: newName })
-        ).toHaveCount(0);
 
         // Its Property SURVIVES, empty and still reachable.
         //
@@ -301,20 +454,75 @@ test.describe('admin: site CRUD', () => {
         // but deleting a Profile never takes its Property. An empty Property is a
         // legitimate state -- it is how you start a website's Profiles over --
         // and that only works if you can still get to it.
-        //
-        // It used to be filtered out of the fan-out for having no Profiles, which
-        // made it unreachable: present in the database, invisible everywhere, with
-        // no screen that could bring it back.
         await expect(propertyRow, 'the empty Property must stay reachable')
             .toHaveCount(1);
 
         // And it really is empty -- the Profile went, the Property did not.
-        const emptyIndex = await propertyRow.getAttribute('data-property-index');
-        await expect(
-            page.locator(
-                `.owa_siteControlProfiles ul[data-property-index="${emptyIndex}"] li.owa_siteControlItem`
-            )
-        ).toHaveCount(0);
+        await openRoster();
+        await expect(profileRows()).toHaveCount(0);
+        await expect(page.locator('.owa_emptyState')).toBeVisible();
+    });
+
+    test('a new Property goes on to adding its first Profile', async ({ page }) => {
+        await adminLogin(page);
+
+        await gotoAction(page, 'base.propertyProfile'); // no propertyId => add
+        await page.fill('input[name="name"]', FIXTURE.newPropertyName);
+        await page.fill('input[name="domain"]', FIXTURE.newPropertyDomain);
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('input[type="submit"][value="Save Property"]').click(),
+        ]);
+
+        // Landed on the add-a-Profile form with the new Property chosen.
+        const url = new URL(page.url());
+        expect(url.searchParams.get('owa_do') || url.searchParams.get('do')).toBe('base.sitesProfile');
+
+        const picker = page.locator('#owa_profilePropertyId');
+        const chosen = picker.locator('option:checked');
+        await expect(chosen).toContainText(FIXTURE.newPropertyName);
+        const propertyId = await picker.inputValue();
+        expect(propertyId, 'the picker is still on "a new Property"').not.toBe('');
+
+        // A web Property's Profile starts on its domain, and needs no new name.
+        await expect(page.locator('#owa_streamType')).toHaveValue('web');
+        await expect(page.locator('input[name="domain"]')).toHaveValue(FIXTURE.newPropertyDomain);
+        await expect(page.locator('#owa_newPropertyFields')).toBeHidden();
+
+        // The site control is on the new Property, though it has no Profile.
+        await expect(page.locator('#owa_siteControlSummary .owa_siteControlProperty'))
+            .toContainText(FIXTURE.newPropertyName);
+
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('input[name="submit_btn"][value="Save Profile"]').click(),
+        ]);
+
+        // Landed on the new Profile's Tracking Tag, where its snippet is.
+        const tagUrl = new URL(page.url());
+        expect(tagUrl.searchParams.get('owa_do') || tagUrl.searchParams.get('do'), page.url())
+            .toBe('base.sitesInvocation');
+        const newSiteId = tagUrl.searchParams.get('owa_siteId') || tagUrl.searchParams.get('siteId');
+        expect(newSiteId).toBeTruthy();
+        await expect(page.locator('body')).toContainText(newSiteId);
+        await expect(page.locator('#owa_siteControlSummary .owa_siteControlProperty'))
+            .toContainText(FIXTURE.newPropertyName);
+
+        // The Profile was created under the new Property, not a Property of its own.
+        const propertyRow = page.locator(
+            '.owa_siteControlProperties li.owa_siteControlItem',
+            { hasText: FIXTURE.newPropertyName },
+        );
+        await expect(propertyRow).toHaveCount(1);
+        await gotoAction(page, 'base.propertyProfiles', `&owa_propertyId=${propertyId}`);
+        await expect(page.locator('table.owa_propertyProfiles tbody tr')).toHaveCount(1);
+        await expect(page.locator('table.owa_propertyProfiles tbody tr')).toContainText(newSiteId);
+
+        // Remove it; teardown deletes the archived rows.
+        await gotoAction(page, 'base.propertyProfile', `&owa_propertyId=${propertyId}`);
+        await confirmAndWait(page, page.locator('input[value="Delete Property"]'));
+        await page.goto('?', { waitUntil: 'networkidle' });
+        await expect(propertyRow).toHaveCount(0);
     });
 });
 
@@ -347,17 +555,11 @@ test.describe('admin: user CRUD + site association', () => {
         // Done while the user is still an analyst, deliberately. A grant only
         // means anything for a non-admin: isSiteAccessible() returns true for
         // role admin before it consults owa_site_user at all, so granting an
-        // admin writes a row that changes nothing. The old multi-select offered
-        // that choice anyway and this test took it -- the assertion round-tripped
-        // through the database and looked meaningful while testing nothing.
+        // admin writes a row that changes nothing.
         //
         // The form submits a DELTA: the ids it rendered travel with the ids that
-        // were checked, so ticking this user grants only this user. It used to
-        // submit the UNION of every existing grant plus the new one, because the
-        // controller replaced the whole set and posting just one user would
-        // silently revoke the reporter fixture and break every downstream report.
-        // The grant form is its own screen now -- Property Access Management --
-        // rather than a third form on the Profile page.
+        // were checked, so ticking this user grants only this user. The grant form
+        // is its own screen -- Property Access Management.
         await gotoAction(page, 'base.propertyAccess', `&owa_siteId=${FIXTURE.siteId}`);
 
         const userRow = () => page.locator('table.owa-allowed-users tr.owa-user-row', {
@@ -433,59 +635,59 @@ test.describe('admin: user CRUD + site association', () => {
 
 test.describe('admin: module activation (snapshot + restore)', () => {
 
-    test('deactivate then reactivate the hello module', async ({ page }) => {
+    test('deactivate then reactivate an optional module', async ({ page }) => {
         await adminLogin(page);
 
-        // The hello module is always present and, by convention, starts active
-        // (renders a "Deactivate" link). We toggle it off then back on so the
-        // install ends in its original state regardless.
-        const helloRow = () =>
-            page.locator('#module_roster tr', { hasText: 'Hello' }).first();
+        // FIXTURE.toggleModule ships with every install and has no tables. We
+        // toggle it and back so the install ends in its original state
+        // whichever way it started.
+        const moduleRow = () =>
+            ui(page, 'module-roster').getByRole('row').filter({ hasText: FIXTURE.toggleModule }).first();
 
         await gotoAction(page, 'base.optionsModules');
         // Determine the starting state from which toggle link renders.
         const startsActive =
-            (await helloRow().locator('a[href*="base.moduleDeactivate"]').count()) > 0;
+            (await moduleRow().locator('a[href*="base.moduleDeactivate"]').count()) > 0;
 
         try {
             if (startsActive) {
                 // Deactivate -> the row must now offer "Activate".
                 await clickAndWait(
                     page,
-                    helloRow().locator('a[href*="base.moduleDeactivate"]').first()
+                    moduleRow().locator('a[href*="base.moduleDeactivate"]').first()
                 );
                 await gotoAction(page, 'base.optionsModules');
                 await expect(
-                    helloRow().locator('a[href*="base.moduleActivate"]')
+                    moduleRow().locator('a[href*="base.moduleActivate"]')
                 ).toHaveCount(1);
 
                 // Reactivate -> back to offering "Deactivate".
                 await clickAndWait(
                     page,
-                    helloRow().locator('a[href*="base.moduleActivate"]').first()
+                    moduleRow().locator('a[href*="base.moduleActivate"]').first()
                 );
                 await gotoAction(page, 'base.optionsModules');
                 await expect(
-                    helloRow().locator('a[href*="base.moduleDeactivate"]')
+                    moduleRow().locator('a[href*="base.moduleDeactivate"]')
                 ).toHaveCount(1);
             } else {
-                // Symmetric path if hello happened to start deactivated.
+                // Symmetric path if the module started deactivated.
                 await clickAndWait(
                     page,
-                    helloRow().locator('a[href*="base.moduleActivate"]').first()
+                    moduleRow().locator('a[href*="base.moduleActivate"]').first()
                 );
                 await gotoAction(page, 'base.optionsModules');
                 await expect(
-                    helloRow().locator('a[href*="base.moduleDeactivate"]')
+                    moduleRow().locator('a[href*="base.moduleDeactivate"]')
                 ).toHaveCount(1);
 
                 await clickAndWait(
                     page,
-                    helloRow().locator('a[href*="base.moduleDeactivate"]').first()
+                    moduleRow().locator('a[href*="base.moduleDeactivate"]').first()
                 );
                 await gotoAction(page, 'base.optionsModules');
                 await expect(
-                    helloRow().locator('a[href*="base.moduleActivate"]')
+                    moduleRow().locator('a[href*="base.moduleActivate"]')
                 ).toHaveCount(1);
             }
         } catch (e) {
@@ -494,7 +696,7 @@ test.describe('admin: module activation (snapshot + restore)', () => {
             const wantLink = startsActive
                 ? 'base.moduleDeactivate'
                 : 'base.moduleActivate';
-            const restore = helloRow().locator(`a[href*="${wantLink}"]`).first();
+            const restore = moduleRow().locator(`a[href*="${wantLink}"]`).first();
             if ((await restore.count()) > 0) {
                 await clickAndWait(page, restore);
             }
@@ -537,48 +739,33 @@ test.describe('admin: password change (emailed-passkey flow)', () => {
 
         // 3. ...and the NEW password does.
         await loginAs(page, FIXTURE.pwUserId, newPassword);
-        await expect(page.locator('#owa_userMenuToggle')).toBeVisible();
+        await expect(page.getByRole('button', { name: /^Account: / })).toBeVisible();
     });
 });
 
 /**
- * The admin endpoint's default action.
- *
- * index.php supplies a route when the request does not name one:
- *
- *     $do = CoreAPI::getRequestParam('do');
- *     if ( ! $do ) { $params['do'] = $owa->getSetting('base', 'start_page'); }
- *
- * Arriving at index.php with no params is the normal way into the admin UI, so
- * this fallback has to keep working. It is also the reason the REST endpoint's
- * missing-route handling is deliberately NOT symmetric -- asserted at the bottom
- * so the asymmetry is pinned rather than incidental.
- */
-/**
  * THE FAN-OUT'S ROWS ARE CLICKABLE ACROSS THEIR WHOLE WIDTH.
  *
- * The row is a flex box: the name on the left, one or two secondary links on
- * the right. So the Profile's own link was as wide as its text -- 105px of a
- * 219px row -- and everything else was bare <li>, which carries no handler and
- * no href. A click on the padding, on the gap, or right of the name did
- * nothing, while cursor:pointer on the row said the whole width was live.
+ * The row is a flex box: the name on the left, a secondary link on the right.
+ * So a row's own link was as wide as its text and everything else was bare
+ * <li>, which carries no handler and no href. A click on the padding, on the
+ * gap, or right of the name did nothing, while cursor:pointer on the row said
+ * the whole width was live.
  *
- * The Properties column beside it never had the problem: it has no anchor and
- * its <li> carries a JavaScript handler, so it always answered everywhere. Two
- * columns side by side behaving differently is the part somebody notices before
- * they work out why, so both are asserted here.
+ * The control stops at the Property now -- a report is of a Property -- so the
+ * Properties column carries the stretched link.
  */
 test.describe('admin: the site control fan-out', () => {
 
     test.beforeEach(async ({ page }) => {
         await adminLogin(page);
-        await page.goto(`?owa_do=base.goalEvents&owa_siteId=${FIXTURE.siteId}`,
+        await page.goto(`?owa_do=base.goalEventDefinitions&owa_siteId=${FIXTURE.siteId}`,
             { waitUntil: 'networkidle' });
         await page.locator('#owa_siteControlSummary').click();
         await expect(page.locator('#owa_siteControlPanel')).toBeVisible();
     });
 
-    /** Where a point lands: the Profile's link, the bare row, or nothing. */
+    /** Where a point lands: the row's link, the bare row, or nothing. */
     async function hitAt(page, columnClass, fraction) {
         return page.evaluate(([col, f]) => {
             const li = document.querySelector('.' + col + ' .owa_siteControlItem.is-selected')
@@ -603,32 +790,23 @@ test.describe('admin: the site control fan-out', () => {
         }, [columnClass, fraction]);
     }
 
-    test('a Profile row activates its link from edge to edge', async ({ page }) => {
+    test('a Property row activates its link from edge to edge', async ({ page }) => {
         for (const [where, fraction] of [['left edge', 0], ['middle', 0.5], ['right edge', 1]]) {
 
-            expect(await hitAt(page, 'owa_siteControlProfiles', fraction),
-                `the ${where} of a Profile row does not reach its link`).toBe('link');
+            expect(await hitAt(page, 'owa_siteControlProperties', fraction),
+                `the ${where} of a Property row does not reach its link`).toBe('link');
         }
     });
 
     /**
-     * And the secondary links still win inside that area.
+     * And the secondary link still wins inside that area.
      *
-     * "edit" sits within the region the row's own link now covers, so it
-     * needs to sit above it -- a secondary action you cannot click is a worse
-     * bug than the one being fixed. It is revealed on hover, so the row is
-     * hovered first.
+     * "edit" sits within the region the row's own link covers, so it needs to
+     * sit above it -- a secondary action you cannot click is a worse bug than
+     * the one being fixed. It is revealed on hover, so the row is hovered first.
      */
-    test('the secondary links stay reachable inside the stretched row', async ({ page }) => {
-        /*
-         * The SELECTED row, and scoped to the list that is actually on screen.
-         * The column holds one list per Property and all but one carry the
-         * hidden attribute, so an unscoped .first() picks a row in a hidden
-         * list -- which is not somewhere a person can hover.
-         */
-        const row = page.locator(
-            '.owa_siteControlProfiles .owa_siteControlProfileList:not([hidden]) '
-            + '.owa_siteControlItem').first();
+    test('the edit link stays reachable inside the stretched row', async ({ page }) => {
+        const row = page.locator('.owa_siteControlProperties .owa_siteControlItem').first();
 
         await expect(row).toBeVisible();
         await row.hover();
@@ -653,52 +831,30 @@ test.describe('admin: the site control fan-out', () => {
     });
 
     /**
-     * AND CLICKING A PROFILE ACTUALLY SWITCHES TO IT.
+     * AND CLICKING A PROPERTY OPENS ITS REPORTS.
      *
      * The hit tests above prove the pointer reaches the link. They do not prove
-     * the link goes anywhere, and it did not: it was built as
-     * makeLink( array( 'siteId' => ... ) ) with no `do`, which produces
-     * index.php?siteId=X. That URL lands on the default action, and the default
-     * action reads `site_id` -- the underscored spelling -- not `siteId`. So
-     * the chosen Profile was discarded and the fallback picked the first site
-     * the reader may see: every row in the column led to the same Profile.
-     *
-     * A switcher that does not switch, and three passing tests about where the
-     * pointer landed. This is the assertion that was missing.
+     * the link goes anywhere: a link with no `do` lands on the default action,
+     * which drops what it was given and picks the first site the reader may see.
      */
-    test('clicking a Profile switches to that Profile', async ({ page }) => {
-        const tileId = () =>
-            page.locator('#owa_siteControlSummary .owa_siteControlId').first().textContent();
+    test('clicking a Property opens its dashboard', async ({ page }) => {
+        const row = page.locator('.owa_siteControlProperties .owa_siteControlItem').last();
 
-        const before = (await tileId()).trim();
-
-        /*
-         * Whatever Profile list is ALREADY showing, rather than clicking a
-         * Property first.
-         *
-         * Clicking one picks which list is revealed, and on an install where
-         * the first Property has no Profiles under it that hides the list that
-         * was showing and reveals an empty one -- which is how this failed in
-         * CI while passing here, where every Property has a Profile. The claim
-         * being tested is "clicking a Profile lands on that Profile", and it
-         * needs a Profile to click, not a particular one.
-         */
-        const row = page.locator(
-            '.owa_siteControlProfiles .owa_siteControlProfileList:not([hidden]) '
-            + '.owa_siteControlItem').first();
-
-        await expect(row, 'no Profile list is showing, so there is nothing to click')
-            .toBeVisible();
+        await expect(row).toBeVisible();
 
         const href = await row.locator('a.owa_siteControlSelect').getAttribute('href');
-        const wanted = href.match(/siteId=([^&]+)/)[1];
+        const wanted = href.match(/propertyId=([^&]+)/)[1];
+        const name = (await row.locator('.owa_siteControlItemName').textContent()).trim();
 
-        expect(wanted, 'the Profile link carries no siteId').toBeTruthy();
-        expect(href, 'the Profile link names no action, so the default one runs and drops the siteId')
-            .toContain('do=');
+        expect(wanted, 'the Property link carries no propertyId').toBeTruthy();
+        expect(href, 'the Property link names no action').toContain('do=');
 
         // Clicked at the ROW's edge, not on the words -- so this covers the
         // stretch and the destination together, which is how someone uses it.
+        // Scrolled into view first: with more Properties than the panel shows,
+        // the last row sits below its fold, still "visible", and a click at its
+        // coordinates lands on nothing.
+        await row.scrollIntoViewIfNeeded();
         const box = await row.boundingBox();
 
         await Promise.all([
@@ -707,39 +863,61 @@ test.describe('admin: the site control fan-out', () => {
         ]);
 
         expect(page.url()).toContain(wanted);
-
-        const after = (await tileId()).trim();
-
-        // THE claim: you land on the Profile you picked. True whether or not
-        // that is the one you were already on.
-        expect(after, 'clicking a Profile did not land on that Profile').toBe(wanted);
-
-        /*
-         * And that it MOVED -- but only where there was somewhere to move to.
-         *
-         * CI's scratch install has a single Profile, so the one you can pick is
-         * the one you are on and "it changed" is unassertable there. Asserting
-         * it unconditionally passed on this box, which has several, and failed
-         * in CI for a reason that had nothing to do with the fix.
-         */
-        if (wanted !== before) {
-            expect(after, 'switching Profile left us on the Profile we came from')
-                .not.toBe(before);
-        }
+        expect(page.url()).not.toMatch(/siteId=/);
+        await expect(page.locator('#owa_siteControlSummary .owa_siteControlProperty')).toContainText(name);
     });
 
-    /** The Properties column answers across its whole row too, via its handler. */
-    test('a Property row answers from edge to edge', async ({ page }) => {
-        for (const [where, fraction] of [['left edge', 0], ['middle', 0.5], ['right edge', 1]]) {
+    /**
+     * Rows scroll UNDER the column heading, not over it.
+     *
+     * The column is shrunk and scrolled so this holds whatever the number of
+     * Properties, then the point at the heading's centre is asked what is on
+     * top there.
+     */
+    test('a scrolled column keeps its heading on top', async ({ page }) => {
+        const onTop = await page.evaluate(() => {
+            const column = document.querySelector('.owa_siteControlProperties');
+            const head = column.querySelector('.owa_siteControlColumnHead');
 
-            // 'row only' is the right answer here: the column has no anchor,
-            // and the <li> itself is what carries the click handler.
-            expect(await hitAt(page, 'owa_siteControlProperties', fraction),
-                `the ${where} of a Property row reaches nothing at all`).toBe('row only');
-        }
+            column.style.maxHeight = '90px';
+            column.scrollTop = 40;
+
+            const r = head.getBoundingClientRect();
+            const n = document.elementFromPoint(r.left + 12, r.top + r.height / 2);
+
+            return { scrolled: column.scrollTop > 0, head: !!(n && n.closest('.owa_siteControlColumnHead')) };
+        });
+
+        expect(onTop.scrolled, 'the column did not scroll, so this proves nothing').toBe(true);
+        expect(onTop.head, 'a row is painted over the column heading').toBe(true);
+    });
+
+    /** The closed tile reads Property first: the Organization is a quiet label above it. */
+    test('the tile names its Property larger than its Organization', async ({ page }) => {
+        const size = (sel) => page.locator(sel).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+
+        expect(await size('#owa_siteControlSummary .owa_siteControlProperty'))
+            .toBeGreaterThan(await size('#owa_siteControlSummary .owa_siteControlOrg') + 3);
+    });
+
+    test('the control offers no Profiles', async ({ page }) => {
+        await expect(page.locator('.owa_siteControlProfiles')).toHaveCount(0);
     });
 });
 
+/**
+ * The admin endpoint's default action.
+ *
+ * index.php supplies a route when the request does not name one:
+ *
+ *     $do = CoreAPI::getRequestParam('do');
+ *     if ( ! $do ) { $params['do'] = $owa->getSetting('base', 'start_page'); }
+ *
+ * Arriving at index.php with no params is the normal way into the admin UI, so
+ * this fallback has to keep working. It is also the reason the REST endpoint's
+ * missing-route handling is deliberately NOT symmetric -- asserted at the bottom
+ * so the asymmetry is pinned rather than incidental.
+ */
 test.describe('admin: start_page default action', () => {
 
     test('a bare request renders the start_page report, not an error', async ({ page }) => {
@@ -758,10 +936,9 @@ test.describe('admin: start_page default action', () => {
     test('the bare request and an explicit start_page render the same screen', async ({ page }) => {
         await login(page);
 
-        // start_page is base.reportingHome now, not the base.sites roster --
-        // that screen is gone and you land on the last Profile you looked at.
-        // Read the setting rather than hardcoding it, so this stays honest if
-        // the default is repointed again.
+        // start_page is base.reportingHome: you land on the last Property you
+        // looked at. Read the setting rather than hardcoding it, so this stays
+        // honest if the default is repointed.
         await page.goto('?owa_do=base.reportingHome', { waitUntil: 'networkidle' });
         const explicitTitle = await page.title();
         const explicitUrl = page.url();
@@ -780,19 +957,17 @@ test.describe('admin: start_page default action', () => {
      * The start_page report itself -- reached by default, so a break here takes
      * out the admin UI's front door and every post-login redirect with it.
      */
-    test('the start_page lands on a report scoped to a Profile', async ({ page }) => {
+    test('the start_page lands on a report scoped to a Property', async ({ page }) => {
         await login(page);
         await page.goto('?', { waitUntil: 'networkidle' });
 
         const body = await page.content();
 
-        // It used to be the base.sites roster and the assertion was that the
-        // fixture site appeared as a ROW. The front door is a report now, so
-        // what has to be true is that it arrived scoped to a Profile: no
-        // siteId means makeNavigationMenu() returns false and there is no left
-        // nav at all, which is the failure this guards.
-        expect(page.url(), 'the front door must resolve to a Profile')
-            .toMatch(/siteId=/);
+        // The front door is a report, so what has to be true is that it arrived
+        // scoped to a Property: no scope means makeNavigationMenu() returns false
+        // and there is no left nav at all, which is the failure this guards.
+        expect(page.url(), 'the front door must resolve to a Property')
+            .toMatch(/propertyId=/);
 
         expect(body, 'the report chrome should carry the site control')
             .toContain('owa_siteControl');
@@ -810,5 +985,19 @@ test.describe('admin: start_page default action', () => {
 
         const body = JSON.parse(await res.text());
         expect(body.httpResponse.status_code).toBe(400);
+    });
+});
+
+test.describe('admin: settings screens', () => {
+
+    // The column and the Property chooser say where you are; no breadcrumb.
+    test('have no breadcrumb', async ({ page }) => {
+        await adminLogin(page);
+
+        for (const action of ['base.sitesInvocation', 'base.propertyProfile', 'base.optionsGeneral']) {
+            await gotoAction(page, action, `&owa_siteId=${FIXTURE.siteId}`);
+            await expect(page.locator('#owa_navColumn')).toBeVisible();
+            await expect(page.locator('.owa_hierarchyCrumb')).toHaveCount(0);
+        }
     });
 });

@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/DeclaresProbeSettings.php';
 
 /**
  * Settings resolve down the hierarchy, and a stored false is a value.
@@ -14,6 +15,8 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class ScopedSettingsTest extends TestCase
 {
+    use DeclaresProbeSettings;
+
     private string $key;
     private string $siteId = '';
     private string $propertyId = '';
@@ -21,6 +24,10 @@ final class ScopedSettingsTest extends TestCase
     protected function setUp(): void
     {
         $this->key = 'scoped_probe_' . substr( md5( uniqid( '', true ) ), 0, 8 );
+
+        // Declared, as only a declared setting may be stored at a scope.
+        $this->declareProbe( 'base', $this->key,
+            [ 'storable' => true, 'scopes' => [ 'install', 'organization', 'property', 'profile' ] ] );
 
         if ( ! owa_test_db_available() ) {
             return;
@@ -43,6 +50,8 @@ final class ScopedSettingsTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->forgetProbes();
+
         if ( ! $this->siteId ) {
             return;
         }
@@ -60,6 +69,24 @@ final class ScopedSettingsTest extends TestCase
         if ( ! $this->siteId ) {
             $this->markTestSkipped( 'Needs a Profile with a Property.' );
         }
+    }
+
+    /**
+     * A scoped row is stored with autoload 1, as an install row is and as the
+     * column defaults, so Update043's rollback and re-apply, which drops the
+     * column and adds it back, leaves the row as it was.
+     */
+    public function testAScopedRowIsStoredWithAutoloadOne(): void
+    {
+        $this->skipUnlessParented();
+
+        $this->assertTrue( (bool) \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->propertyId, 'base', $this->key, 'x' ) );
+
+        $id  = \OWA\Core\CoreAPI::entityFactory( 'base.setting' )->makeId( 'property', $this->propertyId, 'base', $this->key );
+        $row = (array) \OWA\Core\CoreAPI::dbSingleton()->get_row(
+            sprintf( 'SELECT autoload FROM %s WHERE id = ?', \OWA\Core\CoreAPI::entityFactory( 'base.setting' )->getTableName() ), [ $id ] );
+
+        $this->assertSame( '1', (string) ( $row['autoload'] ?? '' ) );
     }
 
     /** Unscoped means exactly what it always meant. */
@@ -114,21 +141,37 @@ final class ScopedSettingsTest extends TestCase
     {
         $this->skipUnlessParented();
 
-        /* log_robots defaults to false in code. */
-        \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->propertyId, 'base', 'log_robots', true );
-        \OWA\Core\CoreAPI::setScopedSetting( 'profile', $this->siteId, 'base', 'log_robots', false );
+        /*
+         * tracker_route_changes defaults to false in code and may be held at
+         * both levels. The writes are asserted: refused, they leave the default,
+         * false, and the assertion below would pass on it.
+         */
+        $key  = 'tracker_route_changes';
+        $held = [
+            'property' => \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $this->propertyId, 'base', $key ),
+            'profile'  => \OWA\Core\CoreAPI::getScopedSettingRow( 'profile', $this->siteId, 'base', $key ),
+        ];
 
         try {
 
+            $this->assertTrue( (bool) \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->propertyId, 'base', $key, true ) );
+            $this->assertTrue( (bool) \OWA\Core\CoreAPI::setScopedSetting( 'profile', $this->siteId, 'base', $key, false ) );
+
             $this->assertFalse(
-                \OWA\Core\CoreAPI::getSetting( 'base', 'log_robots', 'profile', $this->siteId ),
+                \OWA\Core\CoreAPI::getSetting( 'base', $key, 'profile', $this->siteId ),
                 'A scoped false equal to the code default was pruned, so the Profile fell '
                 . 'back to its Property and the override did not take.' );
 
         } finally {
 
-            \OWA\Core\CoreAPI::clearScopedSetting( 'profile', $this->siteId, 'base', 'log_robots' );
-            \OWA\Core\CoreAPI::clearScopedSetting( 'property', $this->propertyId, 'base', 'log_robots' );
+            foreach ( [ 'profile' => $this->siteId, 'property' => $this->propertyId ] as $type => $id ) {
+
+                \OWA\Core\CoreAPI::clearScopedSetting( $type, $id, 'base', $key );
+
+                if ( $held[ $type ] !== null ) {
+                    \OWA\Core\CoreAPI::setScopedSetting( $type, $id, 'base', $key, $held[ $type ] );
+                }
+            }
         }
     }
 
@@ -175,51 +218,26 @@ final class ScopedSettingsTest extends TestCase
         $chain = \OWA\Core\CoreAPI::settingScopeChain( 'profile', 'OWA-no-such-profile' );
 
         $this->assertSame(
-            array( array( 'type' => 'profile', 'id' => 'OWA-no-such-profile' ) ), $chain,
+            [ [ 'type' => 'profile', 'id' => 'OWA-no-such-profile' ] ], $chain,
             'A Profile with no Property produced a chain naming one anyway.' );
     }
 
-    /** The site blobs are unpacked, not moved -- a rollback still reads them. */
-    public function testTheMigrationCopiesRatherThanMoves(): void
-    {
-        $src = (string) file_get_contents( OWA_DIR . 'modules/Base/Update/Update022.php' );
-
-        $this->assertStringNotContainsString(
-            "set( 'settings'", $src,
-            'The migration writes to owa_site.settings, so rolling back loses the values.' );
-
-        /* Flat blob, so every key in it is a Base key by construction. */
-        $planned = \OWA\Module\Base\Update\Update022::planForSite( array(
-            'site_id'  => 'OWA-x',
-            'settings' => serialize( array( 'anonymize_ips' => true ) ),
-        ) );
-
-        $this->assertSame( 'base', $planned[0]['module'] );
-        $this->assertSame( 'anonymize_ips', $planned[0]['name'] );
-
-        /* One unreadable blob must not stop every other site migrating. */
-        $this->assertSame(
-            array(),
-            \OWA\Module\Base\Update\Update022::planForSite(
-                array( 'site_id' => 'OWA-x', 'settings' => 'not-serialized-at-all' ) ) );
-    }
     /**
      * Values are not all scalars.
      *
-     * owa_site.settings holds nested arrays as well as scalars -- `goals` and
-     * `goal_groups` are maps of goal definitions, fifteen deep on this install.
-     * The value column is serialized rather than typed precisely so those
-     * survive; typing it would have meant deciding a type per key and losing
-     * the structured ones.
+     * owa_site.settings holds nested arrays as well as scalars -- `goals` is a
+     * map of goal definitions. The value column is serialized rather than
+     * typed precisely so those survive; typing it would mean deciding a type
+     * per key and losing the structured ones.
      */
     public function testANestedArrayValueSurvivesUnchanged(): void
     {
         $this->skipUnlessParented();
 
-        $goals = array(
-            1 => array( 'goal_name' => 'Signup',   'goal_type' => 'url_destination' ),
-            2 => array( 'goal_name' => 'Purchase', 'goal_type' => 'url_destination' ),
-        );
+        $goals = [
+            1 => [ 'goal_name' => 'Signup',   'goal_type' => 'url_destination' ],
+            2 => [ 'goal_name' => 'Purchase', 'goal_type' => 'url_destination' ],
+        ];
 
         \OWA\Core\CoreAPI::setScopedSetting( 'profile', $this->siteId, 'base', $this->key, $goals );
 
@@ -229,20 +247,4 @@ final class ScopedSettingsTest extends TestCase
             'A structured value came back changed, so goals would not survive the store.' );
     }
 
-    /** And the migration carries them across whole. */
-    public function testTheMigrationCarriesStructuredValues(): void
-    {
-        $planned = \OWA\Module\Base\Update\Update022::planForSite( array(
-            'site_id'  => 'OWA-x',
-            'settings' => serialize( array(
-                'goals' => array( 1 => array( 'goal_name' => 'Signup' ) ),
-                'p3p_policy' => 'CAO PSA OUR',
-            ) ),
-        ) );
-
-        $byName = array_column( $planned, 'value', 'name' );
-
-        $this->assertSame( array( 1 => array( 'goal_name' => 'Signup' ) ), $byName['goals'] );
-        $this->assertSame( 'CAO PSA OUR', $byName['p3p_policy'] );
-    }
 }

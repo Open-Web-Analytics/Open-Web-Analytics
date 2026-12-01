@@ -3,7 +3,8 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Star or unstar a custom report, and go back to it.
+ * Star or unstar a custom report, and go back to it, or to the roster when
+ * the star was pressed there (returnTo=roster).
  *
  * ONE ACTION, NOT TWO. The star is a toggle in the interface, so it is a toggle
  * here: a separate favourite/unfavourite pair would need the caller to know the
@@ -22,13 +23,27 @@ namespace OWA\Module\Base\Controller;
  */
 class CustomReportMarkFavorite extends \OWA\Core\AdminController {
 
-    function __construct( $params ) {
+    // view_reports on the Property the report is starred on, as a report is checked.
+    use \OWA\Core\PropertyScopedAccess;
+
+    public function __construct( $params ) {
 
         parent::__construct( $params );
 
-        $this->type = 'options';
         $this->setRequiredCapability( 'view_reports' );
         $this->setNonceRequired();
+
+        /*
+         * The Property the report is starred on: the one the request names, else
+         * the report's own (CustomReports::requestProperty()).
+         */
+        $propertyId = \OWA\Module\Base\Classes\CustomReports::requestProperty(
+            (string) $this->getParam( 'customReportId' ), $this->getParam( 'propertyId' ), $this->getCurrentSiteId() );
+
+        if ( $propertyId !== '' ) {
+
+            $this->setParam( 'propertyId', $propertyId );
+        }
     }
 
     public function validate() {
@@ -36,43 +51,55 @@ class CustomReportMarkFavorite extends \OWA\Core\AdminController {
         $this->addValidation( 'customReportId', $this->getParam( 'customReportId' ), 'required' );
     }
 
-    function action() {
+    public function action() {
 
         $id     = (string) $this->getParam( 'customReportId' );
-        $report = \OWA\Module\Base\Classes\CustomReports::load( $id );
-
         /*
-         * The report has to exist, and that is the whole check.
-         *
-         * Not "and you must be allowed to see it": a custom report renders for
-         * anyone with view_reports by design, so there is no narrower set to
-         * test against. Refusing a star on a report the reader can open would
-         * be inventing a permission that does not exist anywhere else.
+         * A report the reader may open, on the Property the request is on: the
+         * same check as opening it.
          */
+        $report = \OWA\Module\Base\Classes\CustomReports::viewableOf( $id, (string) $this->getParam( 'propertyId' ) );
         if ( $report ) {
 
             \OWA\Module\Base\Classes\CustomReportFavorites::toggle(
                 $id, (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' ) );
         }
 
-        /*
-         * Back to the report, not to the roster. The star is pressed while
-         * looking at the thing, and the answer to "did that work" is the star
-         * itself having changed.
-         */
-        $this->set( 'reportId', Report::CUSTOM_PREFIX . $id );
+        $propertyId = (string) $this->getParam( 'propertyId' );
 
-        $siteId = (string) $this->getParam( 'siteId' );
+        if ( $propertyId !== '' ) {
 
-        if ( $siteId !== '' ) {
-
-            $this->set( 'siteId', $siteId );
+            $this->set( 'propertyId', $propertyId );
         }
+
+        /*
+         * Back to where the star was pressed, since the answer to "did that
+         * work" is the star itself having changed: the roster, with its order
+         * and filter, or the report.
+         */
+        if ( $this->getParam( 'returnTo' ) === 'roster' ) {
+
+            foreach ( [ 'rosterSort', 'rosterDesc', 'rosterMine', 'rosterFavorites' ] as $key ) {
+
+                $value = (string) $this->getParam( $key );
+
+                if ( $value !== '' ) {
+
+                    $this->set( $key, $value );
+                }
+            }
+
+            $this->setRedirectAction( 'base.customReports' );
+
+            return;
+        }
+
+        $this->set( 'reportId', Report::CUSTOM_PREFIX . $id );
 
         $this->setRedirectAction( 'base.report' );
     }
 
-    function errorAction() {
+    public function errorAction() {
 
         $this->setRedirectAction( 'base.customReports' );
     }

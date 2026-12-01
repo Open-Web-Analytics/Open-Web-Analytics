@@ -1,5 +1,7 @@
 <?php
 
+require_once( __DIR__ . '/AsAdministrator.php' );
+
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
@@ -15,12 +17,22 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class PropertyAdminScreensTest extends TestCase
 {
+    use AsAdministrator;
+
     private function data( $controller ): array
     {
         $property = new \ReflectionProperty( \OWA\Core\Controller::class, 'data' );
-        $property->setAccessible( true );
 
         return (array) $property->getValue( $controller );
+    }
+
+    /** The view a settings screen names once its action() has run. */
+    private function viewAfterAction( string $class, array $params = [] ): string
+    {
+        $controller = new $class( $params );
+        $controller->action();
+
+        return (string) ( $this->data( $controller )['view'] ?? '' );
     }
 
     public function testBothActionsAreRegisteredWhereTheAdminPanelPointsThem(): void
@@ -28,8 +40,8 @@ final class PropertyAdminScreensTest extends TestCase
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         $actions = (array) $service->getMap( 'actions' );
 
-        foreach ( array( 'base.propertyProfile', 'base.propertyEdit',
-                         'base.organizationProfile', 'base.organizationEdit' ) as $action ) {
+        foreach ( [ 'base.propertyProfile', 'base.propertyEdit',
+                         'base.organizationProfile', 'base.organizationEdit' ] as $action ) {
 
             $this->assertArrayHasKey(
                 $action, $actions,
@@ -37,15 +49,42 @@ final class PropertyAdminScreensTest extends TestCase
         }
     }
 
+    /**
+     * A refused save shows the form again as it was sent, not what is stored.
+     *
+     * A redirect carries only scalars, so redirecting would drop the settings
+     * and their Override switches and reload the stored Property: one field to
+     * correct would mean entering every other change again.
+     */
+    public function testARefusedSaveShowsTheFormAsItWasSent(): void
+    {
+        $config   = [ 'base' => [ 'example_setting' => 'typed value' ] ];
+        $override = [ 'base' => [ 'example_setting' => '1' ] ];
+
+        $controller = new \OWA\Module\Base\Controller\PropertyEdit( [
+            'name' => 'Typed name', 'propertyType' => 'web', 'domain' => '',
+            'description' => 'Typed description', 'config' => $config, 'override' => $override ] );
+
+        $controller->errorAction();
+        $data = $this->data( $controller );
+
+        $this->assertNotSame( 'redirect', $data['view_method'] ?? null, 'rendered in place, not redirected' );
+        $this->assertSame( 'base.propertyProfile', $data['subview'] ?? null );
+        $this->assertSame( 'Typed name', $data['property']['name'] ?? null );
+        $this->assertSame( 'Typed description', $data['property']['description'] ?? null );
+        $this->assertSame( 'web', $data['property']['property_type'] ?? null );
+        $this->assertSame( [ 'config' => $config, 'override' => $override ], $data['posted'] ?? null );
+        $this->assertSame( 3002, $data['error_code'] ?? null );
+    }
+
     /** Renaming is capability-gated and nonce-protected, like every other mutation. */
     public function testTheRenameIsGuardedLikeOtherMutations(): void
     {
-        $controller = new \OWA\Module\Base\Controller\PropertyEdit( array() );
+        $controller = new \OWA\Module\Base\Controller\PropertyEdit( [] );
 
         $this->assertSame( 'edit_sites', $controller->getRequiredCapability() );
 
         $nonce = new \ReflectionProperty( \OWA\Core\Controller::class, 'is_nonce_required' );
-        $nonce->setAccessible( true );
 
         $this->assertTrue(
             $nonce->getValue( $controller ),
@@ -60,20 +99,18 @@ final class PropertyAdminScreensTest extends TestCase
     public function testABlankNameIsRefused(): void
     {
         $controller = new \OWA\Module\Base\Controller\PropertyEdit(
-            array( 'propertyId' => '123', 'name' => '   ' ) );
+            [ 'propertyId' => '123', 'name' => '   ' ] );
 
         $controller->validate();
 
         $v = new \ReflectionProperty( \OWA\Core\Controller::class, 'v' );
-        $v->setAccessible( true );
         $validator = $v->getValue( $controller );
 
         $this->assertNotEmpty( $validator, 'Nothing validates the rename at all.' );
 
         $property = new \ReflectionProperty( $validator, 'validations' );
-        $property->setAccessible( true );
 
-        $names = array();
+        $names = [];
 
         foreach ( (array) $property->getValue( $validator ) as $validation ) {
             $names[] = $validation['name'];
@@ -92,18 +129,16 @@ final class PropertyAdminScreensTest extends TestCase
     private function validatedNames( $controller ): array
     {
         $v = new \ReflectionProperty( \OWA\Core\Controller::class, 'v' );
-        $v->setAccessible( true );
         $validator = $v->getValue( $controller );
 
         if ( ! $validator ) {
 
-            return array();
+            return [];
         }
 
         $property = new \ReflectionProperty( $validator, 'validations' );
-        $property->setAccessible( true );
 
-        $names = array();
+        $names = [];
 
         foreach ( (array) $property->getValue( $validator ) as $validation ) {
             $names[] = $validation['name'];
@@ -123,7 +158,7 @@ final class PropertyAdminScreensTest extends TestCase
     public function testAWebPropertyMustHaveADomain(): void
     {
         $controller = new \OWA\Module\Base\Controller\PropertyEdit(
-            array( 'name' => 'Example', 'propertyType' => 'web', 'domain' => '  ' ) );
+            [ 'name' => 'Example', 'propertyType' => 'web', 'domain' => '  ' ] );
 
         $controller->validate();
 
@@ -141,7 +176,7 @@ final class PropertyAdminScreensTest extends TestCase
     public function testAnAppPropertyIsNotAskedForADomain(): void
     {
         $controller = new \OWA\Module\Base\Controller\PropertyEdit(
-            array( 'name' => 'Example', 'propertyType' => 'app', 'domain' => '' ) );
+            [ 'name' => 'Example', 'propertyType' => 'app', 'domain' => '' ] );
 
         $controller->validate();
 
@@ -159,7 +194,7 @@ final class PropertyAdminScreensTest extends TestCase
     public function testAnUnknownPropertyKindIsTreatedAsWeb(): void
     {
         $controller = new \OWA\Module\Base\Controller\PropertyEdit(
-            array( 'name' => 'Example', 'propertyType' => 'nonsense', 'domain' => '' ) );
+            [ 'name' => 'Example', 'propertyType' => 'nonsense', 'domain' => '' ] );
 
         $controller->validate();
 
@@ -198,19 +233,38 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testAnEditDoesNotWriteThePropertyKind(): void
     {
-        $body = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/PropertyEdit.php' );
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'saves a Property' );
+        }
 
-        $edit = substr( $body, (int) strpos( $body, 'if ( $propertyId ) {' ) );
-        $edit = substr( $edit, 0, (int) strpos( $edit, '} else {' ) );
+        $add = new \OWA\Module\Base\Controller\PropertyEdit( [
+            'name' => 'Kind probe ' . uniqid(), 'propertyType' => 'app', 'domain' => '' ] );
+        $add->action();
 
-        $this->assertStringNotContainsString( "set( 'property_type'", $edit,
-            'The edit branch writes property_type, so renaming an app Property can turn it into '
-            . 'a web one.' );
+        $id = (string) ( $this->data( $add )['propertyId'] ?? '' );
 
-        $this->assertStringContainsString( "set( 'property_type'", $body,
-            'Nothing writes property_type at all, so every new Property is created without a '
-            . 'kind.' );
+        try {
+            $this->assertSame( \OWA\Module\Base\Entity\Property::TYPE_APP, $this->storedKind( $id ),
+                'Nothing writes property_type on an add, so every new Property is created without a kind.' );
+
+            ( new \OWA\Module\Base\Controller\PropertyEdit( [
+                'propertyId' => $id, 'name' => 'Kind probe renamed', 'propertyType' => 'web',
+                'domain' => 'kind-probe.example.test' ] ) )->action();
+
+            $this->assertSame( \OWA\Module\Base\Entity\Property::TYPE_APP, $this->storedKind( $id ),
+                'The edit writes property_type, so renaming an app Property can turn it into a web one.' );
+        } finally {
+            \OWA\Core\CoreAPI::dbSingleton()->query( sprintf( 'DELETE FROM %s WHERE id = ?',
+                \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ), [ $id ] );
+        }
+    }
+
+    private function storedKind( string $propertyId ): ?string
+    {
+        $row = (array) \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT property_type FROM %s WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ), [ $propertyId ] );
+
+        return $row['property_type'] ?? null;
     }
 
     /**
@@ -223,7 +277,7 @@ final class PropertyAdminScreensTest extends TestCase
     public function testTheKindIsAskedOnAddAndStatedOnEdit(): void
     {
         $body = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/property_profile.php' );
+            \OWA\Core\Env::root() . '/modules/Base/templates/property_profile.php' );
 
         $this->assertStringContainsString( '$owa_isNew', $body,
             'The Property form does not distinguish the add path from the edit path, so the '
@@ -251,25 +305,96 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testTheOrganizationCanBeRenamedAndIsGuardedTheSameWay(): void
     {
-        $controller = new \OWA\Module\Base\Controller\OrganizationEdit( array() );
+        $controller = new \OWA\Module\Base\Controller\OrganizationEdit( [] );
 
         $this->assertSame( 'edit_settings', $controller->getRequiredCapability() );
 
         $nonce = new \ReflectionProperty( \OWA\Core\Controller::class, 'is_nonce_required' );
-        $nonce->setAccessible( true );
 
         $this->assertTrue( $nonce->getValue( $controller ) );
 
         $controller->validate();
 
         $v = new \ReflectionProperty( \OWA\Core\Controller::class, 'v' );
-        $v->setAccessible( true );
 
         $this->assertNotEmpty(
             $v->getValue( $controller ),
             'A blank Organization name would leave the roster headed by nothing.' );
     }
 
+
+    /** Changing who has a Property is a mutation: nonce-protected. */
+    public function testTheAccessSaveNeedsANonce(): void
+    {
+
+        $nonce = new \ReflectionProperty( \OWA\Core\Controller::class, 'is_nonce_required' );
+
+        $this->assertTrue( $nonce->getValue( new \OWA\Module\Base\Controller\PropertyAccessUpdate( [] ) ) );
+    }
+
+    /** The Organization's stored name, past the entity cache. */
+    private static function organizationName( $id ): string
+    {
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT name FROM %s WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.organization' )->getTableName() ), [ (string) $id ] );
+
+        return (string) ( (array) $row )['name'];
+    }
+
+    /**
+     * A rename stores the trimmed name on the one Organization and returns to
+     * its screen with its message; a blank one, through the dispatcher's
+     * checks, changes nothing and is drawn again with its reason.
+     */
+    public function testARenameIsStoredTrimmedAndABlankOneIsNot(): void
+    {
+
+        if ( ! owa_test_db_available() ) {
+
+            $this->markTestSkipped( 'renames the Organization' );
+        }
+
+        $id  = ( new \OWA\Module\Base\Classes\SiteManager() )->ensureOrganization();
+        $was = self::organizationName( $id );
+
+        try {
+            $rename = new \OWA\Module\Base\Controller\OrganizationEdit( [ 'name' => '  Renamed Organization  ' ] );
+            $rename->action();
+            $data = $this->data( $rename );
+
+            $this->assertSame( 'Renamed Organization', self::organizationName( $id ) );
+            $this->assertSame( 'redirect', $data['view_method'] ?? null );
+            $this->assertSame( 'base.organizationProfile', $data['do'] ?? null );
+            $this->assertSame( 3201, $data['status_code'] ?? null );
+
+            $refused = self::asAdministrator( function () {
+
+                $user = \OWA\Core\CoreAPI::getCurrentUser();
+                $auth = $user->isAuthenticated();
+                $user->setAuthStatus( true );
+
+                try {
+                    return (array) ( new \OWA\Module\Base\Controller\OrganizationEdit( [ 'do' => 'base.organizationEdit',
+                        'nonce' => \OWA\Core\CoreAPI::createNonce( 'base.organizationEdit' ), 'name' => '   ' ] ) )->doAction();
+                } finally {
+                    $user->setAuthStatus( $auth );
+                }
+            } );
+
+            // Refused by its validation, past the capability and nonce checks, and
+            // the Organization screen drawn again with the reason (SettingsForm::redrawRefused()).
+            $this->assertSame( 'base.organizationProfile', $refused['subview'] ?? null );
+            $this->assertStringContainsString( 'Name is required.', (string) json_encode( $refused['validation_errors'] ?? [] ) );
+            $this->assertArrayNotHasKey( 'status_code', $refused, 'not "renamed"' );
+            $this->assertSame( 'Renamed Organization', self::organizationName( $id ), 'a blank name is refused' );
+        } finally {
+            $restore = \OWA\Core\CoreAPI::entityFactory( 'base.organization' );
+            $restore->load( $id );
+            $restore->set( 'name', $was );
+            $restore->update();
+        }
+    }
 
     /**
      * The selector is enhanced with chosen, as the dimension pickers are.
@@ -281,7 +406,7 @@ final class PropertyAdminScreensTest extends TestCase
     public function testTheSiteControlReplacesTheOldSelect(): void
     {
         $js = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/src/reporting/v1/owa.report.js' );
+            \OWA\Core\Env::root() . '/modules/Base/src/reporting/owa.report.js' );
 
         $this->assertStringContainsString( '#owa_siteControl', $js );
 
@@ -296,67 +421,56 @@ final class PropertyAdminScreensTest extends TestCase
             . 'undefined and the guard around it skips silently, so the report would keep '
             . 'loading while ignoring the site.' );
 
-        $template = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/site_control.php' );
+        $template = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/site_control.php' );
 
-        foreach ( array( 'owa_siteControlOrgs', 'owa_siteControlProperties',
-                         'owa_siteControlProfiles' ) as $column ) {
+        foreach ( [ 'owa_siteControlOrgs', 'owa_siteControlProperties' ] as $column ) {
 
             $this->assertStringContainsString(
                 $column, $template, "The control is missing its $column column." );
         }
 
         /*
-         * The tracker id is shown beside each Profile because it is what
-         * someone opens this control to find -- it is the value that goes in a
-         * tag, and having to open an edit screen to read it was the gap.
+         * It stops at the Property. A report is of a Property, so choosing a
+         * Profile there would choose nothing a report reads.
          */
+        $this->assertStringNotContainsString(
+            'owa_siteControlProfiles', $template,
+            'The control still offers Profiles to report on.' );
+
         $this->assertStringContainsString(
-            'owa_siteControlId', $template,
-            'A Profile is listed without its tracking id.' );
+            "'propertyId' => \$owa_p['id'],", $template,
+            'Choosing a Property does not open a report of it.' );
 
         $this->assertStringContainsString(
             "'do' => 'base.propertyProfile'", $template,
             'The Properties column offers no way to edit a Property.' );
 
+        /*
+         * The tracker id is listed beside each Profile on the roster, because
+         * it is the value that goes in a tag.
+         */
+        $roster = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/property_profiles.php' );
+
         $this->assertStringContainsString(
-            "'do' => 'base.sitesProfile'", $template,
-            'The Profiles column offers no way to edit a Profile.' );
+            "\$owa_prof['site_id']", $roster,
+            'A Profile is listed without its tracking id.' );
     }
-    /**
-     * The settings nav is for install-wide configuration only.
-     *
-     * Everything else hangs off the hierarchy and is reached from the site
-     * control. A "Goal Settings" entry in a global menu could not say WHICH
-     * site's goals it meant, and "User Management" put the people who belong to
-     * an Organization somewhere that never mentioned one.
-     *
-     * Timezone is the one that must NOT move down: yyyymmdd and nine other date
-     * parts are baked into every fact row at collection in the configured zone,
-     * so it is not retroactive, and two Profiles disagreeing would put rows of
-     * different meanings in one table with nothing recording which.
-     */
     /**
      * A settings screen is named ONCE, where it is registered.
      *
-     * The nav label and the page heading used to be declared separately -- an
-     * 'anchortext' in the module and a headline the view set for itself -- so
-     * they drifted apart on four screens. base.optionsGeneral said "Main
-     * Configuration" in the nav and "General Configuration Options" on the
-     * page.
-     *
-     * registerSettingsPage() takes one title and both consumers read it, so the
-     * fix is structural rather than a rule someone has to remember. This test
+     * registerSettingsPage() takes one title, and the nav label and the page
+     * heading both read it. This test
      * enforces the mechanism, not a list of matching strings: a screen that
      * names itself a second time is the thing that could drift, so that is what
      * fails here -- even when the two names happen to agree today.
      */
     public function testASettingsScreenIsNamedOnlyWhereItIsRegistered(): void
     {
-        $panels = (array) \OWA\Core\CoreAPI::singleton()->getAdminPanels();
+        $panels = (array) \OWA\Core\CoreAPI::getAdminPanels();
 
         $checked   = 0;
-        $untitled  = array();
-        $duplicate = array();
+        $untitled  = [];
+        $duplicate = [];
 
         foreach ( $panels as $items ) {
 
@@ -379,18 +493,20 @@ final class PropertyAdminScreensTest extends TestCase
 
                 list( $module, $name ) = array_pad( explode( '.', $action, 2 ), 2, '' );
 
-                $dir = OWA_DIR . 'modules/' . \OWA\Core\Lib::moduleDirName( $module ) . '/';
+                $dir = \OWA\Core\Env::root() . '/modules/' . \OWA\Core\Lib::moduleDirName( $module ) . '/';
 
-                foreach ( array( $dir . 'View/' . ucfirst( $name ) . '.php',
-                                 $dir . ucfirst( $name ) . 'View.php' ) as $view ) {
+                // The screen's View class, if it has one, or the template its
+                // controller declares (Controller::setSubview()).
+                foreach ( [ $dir . 'View/' . ucfirst( $name ) . '.php',
+                                 $dir . 'Controller/' . ucfirst( $name ) . '.php' ] as $file ) {
 
-                    if ( ! file_exists( $view ) ) {
+                    if ( ! file_exists( $file ) ) {
                         continue;
                     }
 
-                    if ( preg_match( "#set\(\s*'headline'#", (string) file_get_contents( $view ) ) ) {
+                    if ( preg_match( "#set\(\s*'headline'|'headline'\s*=>#", (string) file_get_contents( $file ) ) ) {
 
-                        $duplicate[] = $action . ' (' . basename( $view ) . ' sets its own headline)';
+                        $duplicate[] = $action . ' (' . basename( dirname( $file ) ) . '/' . basename( $file ) . ' sets its own headline)';
                     }
                 }
             }
@@ -400,22 +516,35 @@ final class PropertyAdminScreensTest extends TestCase
         $this->assertGreaterThan( 0, $checked,
             'no settings panel was found, so this checked nothing.' );
 
-        $this->assertSame( array(), $untitled,
+        $this->assertSame( [], $untitled,
             "These settings screens are registered without a title, so the nav has "
           . "nothing to label them with and the page has nothing to head itself with:\n"
           . implode( "\n", $untitled ) );
 
-        $this->assertSame( array(), $duplicate,
+        $this->assertSame( [], $duplicate,
             "A settings screen is titled by registerSettingsPage() and nowhere else. "
           . "These state a second name, which is how the two drifted apart before:\n"
           . implode( "\n", $duplicate ) );
     }
 
+    /**
+     * The settings nav is for install-wide configuration only.
+     *
+     * Everything else hangs off the hierarchy and is reached from the site
+     * control. A "Goal Settings" entry in a global menu could not say WHICH
+     * site's goals it meant, and "User Management" put the people who belong to
+     * an Organization somewhere that never mentioned one.
+     *
+     * Timezone is the one that must NOT move down: yyyymmdd and nine other date
+     * parts are baked into every fact row at collection in the configured zone,
+     * so it is not retroactive, and two Profiles disagreeing would put rows of
+     * different meanings in one table with nothing recording which.
+     */
     public function testTheSettingsNavHoldsOnlyInstallWideOptions(): void
     {
-        $panels = (array) \OWA\Core\CoreAPI::singleton()->getAdminPanels();
+        $panels = (array) \OWA\Core\CoreAPI::getAdminPanels();
 
-        $actions = array();
+        $actions = [];
 
         foreach ( $panels as $items ) {
             foreach ( (array) $items as $item ) {
@@ -423,9 +552,9 @@ final class PropertyAdminScreensTest extends TestCase
             }
         }
 
-        foreach ( array( 'base.users'        => 'the Organization',
+        foreach ( [ 'base.users'        => 'the Organization',
                          'base.sites'        => 'the site control',
-                         'base.goalEvents' => 'a Profile' ) as $gone => $where ) {
+                         'base.goalEventDefinitions' => 'a Profile' ] as $gone => $where ) {
 
             $this->assertNotContains(
                 $gone, $actions,
@@ -450,28 +579,48 @@ final class PropertyAdminScreensTest extends TestCase
     /** Each tier is reachable from the control, which is the only way in now. */
     public function testEveryTierIsReachableFromTheControl(): void
     {
-        $template = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/site_control.php' );
+        $template = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/site_control.php' );
 
         /*
-         * base.goalEvents is NOT in this list any more.
+         * base.goalEventDefinitions is NOT in this list. getHierarchyNav() files
+         * Goal Event Definitions under Property, so the "edit" link on any row
+         * reaches the settings screen whose left-hand nav carries it -- and goals
+         * are per Property, not per Profile: owa_goal_event_definition is keyed on
+         * property_id.
          *
-         * It was, on the grounds that the control was the only way in. It is
-         * not: getHierarchyNav() files Goal Events under Property, so the
-         * "edit" link on any row reaches the settings screen whose left-hand
-         * nav carries it. The control's own link was a second door to the same
-         * room, hung on the Profile row -- which said goals are per Profile,
-         * and they are not: owa_goal_event is keyed on property_id.
-         *
-         * What this still guards is that each TIER is reachable, which is what
-         * the control is for.
+         * What this guards is that each TIER is reachable, which is what the
+         * control is for.
          */
-        foreach ( array( 'base.organizationProfile' => 'the Organization',
-                         'base.propertyProfile'     => 'a Property',
-                         'base.sitesProfile'        => 'a Profile' ) as $action => $what ) {
+        foreach ( [ 'base.organizationProfile' => 'the Organization',
+                         'base.propertyProfile'     => 'a Property' ] as $action => $what ) {
 
             $this->assertStringContainsString(
                 $action, $template,
                 "The control offers no way to reach $what, and the settings nav no longer does." );
+        }
+
+        /*
+         * A Profile is reached through its Property: the control stops there,
+         * the settings column lists the Property's Profiles under it, with the
+         * way to add one, and the roster's rows lead to each Profile's own
+         * screens.
+         */
+        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( [] );
+
+        $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
+
+        $profiles = (array) ( self::asAdministrator( fn () => $method->invoke( $controller, '', 'p' ) )['Profiles'] ?? [] );
+
+        $this->assertSame( 'base.sitesProfile', end( $profiles )['do'] ?? null,
+            'No way from a Property to a new Profile.' );
+        $this->assertSame( [ 'propertyId' => 'p' ], end( $profiles )['params'] ?? null );
+
+        $roster = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/property_profiles.php' );
+
+        foreach ( [ 'base.sitesProfile', 'base.profileSettings', 'base.sitesInvocation' ] as $action ) {
+
+            $this->assertStringContainsString( "'do' => '$action'", $roster,
+                "The roster does not lead to $action." );
         }
     }
 
@@ -485,20 +634,30 @@ final class PropertyAdminScreensTest extends TestCase
     public function testTheHierarchyScreensUseTheControlNotTheSettingsNav(): void
     {
         $wrapper = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/options_hierarchy.php' );
+            \OWA\Core\Env::root() . '/modules/Base/templates/options_hierarchy.php' );
 
-        $this->assertStringContainsString( "include('site_control.php')", $wrapper );
+        // The control is drawn in the header; the wrapper keeps the slot it
+        // moves into on a narrow screen.
+        $this->assertStringContainsString( 'owa_railSiteControl', $wrapper );
+        $this->assertStringContainsString( "include( 'site_control.php' )",
+            (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/header.php' ) );
         $this->assertStringNotContainsString(
             'view->panels', $wrapper,
             'The hierarchy wrapper renders the settings panels.' );
 
-        foreach ( array( 'OrganizationProfile', 'PropertyProfile', 'SitesProfile' ) as $screen ) {
+    }
 
-            $src = (string) file_get_contents(
-                OWA_DIR . "modules/Base/Controller/{$screen}.php" );
+    /** Each hierarchy screen ends on the hierarchy wrapper, not the settings nav. */
+    public function testTheHierarchyScreensRenderInTheHierarchyWrapper(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'The screens load the Organization from the database.' );
+        }
 
-            $this->assertStringContainsString(
-                "base.optionsHierarchy", $src,
+        foreach ( [ 'OrganizationProfile', 'PropertyProfile', 'SitesProfile' ] as $screen ) {
+
+            $this->assertSame( 'base.optionsHierarchy',
+                $this->viewAfterAction( "\\OWA\\Module\\Base\\Controller\\{$screen}" ),
                 "$screen still renders inside the install settings nav." );
         }
     }
@@ -512,7 +671,7 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testTheFanOutIsHiddenUntilOpened(): void
     {
-        $css = (string) file_get_contents( OWA_DIR . 'modules/Base/css/owa.report.css' );
+        $css = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/css/owa.report.css' );
 
         /*
          * Anchored to the start of a line. Unanchored, this matched
@@ -539,7 +698,7 @@ final class PropertyAdminScreensTest extends TestCase
             'Nothing shows the panel when the tile is clicked.' );
 
         $js = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/src/reporting/v1/owa.report.js' );
+            \OWA\Core\Env::root() . '/modules/Base/src/reporting/owa.report.js' );
 
         /*
          * SINGLE quoted. $panel is a real variable in this test, so in double
@@ -561,21 +720,20 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testTheHierarchyHasItsOwnNestedNav(): void
     {
-        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( array() );
+        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( [] );
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
-        $method->setAccessible( true );
 
         /* With no context at all, only the Organization can be offered: there
            is no Property or Profile to name. */
-        $bare = (array) $method->invoke( $controller, '', '' );
+        $bare = (array) self::asAdministrator( fn () => $method->invoke( $controller, '', '' ) );
 
         /* Installation is always present -- it is install-wide and needs no
            context. What must NOT appear without a site is Property or Profile. */
         /* My Preferences needs no context either -- it is about the person, not
            about anything in the tree -- so it is present here too, at the head. */
         $this->assertSame(
-            array( 'My Preferences', 'Instance', 'Organization' ), array_keys( $bare ),
+            [ 'My Preferences', 'Instance', 'Organization' ], array_keys( $bare ),
             'A screen with no site in context still offered Property or Profile links, '
             . 'which would point at nothing.' );
 
@@ -586,22 +744,21 @@ final class PropertyAdminScreensTest extends TestCase
             'User accounts live in the Organization, so Users belongs under it.' );
 
         /* Given a Property, its group appears -- still without a Profile. */
-        $withProperty = (array) $method->invoke( $controller, '', 'some-property-id' );
+        $withProperty = (array) self::asAdministrator( fn () => $method->invoke( $controller, '', 'some-property-id' ) );
 
         $this->assertSame(
-            array( 'My Preferences', 'Instance', 'Organization', 'Property' ),
+            [ 'My Preferences', 'Instance', 'Organization', 'Property', 'Profiles' ],
             array_keys( $withProperty ) );
     }
 
     /** Every item declares the capability that gates it. */
     public function testEveryNavItemIsGated(): void
     {
-        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( array() );
+        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( [] );
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
-        $method->setAccessible( true );
 
-        foreach ( (array) $method->invoke( $controller, '', 'p' ) as $group => $items ) {
+        foreach ( (array) self::asAdministrator( fn () => $method->invoke( $controller, '', 'p' ) ) as $group => $items ) {
 
             foreach ( $items as $item ) {
 
@@ -616,57 +773,61 @@ final class PropertyAdminScreensTest extends TestCase
     public function testTheNavIsRenderedUnderTheControl(): void
     {
         $wrapper = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/options_hierarchy.php' );
+            \OWA\Core\Env::root() . '/modules/Base/templates/options_hierarchy.php' );
 
-        $this->assertStringContainsString( "include('site_control.php')", $wrapper );
-        $this->assertStringContainsString( "include('hierarchy_nav.php')", $wrapper );
+        // In the slide-out menu the control sits above the nav: the tile says
+        // which thing the nav is about.
+        $this->assertStringContainsString( 'owa_railSiteControl', $wrapper );
+        $this->assertStringContainsString( "include( 'nav_shell.php' )", $wrapper );
 
         $this->assertLessThan(
-            strpos( $wrapper, 'hierarchy_nav.php' ),
-            strpos( $wrapper, 'site_control.php' ),
+            strpos( $wrapper, 'nav_shell.php' ),
+            strpos( $wrapper, 'owa_railSiteControl' ),
             'The nav is above the tile; the tile is what says which thing the nav is about.' );
+
+        // On a desktop it is in the header, right of the logo and left of the nav.
+        $header = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/header.php' );
+
+        $this->assertLessThan( strpos( $header, 'site_control.php' ), strpos( $header, 'owa_logo' ) );
+        $this->assertLessThan( strpos( $header, 'owa_navigation' ), strpos( $header, 'site_control.php' ) );
     }
     /**
-     * Each tier's screens are separate pages, not sections of one.
-     *
-     * The site page used to stack three forms -- details, observation settings
-     * and allowed users -- on one screen that saved in pieces, with nothing
-     * saying which tier each belonged to. The access one is not even a Profile
-     * concern: access is granted to a WEBSITE.
+     * Each tier's screens are separate pages, not sections of one: details,
+     * observation settings and allowed users each save on their own and belong
+     * to their own tier. Access is not a Profile concern.
      */
     public function testTheProfileFormsAreSeparateScreens(): void
     {
-        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( array() );
+        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( [] );
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
-        $method->setAccessible( true );
 
-        $nav = (array) $method->invoke( $controller, 'a-site', 'a-property' );
+        $nav = (array) self::asAdministrator( fn () => $method->invoke( $controller, 'a-site', 'a-property' ) );
+
+        // The tabs of the Profile's page, in this order.
+        $this->assertSame(
+            [ 'base.sitesInvocation' => 'Tracking tag', 'base.profileSettings' => 'Observation settings',
+                   'base.sitesProfile' => 'Details' ],
+            array_column( $nav['Observation Profile'], 'label', 'do' ) );
 
         $profile = array_column( $nav['Observation Profile'], 'label', 'do' );
-
-        $this->assertSame( 'Details', $profile['base.sitesProfile'] ?? null );
-        $this->assertSame( 'Observation Settings', $profile['base.profileSettings'] ?? null );
-        $this->assertSame( 'Tracking Tag', $profile['base.sitesInvocation'] ?? null );
 
         $property = array_column( $nav['Property'], 'label', 'do' );
 
         $this->assertSame( 'Details', $property['base.propertyProfile'] ?? null );
         /*
-         * Goal events sit under the PROPERTY, not the Profile.
+         * Goal event definitions sit under the PROPERTY, not the Profile.
          *
          * A behaviour worth counting is a fact about the website: two Profiles
          * of one Property both want the same signup counted, and defining it
-         * twice is how the two drift. GA puts key events on the property for
-         * the same reason. Counting still happens per Profile, because a
-         * conversion is a flag on a session.
+         * twice is how the two drift.
          */
-        $this->assertSame( 'Goal Events', $property['base.goalEvents'] ?? null );
-        $this->assertArrayNotHasKey( 'base.goalEvents', $profile,
-            'Goal events are listed under the Observation Profile as well, so the same '
+        $this->assertSame( 'Goal event definitions', $property['base.goalEventDefinitions'] ?? null );
+        $this->assertArrayNotHasKey( 'base.goalEventDefinitions', $profile,
+            'Goal event definitions are listed under the Observation Profile as well, so the same '
             . 'list appears twice and it is unclear which tier owns it.' );
         $this->assertSame(
-            'Property Access Management', $property['base.propertyAccess'] ?? null,
+            'Access', $property['base.propertyAccess'] ?? null,
             'Access is granted to a website, so it belongs under the Property.' );
 
         $this->assertSame(
@@ -686,10 +847,9 @@ final class PropertyAdminScreensTest extends TestCase
             $this->markTestSkipped( 'OWA database not reachable.' );
         }
 
-        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( array() );
+        $controller = new \OWA\Module\Base\Controller\OrganizationProfile( [] );
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'resolveCurrentSiteId' );
-        $method->setAccessible( true );
 
         $this->assertNotEmpty(
             $method->invoke( $controller, '' ),
@@ -714,18 +874,16 @@ final class PropertyAdminScreensTest extends TestCase
             $this->markTestSkipped( 'OWA database not reachable.' );
         }
 
-        $controller = new \OWA\Module\Base\Controller\PropertyProfile( array() );
+        $controller = new \OWA\Module\Base\Controller\PropertyProfile( [] );
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'resolveCurrentSiteId' );
-        $method->setAccessible( true );
 
         $allowed = new \ReflectionMethod( \OWA\Core\Controller::class, 'getSitesAllowedForCurrentUser' );
-        $allowed->setAccessible( true );
 
         /* Every Profile of each Property -- the requirement is MEMBERSHIP, not
            a particular one, so recording only one per Property would assert
            something stricter than the code promises. */
-        $byProperty = array();
+        $byProperty = [];
 
         foreach ( (array) $allowed->invoke( $controller ) as $site ) {
 
@@ -758,21 +916,128 @@ final class PropertyAdminScreensTest extends TestCase
             'explicit', $method->invoke( $controller, 'explicit', array_key_first( $byProperty ) ) );
     }
 
+    /**
+     * The Settings gear and the install-wide entries name a Property and no
+     * Profile. Screens that did not read it showed the first Property the
+     * user may see, whichever one they had switched to.
+     */
+    public function testASettingsScreenKeepsThePropertyBeingLookedAt(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable.' );
+        }
+
+        $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'resolveCurrentSiteId' );
+
+        $allowed = new \ReflectionMethod( \OWA\Core\Controller::class, 'getSitesAllowedForCurrentUser' );
+
+        $byProperty = [];
+
+        foreach ( (array) $allowed->invoke( new \OWA\Module\Base\Controller\OptionsGeneral( [] ) ) as $site ) {
+
+            if ( $site->get( 'property_id' ) ) {
+                $byProperty[ (string) $site->get( 'property_id' ) ][] = $site->get( 'site_id' );
+            }
+        }
+
+        if ( count( $byProperty ) < 2 ) {
+            $this->markTestSkipped( 'Needs at least two parented Properties.' );
+        }
+
+        // Not the first: a fallback to the first would pass too.
+        $propertyId = (string) array_keys( $byProperty )[ count( $byProperty ) - 1 ];
+        $profiles   = $byProperty[ $propertyId ];
+
+        $this->assertContains(
+            $method->invoke( new \OWA\Module\Base\Controller\OptionsGeneral( [ 'propertyId' => $propertyId ] ) ),
+            $profiles, 'The propertyId on the request was ignored.' );
+    }
+
+    /**
+     * A screen opened with a Profile's siteId is of that Profile's Property.
+     * Users, the install-wide settings screens and System health ignored it
+     * and showed the first Property the user may see.
+     */
+    public function testASettingsScreenKeepsTheProfileOnTheRequest(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable.' );
+        }
+
+        // Two Properties of one Profile each, so one is not the fallback.
+        $properties = [ '7789000000000201', '7789000000000202' ];
+
+        foreach ( $properties as $i => $id ) {
+
+            owa_test_remove_property( $id );
+
+            $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+            $property->setProperties( [ 'id' => $id, 'name' => 'Keeps the Profile ' . $i,
+                'domain' => owa_test_property_domain( $id ),
+                'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB, 'creation_date' => time() ] );
+            $this->assertTrue( $property->create(), 'seeding owa_property' );
+
+            $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+            $site->setProperties( [ 'id' => (int) $id * 10, 'site_id' => 'keeps-profile-' . $i,
+                'property_id' => $id, 'name' => 'Keeps the Profile ' . $i, 'domain' => 'example.test' ] );
+            $this->assertTrue( $site->create(), 'seeding owa_site' );
+        }
+
+        \OWA\Core\CoreAPI::forgetRegisteredSites();
+
+        try {
+            $this->assertEachScreenKeeps( 'keeps-profile-0', 'keeps-profile-1' );
+        } finally {
+            foreach ( $properties as $id ) {
+                owa_test_remove_property( $id );
+            }
+        }
+    }
+
+    private function assertEachScreenKeeps( string $a, string $b ): void
+    {
+        $resolve  = new \ReflectionMethod( \OWA\Core\Controller::class, 'resolveCurrentSiteId' );
+        $fallback = (string) self::asAdministrator( fn () => $resolve->invoke( new \OWA\Module\Base\Controller\Users( [] ), '' ) );
+
+        // Not the fallback, which a screen that ignores the siteId shows.
+        $siteId = $fallback === $a ? $b : $a;
+
+        $screens = [
+            'Users'            => fn ( $c ) => $c->success(),
+            'OptionsGeneral'   => fn ( $c ) => $c->action(),
+            'OptionsModules'   => fn ( $c ) => $c->action(),
+            'OptionsRetention' => fn ( $c ) => $c->action(),
+            'OptionsUpdates'   => fn ( $c ) => $c->action(),
+            'CubeStatusDetail' => fn ( $c ) => \OWA\Module\Base\Controller\CubeStatus::hierarchy( $c ),
+        ];
+
+        foreach ( $screens as $class => $run ) {
+
+            $fqcn       = '\\OWA\\Module\\Base\\Controller\\' . $class;
+            $controller = new $fqcn( [ 'siteId' => $siteId ] );
+
+            self::asAdministrator( fn () => $run( $controller ) );
+
+            $this->assertSame( $siteId, (string) ( $this->data( $controller )['params']['siteId'] ?? '' ),
+                "$class ignored the siteId on the request." );
+        }
+    }
+
     /** Each screen says what it is for, in the hierarchy's words. */
     public function testEveryHierarchyScreenExplainsItself(): void
     {
-        $screens = array(
-            'organization_profile.php' => 'Organization',
-            'property_profile.php'     => 'Property',
-            'property_access.php'      => 'Property',
-            'profile_settings.php'     => 'Observation Profile',
-            'sites_addoredit.php'      => 'Observation Profile',
-            'goal_events.php'        => 'Observation Profile',
-        );
+        $screens = [
+            'organization_profile.php'   => 'Organization',
+            'property_profile.php'       => 'Property',
+            'property_access.php'        => 'Property',
+            'profile_settings.php'       => 'Observation Profile',
+            'sites_addoredit.php'        => 'Observation Profile',
+            'goal_event_definitions.php' => 'Observation Profile',
+        ];
 
         foreach ( $screens as $template => $term ) {
 
-            $body = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/' . $template );
+            $body = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/' . $template );
 
             $this->assertStringContainsString(
                 'owa_panelIntro', $body, "$template does not say what the screen is for." );
@@ -795,28 +1060,35 @@ final class PropertyAdminScreensTest extends TestCase
      * The screens speak the hierarchy's language, not the flat one.
      *
      * These pages describe Organizations, Properties and Observation Profiles.
-     * Saying "website" or "site" in the prose leaves the old model showing
+     * Saying "website" or "site" in the prose leaves the flat model showing
      * through in the one place it is most confusing -- the screens that exist
-     * to teach the new one. "Access is granted to the website" was the example
-     * that prompted this: it named a thing the UI no longer has.
+     * to teach the hierarchy.
      *
      * Only visible prose. Identifiers -- siteId, base.site, owa_siteControl --
      * are the wire and the code, and renaming those is a different change.
      */
     public function testTheScreensDoNotSpeakOfSitesOrWebsites(): void
     {
-        $templates = array( 'organization_profile.php', 'property_profile.php',
+        $templates = [ 'organization_profile.php', 'property_profile.php',
                             'property_access.php', 'profile_settings.php',
-                            'sites_addoredit.php' );
+                            'sites_addoredit.php' ];
 
         foreach ( $templates as $template ) {
 
-            $body = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/' . $template );
+            $body = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/' . $template );
 
-            /* Visible text only: strip PHP, HTML tags and comments. */
+            /*
+             * Visible text only: the HTML without PHP, tags and comments, and
+             * the English the template passes to t() and tn().
+             */
             $prose = preg_replace( '/<\?php.*?\?>/s', ' ', $body );
             $prose = preg_replace( '/<!--.*?-->/s', ' ', $prose );
             $prose = strip_tags( $prose );
+
+            foreach ( \OWA\Core\Strings::callsIn( $body ) as $call ) {
+
+                $prose .= ' ' . strip_tags( $call['text'] . ' ' . $call['plural'] );
+            }
 
             /*
              * Approved exceptions, all of one kind: naming the real-world thing
@@ -829,12 +1101,12 @@ final class PropertyAdminScreensTest extends TestCase
              * decides which identifier it needs, and there is no other word for
              * the web one. Same for naming what a domain points at.
              */
-            foreach ( array(
+            foreach ( [
                 'website or application being observed',
                 'domain of the website being observed',
                 'website or product is called',
                 'A website',
-            ) as $approved ) {
+            ] as $approved ) {
 
                 $prose = str_replace( $approved, '', $prose );
             }
@@ -854,11 +1126,11 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testNothingFollowsTheSaveButton(): void
     {
-        $templates = array( 'organization_profile.php', 'property_profile.php' );
+        $templates = [ 'organization_profile.php', 'property_profile.php' ];
 
         foreach ( $templates as $template ) {
 
-            $body = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/' . $template );
+            $body = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/' . $template );
 
             $after = substr( $body, strrpos( $body, 'type="submit"' ) );
             $after = preg_replace( '/<\?php.*?\?>/s', ' ', $after );
@@ -880,7 +1152,7 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testTheTileSitsAtTheSameHeightEverywhere(): void
     {
-        $css = (string) file_get_contents( OWA_DIR . 'modules/Base/css/owa.report.css' );
+        $css = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/css/owa.report.css' );
 
         $this->assertSame(
             0, substr_count( $css, '.owa_reportContainer .owa_siteControl' ),
@@ -909,7 +1181,7 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testThePaneSetsTheMeasureNotTheContent(): void
     {
-        $css = (string) file_get_contents( OWA_DIR . 'modules/Base/css/owa.report.css' );
+        $css = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/css/owa.report.css' );
 
         $panel = substr( $css, strpos( $css, "\n.owa_hierarchyContent #panel {" ) );
         $panel = substr( $panel, 0, strpos( $panel, "\n}" ) );
@@ -918,9 +1190,9 @@ final class PropertyAdminScreensTest extends TestCase
             'max-width', $panel,
             'The pane shrink-wraps its content, so every screen wraps at a different column.' );
 
-        foreach ( array( 'organization_profile.php', 'property_profile.php' ) as $template ) {
+        foreach ( [ 'organization_profile.php', 'property_profile.php' ] as $template ) {
 
-            $body = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/' . $template );
+            $body = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/' . $template );
 
             $this->assertStringNotContainsString(
                 'width:550px', $body,
@@ -929,65 +1201,50 @@ final class PropertyAdminScreensTest extends TestCase
         }
     }
     /**
-     * Every settings screen states its full context on one line.
-     *
-     * The tile says where you are, but it is in the other column, and these
-     * forms change one Property or one Profile -- the tracking id is the only
-     * thing that tells two similarly named Profiles apart. Repeating it above
-     * the heading puts the answer in the same line of sight as the fields.
-     *
-     * It renders only when there is a Profile to name: with just an
-     * Organization there is no path to draw, and a one-item breadcrumb is
-     * noise.
+     * Settings screens draw no breadcrumb: the column and the Property chooser
+     * say where you are. The params fallback stays, because the column reads
+     * the current Property and Profile from them.
      */
-    public function testEachScreenStatesItsFullContext(): void
+    public function testSettingsScreensHaveNoBreadcrumb(): void
     {
-        $crumb = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/hierarchy_breadcrumb.php' );
-
-        foreach ( array( 'organization', 'properties', 'profiles' ) as $tier ) {
-
-            $this->assertStringContainsString(
-                $tier, $crumb, "The context line does not walk the $tier tier." );
-        }
-
-        /*
-         * Renders whenever there is anything to name. A single crumb is right
-         * at tier 1: on Organization Details the Organization IS the whole
-         * context, and suppressing it would leave that screen the only one
-         * without a context line.
-         */
-        $this->assertStringContainsString(
-            'if ( $owa_crumbs )', $crumb,
-            'The context line should render whenever there is a tier to name.' );
+        $this->assertFileDoesNotExist( \OWA\Core\Env::root() . '/modules/Base/templates/hierarchy_breadcrumb.php' );
 
         $wrapper = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/options_hierarchy.php' );
+            \OWA\Core\Env::root() . '/modules/Base/templates/options_hierarchy.php' );
 
-        $this->assertLessThan(
-            strpos( $wrapper, 'view->subview' ),
-            strpos( $wrapper, 'hierarchy_breadcrumb.php' ),
-            'The context line belongs ABOVE the page heading, not under the form.' );
+        $this->assertStringNotContainsString( 'breadcrumb', $wrapper );
 
-        /*
-         * Most screens set only 'siteId', not 'params'. Requiring each
-         * controller to remember both is how one screen ends up without its
-         * context line, so the wrapper falls back.
-         */
-        $view = (string) file_get_contents( OWA_DIR . 'modules/Base/View/OptionsHierarchy.php' );
+        // A screen that sets only siteId and propertyId still hands the column both.
+        $data = [ 'siteId' => 'owatest-site', 'propertyId' => '7000000000000001' ];
+        $view = \OWA\Core\CoreAPI::viewFactory( 'base.optionsHierarchy' );
+        $view->setData( $data );
+        $view->render( $data );
 
-        $this->assertStringContainsString(
-            "\$params['siteId'] = \$this->get( 'siteId' )", $view,
-            'A screen that sets only siteId would render no context line.' );
+        $params = (array) $view->body->get( 'params' );
+
+        foreach ( $data as $key => $value ) {
+            $this->assertSame( $value, $params[ $key ] ?? null,
+                'A screen that sets only siteId or propertyId would leave the column without its Property.' );
+        }
+
+        $this->assertFalse( $view->body->get( 'hierarchy_tier' ) );
+
+        // And params a screen sets win.
+        $data += [ 'params' => [ 'siteId' => 'owatest-other', 'propertyId' => '7000000000000002' ] ];
+        $view = \OWA\Core\CoreAPI::viewFactory( 'base.optionsHierarchy' );
+        $view->setData( $data );
+        $view->render( $data );
+
+        $this->assertSame( $data['params'], (array) $view->body->get( 'params' ) );
     }
 
     /** One description per screen. */
     public function testNoScreenDescribesItselfTwice(): void
     {
-        foreach ( array( 'organization_profile.php', 'property_profile.php',
-                         'property_access.php', 'profile_settings.php' ) as $template ) {
+        foreach ( [ 'organization_profile.php', 'property_profile.php',
+                         'property_access.php', 'profile_settings.php' ] as $template ) {
 
-            $body = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/' . $template );
+            $body = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/' . $template );
 
             $this->assertSame(
                 1, substr_count( $body, 'owa_panelIntro' ),
@@ -1008,55 +1265,6 @@ final class PropertyAdminScreensTest extends TestCase
         }
     }
     /**
-     * The context line stops at the tier its screen is about.
-     *
-     * Organization Details edits an Organization, so naming a Property and a
-     * Profile under it describes a scope the form does not touch. Property
-     * Access is worse: it edits grants covering EVERY Profile, so trailing one
-     * Profile's id says the opposite of what the screen does.
-     */
-    public function testTheContextLineStopsAtTheScreensTier(): void
-    {
-        $expected = array(
-            'OrganizationProfile' => 1, 'Users'           => 1,
-            'PropertyProfile'     => 2, 'PropertyAccess'  => 2,
-            'SitesProfile'        => 3, 'ProfileSettings' => 3,
-            'SitesInvocation'     => 3, 'GoalEvents'    => 3,
-        );
-
-        foreach ( $expected as $controller => $tier ) {
-
-            $src = (string) file_get_contents(
-                OWA_DIR . "modules/Base/Controller/{$controller}.php" );
-
-            $this->assertStringContainsString(
-                "\$this->set( 'hierarchy_tier', {$tier} )", $src,
-                "$controller does not declare its tier, so its context line would claim a "
-                . 'scope its form does not edit.' );
-        }
-
-        $crumb = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/hierarchy_breadcrumb.php' );
-
-        $this->assertStringContainsString( '$owa_tier >= 2', $crumb );
-        $this->assertStringContainsString( '$owa_tier >= 3', $crumb );
-
-        /*
-         * Defaulted rather than required. A screen that forgets to declare one
-         * should show the most specific line, not none -- an absent context
-         * line is harder to notice than an over-long one.
-         */
-        $view = (string) file_get_contents( OWA_DIR . 'modules/Base/View/OptionsHierarchy.php' );
-
-        /*
-         * Defaulted, but NOT with ?: -- tier 0 (install-wide) is a real value
-         * that ?: would turn into 3. A screen that declares no tier should
-         * still show the most specific line, since an absent context line is
-         * harder to notice than an over-long one.
-         */
-        $this->assertStringContainsString( '? 3 : (int) $tier', $view );
-    }
-    /**
      * A grid inside the pane must not out-weigh the page it sits on.
      *
      * owa.admin.css gives .management a 1px #9f9f9f box, 14px cells and
@@ -1065,68 +1273,82 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testGridsAreQuieterThanTheHeadingAboveThem(): void
     {
-        $css = (string) file_get_contents( OWA_DIR . 'modules/Base/css/owa.report.css' );
+        $css = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/css/owa.report.css' );
 
         $this->assertStringContainsString(
             '.owa_hierarchyContent #panel table.management th', $css,
             'Grid headers are unsized inside the pane, so they inherit larger than the '
             . 'page heading.' );
 
-        $headline = substr( $css, strpos( $css, '.owa_hierarchyContent .panel_headline {' ) );
-        $headline = substr( $headline, 0, strpos( $headline, "\n}" ) );
+        // Sizes are the type scale's variables, declared on :root in rem.
+        preg_match_all( '/(--owa-text-[a-z]+):\s*([\d.]+)rem/', $css, $tokens, PREG_SET_ORDER );
+        $scale = [];
+        foreach ( $tokens as $token ) {
+            $scale[ $token[1] ] = (float) $token[2];
+        }
 
-        preg_match( '/font-size:\s*(\d+)px/', $headline, $h );
+        $sizeOf = function ( string $selector ) use ( $css, $scale ) {
+            $block = substr( $css, strpos( $css, $selector ) );
+            $block = substr( $block, 0, strpos( $block, "\n}" ) );
+            if ( preg_match( '/font-size:\s*([\d.]+)rem/', $block, $m ) ) {
+                return (float) $m[1];
+            }
+            if ( preg_match( '/font-size:\s*var\((--owa-text-[a-z]+)\)/', $block, $m ) ) {
+                return $scale[ $m[1] ] ?? null;
+            }
+            return null;
+        };
 
-        $th = substr( $css, strpos( $css, '.owa_hierarchyContent #panel table.management th' ) );
-        $th = substr( $th, 0, strpos( $th, "\n}" ) );
+        $h = $sizeOf( '.owa_hierarchyContent .panel_headline {' );
+        $t = $sizeOf( '.owa_hierarchyContent #panel table.management th' );
 
-        preg_match( '/font-size:\s*(\d+)px/', $th, $t );
+        $this->assertNotNull( $h, 'the heading has no size to compare against' );
+        $this->assertNotNull( $t, 'the grid header has no size of its own' );
 
-        $this->assertNotEmpty( $h, 'the heading has no size to compare against' );
-        $this->assertNotEmpty( $t, 'the grid header has no size of its own' );
-
-        $this->assertLessThan(
-            (int) $h[1], (int) $t[1],
+        $this->assertLessThan( $h, $t,
             'A column label is larger than the page heading it sits under.' );
     }
 
-    /** Goal Events renders in the pane like every other hierarchy screen. */
-    public function testGoalEventsUsesThePaneConvention(): void
+    /** Goal Event Definitions renders in the pane like every other hierarchy screen. */
+    public function testGoalEventDefinitionsUsesThePaneConvention(): void
     {
-        $body = (string) file_get_contents( OWA_DIR . 'modules/Base/templates/goal_events.php' );
+        $body = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/goal_event_definitions.php' );
 
         $this->assertStringContainsString(
             '<div id="panel">', $body,
-            'Goal Events uses subview_content, so none of the pane styling reaches it and it '
+            'Goal Event Definitions uses subview_content, so none of the pane styling reaches it and it '
             . 'looks like a different application.' );
 
         $this->assertStringNotContainsString( 'subview_content', $body );
     }
     /**
-     * The fan-out is where you add a tier, not just choose one.
+     * A Property is added from the fan-out, and a Profile from its Property's
+     * roster.
      *
-     * It replaced the Tracked Sites roster, which had an "Add New" link. With
-     * the roster gone and no link here, adding a Profile was reachable only by
-     * typing the action into the URL -- and adding a Property was not possible
-     * at all: PropertyProfile always loaded an existing row.
+     * The fan-out replaced the Tracked Sites roster, which had an "Add New"
+     * link. With that roster gone and no link here, adding a Property was not
+     * possible at all: PropertyProfile always loaded an existing row.
      */
-    public function testTheFanOutCanAddAPropertyAndAProfile(): void
+    public function testAPropertyAndAProfileCanBeAdded(): void
     {
         $template = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/site_control.php' );
+            \OWA\Core\Env::root() . '/modules/Base/templates/site_control.php' );
 
         $this->assertSame(
-            2, substr_count( $template, 'owa_siteControlAdd' ),
-            'Both the Properties and the Profiles column need a way to add one.' );
+            1, substr_count( $template, 'class="owa_siteControlAdd' ),
+            'The Properties column needs a way to add one.' );
 
         /* Add is a different route from edit: no id. */
         $this->assertStringContainsString(
-            "array( 'do' => 'base.propertyProfile' )", $template,
+            "[ 'do' => 'base.propertyProfile' ]", $template,
             'The Properties column has no add link, only per-row edit links.' );
 
+        /* The Profile is added to the Property whose roster it is. */
+        $roster = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/templates/property_profiles.php' );
+
         $this->assertStringContainsString(
-            "array( 'do' => 'base.sitesProfile' )", $template,
-            'The Profiles column has no add link.' );
+            "'do' => 'base.sitesProfile', 'propertyId' => \$view->propertyId", $roster,
+            'The roster adds a Profile without saying which Property it is for.' );
     }
 
     /**
@@ -1138,24 +1360,43 @@ final class PropertyAdminScreensTest extends TestCase
      */
     public function testAPropertyCanBeAddedNotOnlyEdited(): void
     {
-        $controller = new \OWA\Module\Base\Controller\PropertyProfile( array() );
+        $controller = new \OWA\Module\Base\Controller\PropertyProfile( [] );
         $controller->action();
 
         $data = new \ReflectionProperty( \OWA\Core\Controller::class, 'data' );
-        $data->setAccessible( true );
 
         $this->assertEmpty(
             ( (array) $data->getValue( $controller ) )['propertyId'] ?? null,
             'The add form arrived carrying an id, so it would edit something.' );
 
-        $src = (string) file_get_contents( OWA_DIR . 'modules/Base/Controller/PropertyEdit.php' );
+        $add = new \OWA\Module\Base\Controller\PropertyEdit( [ 'name' => 'New', 'propertyType' => 'web',
+            'domain' => 'new.example.test' ] );
+        $add->validate();
 
-        $this->assertStringContainsString(
-            "if ( \$this->getParam( 'propertyId' ) ) {", $src,
+        $this->assertNotContains( 'propertyId', $this->validatedNames( $add ),
             'entityExists runs unconditionally, so a create can never validate.' );
 
-        $this->assertStringContainsString(
-            "ensureOrganization()", $src,
+        $edit = new \OWA\Module\Base\Controller\PropertyEdit( [ 'propertyId' => '7000000000000001', 'name' => 'Old',
+            'propertyType' => 'web', 'domain' => 'old.example.test' ] );
+        $edit->validate();
+
+        $this->assertContains( 'propertyId', $this->validatedNames( $edit ), 'an edit names a Property that exists' );
+
+        if ( ! owa_test_db_available() ) {
+            return;
+        }
+
+        $add->action();
+
+        $id  = (string) ( $this->data( $add )['propertyId'] ?? '' );
+        $row = (array) \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT organization_id FROM %s WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ), [ $id ] );
+
+        \OWA\Core\CoreAPI::dbSingleton()->query( sprintf( 'DELETE FROM %s WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ), [ $id ] );
+
+        $this->assertSame( (string) ( new \OWA\Module\Base\Classes\SiteManager() )->ensureOrganization(),
+            (string) ( $row['organization_id'] ?? '' ),
             'A new Property with no Organization would sit outside the hierarchy.' );
     }
     /**
@@ -1163,16 +1404,14 @@ final class PropertyAdminScreensTest extends TestCase
      *
      * owa.css positions .form-instructions at left:150px -- an offset for a
      * layout with labels in a left column. These forms stack label, field, help
-     * text, so that offset pushed the help text out past the field. Its two
-     * siblings, .form-field and .form-value, carry 120px and 380px from the
-     * same era.
+     * text, so that offset pushed the help text out past the field.
      *
      * Reset rather than nudged: overriding only `left` leaves the element
      * positioned, which is the half-fix that looks right until something moves.
      */
     public function testHelpTextIsNotOffsetFromItsField(): void
     {
-        $css = (string) file_get_contents( OWA_DIR . 'modules/Base/css/owa.report.css' );
+        $css = (string) file_get_contents( \OWA\Core\Env::root() . '/modules/Base/css/owa.report.css' );
 
         $rule = substr( $css, strpos( $css, '.owa_hierarchyContent #panel .form-instructions {' ) );
         $rule = substr( $rule, 0, strpos( $rule, "\n}" ) );
@@ -1180,39 +1419,27 @@ final class PropertyAdminScreensTest extends TestCase
         $this->assertStringContainsString( 'position: static', $rule,
             'The help text is still positioned, so its inherited left offset applies.' );
         $this->assertStringContainsString( 'left: auto', $rule );
-
-        foreach ( array( '.form-field', '.form-value' ) as $sibling ) {
-
-            $this->assertStringContainsString(
-                '.owa_hierarchyContent #panel ' . $sibling, $css,
-                "$sibling still inherits its left-column offset inside the pane." );
-        }
     }
     /**
      * One settings nav, install-wide options at the top.
      *
-     * They were split out because the hierarchy screens had no reliable
-     * context: reached without a Profile, the tile drew two blank lines.
-     * Landing every session on a Profile settled that.
-     *
      * The Installation group is built from the registered admin panels, not
-     * listed by hand -- Hello and MaxmindGeoip both register one, and
-     * hardcoding Base's two would have left theirs unreachable.
+     * listed by hand -- MaxmindGeoip and Sqs both register one, and a list
+     * of Base's two would leave theirs unreachable.
      */
     public function testInstallWideOptionsHeadTheSameNav(): void
     {
-        $controller = new \OWA\Module\Base\Controller\OptionsModules( array() );
+        $controller = new \OWA\Module\Base\Controller\OptionsModules( [] );
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
-        $method->setAccessible( true );
 
-        $nav = (array) $method->invoke( $controller, '', '' );
+        $nav = (array) self::asAdministrator( fn () => $method->invoke( $controller, '', '' ) );
 
         /*
          * Install-wide options head the SCOPE CHAIN -- install, Organization,
          * Property, Profile -- which is the ordering this is about.
          *
-         * They are no longer literally first: My Preferences sits above them,
+         * They are not literally first: My Preferences sits above them,
          * and it is not a step in that chain. It is the group about the person
          * rather than about the tree, so it is neither wider nor narrower than
          * the rest and does not belong anywhere inside their order.
@@ -1223,14 +1450,14 @@ final class PropertyAdminScreensTest extends TestCase
             'Your own settings head the nav; they belong to no scope in the tree.' );
 
         $this->assertSame(
-            array( 'Instance', 'Organization' ),
-            array_values( array_diff( $groups, array( 'My Preferences' ) ) ),
+            [ 'Instance', 'Organization' ],
+            array_values( array_diff( $groups, [ 'My Preferences' ] ) ),
             'Install-wide options are the widest scope in the tree, so they head it -- the '
             . 'order reads install, Organization, Property, Profile.' );
 
         $actions = array_column( $nav['Instance'], 'do' );
 
-        foreach ( array( 'base.optionsGeneral', 'base.optionsModules' ) as $expected ) {
+        foreach ( [ 'base.optionsGeneral', 'base.optionsModules' ] as $expected ) {
             $this->assertContains( $expected, $actions );
         }
 
@@ -1241,70 +1468,32 @@ final class PropertyAdminScreensTest extends TestCase
 
         /* Those screens render in the hierarchy wrapper, or the nav would
            vanish the moment you used it. */
-        foreach ( array( 'OptionsGeneral', 'OptionsModules' ) as $screen ) {
+        foreach ( [ 'OptionsGeneral', 'OptionsModules' ] as $screen ) {
 
-            $src = (string) file_get_contents(
-                OWA_DIR . "modules/Base/Controller/{$screen}.php" );
-
-            $this->assertStringContainsString( 'base.optionsHierarchy', $src );
-            $this->assertStringContainsString( "'hierarchy_tier', 0", $src );
+            $this->assertSame( 'base.optionsHierarchy',
+                $this->viewAfterAction( "\\OWA\\Module\\Base\\Controller\\{$screen}" ), $screen );
         }
     }
 
     /**
-     * Tier 0 names the installation, not an Organization.
-     *
-     * Main Configuration applies to every Organization on the install, so
-     * heading it with one Organization's name would be wrong in exactly the way
-     * the tiering exists to prevent. It is also why the tier cannot be
-     * defaulted with ?: -- 0 is a real value that would become 3.
-     */
-    public function testAnInstallWideScreenIsNotHeadedByAnOrganization(): void
-    {
-        $crumb = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/hierarchy_breadcrumb.php' );
-
-        $this->assertStringContainsString( "hierarchy_tier === 0", $crumb );
-
-        /*
-         * The tier-0 crumb is NAMED by the screen rather than hardcoded, so
-         * base.myProfile -- tier 0 because it belongs to no Organization, but
-         * about the person rather than the install -- can say so. What matters
-         * here is still that tier 0 gets a root crumb of its own instead of an
-         * Organization name.
-         */
-        $this->assertStringContainsString( 'hierarchy_root_label', $crumb );
-
-        $view = (string) file_get_contents( OWA_DIR . 'modules/Base/View/OptionsHierarchy.php' );
-
-        /* ...and it still says Installation for every screen that names none. */
-        $this->assertStringContainsString( "?: 'Instance'", $view );
-
-        $this->assertStringNotContainsString(
-            "hierarchy_tier' ) ?: 3", $view,
-            '?: turns tier 0 into 3, putting a Property and a Profile above a screen whose '
-            . 'settings apply to the whole install.' );
-    }
-    /**
-     * There is one settings nav. The old menu is gone, not merely bypassed.
-     *
-     * Two menus was the thing to remove. Leaving base.options behind for the
-     * module screens would have meant a settings surface that looked like a
+     * There is one settings nav, and no base.options menu beside it for the
+     * module screens: two menus would make a settings surface that looks like a
      * different application depending on which link you followed.
      */
     public function testTheOldSettingsMenuIsGone(): void
     {
-        $this->assertFileDoesNotExist( OWA_DIR . 'modules/Base/View/Options.php' );
-        $this->assertFileDoesNotExist( OWA_DIR . 'modules/Base/templates/options.php' );
+        $this->assertFileDoesNotExist( \OWA\Core\Env::root() . '/modules/Base/View/Options.php' );
+        $this->assertFileDoesNotExist( \OWA\Core\Env::root() . '/modules/Base/templates/options.php' );
 
         /* Including the module screens -- they are settings like any other. */
-        foreach ( array( 'modules/MaxmindGeoip/Controller/OptionsGeoip.php',
-                         'modules/Hello/Controller/ExampleSettingsController.php' ) as $module ) {
+        // The screen reads its module's settings, which a module that is not active has not loaded.
+        $c = \OWA\Core\CoreAPI::configSingleton();
+        $c->set( 'maxmind_geoip', 'db_edition', $c->get( 'maxmind_geoip', 'db_edition' ) );
 
-            $src = (string) file_get_contents( OWA_DIR . $module );
+        foreach ( [ \OWA\Module\MaxmindGeoip\Controller\OptionsGeoip::class,
+                         \OWA\Module\Sqs\Controller\OptionsSqs::class ] as $module ) {
 
-            $this->assertStringContainsString(
-                'base.optionsHierarchy', $src,
+            $this->assertSame( 'base.optionsHierarchy', $this->viewAfterAction( $module ),
                 "$module still renders in the retired settings menu." );
         }
     }

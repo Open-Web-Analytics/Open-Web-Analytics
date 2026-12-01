@@ -12,11 +12,10 @@ namespace OWA\Module\MaxmindGeoip\Controller;
  */
 class OptionsGeoip extends \OWA\Core\AdminController {
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         parent::__construct( $params );
 
-        $this->type = 'options';
 
         // Same capability as every other settings page. Nothing here is more
         // dangerous than the rest of them, and a separate one would be a
@@ -24,21 +23,13 @@ class OptionsGeoip extends \OWA\Core\AdminController {
         $this->setRequiredCapability( 'edit_settings' );
     }
 
-    function action() {
-
-        $this->set( 'configuration', $this->c->fetch( 'maxmind_geoip' ) );
-
-        $edition = \OWA\Module\MaxmindGeoip\Classes\Maxmind::edition();
-
-        $this->set( 'editions', \OWA\Module\MaxmindGeoip\Classes\Maxmind::EDITIONS );
-        $this->set( 'edition', $edition );
+    public function action() {
 
         // What the page is really for: saying whether this installation can
         // actually resolve a location right now. A key that was never set and a
         // database that was never downloaded both present as "geolocation just
         // does not work", and neither is visible anywhere else.
-        $file = ( defined( 'OWA_MAXMIND_DATA_DIR' ) ? OWA_MAXMIND_DATA_DIR : OWA_DATA_DIR . 'maxmind/' )
-              . $edition . '.mmdb';
+        $file = \OWA\Module\MaxmindGeoip\Classes\Maxmind::dbFile();
 
         $this->set( 'db_file', $file );
         $this->set( 'db_present', file_exists( $file ) );
@@ -47,20 +38,20 @@ class OptionsGeoip extends \OWA\Core\AdminController {
             \OWA\Core\CoreAPI::getSetting( 'maxmind_geoip', 'db_license_key' )
             ?: \OWA\Core\CoreAPI::getSetting( 'maxmind_geoip', 'ws_license_key' )
         ) );
-
-        /*
-         * The hierarchy wrapper. There is one settings nav now -- the old
-         * base.options menu is gone -- so every settings screen carries the tile
-         * and the tier groups, module screens included.
-         */
         $owa_site_id = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
-        $this->set( 'params', array_merge( (array) $this->params, array( 'siteId' => $owa_site_id ) ) );
-        $this->set( 'site_hierarchy', $this->getSiteHierarchy( $this->getSitesAllowedForCurrentUser() ) );
-        $this->set( 'hierarchy_nav', $this->getHierarchyNav( $owa_site_id ) );
         $this->set( 'hierarchy_tier', 0 );
-        $this->setView( 'base.optionsHierarchy' );
-        $this->data['subview'] = 'maxmind_geoip.optionsGeoip';
-        $this->data['view_method'] = 'delegate';
+        $this->settingsChrome( [ 'siteId' => $owa_site_id ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $owa_site_id ) );
+        /*
+         * Only what the Status block reads: the settings' controls and their
+         * values come from the page's registration. 'has_key' is a STATUS, not
+         * a control -- the answer to "why are locations blank" -- reported
+         * above the field rather than inside it.
+         */
+        $this->setSubview( 'maxmind_geoip.optionsGeoip', [
+            'template' => 'options_geoip.php',
+            'vars'     => [ 'db_file', 'db_present', 'db_updated', 'has_key',
+                            'settings_fieldsets' => \OWA\Module\Base\Classes\SettingsForm::pageFieldSets( 'maxmind_geoip.optionsGeoip' ) ],
+        ] );
 
         return $this->data;
     }

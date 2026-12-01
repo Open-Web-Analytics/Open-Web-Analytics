@@ -1,74 +1,47 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 // __DIR__ is required: a bare relative path is resolved against include_path,
 // which begins with '.', i.e. the CURRENT WORKING DIRECTORY -- not this file's
-// directory. The root entry points (index.php, log.php, cli.php ...) get away
-// with the bare form only because owa_env.php sits beside them, so PHP's
-// calling-script-directory fallback finds it. This file lives in Core/, so that
-// fallback looks in the wrong place and the include fails for every caller whose
-// cwd is not the install root (CLI, cron, WP-CLI, a plugin-nested install).
+// directory -- so another installation's owa_env.php could load.
 include_once( __DIR__ . '/../owa_env.php' );
 
 /**
  * Abstract Caller class used to build application specific invocation classes
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 class Caller extends \OWA\Core\Base {
     
     /**
      * Request Params from get or post
      *
-     * @var array
+     * @var array<mixed>
      */
-    var $params;
-        
-    var $start_time;
-    
-    var $end_time;
-    
-    var $update_required;
-    
-    var $service;
-    
-    var $site_id;
+    public $params;
+
+    /** @var float */
+    public $start_time;
+
+    /** @var float|null set as the caller is destroyed */
+    public $end_time;
+
+    /** @var mixed nothing sets it */
+    public $update_required;
+
+    /** @var \OWA\Module\Base\Classes\Service */
+    public $service;
             
     /**
      * Constructor
      *
-     * @param array $config
-     * @return \owa_caller
+     * @param array<mixed>|null $config module => overrides, or base's overrides alone
+     * @return void
      */
-    function __construct( $config = [] ) {
+    public function __construct( $config = [] ) {
       
-		/* PHP ERROR LOGGING */
+        /* PHP ERROR LOGGING */
         if ( \OWA\Core\Lib::inDebug() ) {
-	        
-	        \OWA\Module\Base\Classes\Error::phpErrorSettings();
+            
+            \OWA\Module\Base\Classes\Error::phpErrorSettings();
         }
         
         // Start time
@@ -80,10 +53,10 @@ class Caller extends \OWA\Core\Base {
         parent::__construct();
         
         // Log version debug
-        \OWA\Core\CoreAPI::debug(sprintf('*** Starting Open Web Analytics v%s. Running under PHP v%s (%s) ***', OWA_VERSION, PHP_VERSION, PHP_OS));
+        \OWA\Core\CoreAPI::debug(sprintf('*** Starting Open Web Analytics v%s. Running under PHP v%s (%s) ***', \OWA\Core\Env::version(), PHP_VERSION, PHP_OS));
         
         if ( array_key_exists('REQUEST_URI', $_SERVER ) ) {
-            \OWA\Core\CoreAPI::debug( 'Request URL:' . $_SERVER['REQUEST_METHOD'] .' '.$_SERVER['REQUEST_URI'] );
+            \OWA\Core\CoreAPI::debug( 'Request URL:' . ( $_SERVER['REQUEST_METHOD'] ?? '' ) .' '. \OWA\Core\Lib::redactUrlForLog( $_SERVER['REQUEST_URI'] ) );
         }
         
         if ( array_key_exists('HTTP_USER_AGENT', $_SERVER ) ) {
@@ -94,13 +67,40 @@ class Caller extends \OWA\Core\Base {
             \OWA\Core\CoreAPI::debug( 'Host: '.$_SERVER['HTTP_HOST'] );
         }
              
+        /*
+         * THE REQUEST AND THE SERVER'S ROLE, before anything is read from the
+         * database: a request the role does not serve, or a configuration it
+         * cannot run on, is refused here (ServerRole::bootProblem()), and a
+         * role without a database reads no stored settings.
+         */
+        $request_type = self::requestTypeFrom( $config );
+        $this->c->set( 'base', 'request_type', $request_type );
+
+        $problem = \OWA\Core\ServerRole::bootProblem( $request_type );
+
+        if ( $problem ) {
+
+            $this->e->setHandler();
+            \OWA\Core\ServerRole::refuse( $request_type, $problem );
+        }
+
         // load config values from DB
         // Applies config from db or cache
         // check here is needed for installs when the configuration table does not exist.
                
-        if ( $this->c->isConfigFilePresent() && ! \OWA\Core\CoreAPI::getSetting('base', 'useStaticConfigOnly') && ! defined( 'OWA_INSTALLING' ) )  {
+        if ( $this->c->isConfigFilePresent() && \OWA\Core\ServerRole::readsStoredSettings() && ! defined( 'OWA_INSTALLING' ) )  {
             
+            // The boot load itself: read from the config object it is loading into.
             $this->c->load( $this->c->get( 'base', 'configuration_id' ) );
+
+            // OWA_SECRET, once the stored schema version says Update106 has run.
+            $problem = \OWA\Core\ServerRole::settingsProblem( $this->c->get( 'base', 'schema_version' ) );
+
+            if ( $problem ) {
+
+                $this->e->setHandler();
+                \OWA\Core\ServerRole::refuse( $request_type, $problem );
+            }
         }
         
         // set timezone once config is loaded from DB.
@@ -108,17 +108,18 @@ class Caller extends \OWA\Core\Base {
 
         /* APPLY CALLER CONFIGURATION OVERRIDES */
         
-        // overrides all default and user config values except defined in the config file
-        // must come after user overides are applied
-        // This will apply configuration overirdes that are specified by the calling application.
-        // This is usually used by plugins to setup integration specific configuration values.
-	    $this->overloadConfig( $config );	
-        
+        // The calling application's values, usually an integration's own. They
+        // win over everything already in place: the defaults, the stored
+        // settings and the config-file constants (Settings::applyModuleOverrides()
+        // merges them over all three). So this comes after the stored settings
+        // are loaded.
+        $this->overloadConfig( $config );
+
         /* SET ERROR HANDLER */
 
         // Sets the correct mode of the error logger now that final config values are in place
         // This will flush buffered msgs that were thrown up untill this point
-        $this->e->setHandler($this->c->get('base', 'error_handler'));
+        $this->e->setHandler();
             
         /* LOAD SERVICE LAYER */
         $this->service = \OWA\Core\CoreAPI::serviceSingleton();
@@ -127,13 +128,6 @@ class Caller extends \OWA\Core\Base {
         // notify handlers of 'init' action
         $dispatch = \OWA\Core\CoreAPI::getEventDispatch();
         $dispatch->notify($dispatch->makeEvent('init'));
-        
-        /* SET SITE ID */
-        // needed in standalone installs where site_id is not set in config file.
-        // still needed??????
-        if (!empty($this->params['site_id'])) {
-            $this->c->set('base', 'site_id', $this->params['site_id']);
-        }
         
         // re-fetch the array now that overrides have been applied.
         // needed for backwards compatability
@@ -144,128 +138,99 @@ class Caller extends \OWA\Core\Base {
         $this->params = $this->service->request->getAllOwaParams();
     }
     
-    function handleRequestFromUrl()  {
-        
-        //$this->params = owa_lib::getRequestParams();
-        return $this->handleRequest();
-        
-    }
-    
-    
     /**
-     * Returns a configured javascript tracker for inclusion in your web page.
-     * You can pass an options array to control what the tracker will log.
-     * The options array is a key/value pair format like:
+     * The request type a caller names in its configuration (request_type, at
+     * the top or under 'base'); one that names none keeps the current one.
      *
-     * $options = array('do_not_log_pageview' => true);
-     *
-     * Option keys include: 'do_not_log_pageview', 'do_not_log_clicks', 'do_not_log_domstream'
-     *
-     * @param     $echo        bool     if true the function will echo. if false the tracker is returned asa string.
-     * @param    $options    array    an key value pair option array
-     * @return     $tag         string    the tracker javascript.
+     * @param array<mixed>|null $config
+     * @return string
      */
-    function placeHelperPageTags($echo = true, $options = array()) {
-        
-        if( ! \OWA\Core\CoreAPI::getRequestParam( 'is_robot' ) ) {
-        
-        
-            $t = new \OWA\Core\Template();
-            $t->set_template('js_helper_tags.php');
-                
-            $tracking_code = \OWA\Core\CoreAPI::getJsTrackerTag( $this->getSiteId(), $options );
-            $t->set('tracking_code', $tracking_code);
-            $tag = $t->fetch();
-            
-            if ($echo == false) {
-                return $tag;
-            } else {
-                echo $tag;
-            }
-        }
+    private static function requestTypeFrom( $config ) {
+
+        $config = (array) $config;
+        $type   = $config['base']['request_type'] ?? $config['request_type'] ?? null;
+
+        return $type !== null && $type !== '' ? (string) $type : \OWA\Core\RequestType::current();
     }
-    
-    // needed?
-    function handleHelperPageTagsRequest() {
-    
-        $params = array();
-        $params['do'] = 'base.helperPageTags';
-        return $this->handleRequest($params);
-    
-    }
-    
+
     /**
      * Handles OWA internal page/action requests
      *
-     * @return unknown
+     * @param  array<mixed>|null $caller_params
+     * @param  string            $action
+     * @return mixed
      */
-    function handleRequest($caller_params = null, $action = '') {
+    public function handleRequest($caller_params = null, $action = '') {
         
         return \OWA\Core\CoreAPI::handleRequest($caller_params, $action);
                         
     }
     
     /**
-     * Handles OWA internal page/action requests
+     * Handles OWA REST requests
      *
-     * @return unknown
+     * @return mixed
      */
-    function handleRestRequest() {
+    public function handleRestRequest() {
         
         return \OWA\Core\CoreAPI::handleRestRequest();
     }
     
-    function __destruct() {
+    /**
+     * @return void
+     */
+    public function __destruct() {
         
         $this->end_time = microtime(true);
         $total_time = $this->end_time - $this->start_time;
         \OWA\Core\CoreAPI::debug(sprintf('Total session time: %s',$total_time));
         \OWA\Core\CoreAPI::debug("Goodbye from OWA");
-        \OWA\Core\CoreAPI::profileDisplay();
     }
         
-    function setSetting($module, $name, $value) {
+    /**
+     * @param  string $module
+     * @param  string $name
+     * @param  mixed  $value
+     * @return void
+     */
+    public function setSetting($module, $name, $value) {
         
-        return \OWA\Core\CoreAPI::setSetting($module, $name, $value);
+        \OWA\Core\CoreAPI::setSetting($module, $name, $value);
     }
     
-    function getSetting($module, $name) {
+    /**
+     * @param  string $module
+     * @param  string $name
+     * @return mixed
+     */
+    public function getSetting($module, $name) {
         
         return \OWA\Core\CoreAPI::getSetting($module, $name);
     }
         
-    function setCurrentUser($role, $login_name = '') {
+    /**
+     * Make the current user an authenticated user of $role.
+     *
+     * @param  string $role
+     * @param  string $login_name the current user's user_id; '' leaves it as it is
+     * @return void
+     */
+    public function setCurrentUser($role, $login_name = '') {
         $cu = \OWA\Core\CoreAPI::getCurrentUser();
         $cu->setRole($role);
+
+        if ( (string) $login_name !== '' ) {
+
+            $cu->setUserData( 'user_id', (string) $login_name );
+        }
+
         $cu->setAuthStatus(true);
     }
     
-    function makeEvent($type = '') {
-    
-        $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
-        
-        if ($type) {
-            $event->setEventType($type);
-        }
-        
-        return $event;
-    }
-    
-    function setSiteId($site_id) {
-        
-        $this->site_id = $site_id;
-    }
-    
-    function getSiteId() {
-        
-        return $this->site_id;
-    }
-    
-    function setErrorHandler($mode) {
-        $this->e->setHandler($mode);
-    }
-    
-    function isOwaInstalled() {
+    /**
+     * @return bool
+     */
+    public function isOwaInstalled() {
         
         $version = \OWA\Core\CoreAPI::getSetting('base', 'schema_version');
         
@@ -276,13 +241,15 @@ class Caller extends \OWA\Core\Base {
         }
     }
     
-    function isEndpointEnabled($file_name) {
+    /**
+     * @param  string $file_name
+     * @return true|void nothing when the endpoint is disabled
+     */
+    public function isEndpointEnabled($file_name) {
         
         if ( ! $this->getSetting('base', 'disableAllEndpoints') ) {
-            $disabled_endpoints = $this->getSetting('base', 'disabledEndpoints');
-            \OWA\Core\CoreAPI::debug('Disabled endpoints:');
-            \OWA\Core\CoreAPI::debug($disabled_endpoints);
-            if ( ! in_array( $file_name, $disabled_endpoints ) ) {
+            $disabled_endpoints = self::endpointList( $this->getSetting('base', 'disabledEndpoints') );
+            if ( ! in_array( $file_name, $disabled_endpoints, true ) ) {
                 return true;
             } else {
                 \OWA\Core\CoreAPI::debug('This endpoint is disabled.');
@@ -291,35 +258,70 @@ class Caller extends \OWA\Core\Base {
     }
     
     /**
-	 * Used by owa_caller to override default config with values based to the caller.
-	 *
-	 */
+     * disabledEndpoints (OWA_DISABLED_ENDPOINTS) as a list: an array as it
+     * is, a string as one entry or a comma-separated list, anything else as
+     * none (endpointListProblem()).
+     *
+     * @param  mixed $value
+     * @return array<mixed>
+     */
+    public static function endpointList( $value ) {
+
+        if ( is_array( $value ) ) {
+
+            return $value;
+        }
+
+        if ( is_string( $value ) ) {
+
+            return array_values( array_filter( array_map( 'trim', explode( ',', $value ) ), static fn ( $name ) => $name !== '' ) );
+        }
+
+        return [];
+    }
+
+    /**
+     * Why a disabledEndpoints value is ignored, or null: one that is neither
+     * an array nor a string (nor unset).
+     *
+     * @param  mixed $value
+     * @return string|null
+     */
+    public static function endpointListProblem( $value ) {
+
+        if ( $value === null || is_array( $value ) || is_string( $value ) ) {
+
+            return null;
+        }
+
+        return sprintf( \OWA\Core\CoreAPI::t( 'OWA_DISABLED_ENDPOINTS is of type %s, not a list or a comma-separated string of entry points, so it is ignored and no entry point is turned off.' ),
+            get_debug_type( $value ) );
+    }
+
+    /**
+     * Used by owa_caller to override default config with values based to the caller.
+     *
+     * @param  array<mixed>|null $config module => overrides, or base's overrides alone
+     * @return void
+     */
     private function overloadConfig( $config ) {
-	    
-	    if ( ! empty( $config ) ) {
-	     
-		    if ( array_key_exists( 'base', $config ) ) {
-		     
-			     foreach ($config as $module => $values ) {
-				     
-				     $this->c->applyModuleOverrides( $module, $values );
-			     }
-			     
-			} else {
-				 
-				 $this->c->applyModuleOverrides('base', $config);
-			}
-			
-			\OWA\Core\CoreAPI::debug('Configuration overrides applied.');
-		}
+        
+        if ( ! empty( $config ) ) {
+         
+            if ( array_key_exists( 'base', $config ) ) {
+             
+                 foreach ($config as $module => $values ) {
+                     
+                     $this->c->applyModuleOverrides( $module, $values );
+                 }
+                 
+            } else {
+                 
+                 $this->c->applyModuleOverrides('base', $config);
+            }
+            
+            \OWA\Core\CoreAPI::debug('Configuration overrides applied.');
+        }
     }
 
-    
-    function restInPeace() {
-    
-        return false;
-    }
-    
 }
-
-?>

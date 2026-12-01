@@ -4,11 +4,8 @@ import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';
 /**
  * A command addressed to OWA is skipped, and makes no tracker (#858).
  *
- * Before the tracker became ES modules, ['OWA.addFilter', ...] reached a global
- * OWA. With no window.OWA, the queue read OWA as a tracker's name: it built a
- * second tracker called OWA, then skipped addFilter as a command that tracker
- * did not have. The queue offers no OWA commands, so the command is skipped,
- * and only that.
+ * 1.x took ['OWA.addFilter', ...]. 2.0 offers no OWA commands, so the command is
+ * skipped, and only that: OWA is not read as a tracker's name.
  */
 
 function installImageSpy() {
@@ -65,12 +62,12 @@ describe('a command addressed to OWA', () => {
         run([['siteB.setSiteId', 'site-b'], ['siteB.trackPageView']]);
 
         expect(typeof window.siteB.trackPageView).toBe('function');
-        expect(spy.sent.some((u) => /[?&]site_id=site-b/.test(u) && /event_type=base\.page_request/.test(u))).toBe(true);
+        expect(spy.sent.some((u) => /[?&]site=site-b/.test(u) && /[?&]e_t=page_view/.test(u))).toBe(true);
     });
 
     test('does not stop the page view', () => {
         run([['OWA.addFilter', 'tracker.log_event_properties', (props) => props], ['OWA.noSuchThing', 1]]);
 
-        expect(spy.sent.filter((u) => /event_type=base\.page_request/.test(u))).toHaveLength(1);
+        expect(spy.sent.filter((u) => /[?&]e_t=page_view/.test(u))).toHaveLength(1);
     });
 });

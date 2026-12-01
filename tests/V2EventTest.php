@@ -28,7 +28,7 @@ final class V2EventTest extends TestCase
         ];
 
         return \OWA\Module\Base\Classes\V2Event::id(
-            $a['site'], $a['visitor'], $a['session'], $a['ts'], $a['name']);
+            $a['site'], $a['visitor'], $a['session'], $a['ts'], $a['name'], $a['seq'] ?? null);
     }
 
     public function testTheSameInputsAlwaysDeriveTheSameId(): void
@@ -75,6 +75,36 @@ final class V2EventTest extends TestCase
     }
 
     /**
+     * Two beacons that reach the server in the same microsecond share every
+     * other input, so the tracker's sequence number is what separates them. A
+     * redelivered beacon carries the same one and still derives the same id.
+     */
+    public function testTheSequenceSeparatesTwoEventsAtOneInstant(): void
+    {
+        $this->assertNotSame($this->id(['name' => 'click', 'seq' => 28]), $this->id(['name' => 'click', 'seq' => 29]));
+        $this->assertSame($this->id(['name' => 'click', 'seq' => 28]), $this->id(['name' => 'click', 'seq' => '28']));
+    }
+
+    /**
+     * An event with no sequence -- an older tracker, a migrated v1 row -- keeps
+     * the id it always had, so ids already stored can still be derived.
+     */
+    public function testNoSequenceIsTheFiveInputFormula(): void
+    {
+        $five = \OWA\Core\Lib::wideStringGuid(self::SITE . self::VISITOR . self::SESSION . self::TS . 'page_view');
+
+        foreach ([null, 0, '', '0', 'x'] as $seq) {
+            $this->assertSame($five, $this->id(['seq' => $seq]), var_export($seq, true));
+        }
+    }
+
+    /** A name ending in digits is not the same event as a name and a sequence. */
+    public function testASequenceCannotPassForPartOfTheName(): void
+    {
+        $this->assertNotSame($this->id(['name' => 'goal_2', 'seq' => 8]), $this->id(['name' => 'goal_28']));
+    }
+
+    /**
      * 63 bits and always positive: the column is a signed BIGINT, and a
      * negative id would be stored but would not match on read-back under any
      * comparison a caller would think to write.
@@ -90,62 +120,6 @@ final class V2EventTest extends TestCase
             $this->assertLessThanOrEqual(PHP_INT_MAX, $id);
             $this->assertLessThan(1 << 62, $id >> 1, 'id must fit in 63 bits.');
         }
-    }
-
-    public function testV1TypesMapToTheV2Vocabulary(): void
-    {
-        $map = [
-            'base.page_request'       => 'page_view',
-            'base.first_page_request' => 'page_view',
-            'dom.click'               => 'click',
-            'ecommerce.transaction'   => 'purchase',
-            'track.action'            => 'custom_event',
-        ];
-
-        foreach ($map as $v1 => $v2) {
-            $this->assertSame($v2, \OWA\Module\Base\Classes\V2Event::name($v1));
-        }
-    }
-
-    /**
-     * A name already in the v2 vocabulary passes through untouched -- which is
-     * what lets the tracker send `scroll` or `file_download` without a line in
-     * the map for each.
-     */
-    public function testAV2NameIsNotRewritten(): void
-    {
-        foreach (['scroll', 'file_download', 'form_submit', 'user_engagement'] as $name) {
-            $this->assertSame($name, \OWA\Module\Base\Classes\V2Event::name($name));
-        }
-    }
-
-    /**
-     * An unmapped v1 name must not reach the column carrying a v1 namespace,
-     * or the dot would have to be special-cased everywhere downstream.
-     */
-    public function testAnUnmappedNamespacedNameIsFlattened(): void
-    {
-        $this->assertSame('dom_keypress', \OWA\Module\Base\Classes\V2Event::name('dom.keypress'));
-    }
-
-    public function testEventTypeFitsItsColumn(): void
-    {
-        foreach (\OWA\Module\Base\Classes\V2Event::TYPE_MAP as $name) {
-            $this->assertLessThanOrEqual(24, strlen($name),
-                'event_type is VARCHAR(24); a longer name would be trimmed and stop matching.');
-        }
-
-        foreach (['session_start', 'first_visit', 'user_engagement', 'view_search_results'] as $name) {
-            $this->assertLessThanOrEqual(24, strlen($name));
-        }
-    }
-
-    public function testDomstreamAndFeedRequestAreNotEvents(): void
-    {
-        $this->assertFalse(\OWA\Module\Base\Classes\V2Event::isStorable('dom.stream'),
-            'A recording chunk is an attachment to a page view, not an event.');
-        $this->assertFalse(\OWA\Module\Base\Classes\V2Event::isStorable('base.feed_request'));
-        $this->assertTrue(\OWA\Module\Base\Classes\V2Event::isStorable('base.page_request'));
     }
 
     public function testUrlSplitsIntoHostPathAndQuery(): void

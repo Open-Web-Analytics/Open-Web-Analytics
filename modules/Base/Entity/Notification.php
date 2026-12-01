@@ -23,7 +23,7 @@ namespace OWA\Module\Base\Entity;
  */
 class Notification extends \OWA\Core\Entity {
 
-    function __construct() {
+    public function __construct() {
 
         $this->setTableName('notification');
 
@@ -96,9 +96,9 @@ class Notification extends \OWA\Core\Entity {
          * paying for the derivation forever.
          *
          * TEXT, not VARCHAR(255), even though the value is short by design.
-         * How short is a TUNING decision -- EXCERPT_WORDS -- and this install
-         * runs with an empty sql_mode, so an excerpt that outgrew a VARCHAR
-         * would be truncated SILENTLY and mid-character rather than refused.
+         * How short is a TUNING decision -- EXCERPT_WORDS -- and a VARCHAR
+         * turns that tuning into a write failure the day someone raises it:
+         * under STRICT_ALL_TABLES an over-long excerpt is refused outright.
          * Making the column indifferent means the word count can be changed
          * later without anyone having to remember this column exists.
          */
@@ -121,5 +121,23 @@ class Notification extends \OWA\Core\Entity {
         // answerable, and because ordering by it would jumble a first fetch.
         $created_at = new \OWA\Module\Base\Classes\DbColumn( 'created_at', OWA_DTD_INT );
         $this->setProperty($created_at);
+
+        // info, warning, security or critical (NotificationManager::SEVERITIES);
+        // empty on a release announcement. Drives the bell's icon.
+        $severity = new \OWA\Module\Base\Classes\DbColumn( 'severity', OWA_DTD_VARCHAR255 );
+        $this->setProperty($severity);
+
+        /*
+         * What happened to the admin e-mail, written once by the process that
+         * raised the notification (NotificationManager::notify()): empty when
+         * none was asked for, else one of NotificationManager::EMAIL_*. Never
+         * retried, so this is a record, not a queue.
+         */
+        $email_status = new \OWA\Module\Base\Classes\DbColumn( 'email_status', OWA_DTD_VARCHAR255 );
+        $this->setProperty($email_status);
+
+        // When that e-mail was attempted; 0 when none was.
+        $emailed_at = new \OWA\Module\Base\Classes\DbColumn( 'emailed_at', OWA_DTD_INT );
+        $this->setProperty($emailed_at);
     }
 }

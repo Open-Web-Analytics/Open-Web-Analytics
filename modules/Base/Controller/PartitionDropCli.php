@@ -1,10 +1,5 @@
 <?php
 namespace OWA\Module\Base\Controller;
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
 /**
  * Drop fact-table partitions holding only data older than a cutoff.
  *
@@ -21,10 +16,63 @@ namespace OWA\Module\Base\Controller;
  *   cmd=partition-drop older-than=20260101    a date
  *   cmd=partition-drop older-than=12months    a period back from today
  *   cmd=partition-drop older-than=18m --dry-run
+ *   cmd=partition-drop older-than=2years only=raw         event data only
+ *   cmd=partition-drop older-than=12months only=cubes     every reporting cube only
+ *   cmd=partition-drop older-than=12months property=<id>  one Property's cube
+ *
+ * THE MANUAL PRUNE, not bound by the retention settings (Classes\Retention),
+ * which govern the scheduled partition-rotate. Raw and cubes are independent:
+ * a cube keeps months dropped from raw, and a rebuild leaves those months as
+ * built rather than emptying them (CubeRebuildCli). Months dropped from a cube
+ * are rebuilt from raw when its window is lengthened, as far back as raw holds.
  */
 class PartitionDropCli extends PartitionsCli {
 
-    function action() {
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
+
+        return [
+            'description' => 'Drops partitions holding only data older than a cutoff. A partition that straddles the cutoff is kept, and the command reports the date before which data no longer exists. Not bound by the retention settings.',
+            'arguments'   => [
+                'older-than' => [
+                    'type'        => 'date',
+                    'ago'         => true,
+                    'required'    => true,
+                    'description' => 'A date (yyyymmdd) or a period back from today, such as 12months, 18m or 2years.',
+                ],
+                'only' => [
+                    'type'        => 'select',
+                    'options'     => [ 'raw', 'cubes' ],
+                    'description' => 'Drop from the raw event tables only, or from every reporting cube only.',
+                ],
+                'property' => [
+                    'type'        => 'property',
+                    'description' => 'Drop only from this Property\'s cube.',
+                ],
+                'table' => [
+                    'type'        => 'string',
+                    'value'       => '<name>',
+                    'description' => 'Drop only from this table.',
+                ],
+                '--force' => [
+                    'type'        => 'flag',
+                    'description' => 'Proceed when every historical partition of a table would be dropped.',
+                ],
+                '--dry-run' => [
+                    'type'        => 'flag',
+                    'description' => 'Report what would be dropped, and change nothing.',
+                ],
+            ],
+        ];
+    }
+
+    /** See PartitionsCli::guardsAllHistory(). */
+    protected function guardsAllHistory() {
+
+        return true;
+    }
+
+    public function action() {
 
         if ( ! $this->assertPartitioningSupported() ) {
 
@@ -32,36 +80,37 @@ class PartitionDropCli extends PartitionsCli {
         }
 
         $db      = \OWA\Core\CoreAPI::dbSingleton();
-        $dry_run = (bool) $this->getParam( 'dry-run' );
-        $raw     = $this->getParam( 'older-than' );
+        $dry_run = $this->param( 'dry-run' );
+        $cutoff  = (string) $this->param( 'older-than' );
 
-        if ( ! $raw ) {
-
-            \OWA\Core\CoreAPI::notice(
-                'older-than is required: a date as yyyymmdd, or a period such as 12months, 18m, 2years, 90days.'
-            );
-
-            return;
-        }
-
-        $cutoff = $this->resolveCutoff( $raw );
-
-        if ( ! $cutoff ) {
-
-            \OWA\Core\CoreAPI::notice( sprintf(
-                'Could not read "%s" as a date or period. Use yyyymmdd, or 12months / 18m / 2years / 90days.', $raw
-            ) );
-
-            return;
-        }
-
-        \OWA\Core\CoreAPI::notice( sprintf( 'Retention cutoff: %s (from "%s").', $cutoff, $raw ) );
+        \OWA\Core\CoreAPI::notice( sprintf( 'Retention cutoff: %s.', $cutoff ) );
 
         $touched = 0;
 
-        foreach ( $this->factTables( $this->getParam( 'table' ) ?: null ) as $table ) {
+        $tables = $this->selectTables();
 
-            if ( ! $db->isPartitioned( $table ) ) {
+        if ( $tables === false ) {
+
+            return;
+        }
+
+        $unread = 0;
+
+        foreach ( $tables as $table ) {
+
+            $refused     = $db->queryErrorCount();
+            $partitioned = $db->isPartitioned( $table );
+
+            // Unread, not unpartitioned: a skip here kept data past the retention policy unsaid.
+            if ( $db->queryErrorCount() !== $refused ) {
+
+                $this->fail( sprintf( 'Could not read the partitions of %s; nothing was dropped from it.', $table ) );
+                $unread++;
+
+                continue;
+            }
+
+            if ( ! $partitioned ) {
 
                 \OWA\Core\CoreAPI::notice( sprintf( '%s is not partitioned; skipping.', $table ) );
 
@@ -74,9 +123,54 @@ class PartitionDropCli extends PartitionsCli {
         }
 
         // Skipping everything is not success -- see partition-rotate.
-        if ( ! $touched ) {
+        if ( ! $touched && ! $unread ) {
 
-            $this->refuse( 'Nothing to drop: no fact table is partitioned. Run cmd=partition-init first.' );
+            $this->refuse( 'Nothing to drop: no fact table is partitioned.' );
         }
+    }
+
+    /**
+     * The tables this prune covers: table=, only=raw or only=cubes, or property=.
+     *
+     * @return string[]|false false when the arguments were refused
+     */
+    protected function selectTables() {
+
+        $only     = (string) $this->param( 'only' );
+        $property = (string) $this->param( 'property' );
+        $tables   = $this->factTables( $this->param( 'table' ) );
+
+        if ( $property !== '' ) {
+
+            $cube = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property );
+
+            if ( ! $cube || ! in_array( $cube, $tables, true ) ) {
+
+                $this->refuse( sprintf( 'Property %s has no reporting cube.', $property ) );
+
+                return false;
+            }
+
+            return [ $cube ];
+        }
+
+        if ( $only === '' ) {
+
+            return $tables;
+        }
+
+        $keep = [];
+
+        foreach ( $tables as $table ) {
+
+            $is_cube = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table ) !== '';
+
+            if ( ( $only === 'cubes' ) === $is_cube ) {
+
+                $keep[] = $table;
+            }
+        }
+
+        return $keep;
     }
 }

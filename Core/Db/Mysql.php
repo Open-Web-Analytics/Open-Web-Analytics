@@ -1,28 +1,16 @@
 <?php
 namespace OWA\Core\Db;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 // The MySQL DDL vocabulary and schema introspection now live in the
 // MysqlDialect trait, shared with the PDO driver. `use` below is what defines
 // the OWA_DTD_* / OWA_SQL_* constants -- they are dialect, not transport.
 
+/**
+ * A row: column => value, every value a string or NULL.
+ *
+ * @phpstan-type Row array<string, string|null>
+ * @phpstan-import-type Bindings from \OWA\Core\Db
+ */
 class Mysql extends \OWA\Core\Db {
 
     use MysqlDialect;
@@ -40,7 +28,10 @@ class Mysql extends \OWA\Core\Db {
      */
     protected $connect_failed = false;
 
-    function connect() {
+    /**
+     * @return bool
+     */
+    public function connect() {
 
         if ( $this->connect_failed ) {
 
@@ -80,22 +71,14 @@ class Mysql extends \OWA\Core\Db {
 
             // A FAILED CONNECT IS NOT A CONNECTION.
             //
-            // mysqli_init() always returns an object, so `$this->connection`
-            // is truthy whether or not the connect below succeeds, and the
-            // guard at the end of this method -- which exists precisely to
-            // report a failure -- can never fire. What happened instead was
-            // that mysqli_set_charset() was called on a handle that was never
-            // connected, which in PHP 8 raises "mysqli object is not fully
-            // initialized": an Error, not an Exception, so query()'s catch does
-            // not see it either. A refused connection therefore took out the
-            // whole request with an uncaught fatal rather than degrading.
+            // mysqli_init() always returns an object, so `$this->connection` is truthy
+            // whether or not the connect below succeeds. mysqli_set_charset() on a handle
+            // that never connected raises "mysqli object is not fully initialized" in
+            // PHP 8 -- an Error, not an Exception, so query()'s catch does not see it, and
+            // a refused connection would take out the whole request.
             //
-            // Observed in production: RDS refused a connection for a few
-            // seconds and every page and tracking request during that window
-            // fataled instead of logging and moving on.
-            //
-            // So the return value decides, and the dead handle is released
-            // before anything can touch it.
+            // So the return value decides, and the dead handle is released before anything
+            // can touch it.
             $connected = mysqli_real_connect(
                 $this->connection,
                 $host,
@@ -125,14 +108,7 @@ class Mysql extends \OWA\Core\Db {
             // declared -- so these must not be allowed to drift apart.
             $encoding = $this->connectionCharacterEncoding();
 
-            if (function_exists('mysqli_set_charset')) {
-
-                mysqli_set_charset($this->connection, $encoding );
-
-            } else {
-
-                $this->query( sprintf( "SET NAMES '%s'", $encoding ) );
-            }
+            mysqli_set_charset($this->connection, $encoding );
 
             // Session sql_mode. Historically a hardcoded "" here, which disables
             // strict mode; now sourced from the dialect so it can be raised per
@@ -141,7 +117,7 @@ class Mysql extends \OWA\Core\Db {
 
             if ( $mode !== null ) {
 
-                $this->query( sprintf( "SET SESSION sql_mode='%s'", $this->prepare( $mode ) ) );
+                $this->query( 'SET SESSION sql_mode = ?', [ (string) $mode ] );
             }
 
         }
@@ -164,18 +140,16 @@ class Mysql extends \OWA\Core\Db {
      * Database Query
      *
      * @param     string $sql
+     * @param     Bindings $params
+     * @return    \mysqli_result|bool  true for a statement with no result set
      * @access     public
      *
      */
-    function query( $sql, array $params = array() ) {
+    public function query( $sql, array $params = [] ) {
   
           if ( $this->connection_status == false) {
 
-              \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
-
               $connected = $this->connect();
-
-              \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
 
                 // Without a connection there is nothing to run the query
                 // against, and every mysqli_* call below would raise on the
@@ -191,11 +165,11 @@ class Mysql extends \OWA\Core\Db {
                 }
           }
   
-          \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
-
         $this->e->debug(sprintf('Query: %s', $sql));
 
-        $this->result = array();
+        $this->num_queries++;
+
+        $this->result = [];
 
         $this->new_result = '';
 
@@ -204,31 +178,31 @@ class Mysql extends \OWA\Core\Db {
             mysqli_free_result($this->new_result);
         }
 
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__, $sql);
+        // A bound statement's count is only cleared when someone reads it, so
+        // one nobody read would otherwise be reported for the NEXT statement --
+        // an unbound DELETE after a bound INSERT answered the INSERT's 1.
+        $this->rows_affected = null;
 
        try {
         $result = $params
               ? $this->executeBound( $sql, $params )
               : @mysqli_query( $this->connection, $sql );
     
-            \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
-            // Log Errors
-    
-            if ( mysqli_errno( $this->connection ) ) {
-    
+            // Log Errors. A bound statement's error is on the statement, not
+            // the connection, and executeBound() logs it before closing the
+            // statement; only an unbound query is checked here.
+
+            if ( ! $params && mysqli_errno( $this->connection ) ) {
+
                 $errno = mysqli_errno( $this->connection );
 
                 $this->logQueryError(
                     sprintf( '(%s) %s', $errno, mysqli_error( $this->connection ) ),
                     $sql,
-                    // mysqli reports the vendor code only. 1062 duplicate entry,
-                    // 1452/1451 foreign key -- the same class SQLSTATE 23000
-                    // covers for the PDO driver.
-                    in_array( (int) $errno, array( 1062, 1451, 1452 ), true )
+                    self::isConstraintErrno( $errno )
                 );
             }
     
-            \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
         } catch(\Exception $e) {
             $result = false;
            $this->e->debug(
@@ -244,7 +218,10 @@ class Mysql extends \OWA\Core\Db {
         return $this->new_result;
     }
 
-    function close() {
+    /**
+     * @return void
+     */
+    public function close() {
 
         // mysqli_close() on a handle that is already closed raises an Error in
         // PHP 8, and @ cannot suppress an Error. Db::__destruct() closes when
@@ -274,10 +251,10 @@ class Mysql extends \OWA\Core\Db {
      * the rest of OWA expects strings.
      *
      * @param  string $sql
-     * @param  array  $params
-     * @return \Generator
+     * @param  Bindings $params
+     * @return \Generator<int, Row, mixed, void>
      */
-    function get_result_iterator( $sql, array $params = array() ) {
+    public function get_result_iterator( $sql, array $params = [] ) {
 
         if ( $sql ) {
 
@@ -296,25 +273,68 @@ class Mysql extends \OWA\Core\Db {
     }
 
     /**
+     * The rows streamed from the server (MYSQLI_USE_RESULT): see
+     * Db::get_unbuffered_iterator(). An error while reading is checked once
+     * the rows stop, since mysqli_fetch_assoc() answers null for it as for
+     * the end.
+     *
+     * @param  string $sql
+     * @return \Generator<int, Row, mixed, void>
+     */
+    public function get_unbuffered_iterator( $sql ) {
+
+        if ( ! $this->connection_status && ! $this->connect() ) {
+
+            return;
+        }
+
+        $this->e->debug( sprintf( 'Query (unbuffered): %s', $sql ) );
+        $this->num_queries++;
+
+        $result = @mysqli_query( $this->connection, $sql, MYSQLI_USE_RESULT );
+
+        if ( ! $result instanceof \mysqli_result ) {
+
+            $this->logQueryError( sprintf( '(%s) %s', mysqli_errno( $this->connection ), mysqli_error( $this->connection ) ), $sql );
+
+            return;
+        }
+
+        try {
+
+            while ( $row = mysqli_fetch_assoc( $result ) ) {
+
+                yield $this->stringifyRow( $row );
+            }
+
+            if ( mysqli_errno( $this->connection ) ) {
+
+                $this->logQueryError( sprintf( '(%s) %s', mysqli_errno( $this->connection ), mysqli_error( $this->connection ) ), $sql );
+            }
+
+        } finally {
+
+            mysqli_free_result( $result );
+        }
+    }
+
+    /**
      * Fetch result set array
      *
      * Null, not an empty array, when there is nothing to return -- no rows, or
-     * a query that failed. Callers have always had to allow for that, so the
-     * behaviour is left alone and the type is corrected to match it: returning
-     * an array instead would silently change what `=== null` sees.
+     * a query that failed. Callers test `=== null`.
      *
      * @param     string $sql
-     * @return     array|null
+     * @param     Bindings $params
+     * @return     list<Row>|null
      * @access  public
      */
-    function get_results( $sql, array $params = array() ) {
+    public function get_results( $sql, array $params = [] ) {
 
         if ( $sql ) {
 
             $this->query($sql, $params);
         }
-
-        //$this->result = array();
 
         if (!$this->new_result) {
             return null;
@@ -346,9 +366,10 @@ class Mysql extends \OWA\Core\Db {
      * value, because "no row" has always been a normal answer.
      *
      * @param string $sql
-     * @return array|null
+     * @param Bindings $params
+     * @return Row|null
      */
-    function get_row($sql, array $params = array()) {
+    public function get_row($sql, array $params = []) {
 
         $result = $this->query($sql, $params);
 
@@ -365,20 +386,20 @@ class Mysql extends \OWA\Core\Db {
      *
      * mysqli is inconsistent with itself: mysqli_query() yields strings, while a
      * PREPARED statement fetched via mysqli_stmt_get_result() yields native PHP
-     * types under mysqlnd. Introducing bound parameters therefore changed the
-     * type of every value the builder returns -- '0' became 0 -- which breaks
-     * === comparisons across the codebase and would change the REST API's JSON,
-     * serialising counts as numbers instead of quoted strings.
+     * types under mysqlnd -- '0' becomes 0 -- which would break === comparisons
+     * across the codebase and change the REST API's JSON.
      *
      * MYSQLI_OPT_INT_AND_FLOAT_NATIVE is the documented switch for this and has
-     * NO EFFECT here (mysqlnd 8.2, set before real_connect -- verified both
-     * orderings), so the coercion is explicit. PDO's ATTR_STRINGIFY_FETCHES does
-     * the same job on the other driver, and DbDriverSqlParityTest compares the
-     * two drivers' rows so they cannot drift apart again.
+     * NO EFFECT here (mysqlnd 8.2, set before real_connect), so the coercion is
+     * explicit. PDO's ATTR_STRINGIFY_FETCHES does the same job on the other
+     * driver, and DbDriverSqlParityTest compares the two drivers' rows.
      *
      * NULL IS PRESERVED. A blanket (string) cast turns NULL into '', which is a
      * different value -- OWA stores real NULLs and distinguishes them from empty
      * strings.
+     *
+     * @param  array<string, int|float|string|null>|false|null $row  as mysqli fetched it
+     * @return Row|false|null  a non-array as it came
      */
     protected function stringifyRow( $row ) {
 
@@ -412,10 +433,10 @@ class Mysql extends \OWA\Core\Db {
      * Value-content sanitization for untrusted request fields belongs at
      * the request-container / controller layer, not here.
      *
-     * @param string $string
-     * @return string
+     * @param string|null $string
+     * @return string|null  null for null
      */
-    function prepare( $string ) {
+    public function prepare( $string ) {
         if(is_null($string)){
             return $string;
         }
@@ -425,6 +446,36 @@ class Mysql extends \OWA\Core\Db {
 
         return mysqli_real_escape_string( $this->connection, $string );
 
+    }
+
+    /**
+     * Whether a mysqli error number means a key or foreign key stopped the
+     * statement. mysqli reports the vendor code only: 1062 duplicate entry,
+     * 1451/1452 foreign key -- the class SQLSTATE 23000 covers for PDO.
+     *
+     * @param  int|string $errno
+     * @return bool
+     */
+    protected static function isConstraintErrno( $errno ) {
+
+        return in_array( (int) $errno, [ 1062, 1451, 1452 ], true );
+    }
+
+    /**
+     * Log a bound statement mysqli refused, from the error it reported.
+     *
+     * @param  int    $errno
+     * @param  string $error
+     * @param  string $sql
+     * @return void
+     */
+    protected function logBoundRefusal( $errno, $error, $sql ) {
+
+        $this->logQueryError(
+            $errno ? sprintf( '(%s) %s', $errno, $error ) : 'mysqli refused the statement without an error number',
+            $sql,
+            self::isConstraintErrno( $errno )
+        );
     }
 
     /**
@@ -438,6 +489,13 @@ class Mysql extends \OWA\Core\Db {
      * a statement with no result set, false on failure. get_results() and
      * get_row() then behave identically whether or not parameters were used.
      *
+     * LOGS ITS OWN FAILURES. A prepared statement's error is on the statement,
+     * not the connection, and is gone once the statement is closed, so query()
+     * cannot see it afterwards -- and every entity create() and update() is a
+     * bound statement.
+     *
+     * @param  string $sql
+     * @param  Bindings $params
      * @return \mysqli_result|bool
      */
     protected function executeBound( $sql, array $params ) {
@@ -446,11 +504,13 @@ class Mysql extends \OWA\Core\Db {
 
         if ( ! $statement ) {
 
+            $this->logBoundRefusal( mysqli_errno( $this->connection ), mysqli_error( $this->connection ), $sql );
+
             return false;
         }
 
         $types  = '';
-        $values = array();
+        $values = [];
 
         foreach ( $params as $value ) {
 
@@ -476,12 +536,16 @@ class Mysql extends \OWA\Core\Db {
         // Spread from a variable: bind_param takes references.
         if ( ! @mysqli_stmt_bind_param( $statement, $types, ...$values ) ) {
 
+            $this->logBoundRefusal( mysqli_stmt_errno( $statement ), mysqli_stmt_error( $statement ), $sql );
+
             @mysqli_stmt_close( $statement );
 
             return false;
         }
 
         if ( ! @mysqli_stmt_execute( $statement ) ) {
+
+            $this->logBoundRefusal( mysqli_stmt_errno( $statement ), mysqli_stmt_error( $statement ), $sql );
 
             @mysqli_stmt_close( $statement );
 
@@ -507,7 +571,10 @@ class Mysql extends \OWA\Core\Db {
         return $result;
     }
 
-    function getAffectedRows() {
+    /**
+     * @return int|string  a string past PHP_INT_MAX
+     */
+    public function getAffectedRows() {
 
         // A bound statement's affected-row count is captured at execute time
         // (see executeBound) because the statement handle is closed immediately;
@@ -524,5 +591,3 @@ class Mysql extends \OWA\Core\Db {
         return mysqli_affected_rows( $this->connection );
     }
 }
-
-?>

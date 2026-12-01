@@ -1,5 +1,6 @@
 {
     "title": "Referring Search Terms",
+    "description": "Sessions from organic search by the search terms that brought them and the search engine.",
     "widgets": [
         {
             "type": "trend",
@@ -8,21 +9,25 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {visits.formatted} visits from search engines."
+            }
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "referralSearchTerms",
-                "sort": "visits-",
+                "dimensions": "sessionSearchTerms,sessionSource",
+                "sort": "sessions-",
                 "resultsPerPage": 30
             }
         }
     ],
     "settings": {
-        "constraints": "medium==organic-search"
+        "constraints": [
+            {
+                "dimension": "sessionChannel",
+                "value": "Organic Search"
+            }
+        ]
     }
 }

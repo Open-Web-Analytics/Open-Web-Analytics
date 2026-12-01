@@ -2,34 +2,17 @@
 
 namespace OWA\Core;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
 /**
- * A short-lived, scoped credential for the heatmap overlay and domstream
- * player.
+ * A short-lived, scoped credential for an overlay: the heatmap, or one a
+ * module registers.
  *
- * Those two run on the *tracked* site and fetch from the OWA origin, so they
+ * Overlays run on the *tracked* site and fetch from the OWA origin, so they
  * cannot use a session cookie -- it would be a third-party cookie, which
  * browsers increasingly refuse -- and they cannot send an Authorization header
  * without turning a simple cross-origin GET into a preflighted one. The
  * credential therefore has to travel in the URL, and the question is only what
- * it is worth to whoever reads it there.
- *
- * Previously it was the signed-in user's **apiKey**, which is long-lived and
- * carries that user's whole account. This carries one user, one endpoint, one
- * resource, and expires in minutes.
+ * it is worth to whoever reads it there: one user, one endpoint, one resource,
+ * and it expires in minutes.
  *
  * Stateless by design: verification recomputes the signature rather than
  * looking the token up, so there is no table, no schema version to bump and no
@@ -40,8 +23,8 @@ namespace OWA\Core;
  * The token names an action and a resource, so it looks as though the overlay
  * could build its own request URL and the fragment could carry the token alone.
  * It cannot: the tracker's base URL is where it *logs*, and OWA supports split
- * deployment on purpose (independent logger/API endpoints, RemoteQueue,
- * OWA_USE_STATIC_CONFIG_ONLY for a logging-only node). The reporting origin is
+ * deployment on purpose (independent logger/API endpoints, server roles: a
+ * collector that only receives beacons, an api elsewhere). The reporting origin is
  * the only party that knows where reporting lives. See the note on
  * Template::makeOverlayApiLink().
  */
@@ -57,6 +40,19 @@ class OverlayToken {
     const DEFAULT_TTL = 300;
 
     /**
+     * Request parameters a token is also bound to, beside its action and
+     * resource: the Profile and Property, what it may ask of them, and the
+     * dates it may ask about. A key absent when the token was minted must be
+     * absent from the request.
+     *
+     * It sits in the URL fragment on the tracked site, where any other script on
+     * that page can read it, so it answers only the query it was minted for.
+     */
+    const SCOPE = [ 'siteId', 'propertyId', 'metrics', 'dimensions',
+        'period', 'startDate', 'endDate', 'startTime', 'endTime',
+        'compare', 'compareStartDate', 'compareEndDate' ];
+
+    /**
      * Mints a token authorising exactly one action on one resource.
      *
      * The resource is named by the request parameter that carries it, so the
@@ -69,17 +65,27 @@ class OverlayToken {
      * @param    string    $resourceKey    the request param naming the resource
      * @param    string    $resource    the one value of that param this permits
      * @param    int        $ttl        lifetime in seconds
+     * @param    array<string, string> $scope SCOPE key => the request value it is bound to;
+     *                                       an absent key is bound to ''
      * @return    string    a URL-safe token
      */
-    public static function mint( $userId, $action, $resourceKey, $resource, $ttl = self::DEFAULT_TTL ) {
+    public static function mint( $userId, $action, $resourceKey, $resource, $ttl = self::DEFAULT_TTL, array $scope = [] ) {
 
-        $claims = array(
+        $bound = [];
+
+        foreach ( self::SCOPE as $key ) {
+
+            $bound[ $key ] = (string) ( $scope[ $key ] ?? '' );
+        }
+
+        $claims = [
             'user_id'      => (string) $userId,
             'action'       => (string) $action,
             'resource_key' => (string) $resourceKey,
             'resource'     => (string) $resource,
+            'scope'        => $bound,
             'exp'          => time() + (int) $ttl,
-        );
+        ];
 
         $payload = self::encode( $claims );
 
@@ -90,8 +96,9 @@ class OverlayToken {
      * Returns the token's claims, or null if it is not a token this
      * installation minted, or has expired.
      *
-     * @param    string    $token
-     * @return    array|null
+     * @param    mixed     $token     as the request carried it: only a string can be one
+     * @return    array<string, mixed>|null user_id, action, resource_key, resource, scope
+     *                                      and exp, as the token's JSON carried them
      */
     public static function verify( $token ) {
 
@@ -128,7 +135,7 @@ class OverlayToken {
             return null;
         }
 
-        foreach ( array( 'user_id', 'action', 'resource_key', 'resource', 'exp' ) as $required ) {
+        foreach ( [ 'user_id', 'action', 'resource_key', 'resource', 'scope', 'exp' ] as $required ) {
 
             if ( ! array_key_exists( $required, $claims ) ) {
 
@@ -149,7 +156,7 @@ class OverlayToken {
      *
      * The scope check is the security-critical half of the design: a token that
      * authenticates a user without constraining what they may reach is no
-     * better than the apiKey it replaces.
+     * better than a long-lived API key.
      *
      * @param    string    $token
      * @param    string    $action        the 'do' the request is asking for
@@ -179,12 +186,32 @@ class OverlayToken {
             return false;
         }
 
-        return hash_equals( (string) $claims['resource'], $submitted );
+        if ( ! hash_equals( (string) $claims['resource'], $submitted ) ) {
+
+            return false;
+        }
+
+        // Each scoped parameter as the token was made for, absent included: a
+        // token minted without a propertyId does not accept one.
+        foreach ( self::SCOPE as $key ) {
+
+            $bound = (string) ( ( (array) $claims['scope'] )[ $key ] ?? '' );
+
+            if ( ! hash_equals( $bound, (string) call_user_func( $paramReader, $key ) ) ) {
+
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
      * The signature covers the whole payload, so every claim in it -- the user,
      * the action, the resource and the expiry alike -- is uneditable in a URL.
+     *
+     * @param  string $payload
+     * @return string
      */
     private static function sign( $payload ) {
 
@@ -193,6 +220,9 @@ class OverlayToken {
         ), '+/', '-_' ), '=' );
     }
 
+    /**
+     * @return string
+     */
     private static function key() {
 
         // The install's nonce secret, reused rather than adding another
@@ -201,11 +231,19 @@ class OverlayToken {
         return (string) \OWA\Core\CoreAPI::getSalt( 'nonce' );
     }
 
+    /**
+     * @param  array<string, mixed> $claims
+     * @return string
+     */
     private static function encode( array $claims ) {
 
         return rtrim( strtr( base64_encode( json_encode( $claims ) ), '+/', '-_' ), '=' );
     }
 
+    /**
+     * @param  string $payload
+     * @return string '' when it is not base64
+     */
     private static function decode( $payload ) {
 
         return (string) base64_decode( strtr( $payload, '-_', '+/' ), true );

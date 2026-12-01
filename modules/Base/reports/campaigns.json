@@ -1,5 +1,6 @@
 {
     "title": "Campaigns",
+    "description": "Sessions by attributed campaign, for sessions credited to a campaign.",
     "widgets": [
         {
             "type": "trend",
@@ -8,30 +9,30 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {visits.formatted} visits from campaigns."
+            }
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "campaign",
-                "sort": "visits-",
+                "dimensions": "attributedCampaign,attributedSourceMedium",
+                "sort": "sessions-",
                 "resultsPerPage": 30
-            },
-            "link": {
-                "linkColumn": "campaign",
-                "template": {
-                    "do": "base.report",
-                    "reportId": "campaign-detail",
-                    "campaign": "%s"
-                },
-                "valueColumns": "campaign"
             }
         }
     ],
     "settings": {
-        "constraints": "campaign!=null"
+        "constraints": [
+            {
+                "dimension": "attributedCampaign",
+                "operator": "notEmpty"
+            },
+            {
+                "dimension": "attributedCampaign",
+                "operator": "!~",
+                "value": "^[(](direct|organic|ai-agent|referral)[)]$"
+            }
+        ]
     }
 }

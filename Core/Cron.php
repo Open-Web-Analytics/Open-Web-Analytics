@@ -1,10 +1,5 @@
 <?php
 namespace OWA\Core;
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
 /**
  * Cron expressions, and deciding whether a schedule is due.
  *
@@ -29,23 +24,28 @@ namespace OWA\Core;
  * a gap leaves the same state as three would have. A job that processes
  * "yesterday's data" is incremental and must not be registered without being
  * made convergent first.
+ *
+ * CronFields: parse()'s five sets of permitted values, minute to day-of-week,
+ * each sorted and unique.
+ *
+ * @phpstan-type CronFields list<list<int>>
  */
 class Cron {
 
     /** Minute, hour, day-of-month, month, day-of-week. */
-    const FIELDS = array(
-        array( 0, 59 ),   // minute
-        array( 0, 23 ),   // hour
-        array( 1, 31 ),   // day of month
-        array( 1, 12 ),   // month
-        array( 0, 6 ),    // day of week, 0 = Sunday
-    );
+    const FIELDS = [
+        [ 0, 59 ],   // minute
+        [ 0, 23 ],   // hour
+        [ 1, 31 ],   // day of month
+        [ 1, 12 ],   // month
+        [ 0, 6 ],    // day of week, 0 = Sunday
+    ];
 
     /**
      * The standard vixie-cron shorthands, so the readable forms are not an
      * invention of ours that operators have to learn.
      */
-    const ALIASES = array(
+    const ALIASES = [
         '@yearly'   => '0 0 1 1 *',
         '@annually' => '0 0 1 1 *',
         '@monthly'  => '0 0 1 * *',
@@ -53,7 +53,7 @@ class Cron {
         '@daily'    => '0 0 * * *',
         '@midnight' => '0 0 * * *',
         '@hourly'   => '0 * * * *',
-    );
+    ];
 
     /**
      * A daily expression at a minute and hour derived from `$seed`.
@@ -90,7 +90,101 @@ class Cron {
     }
 
     /**
-     * How far back nextDueSince() will look for an unsatisfied occurrence.
+     * A weekly expression at a weekday, hour and minute derived from `$seed`.
+     *
+     * The weekly counterpart of dailySpreadFor(), for the same reason:
+     * `@weekly` is Sunday at midnight on every install at once. The weekday
+     * comes from a third slice of the digest, independent of the other two.
+     *
+     * @param string $seed something stable and install-specific
+     * @return string a five-field cron expression
+     */
+    public static function weeklySpreadFor( $seed ) {
+
+        $digest = md5( (string) $seed );
+
+        $minute  = hexdec( substr( $digest, 0, 6 ) ) % 60;
+        $hour    = hexdec( substr( $digest, 6, 6 ) ) % 24;
+        $weekday = hexdec( substr( $digest, 12, 6 ) ) % 7;
+
+        return sprintf( '%d %d * * %d', $minute, $hour, $weekday );
+    }
+
+    /**
+     * Every N hours, at a minute and an hour offset this install keeps.
+     *
+     * For a job that runs more than once a day: the release check runs every
+     * hour (an interval of 1, every hour at the install's minute). Seeded as
+     * dailySpreadFor() is, and for its reason: installs must not all ask a
+     * third party at the same instant.
+     *
+     * @param string $seed  something stable and install-specific
+     * @param int    $hours hours between runs; must divide 24
+     * @return string a five-field cron expression
+     */
+    public static function hourlySpreadFor( $seed, $hours = 6 ) {
+
+        $hours = max( 1, min( 24, (int) $hours ) );
+
+        if ( 24 % $hours !== 0 ) {
+
+            $hours = 6;
+        }
+
+        $digest = md5( (string) $seed );
+        $minute = hexdec( substr( $digest, 0, 6 ) ) % 60;
+        $offset = hexdec( substr( $digest, 6, 6 ) ) % $hours;
+
+        if ( $hours === 1 ) {
+
+            return sprintf( '%d * * * *', $minute );
+        }
+
+        return sprintf( '%d %s * * *', $minute, implode( ',', range( $offset, 23, $hours ) ) );
+    }
+
+    /**
+     * Every N minutes, at an offset this install keeps.
+     *
+     * The frequent counterpart of dailySpreadFor(), and spread for the local
+     * reason rather than the remote one: several OWA installs commonly share
+     * one database server, so a job on `0,15,30,45` would have all of them
+     * reach for the same server at the same instant, four times an hour.
+     *
+     * Seeded the same way and for the same reason -- the scheduler decides
+     * whether a job is due by comparing the occurrence it last satisfied
+     * against the expression, so an expression that changed between runs would
+     * leave a job either firing repeatedly or never being due again.
+     *
+     * @param string $seed     something stable and install-specific
+     * @param int    $interval minutes between runs; must divide 60
+     * @return string a five-field cron expression
+     */
+    public static function minutelySpreadFor( $seed, $interval = 15 ) {
+
+        $interval = max( 1, min( 60, (int) $interval ) );
+
+        // Anything that does not divide the hour would make the last gap of
+        // each hour a different length from the others.
+        if ( 60 % $interval !== 0 ) {
+
+            $interval = 15;
+        }
+
+        $offset  = hexdec( substr( md5( (string) $seed ), 0, 6 ) ) % $interval;
+        $minutes = [];
+
+        for ( $minute = $offset; $minute < 60; $minute += $interval ) {
+
+            $minutes[] = $minute;
+        }
+
+        return sprintf( '%s * * * *', implode( ',', $minutes ) );
+    }
+
+    /**
+     * How many days previousMatch() walks back, and nextAfter() forward, for an
+     * occurrence.
      *
      * A job that has not run in years should still run once, but walking minute
      * by minute back to 1970 to discover that is pointless: the answer is the
@@ -107,7 +201,7 @@ class Cron {
      * back to a default, which would run something on a cadence nobody chose.
      *
      * @param string $expr
-     * @return array|null  five arrays of ints, or null
+     * @return CronFields|null
      */
     public static function parse( $expr ) {
 
@@ -136,7 +230,7 @@ class Cron {
             return null;
         }
 
-        $parsed = array();
+        $parsed = [];
 
         foreach ( $fields as $i => $field ) {
 
@@ -161,11 +255,11 @@ class Cron {
      * @param string $field
      * @param int    $min
      * @param int    $max
-     * @return array|null  sorted, unique ints within [$min,$max]
+     * @return list<int>|null  sorted, unique ints within [$min,$max]
      */
     protected static function parseField( $field, $min, $max ) {
 
-        $values = array();
+        $values = [];
 
         foreach ( explode( ',', $field ) as $part ) {
 
@@ -249,9 +343,9 @@ class Cron {
      * cron's own rule and surprises everyone who has not met it: `0 0 1 * 1`
      * means "the 1st, and every Monday", not "Mondays that fall on the 1st".
      *
-     * @param array  $parsed
-     * @param int    $when      unix timestamp
-     * @param string $timezone
+     * @param CronFields $parsed
+     * @param int        $when      unix timestamp
+     * @param string     $timezone
      * @return bool
      */
     public static function matches( array $parsed, $when, $timezone ) {
@@ -282,20 +376,6 @@ class Cron {
     }
 
     /**
-     * Is this schedule due, given the occurrence its last run satisfied?
-     *
-     * @param array    $parsed
-     * @param int|null $last_slot  epoch of the last satisfied occurrence; 0/null if never
-     * @param int      $now
-     * @param string   $timezone
-     * @return bool
-     */
-    public static function isDue( array $parsed, $last_slot, $now, $timezone ) {
-
-        return self::dueSlot( $parsed, $last_slot, $now, $timezone ) !== null;
-    }
-
-    /**
      * The occurrence that is due and unsatisfied, or null.
      *
      * The most recent matching minute at or before $now that is later than
@@ -303,10 +383,10 @@ class Cron {
      * idempotent within its occurrence: every later tick in the same period
      * computes the same slot, finds it satisfied, and does nothing.
      *
-     * @param array    $parsed
-     * @param int|null $last_slot
-     * @param int      $now
-     * @param string   $timezone
+     * @param CronFields $parsed
+     * @param int|null   $last_slot
+     * @param int        $now
+     * @param string     $timezone
      * @return int|null
      */
     public static function dueSlot( array $parsed, $last_slot, $now, $timezone ) {
@@ -328,9 +408,9 @@ class Cron {
      * last run would otherwise walk 43,200 minutes on every tick, which at a
      * tick a minute is quadratic and would dominate the dispatcher.
      *
-     * @param array  $parsed
-     * @param int    $when
-     * @param string $timezone
+     * @param CronFields $parsed
+     * @param int        $when
+     * @param string     $timezone
      * @return int|null
      */
     public static function previousMatch( array $parsed, $when, $timezone ) {
@@ -380,9 +460,9 @@ class Cron {
     /**
      * The next matching minute strictly after $when. For reporting only.
      *
-     * @param array  $parsed
-     * @param int    $when
-     * @param string $timezone
+     * @param CronFields $parsed
+     * @param int        $when
+     * @param string     $timezone
      * @return int|null
      */
     public static function nextAfter( array $parsed, $when, $timezone ) {
@@ -431,7 +511,7 @@ class Cron {
      * cron's own rule and surprises everyone who has not met it: `0 0 1 * 1`
      * means "the 1st, and every Monday", not "Mondays that fall on the 1st".
      *
-     * @param array              $parsed
+     * @param CronFields         $parsed
      * @param \DateTimeImmutable $day
      * @return bool
      */
@@ -469,24 +549,51 @@ class Cron {
 
         $expr = strtolower( trim( (string) $expr ) );
 
-        $words = array(
-            '@yearly'   => 'yearly, on 1 January',
-            '@annually' => 'yearly, on 1 January',
+        $words = [
+            '@yearly'   => 'yearly, on 1 January at 00:00',
+            '@annually' => 'yearly, on 1 January at 00:00',
             '@monthly'  => 'monthly, on the 1st at 00:00',
             '@weekly'   => 'weekly, on Sunday at 00:00',
             '@daily'    => 'daily at 00:00',
             '@midnight' => 'daily at 00:00',
             '@hourly'   => 'hourly, on the hour',
-        );
+        ];
 
         if ( isset( $words[ $expr ] ) ) {
 
             return $words[ $expr ];
         }
 
+        if ( $expr === '* * * * *' ) {
+
+            return 'every minute';
+        }
+
         if ( preg_match( '#^\*/(\d+) \* \* \* \*$#', $expr, $m ) ) {
 
             return sprintf( 'every %d minutes', (int) $m[1] );
+        }
+
+        /*
+         * A spread every-N-minutes job (minutelySpreadFor()) is a minute list
+         * at an even step from an offset: '1,6,11,...,56 * * * *' is every 5
+         * minutes, from :01.
+         */
+        if ( preg_match( '#^(\d+(?:,\d+)+) \* \* \* \*$#', $expr, $m ) ) {
+
+            $minutes = array_map( 'intval', explode( ',', $m[1] ) );
+            $step    = $minutes[1] - $minutes[0];
+            $even    = $step > 0 && 60 % $step === 0 && count( $minutes ) === 60 / $step;
+
+            foreach ( $minutes as $i => $minute ) {
+
+                $even = $even && $minute === $minutes[0] + $i * $step;
+            }
+
+            if ( $even ) {
+
+                return sprintf( 'every %d minutes, from :%02d', $step, $minutes[0] );
+            }
         }
 
         if ( preg_match( '#^(\d+) \* \* \* \*$#', $expr, $m ) ) {
@@ -497,6 +604,13 @@ class Cron {
         if ( preg_match( '#^(\d+) (\d+) \* \* \*$#', $expr, $m ) ) {
 
             return sprintf( 'daily at %02d:%02d', (int) $m[2], (int) $m[1] );
+        }
+
+        if ( preg_match( '#^(\d+) (\d+) \* \* ([0-6])$#', $expr, $m ) ) {
+
+            $days = [ 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday' ];
+
+            return sprintf( 'weekly, on %s at %02d:%02d', $days[ (int) $m[3] ], (int) $m[2], (int) $m[1] );
         }
 
         if ( preg_match( '#^(\d+) (\d+) (\d+) \* \*$#', $expr, $m ) ) {

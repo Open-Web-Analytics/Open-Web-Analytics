@@ -4,8 +4,7 @@
  * The full framework, the way CapabilitiesConfigFileOnlyTest loads it.
  *
  * Reading a setting or the action map spins up the service singleton, which
- * needs OWA_BASE_DIR -- defined by owa_env.php, which this bootstrap loads.
- * Without it these pass only when some earlier test in the same process has
+ * needs a booted framework, which this bootstrap provides. Without it these pass only when some earlier test in the same process has
  * already booted OWA, and fail when the file is run alone. CI runs an isolation
  * sweep that does exactly that.
  */
@@ -47,7 +46,7 @@ class MyProfileTest extends TestCase
         $this->assertContains('edit_own_email', $capabilities['admin'],
             'an admin can change their own address');
 
-        foreach (array('analyst', 'viewer', 'everyone') as $role) {
+        foreach (['analyst', 'viewer', 'everyone'] as $role) {
 
             $this->assertNotContains('edit_own_email', $capabilities[$role],
                 sprintf('%s must not change their own address without being granted it', $role));
@@ -55,17 +54,14 @@ class MyProfileTest extends TestCase
     }
 
     /**
-     * ...and it is not site-scoped.
-     *
-     * capabilitiesThatRequireSiteAccess is checked against ONE site. An account
-     * is not held per site, so a capability about it listed there would be
-     * asked an unanswerable question and refused for everyone.
+     * ...and the screens are about no Property: an account is not held per
+     * Property, so no access list is checked (PropertyScopedAccess).
      */
-    public function testTheEmailCapabilityIsNotSiteScoped(): void
+    public function testTheProfileScreensAreAboutNoProperty(): void
     {
-        $this->assertNotContains(
-            'edit_own_email',
-            (array) \OWA\Core\CoreAPI::getSetting('base', 'capabilitiesThatRequireSiteAccess'));
+        foreach ([\OWA\Module\Base\Controller\MyProfile::class, \OWA\Module\Base\Controller\MyProfileSave::class] as $class) {
+            $this->assertNotContains(\OWA\Core\PropertyScopedAccess::class, class_uses($class), $class);
+        }
     }
 
     /**
@@ -80,7 +76,7 @@ class MyProfileTest extends TestCase
     {
         $capabilities = $this->capabilities();
 
-        foreach (array('admin', 'analyst', 'viewer') as $role) {
+        foreach (['admin', 'analyst', 'viewer'] as $role) {
 
             $this->assertContains('view_site_list', $capabilities[$role],
                 sprintf('%s must be able to open their own account screen', $role));
@@ -90,17 +86,17 @@ class MyProfileTest extends TestCase
     /** @dataProvider controllerCapabilityProvider */
     public function testTheControllersRequireThatCapability(string $class, string $expected): void
     {
-        $controller = new $class(array());
+        $controller = new $class([]);
 
         $this->assertSame($expected, $controller->getRequiredCapability());
     }
 
     public static function controllerCapabilityProvider(): array
     {
-        return array(
-            'the form' => array(\OWA\Module\Base\Controller\MyProfile::class, 'view_site_list'),
-            'the save' => array(\OWA\Module\Base\Controller\MyProfileSave::class, 'view_site_list'),
-        );
+        return [
+            'the form' => [\OWA\Module\Base\Controller\MyProfile::class, 'view_site_list'],
+            'the save' => [\OWA\Module\Base\Controller\MyProfileSave::class, 'view_site_list'],
+        ];
     }
 
     /**
@@ -111,7 +107,7 @@ class MyProfileTest extends TestCase
      */
     public function testTheSaveRequiresANonce(): void
     {
-        $save = new \OWA\Module\Base\Controller\MyProfileSave(array());
+        $save = new \OWA\Module\Base\Controller\MyProfileSave([]);
 
         $this->assertTrue($save->is_nonce_required);
     }
@@ -124,7 +120,7 @@ class MyProfileTest extends TestCase
     {
         $actions = (array) \OWA\Core\CoreAPI::serviceSingleton()->getMap('actions');
 
-        foreach (array('base.myProfile', 'base.myProfileSave') as $action) {
+        foreach (['base.myProfile', 'base.myProfileSave'] as $action) {
 
             $this->assertArrayHasKey($action, $actions,
                 sprintf('%s must be registered, or the screen is unreachable', $action));
@@ -132,5 +128,55 @@ class MyProfileTest extends TestCase
             $this->assertTrue(class_exists($actions[$action]['class_name']),
                 sprintf('%s names a class that does not load', $action));
         }
+    }
+
+    /**
+     * A refused save carries messages.php codes back on the redirect, and the
+     * form shows the message of a known code only: text on the URL is not
+     * shown.
+     */
+    public function testTheFormShowsOnlyTheMessagesOfKnownCodes(): void
+    {
+        $form = new \OWA\Module\Base\Controller\MyProfile([]);
+        $text = new \ReflectionMethod($form, 'carriedErrorText');
+
+        $this->assertSame('', $text->invoke($form, 'Your account was locked. Sign in at example.com.'));
+        $this->assertSame('', $text->invoke($form, '9999'));
+        $this->assertSame('', $text->invoke($form, ['3230']));
+        $this->assertSame('Current password is required.', $text->invoke($form, '3230,<b>x</b>,3230'));
+        $this->assertSame(
+            sprintf('The new passwords do not match. The new password must be at least %d characters.',
+                \OWA\Module\Base\Controller\MyProfileSave::MIN_PASSWORD_LENGTH),
+            $text->invoke($form, '3232,3233'));
+    }
+
+    /** Every code the save can carry has a message, and each validation has one. */
+    public function testEveryCarriedCodeHasAMessage(): void
+    {
+        $save = new \OWA\Module\Base\Controller\MyProfileSave([]);
+
+        foreach (\OWA\Module\Base\Controller\MyProfileSave::ERRORS as $code) {
+
+            $this->assertNotSame('', (string) ($save->getMsg($code)['message'] ?? ''), "code $code");
+        }
+
+        foreach (\OWA\Module\Base\Controller\MyProfileSave::VALIDATION_ERRORS as $name => $code) {
+
+            $this->assertContains($code, \OWA\Module\Base\Controller\MyProfileSave::ERRORS, $name);
+        }
+    }
+
+    /** Each validation the save adds has a code to carry. */
+    public function testEveryValidationHasACode(): void
+    {
+        $save = new \OWA\Module\Base\Controller\MyProfileSave([
+            'email_address' => 'x', 'current_password' => 'a', 'new_password' => 'b', 'new_password2' => 'c',
+        ]);
+        $save->validate();
+
+        $names = array_column((array) $save->v->validations, 'name');
+
+        $this->assertNotEmpty($names);
+        $this->assertSame([], array_values(array_diff($names, array_keys(\OWA\Module\Base\Controller\MyProfileSave::VALIDATION_ERRORS))));
     }
 }

@@ -1,44 +1,44 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Abstract Entity Class
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
-// TODO: replace with explicit property declarations; entities set columns as
-// dynamic properties (deprecated in PHP 8.2).
+// Entities set their columns as undeclared properties. PHP 8.2 deprecates that
+// except on a class carrying this attribute, which is PHP's supported way to
+// keep it.
+/**
+ * @phpstan-type TableProperties array{
+ *     name?: string,
+ *     alias?: string,
+ *     cacheable?: bool,
+ *     primary_key?: string,
+ *     partition_column?: string,
+ *     composite_indexes?: array<string, list<string>>,
+ *     unique_indexes?: array<string, list<string>>,
+ *     composite_primary_key?: list<string>,
+ *     character_encoding?: string|null,
+ *     table_type?: string
+ * }
+ * @phpstan-type ColumnConstraints array<string, array{value: mixed, operator: string}>
+ *         column => the value it must hold and the comparison
+ */
 #[\AllowDynamicProperties]
 class Entity {
 
-    var $name;
-    var $properties = array();
-    var $_tableProperties = array();
+    /**
+     * The name entityFactory() made it under, e.g. base.site; null before.
+     *
+     * @var string|null
+     */
+    public $name;
+
+    /** @var array<string, \OWA\Module\Base\Classes\DbColumn> column name => column */
+    public $properties = [];
+
+    /** @var TableProperties */
+    public $_tableProperties = [];
 
     /**
      * Whether the table encoding has been handed down to the columns yet.
@@ -46,70 +46,38 @@ class Entity {
      * @var bool
      */
     protected $_character_encoding_applied = false;
-    var $wasPersisted;
-    var $cache;
-    var $dirty = [];
-    
-    function init() {
+
+    /**
+     * True once the row has been read or hydrated; null before.
+     *
+     * @var bool|null
+     */
+    public $wasPersisted;
+
+    /**
+     * Not read or written here.
+     *
+     * @var mixed nothing in OWA sets it; a subclass may
+     */
+    public $cache;
+
+    /**
+     * Columns changed since the last write, column => the value set.
+     *
+     * @var array<string, mixed>
+     */
+    public $dirty = [];
+
+    /**
+     * Every column's value.
+     *
+     * @return array<string, mixed> column => value as set, any type
+     */
+    public function _getProperties() {
         
-        // get the full property list
-        $properties = $this->getEntityPropertyList();
+        $properties = [];
         
-        foreach ( $properties as $col_name => $col_props ) {
-            
-            // create the column obj with the proper name and data type
-            $col = new \OWA\Module\Base\Classes\DbColumn( $col_name, $col_props['dtd'] );
-            
-            // Evaluate the type of column that needs to be created
-            if ( array_key_exists( 'type', $col_props) ) {
-                
-                switch ( $col_props['type'] ) {
-                    
-                    case 'primary_key':
-                        
-                        $col->setPrimaryKey();
-                        
-                        break;
-                        
-                    case 'foreign_key':
-                        
-                        if ( array_key_exists( 'linked_entity', $col_props ) && ! empty( $col_props['linked_entity'] ) ) {
-                            
-                            $col->setForeignKey( $col_props['linked_entity'] );
-                        }
-                        
-                        break;
-                }
-            }
-            
-            // should an index be created for the column?
-            if ( array_key_exists('index', $col_props ) ) {
-                
-                switch ( $col_props['index'] ) {
-                    
-                    case true:
-                        
-                        $col->setindex();
-                        
-                        break;
-                }
-            }
-            
-            // add the full configured col to entity property list
-            $this->setProperty( $col );
-        }
-    }
-    
-    
-    function _getProperties() {
-        
-        $properties = array();
-        
-        if (!empty($this->properties)) {
-            $vars = $this->properties;
-        }
-        
-        foreach ($vars as $k => $v) {
+        foreach ($this->properties as $k => $v) {
             
             $properties[$k] = $v->getValue();
                 
@@ -125,63 +93,88 @@ class Entity {
      * once, next to the column it protects, and every route that serializes the
      * entity inherits it. Subclasses holding secrets override this.
      *
-     * @var array
+     * @var list<string>
      */
     protected $private_properties = [];
+
+    /** A backup group (cmd=backup): configuration, users, Properties -- what the installation is. */
+    const BACKUP_APPLICATION = 'application';
+
+    /** A backup group (cmd=backup): rows tracking writes, on every visit. */
+    const BACKUP_DATA = 'data';
+
+    /**
+     * Which of cmd=backup's groups this entity's table is in: BACKUP_DATA for
+     * a table tracking writes, BACKUP_APPLICATION for everything else. A
+     * module's own tracking table declares BACKUP_DATA, so `scope=application`
+     * stays the small, consistent dump of the installation.
+     *
+     * @var string
+     */
+    protected $backup_group = self::BACKUP_APPLICATION;
+
+    /** @return string BACKUP_APPLICATION or BACKUP_DATA */
+    public function getBackupGroup() {
+
+        return $this->backup_group;
+    }
 
     /**
      * The entity as a plain array, safe to serialize into a response.
      *
      * This is what REST responses are built from -- see View\RestApi::setResponseData().
      *
-     * @return array
+     * @return array<string, mixed> column => value
      */
     public function getPublicProperties() {
 
-	    return $this->getProperties( $this->private_properties );
+        return $this->getProperties( $this->private_properties );
     }
 
-    function getProperties( $drop_keys = [] ) {
-	    
-	    $properties = $this->_getProperties();
-	    
-	    if ( $drop_keys ) {
-		    
-		    foreach ($drop_keys as $key) {
-			    
-			    if (array_key_exists($key, $properties)) {
-				    
-				    unset($properties[$key]);
-			    }
-		    }
-	    }
-	    
-	    return $properties;
+    /**
+     * @param  list<string> $drop_keys columns to leave out
+     * @return array<string, mixed> column => value
+     */
+    public function getProperties( $drop_keys = [] ) {
+        
+        $properties = $this->_getProperties();
+        
+        if ( $drop_keys ) {
+            
+            foreach ($drop_keys as $key) {
+                
+                if (array_key_exists($key, $properties)) {
+                    
+                    unset($properties[$key]);
+                }
+            }
+        }
+        
+        return $properties;
     }
     
     /**
      * Return Array or string of column names used for SQL queries - e.g. like " tablename.fieldname as namespace.fieldname"
      *
-     * @param boolean $return_as_string  If false array is returned
-     * @param string $as_namespace  Optional namespace for fields
-     * @param boolean $table_namespace
+     * @param  bool   $return_as_string  If false array is returned
+     * @param  string $as_namespace  Optional namespace for fields
+     * @param  bool   $table_namespace
+     * @return ($return_as_string is true ? string : list<string>)
      */
     public function getColumns($return_as_string = false, $as_namespace = '', $table_namespace = false) {
         
-        if (!empty($this->properties)) {
-            $all_cols = array_keys($this->properties);
-            $all_cols = array_flip($all_cols);
-        }
+        $all_cols = array_flip(array_keys($this->properties));
         
-        //print_r($all_cols);
-        
-        $table = $this->getTableName();
-        $new_cols = array();
+        $new_cols = [];
         $ns = '';
         $as = '';
         
+        // Asked for only when it is wanted. A cube entity is a shape until it
+        // is bound to a Property (Entity\Event), and answering "what are this
+        // shape's columns" must not depend on which table it happens to be
+        // pointed at -- which is the question a build asks before it has one.
         if (!empty($table_namespace)):
-            $ns = $table.'.';
+            $ns = $this->getTableName().'.';
         endif;
                 
         foreach ($all_cols as $k => $v) {
@@ -199,7 +192,6 @@ class Entity {
             $new_cols = implode(', ', $new_cols);
         endif;
         
-        //print_r($new_cols);
         return $new_cols;
         
     }
@@ -207,47 +199,16 @@ class Entity {
     /**
      * Sets object attributes
      *
-     * @param mixed $array
+     * @param  array<string, mixed> $array column => value; keys that are not columns are skipped
+     * @param  bool $apply_filters
+     * @return void
      */
-    function setProperties($array, $apply_filters = false) {
+    public function setProperties($array, $apply_filters = false) {
         
         $properties = $this->getColumns();
         
         foreach ($properties as $k => $v) {
             
-            /*
-             * A content-derived dimension key is DERIVED here, not copied.
-             *
-             * It used to be copied: the tracking-property pipeline hashed it
-             * onto the event before dispatch and this loop carried the result
-             * into the column. That put the derivation in the pipeline, where
-             * v2 has to pay for it and where it had drifted into three
-             * disagreeing copies. Deriving at write time puts it in the one
-             * place that owns the dimension, and leaves the event carrying only
-             * content.
-             *
-             * Deriving beats copying even while both run: a value the pipeline
-             * hashed can be stale by the time a fact is written, because a
-             * handler may have changed the content underneath it.
-             */
-            $dimension = self::contentDerivedDimensionFor( $this, $v );
-            
-            if ( $dimension !== null && self::addresses( $dimension, $array ) ) {
-                
-                $id = $dimension::deriveId( $array );
-                
-                // null means absence that is NOT_APPLICABLE -- this event has no
-                // such thing, so the column is left alone rather than set to an
-                // id that names no row.
-                if ( $id !== null && ! empty( $this->properties ) ) {
-                    
-                    $this->set( $v, $id, $apply_filters, false );
-                }
-                
-                continue;
-            }
-            
-            //if ( ! empty( $array[$v] ) ) {
             if ( array_key_exists( $v, $array ) ) {
                 if ( ! empty( $this->properties ) ) {
                     $this->set($v, $this->applyStorageDefault( $v, $array[$v] ), $apply_filters, false);
@@ -257,19 +218,16 @@ class Entity {
     }
     
     /**
-     * Substitute the "(not set)" label when an empty value reaches a column
-     * that declares it.
+     * Normalise a value that is really absence, on the way into a column.
      *
-     * This is where v1's storage convention lives now. The tracking-property
-     * pipeline used to apply it before dispatch, which made the literal the
-     * value every READER saw -- so a handler, and v2, could not tell "no value"
-     * from a value that happens to be that string. Applying it at the column
-     * instead keeps every v1 column exactly as it was, with nothing to
-     * backfill, while the event carries absence as absence.
+     * '   ' is three bytes that look like a value, sort like one and group as their
+     * own row in a report, so a whitespace-only value is stored as NULL. The
+     * pipeline trims before this is reached; this is the entity's own guard for a
+     * caller handing setProperties() a value directly.
      *
-     * Only for columns that hold text. A numeric column has no use for a label
-     * and, with strict mode off, would silently coerce it to 0 -- which is how a
-     * city name once reached a boolean column.
+     * @param  string $column
+     * @param  mixed  $value
+     * @return mixed  the value, or null where it was whitespace only
      */
     protected function applyStorageDefault( $column, $value ) {
         
@@ -290,198 +248,24 @@ class Entity {
             return $value;
         }
         
-        /*
-         * A NULLABLE COLUMN IS OPTED OUT, and this is the load-bearing half of
-         * what setNullable() means.
-         *
-         * The label is looked up by PROPERTY NAME across every registered map,
-         * with no notion of which entity is being written -- so a v2 column
-         * that merely SHARES a name with a v1 tracking property inherits v1's
-         * sentinel. owa_event_raw.language, .host and .page_title all did, and
-         * landed holding the literal '(not set)' in a table whose whole
-         * premise is that absence is NULL.
-         *
-         * The rule this protects is about columns that ALREADY hold the label
-         * on historical rows, where writing NULL to half a column would be
-         * worse than either spelling. A nullable column has no such history by
-         * construction.
-         */
-        if ( ! empty( $this->properties[ $column ]->nullable ) ) {
-            
-            return $value;
-        }
-        
-        $type = (string) $this->properties[ $column ]->get( 'data_type' );
-        
-        if ( in_array( $type, $this->numericColumnTypes(), true ) ) {
-            
-            return $value;
-        }
-        
-        return self::storageDefaultFor( $column ) ?? $value;
-    }
-    
-    /**
-     * The declared storage label for a tracking property, or null.
-     *
-     * Read from the registered property maps rather than a list kept here, so
-     * the declaration stays in one place -- modules/Base/config/
-     * tracking_properties.json -- and a module registering its own properties
-     * gets the same treatment. Only the absent-value label is honoured; every
-     * other default is a real value and belongs to the event, where the pipeline
-     * still applies it.
-     */
-    protected static function storageDefaultFor( $property ) {
-        
-        if ( self::$storageDefaults === null ) {
-            
-            self::$storageDefaults = array();
-            
-            /*
-             * From the property DEFINITIONS, not the registered service maps.
-             *
-             * The maps are populated by module registration, and a process that
-             * writes rows does not always have them -- they came back empty from
-             * a CLI context while this was being built. A lookup that silently
-             * finds nothing would store NULL where every existing row holds the
-             * label, and nothing would have reported it. These three read the
-             * config file directly and cache, so they answer the same everywhere.
-             */
-            $definitions = array_merge(
-                \OWA\Module\Base\Classes\TrackingEventHelpers::requestProperties(),
-                \OWA\Module\Base\Classes\TrackingEventHelpers::clientProperties(),
-                \OWA\Module\Base\Classes\TrackingEventHelpers::serverProperties() );
-            
-            {
-                foreach ( $definitions as $name => $definition ) {
-                    
-                    if ( isset( $definition['default_value'] )
-                         && $definition['default_value'] === \OWA\Module\Base\Classes\TrackingEventHelpers::ABSENT_VALUE_LABEL ) {
-                        
-                        self::$storageDefaults[ $name ] = $definition['default_value'];
-                    }
-                }
-            }
-        }
-        
-        return isset( self::$storageDefaults[ $property ] )
-            ? self::$storageDefaults[ $property ]
-            : null;
-    }
-    
-    /** property name => the absent-value label, built once per process. */
-    protected static $storageDefaults = null;
-    
-    /**
-     * The dimension class that derives $column on $entity, or null.
-     *
-     * Null for every column that is not a foreign key, for a foreign key whose
-     * target is not a dimension (site_id is a minted identifier, visitor_id
-     * comes from the tracker), and for a second foreign key into a dimension
-     * that already has a canonical column -- owa_session.first_page_id and
-     * .last_page_id both point at base.document, and only document_id is the
-     * one derived from page_url.
-     *
-     * @return string|null A DimensionEntity subclass name.
-     */
-    protected static function contentDerivedDimensionFor( $entity, $column ) {
-        
-        $target = isset( $entity->_tableProperties['foreign_keys'][ $column ] )
-            ? $entity->_tableProperties['foreign_keys'][ $column ]
-            : null;
-        
-        if ( ! $target ) {
+        // Every other flavour of absence -- null, '', false -- is stored as
+        // itself, and a column holding '' or NULL reads as absence everywhere.
+        if ( is_string( $value ) && $value !== '' && trim( $value ) === '' ) {
             
             return null;
         }
         
-        // Resolved once per entity name per process: this runs for every column
-        // of every fact row written.
-        if ( ! array_key_exists( $target, self::$dimensionClasses ) ) {
-            
-            $class = \OWA\Core\CoreAPI::namespacedEntityClass( $target );
-            
-            self::$dimensionClasses[ $target ] =
-                ( $class !== null
-                  && is_subclass_of( $class, '\\OWA\\Core\\Entity\\DimensionEntity' )
-                  && $class::isContentDerived() )
-                ? $class
-                : null;
-        }
-        
-        $class = self::$dimensionClasses[ $target ];
-        
-        if ( $class === null || $class::FK_COLUMN !== $column ) {
-            
-            return null;
-        }
-        
-        return $class;
+        return $value;
     }
     
     /**
-     * Whether $array is ABOUT this dimension at all.
-     *
-     * "The content says there is no value" and "this bag does not carry this
-     * content" are different things, and only the first is absence. Several
-     * call sites hand setProperties() a partial bag -- a session update, a
-     * re-dispatched event -- and re-deriving from one of those would overwrite
-     * a correct id with the unresolved one. That is a regression the copying
-     * behaviour did not have, because the pipeline's already-derived id was in
-     * the bag and got copied back over itself.
-     *
-     * So: if not one key of the content key is present, the column is left
-     * exactly as it was. If any key IS present, the content is authoritative --
-     * including when it is empty, which is how a genuinely unresolved value
-     * still reaches its shared row.
+     * @param  string $name
+     * @param  mixed  $value any type: a <name>SetFilter() method or the column decides what it keeps
+     * @param  bool   $filter
+     * @param  bool   $mark_dirty
+     * @return void
      */
-    protected static function addresses( $dimension, $array ) {
-        
-        foreach ( $dimension::CONTENT_KEY as $name ) {
-            
-            if ( array_key_exists( $name, $array ) ) {
-                
-                return true;
-            }
-        }
-        
-        return false;
-    }
-    
-    /**
-     * This entity's columns that are derived from content rather than carried.
-     *
-     * Used to strip them back out when an entity's properties are merged onto a
-     * downstream event: a derived key riding along is exactly what let a handler
-     * consume one second-hand instead of deriving it.
-     *
-     * @return string[]
-     */
-    function contentDerivedKeys() {
-        
-        $keys = array();
-        
-        foreach ( $this->getColumns() as $column ) {
-            
-            if ( self::contentDerivedDimensionFor( $this, $column ) !== null ) {
-                
-                $keys[] = $column;
-            }
-        }
-        
-        return $keys;
-    }
-    
-    /** entity name => DimensionEntity class, or null when it is not one. */
-    protected static $dimensionClasses = array();
-    
-    function setGuid($string) {
-        
-        return \OWA\Core\Lib::setStringGuid($string);
-        
-    }
-    
-    function set($name, $value, $filter = true, $mark_dirty = true ) {
+    public function set($name, $value, $filter = true, $mark_dirty = true ) {
 
         // Columns heal values as they arrive, and one of the things they heal
         // depends on the table's encoding -- so they have to know it before the
@@ -491,90 +275,59 @@ class Entity {
         $this->applyCharacterEncodingToColumns();
 
         if ( array_key_exists( $name, $this->properties ) ) {
-	        
-	        $existing_value = $this->get( $name );
+            
+            $existing_value = $this->get( $name );
             
             $method = $name.'SetFilter';
             
             if ( $filter && method_exists( $this, $method ) ) {
-	            
-	            $value = $this->$method( $value );
+                
+                $value = $this->$method( $value );
             }
             
             // A falsy value is stored when the COLUMN can legitimately hold one.
             //
-            // This guard used to be a bare `if ( $value )`, so 0, false and ''
-            // were all discarded silently -- setting a numeric column to 0 did
-            // nothing at all, and the caller had no way to tell. That is why
-            // SessionHandlers once wrote the STRING 'false' into is_bounce: a
-            // truthy value was the only kind that survived, and MySQL coerced it
-            // to 0 on the way in.
+            // By TYPE, because the two cases are not alike. On a numeric column 0 is a
+            // value like any other. On a string column, '' is what a caller passes when it
+            // has nothing -- several handlers rely on `set('medium', $maybeEmpty)` leaving
+            // the existing value alone -- so storing empties there would wipe data.
             //
-            // Widened by TYPE rather than removed, because the two cases are not
-            // alike. On a numeric column 0 is a value like any other. On a string
-            // column, '' is what a caller passes when it has nothing -- several
-            // handlers rely on `set('medium', $maybeEmpty)` leaving the existing
-            // value alone -- so blanket-storing empties there would start wiping
-            // data that is currently preserved.
-            //
-            // Numeric columns therefore accept 0/false; everything else keeps
-            // the old behaviour exactly.
+            // Numeric columns therefore accept 0/false; everything else ignores a falsy
+            // value.
             if ( $value || $this->columnAcceptsFalsy( $name, $value ) ) {
 
-	            $this->properties[$name]->setValue( $value );
-	            
-	            if ( $mark_dirty && $existing_value != $value ) {
-		            
-		            $this->markDirty( $name, $value );
-	            }
-	        }
+                $this->properties[$name]->setValue( $value );
+
+                // Loose, so '1' over 1 is not a change. Except across NULL: 0
+                // over NULL compares equal and is a change all the same.
+                $changed = ( $existing_value === null ) !== ( $value === null )
+                    || $existing_value != $value;
+
+                if ( $mark_dirty && $changed ) {
+                    
+                    $this->markDirty( $name, $value );
+                }
+            }
         }
     }
     
-    /**
-     * Whether a falsy value is a real value for this column.
-     *
-     * Reads the type the entity already declares -- DbColumn's second
-     * constructor argument, e.g. new DbColumn('priority', OWA_DTD_INT) -- so no
-     * entity needs changing to get this. Every column in the codebase already
-     * carries one.
-     *
-     * Numeric columns only. 0 and false are values there; on a VARCHAR, '' is
-     * how callers say "I have nothing", and treating that as a value would blank
-     * columns that are deliberately left alone today.
-     *
-     * PORTABILITY
-     * The comparison is against the OWA_DTD_* constants, never against the SQL
-     * spellings they hold. That distinction is the point: OWA_DTD_BIGINT means
-     * "a big integer" in every dialect, while its VALUE is whatever the loaded
-     * dialect calls one -- 'BIGINT' here, something else elsewhere. The
-     * constants are OWA's portable vocabulary; the strings are MySQL's.
-     *
-     * Matching the strings instead would have re-broken this silently on the
-     * first non-MySQL driver: the type would fail to look numeric, falsy values
-     * would go back to being dropped, and nothing would report it.
-     *
-     * A dialect that introduces a numeric type of its own adds its constant to
-     * numericColumnTypes(). Anything unrecognised keeps the old conservative
-     * behaviour rather than guessing.
-     *
-     * @param string $name
-     * @param mixed  $value
-     * @return bool
-     */
     /**
      * Empty a column, deliberately.
      *
      * set() discards '' on a string column, on purpose: several handlers rely
      * on `set('medium', $maybeEmpty)` leaving the existing value alone, and
      * blanket-storing empties there would wipe data that is currently kept.
-     * The cost is that a caller who genuinely means "this is now blank" -- an
-     * edit form whose textarea the user emptied -- had no way to say so, and
-     * the old value survived with no error shown.
-     *
-     * This is that way. It marks the column dirty so update() writes it, which
+     * This is how a caller says "this is now blank" -- an edit form whose
+     * textarea the user emptied. It marks the column dirty so update() writes it, which
      * is the half set() cannot reach: its falsy guard wraps the markDirty call
      * as well as the assignment.
+     *
+     * The column then holds what create() writes for a column nobody set
+     * (writeValue()): NULL where the column is nullable, 0 on a numeric
+     * column, '' on a text one.
+     *
+     * @param  string $name
+     * @return void
      */
     public function clear( $name ) {
 
@@ -583,10 +336,43 @@ class Entity {
             return;
         }
 
-        $this->properties[ $name ]->setValue( '' );
-        $this->markDirty( $name, '' );
+        $this->properties[ $name ]->setValue( null );
+
+        $empty = $this->writeValue( $name );
+
+        $this->properties[ $name ]->setValue( $empty );
+        $this->markDirty( $name, $empty );
     }
 
+    /**
+     * Whether a falsy value is a real value for this column.
+     *
+     * Reads the type the entity already declares -- DbColumn's second
+     * constructor argument, e.g. new DbColumn('priority', OWA_DTD_INT).
+     *
+     * Numeric columns only. 0 and false are values there; on a VARCHAR, '' is
+     * how callers say "I have nothing", and treating that as a value would blank
+     * columns that are deliberately left alone.
+     *
+     * PORTABILITY
+     * The comparison is against the OWA_DTD_* constants, never against the SQL
+     * spellings they hold. That distinction is the point: OWA_DTD_BIGINT means
+     * "a big integer" in every dialect, while its VALUE is whatever the loaded
+     * dialect calls one -- 'BIGINT' here, something else elsewhere. The
+     * constants are OWA's portable vocabulary; the strings are MySQL's.
+     *
+     * Matching the strings instead would break silently on a non-MySQL driver:
+     * the type would fail to look numeric, falsy values would be dropped, and
+     * nothing would report it.
+     *
+     * A dialect that introduces a numeric type of its own adds its constant to
+     * numericColumnTypes(). Anything unrecognised is treated as non-numeric
+     * rather than guessed.
+     *
+     * @param string $name
+     * @param mixed  $value any type
+     * @return bool
+     */
     protected function columnAcceptsFalsy( $name, $value ) {
 
         if ( $value === null || $value === '' ) {
@@ -600,6 +386,14 @@ class Entity {
         }
 
         $type = (string) $this->properties[ $name ]->get( 'data_type' );
+
+        // The STRING '0' is falsy to PHP and a value to everyone else: a goal
+        // condition "revenue greater than 0" stored its 0 as nothing, and
+        // matched no event.
+        if ( $value === '0' ) {
+
+            return true;
+        }
 
         if ( ! in_array( $type, $this->numericColumnTypes(), true ) ) {
 
@@ -618,24 +412,26 @@ class Entity {
      * correct for any dialect: each entry is whatever that dialect defined the
      * type as. Names a dialect does not define are skipped rather than assumed.
      *
-     * @return array
+     * @return list<string>
      */
     protected function numericColumnTypes() {
 
-        $numeric = array();
+        $numeric = [];
 
-        foreach ( array(
+        foreach ( [
             'OWA_DTD_BIGINT',
             'OWA_DTD_INT',
+            'OWA_DTD_SMALLINT',
             'OWA_DTD_TINYINT',
             'OWA_DTD_TINYINT2',
             'OWA_DTD_TINYINT4',
             'OWA_DTD_SERIAL',
+            'OWA_DTD_DECIMAL6_1',
             // Spelled TINYINT(1) in MySQL, so already covered there -- named
             // anyway, because a dialect with a real boolean type spells it
             // differently and 0/false must stay storable in it.
             'OWA_DTD_BOOLEAN',
-        ) as $constant ) {
+        ] as $constant ) {
 
             if ( defined( $constant ) ) {
 
@@ -646,26 +442,35 @@ class Entity {
         return array_values( array_unique( $numeric ) );
     }
 
-    function markDirty( $name, $value ) {
-	    
-	    $this->dirty[$name] = $value;
-    }
-    
-    function isDirty() {
-	    
-	    if ( ! empty( $this->dirty ) ) {
-		    
-		    return true;
-	    }
-    }
-    
-    // depricated
-    function setValues($values) {
+    /**
+     * @param  string $name
+     * @param  mixed  $value the value set, any type
+     * @return void
+     */
+    public function markDirty( $name, $value ) {
         
-        return $this->setProperties($values);
+        $this->dirty[$name] = $value;
     }
     
-    function get($name, $filter = true) {
+    /**
+     * @return true|null true when a column changed since the last write
+     */
+    public function isDirty() {
+        
+        if ( ! empty( $this->dirty ) ) {
+            
+            return true;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  string $name
+     * @param  bool   $filter
+     * @return mixed the column's value, any type, through <name>GetFilter() when there is one; null for an undeclared column
+     */
+    public function get($name, $filter = true) {
         
         if (array_key_exists($name, $this->properties)) {
             $method = $name.'GetFilter';
@@ -680,23 +485,16 @@ class Entity {
     /**
      * The options Db::createTable() builds the table clause from.
      *
-     * Returns the whole set, which is what the caller indexes into. It used to
-     * return the VALUE of table_type whenever one was set -- a bare string
-     * where an array was expected -- so any second option was unreachable by
-     * construction, and setCharacterEncoding() has been inert since it was
-     * written: it stores an encoding that nothing ever reads back.
+     * Returns the whole set, which is what the caller indexes into. An entity
+     * naming its own encoding (setCharacterEncoding()) is how a v2 table can be
+     * created as utf8mb4 alongside v1 tables that stay utf8, in one database,
+     * without converting anything.
      *
-     * That matters now rather than as tidying. An entity naming its own
-     * encoding is how a v2 table can be created as utf8mb4 alongside v1 tables
-     * that stay utf8, in one database, without converting anything. The
-     * connection is already the wider encoding (see MysqlDialect), so the only
-     * thing standing in the way was this.
-     *
-     * @return array
+     * @return array{table_type: string, character_encoding?: string}
      */
-    function getTableOptions() {
+    public function getTableOptions() {
 
-        $options = array( 'table_type' => 'disk' );
+        $options = [ 'table_type' => 'disk' ];
 
         if ( ! $this->_tableProperties ) {
 
@@ -721,31 +519,18 @@ class Entity {
     }
     
     /**
-     * Persist new object
-     *
-     */
-    /**
      * The value to WRITE for a column, resolving an unset one by its declared type.
      *
-     * create() sets EVERY column, so a column nobody assigned goes into the
-     * INSERT explicitly. Until the PDO driver landed (#1028) that did not
-     * matter: the old driver interpolated values as quoted literals, so a PHP
-     * null became '' and MySQL -- with sql_mode empty -- coerced '' to 0 for a
-     * numeric column. Eleven years of rows were written that way.
+     * create() sets EVERY column, so a column nobody assigned goes into the INSERT
+     * explicitly. PDO binds a PHP null as a real NULL, while the rows written by
+     * the interpolating driver hold '' or 0 for the same absence -- and each
+     * distinct value is its own GROUP BY bucket, so a two-state fact would report
+     * as three. This writes the stored representation those rows have, so old rows
+     * and new rows agree.
      *
-     * PDO binds the null instead, so the same code now stores a real NULL. On
-     * demo that flipped ~70 session columns and ~14 request columns from 0 to
-     * NULL overnight (2026-08-21), including is_repeat_visitor, every goal_N,
-     * and every commerce_*. Each distinct value is its own GROUP BY bucket, so
-     * a two-state fact started reporting as three.
-     *
-     * This restores the pre-#1028 STORED REPRESENTATION rather than inventing a
-     * new one -- the point is that old rows and new rows agree, which is what
-     * anything reading across the boundary depends on.
-     *
-     * TIMESTAMP and anything unrecognised are deliberately left NULL: the old
-     * path turned those into '0000-00-00', which is not a value worth
-     * restoring and is refused outright under STRICT_ALL_TABLES.
+     * TIMESTAMP and anything unrecognised are deliberately left NULL: the
+     * interpolating driver turned those into '0000-00-00', which is refused under
+     * STRICT_ALL_TABLES.
      *
      * @param string $col column name
      * @return mixed the value to write
@@ -766,26 +551,23 @@ class Entity {
 
         $type = (string) $this->properties[ $col ]->get( 'data_type' );
 
-        // Numeric: '' coerced to 0 under the old driver.
+        // Numeric: 0, as the interpolating driver stored ''.
         //
-        // Same exemption as the text branch below, and for the same reason: a
-        // column that declares itself nullable was added after that driver and
-        // has no rows from then to keep the shape of. It matters more here than
-        // it reads -- 0 is a REAL number, so a numeric column that cannot store
-        // NULL has no way to say "absent" at all. owa_event_raw.clock_offset_usec
-        // is the case that found this: a beacon carrying no client clock is not
-        // a beacon reporting zero skew.
+        // Unless the column declares itself nullable, as in the text branch below: a
+        // nullable column has no rows of that shape to match, and 0 is a REAL number,
+        // so a numeric column that cannot store NULL has no way to say "absent". A
+        // beacon carrying no client clock is not reporting zero skew
+        // (owa_event_raw.clock_offset_usec).
         if ( in_array( $type, $this->numericColumnTypes(), true ) ) {
 
             return ! empty( $this->properties[ $col ]->nullable ) ? null : 0;
         }
 
-        // Character and binary: '' stayed '' under the old driver.
+        // Character and binary: '', as the interpolating driver stored it.
         //
-        // Unless the column declares itself nullable, which only a column added
-        // after that driver can honestly do -- it has no rows from then to keep
-        // the shape of. Those store NULL for absence, which is the form v2 uses
-        // and the one the reporting layer already renders as "(not set)".
+        // Unless the column declares itself nullable. Those store NULL for absence,
+        // which is the form v2 uses and the one the reporting layer renders as
+        // "(not set)".
         if ( in_array( $type, $this->textColumnTypes(), true ) ) {
 
             return ! empty( $this->properties[ $col ]->nullable ) ? null : '';
@@ -806,13 +588,13 @@ class Entity {
      * OWA_DTD_VARCHAR is deliberately excluded: its value is a sprintf template
      * ('VARCHAR(%s)'), never a type a column actually carries.
      *
-     * @return array
+     * @return list<string>
      */
     protected function textColumnTypes() {
 
-        $text = array();
+        $text = [];
 
-        foreach ( array(
+        foreach ( [
             'OWA_DTD_VARCHAR10',
             'OWA_DTD_VARCHAR16',
             'OWA_DTD_VARCHAR24',
@@ -830,7 +612,7 @@ class Entity {
             // A text type with validation on both MySQL and MariaDB, so an
             // unset value is written the same way as any other text column.
             'OWA_DTD_JSON',
-        ) as $constant ) {
+        ] as $constant ) {
 
             if ( defined( $constant ) ) {
 
@@ -841,7 +623,12 @@ class Entity {
         return array_values( array_unique( $text ) );
     }
 
-    function create() {
+    /**
+     * Persist new object
+     *
+     * @return bool
+     */
+    public function create() {
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $all_cols = $this->getColumns();
@@ -873,7 +660,12 @@ class Entity {
         return $status;
     }
     
-    function save() {
+    /**
+     * update() once persisted, create() before.
+     *
+     * @return bool
+     */
+    public function save() {
         
         if ( $this->wasPersisted ) {
             return $this->update();
@@ -883,21 +675,34 @@ class Entity {
         
     }
     
-    function addToCache($col = 'id') {
+    /**
+     * @param  string $col the column the row is cached under
+     * @return void
+     */
+    public function addToCache($col = 'id') {
         
         if($this->isCachable()) {
             $cache = \OWA\Core\CoreAPI::cacheSingleton();
-            $cache->setCollectionExpirationPeriod($this->getTableName(), $this->getCacheExpirationPeriod());
-            $cache->set($this->getTableName(), $col.$this->get( $col ), $this, $this->getCacheExpirationPeriod());
+            // The row's values, not this object: a caller goes on changing
+            // the object, and what it has not saved is not the row.
+            $cache->set($this->getTableName(), $col.$this->get( $col ), $this->_getProperties());
         }
     }
     
     /**
      * Update all properties of an Existing object
      *
+     * @param  string $where the column naming the row; '' for id
+     * @return bool
      */
-    function update($where = '') {
-        
+    public function update($where = '') {
+
+        $key   = empty( $where ) ? 'id' : $where;
+        $value = $this->get( $key );
+
+        // Read before the UPDATE is built: the Db object builds one statement at a time.
+        $before = $this->storedRowsIfCached( $key, $value );
+
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->updateTable($this->getTableName());
         
@@ -910,37 +715,26 @@ class Entity {
         
             // drop column is it is marked as auto-increment as DB will take care of that.
             
-            // Truthy OR explicitly changed.
+            // Truthy OR explicitly changed, so a legitimate falsy value set through
+            // set() is written.
             //
-            // The truthy test alone could never write a 0, which is why a
-            // legitimate falsy value could not be persisted through an entity at
-            // all. Dirty tracking already existed (markDirty, populated by set())
-            // and was simply never consulted here.
-            //
-            // ADDED to the truthy test rather than replacing it: some callers
-            // change a property without going through set(), so those values are
-            // not marked dirty, and a dirty-only update would silently stop
-            // persisting them. Every column written before is still written.
-            // Same type resolution as create(): a column that IS written must
-            // not land as NULL where the column has only a zero meaning. See
+            // The truthy test stays: some callers change a property without going through
+            // set(), so those values are not marked dirty, and a dirty-only update would
+            // stop persisting them. Same type resolution as create(): a column that IS
+            // written must not land as NULL where the column has only a zero meaning. See
             // writeValue().
             if ($this->get($v, false) || array_key_exists($v, $this->dirty)) {
                 $db->set($v, $this->writeValue($v));
             }
         }
         
-        if(empty($where)):
-            $id = $this->get('id');
-            $db->where('id', $id);
-            
-        else:
-            $db->where($where, $this->get($where));
-        endif;
-        
+        $db->where( $key, $value );
+
         // Persist object
         $status = $db->executeQuery();
         // Add to Cache
         if ($status === true) {
+            $this->forgetCached( $before );
             $this->addToCache();
             $this->dirty = [];
         }
@@ -950,47 +744,70 @@ class Entity {
     }
     
     /**
-     * Update named list of properties of an existing object
+     * The rows as stored that a write by $col = $value is about to change, or
+     * none when this entity is not cached.
      *
-     * @param array $named_properties
-     * @param array $where
-     * @return boolean
+     * @param  string $col
+     * @param  mixed  $value as given to update() or delete(), any type
+     * @return list<array<string, scalar|null>> column => value
      */
-    function partialUpdate($named_properties, $where) {
-        
+    protected function storedRowsIfCached( $col, $value ) {
+
+        // Db::where() drops an empty value, which would read the whole table.
+        if ( ! $this->isCachable() || \OWA\Core\Lib::isEmpty( $value ) ) {
+
+            return [];
+        }
+
         $db = \OWA\Core\CoreAPI::dbSingleton();
-        $db->updateTable($this->getTableName());
-        
-        foreach ($named_properties as $v) {
-            
-            if ($this->get($v)){
-                $db->set($v, $this->get($v));
+        $db->selectFrom( $this->getTableName() );
+        $db->selectColumn( '*' );
+        $db->where( $col, $value );
+
+        return (array) $db->getAllRows();
+    }
+
+    /**
+     * Drop every cached copy of these rows.
+     *
+     * getByColumn() caches a row under the column it was looked up by, as
+     * column . value: a site loaded by site_id and by id is cached twice. Every
+     * column of each row is dropped, since any of them can have been the one a
+     * lookup used.
+     *
+     * @param  list<array<string, scalar|null>> $rows as stored, before the write
+     * @return void
+     */
+    protected function forgetCached( array $rows ) {
+
+        if ( ! $rows || ! $this->isCachable() ) {
+
+            return;
+        }
+
+        $cache = \OWA\Core\CoreAPI::cacheSingleton();
+
+        foreach ( $rows as $row ) {
+
+            foreach ( (array) $row as $col => $value ) {
+
+                if ( is_scalar( $value ) && (string) $value !== '' ) {
+
+                    $cache->remove( $this->getTableName(), $col . $value );
+                }
             }
         }
-        
-        if(empty($where)):
-            $db->where('id', $this->get('id'));
-        else:
-            $db->where($where, $this->get($where));
-        endif;
-        
-        // Persist object
-        $status = $db->executeQuery();
-        // Add to Cache
-        if ($status == true) {
-            $this->addToCache();
-            $this->dirty = [];
-        }
-        
-        return $status;
     }
     
     
     /**
      * Delete Object
      *
+     * @param  int|string $value the value $col holds; empty for this entity's id
+     * @param  string     $col
+     * @return bool
      */
-    function delete($value = '', $col = 'id') {
+    public function delete($value = '', $col = 'id') {
 
         if (empty($value)) {
             $value = $this->get('id');
@@ -1001,10 +818,12 @@ class Entity {
         if ( \OWA\Core\Lib::isEmpty( $value ) ) {
 
             \OWA\Core\CoreAPI::notice( sprintf( 'Refusing to delete from %s: no %s given, from %s.',
-                $this->getTableName(), $col, \OWA\Core\Lib::callSiteOutside( array( 'Entity.php' ) ) ) );
+                $this->getTableName(), $col, \OWA\Core\Lib::callSiteOutside( [ 'Entity.php' ] ) ) );
 
             return false;
         }
+
+        $before = $this->storedRowsIfCached( $col, $value );
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->deleteFrom($this->getTableName());
@@ -1016,9 +835,9 @@ class Entity {
         // Delete from Cache
         if ( $status ){
             if ($this->isCachable()) {
-                \OWA\Core\CoreAPI::debug('about to remove from cache');
                 $cache = \OWA\Core\CoreAPI::cacheSingleton();
                 $cache->remove($this->getTableName(), $col.$value);
+                $this->forgetCached( $before );
             }
         }
         
@@ -1026,15 +845,46 @@ class Entity {
         
     }
     
-    function load($value, $col = 'id', $constraints = array()) {
+    /**
+     * This entity from a row already fetched, as load() would have left it.
+     *
+     * For a caller that reads many rows in one query, rather than one query per
+     * row to load each again by id.
+     *
+     * @param  array<string, scalar|null> $row column => value
+     * @return $this
+     */
+    public function hydrate( array $row ) {
 
-        return $this->getByColumn($col, $value, $constraints);
+        $this->setProperties( $row );
+        $this->wasPersisted = true;
+
+        return $this;
+    }
+
+    /**
+     * getByColumn() with the arguments in the order a lookup by id reads.
+     *
+     * @param  int|string        $value
+     * @param  string            $col
+     * @param  ColumnConstraints $constraints
+     * @return void
+     */
+    public function load($value, $col = 'id', $constraints = []) {
+
+        $this->getByColumn($col, $value, $constraints);
         
     }
     
-    function getByPk($col, $value, $constraints = array()) {
+    /**
+     * @param  string            $col
+     * @param  int|string        $value
+     * @param  ColumnConstraints $constraints
+     * @return void
+     */
+    public function getByPk($col, $value, $constraints = []) {
         
-        return $this->getByColumn($col, $value, $constraints);
+        $this->getByColumn($col, $value, $constraints);
         
     }
     
@@ -1047,18 +897,21 @@ class Entity {
      * is a hint: if nothing is found with it, the query is repeated without it
      * before reporting a miss.
      *
-     * That retry is here rather than at the call sites on purpose. A miss on a
-     * session lookup is not a slow path, it is a duplicate session, so the
-     * safety cannot depend on every caller remembering to fall back.
+     * That retry is here rather than at the call sites on purpose: a caller
+     * whose constraint is only a guess cannot be relied on to fall back.
+     * existsWithin() is the lookup without the retry, for a constraint that
+     * is exact.
      *
      * The cache key deliberately ignores $constraints: the answer is the same
      * row either way, so a bounded and an unbounded lookup share an entry.
      *
-     * @param string $col
-     * @param mixed  $value
-     * @param array  $constraints  name => ['value' => mixed, 'operator' => string]
+     * @param  string            $col
+     * @param  int|string        $value
+     * @param  ColumnConstraints $constraints
+     * @return void
+     * @throws \Exception when $col or $value is empty
      */
-    function getByColumn($col, $value, $constraints = array()) {
+    public function getByColumn($col, $value, $constraints = []) {
                 
         if ( ! $col ) {
             throw new \Exception("No column name passed.");
@@ -1072,14 +925,13 @@ class Entity {
         
         if ($this->isCachable()) {
             $cache = \OWA\Core\CoreAPI::cacheSingleton();
-            $cache->setCollectionExpirationPeriod($this->getTableName(), $this->getCacheExpirationPeriod());
             $cache_obj = $cache->get($this->getTableName(), $col.$value);
         }
             
-        if (!empty($cache_obj)) {
-        
-            $cache_obj_properties = $cache_obj->_getProperties();
-            $this->setProperties($cache_obj_properties);
+        // A row's values. Anything else is a miss, and the row is read again.
+        if ( is_array( $cache_obj ) && $cache_obj ) {
+
+            $this->setProperties( $cache_obj );
             $this->wasPersisted = true;
                     
         } else {
@@ -1090,7 +942,7 @@ class Entity {
             // under them says nothing about whether one exists.
             if (empty($properties) && $constraints) {
 
-                $properties = $this->fetchOneRow($col, $value, array());
+                $properties = $this->fetchOneRow($col, $value, []);
             }
 
             if (!empty($properties)) {
@@ -1099,25 +951,76 @@ class Entity {
                 $this->wasPersisted = true;
                 // add to cache
                 $this->addToCache($col);
-                \OWA\Core\CoreAPI::debug('entity loaded from db');
             }
         }
     }
 
     /**
+     * Whether a row with this column value exists within the constraints.
+     *
+     * One query, and the constraints bound it: unlike getByColumn(), a miss
+     * under them is not repeated without them. For a caller whose constraint
+     * is derived from the same input as the value, such as a raw row's
+     * yyyymmdd and its id, where a miss is the usual answer and the repeat
+     * would read every partition of the table.
+     *
+     * Not answered from the entity cache, and adds nothing to it.
+     *
+     * @param  string            $col
+     * @param  int|string        $value
+     * @param  ColumnConstraints $constraints
+     * @return bool
+     * @throws \Exception when $col or $value is empty
+     */
+    public function existsWithin( $col, $value, $constraints = [] ) {
+
+        if ( ! $col ) {
+            throw new \Exception( 'No column name passed.' );
+        }
+
+        if ( ! $value ) {
+            throw new \Exception( 'No value passed.' );
+        }
+
+        return (bool) $this->fetchColumnWithin( $col, $value, $constraints );
+    }
+
+    /**
+     * $col of one row by column value, narrowed. See existsWithin().
+     *
+     * @param  string            $col
+     * @param  int|string        $value
+     * @param  ColumnConstraints $constraints
+     * @return array<string, scalar|null> $col => value; empty when no row
+     */
+    protected function fetchColumnWithin( $col, $value, $constraints = [] ) {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->selectFrom( $this->getTableName() );
+        $db->selectColumn( $col );
+        $db->where( $col, $value );
+
+        foreach ( $constraints as $name => $constraint ) {
+
+            $db->where( $name, $constraint['value'], $constraint['operator'] );
+        }
+
+        return (array) $db->getOneRow();
+    }
+
+    /**
      * One row by column value, optionally narrowed. See getByColumn().
      *
-     * @param string $col
-     * @param mixed  $value
-     * @param array  $constraints
-     * @return array
+     * @param  string            $col
+     * @param  int|string        $value
+     * @param  ColumnConstraints $constraints
+     * @return array<string, scalar|null> column => value; empty when no row
      */
-    protected function fetchOneRow($col, $value, $constraints = array()) {
+    protected function fetchOneRow($col, $value, $constraints = []) {
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->selectFrom($this->getTableName());
         $db->selectColumn('*');
-        \OWA\Core\CoreAPI::debug("Col: $col, value: $value");
         $db->where($col, $value);
 
         foreach ($constraints as $name => $constraint) {
@@ -1128,7 +1031,10 @@ class Entity {
         return (array) $db->getOneRow();
     }
 
-    function getTableName() {
+    /**
+     * @return string the table's name; the class name before setTableName()
+     */
+    public function getTableName() {
         
         if ($this->_tableProperties) {
             return $this->_tableProperties['name'];
@@ -1138,89 +1044,82 @@ class Entity {
         
     }
     
-    function getTableAlias() {
+    /**
+     * @return string|null null before setTableName()
+     */
+    public function getTableAlias() {
         
         if ($this->_tableProperties) {
             return $this->_tableProperties['alias'];
         }
+
+        return null;
     }
     
-    function setTableAlias( $alias ) {
+    /**
+     * @param  string $alias
+     * @return void
+     */
+    public function setTableAlias( $alias ) {
     
         $this->_tableProperties['alias'] = $alias;
     }
     
-    function setTableName($name, $namespace = 'owa_') {
+    /**
+     * The prefix of every OWA table. CoreAPI::NS, the same string, prefixes
+     * cookies and URL parameters; the two are separate constants.
+     */
+    const TABLE_PREFIX = 'owa_';
+
+    /**
+     * @param  string $name
+     * @param  string $namespace the table name's prefix
+     * @return void
+     */
+    public function setTableName($name, $namespace = self::TABLE_PREFIX) {
 
         $this->_tableProperties['alias'] = $name;
         $this->_tableProperties['name'] = $namespace.$name;
     }
     
     /**
-     * Sets the entity as cachable for some period of time
+     * Keep rows of this entity for the rest of the request once looked up.
+     * See \OWA\Module\Base\Classes\Cache: there is no cache beyond the request.
      *
-     * @todo    make this use the getSetting method but that requires a refactoring of
-     *            the entity abstract class to not use an entity in it's constructor
+     * @return void
      */
-    function setCachable($seconds = '') {
-    
+    public function setCachable() {
+
         $this->_tableProperties['cacheable'] = true;
-        
-        // set cache expiration period
-        if (!$seconds) {
-            // remove hard coded value. fix this see note above.
-            //$seconds = owa_coreAPI::getSetting('base', 'default_cache_expiration_period');
-            $seconds = 604800;
-        }
-        
-        $this->setCacheExpirationPeriod($seconds);
+    }
+
+    /**
+     * @return bool
+     */
+    public function isCachable() {
+
+        return ! empty( $this->_tableProperties['cacheable'] );
     }
     
-    function isCachable() {
-        
-        //if (owa_coreAPI::getSetting('base', 'cache_objects')) {
-            if (array_key_exists('cacheable', $this->_tableProperties)) {
-                return $this->_tableProperties['cacheable'];
-            //}
-        } else {
-            return false;
-        }
-        
-    }
-    
-    function setPrimaryKey($col) {
+    /**
+     * @param  string $col
+     * @return void
+     */
+    public function setPrimaryKey($col) {
         //backwards compatability
         $this->properties[$col]->setPrimaryKey();
         $this->_tableProperties['primary_key'] = $col;
         
     }
         
-    function getForeignKeyColumn($entity) {
-        if (array_key_exists('relatedEntities', $this->_tableProperties)) {
-            if (array_key_exists($entity, $this->_tableProperties['relatedEntities'])) {
-                return $this->_tableProperties['relatedEntities'][$entity];
-            }
-        }
-    }
-    
-    function isForeignKeyColumn($col) {
-    
-        if (array_key_exists($col, $this->properties)) {
-            return $this->properties[$col]->isForeignKey();
-        }
-    }
-    
-    function getAllForeignKeys() {
-        
-        return;
-    }
-    
     /**
      * Create Table
      *
      * Handled by DB abstraction layer because the SQL associated with this is way too DB specific
+     *
+     * @return bool
      */
-    function createTable() {
+    public function createTable() {
         
         $db = \OWA\Core\CoreAPI::dbSingleton();
         // Persist table
@@ -1237,11 +1136,11 @@ class Entity {
     }
     
     /**
-     * DROP Table
+     * DROP TABLE IF EXISTS: a table that is not there is not an error.
      *
-     * Drops a table. will throw error is table does not exist
+     * @return bool
      */
-    function dropTable() {
+    public function dropTable() {
         
         $db = \OWA\Core\CoreAPI::dbSingleton();
         // Persist table
@@ -1260,12 +1159,12 @@ class Entity {
      *
      * The index, when the column declares one, is a SECOND statement. MySQL
      * will not take `ALTER TABLE t ADD col VARCHAR(255), INDEX (col)` -- the
-     * index clause is legal only inside a CREATE TABLE's column list -- and
-     * building it into the column definition meant this method had never
-     * worked for an indexed column on any install that reached it, which is
-     * every upgrade rather than any fresh install.
+     * index clause is legal only inside a CREATE TABLE's column list.
+     *
+     * @param  string $column_name
+     * @return bool
      */
-    function addColumn($column_name) {
+    public function addColumn($column_name) {
         
         $def = $this->getColumnDefinition($column_name);
         // Persist table
@@ -1285,7 +1184,11 @@ class Entity {
         return true;
     }
     
-    function dropColumn($column_name) {
+    /**
+     * @param  string $column_name
+     * @return bool
+     */
+    public function dropColumn($column_name) {
         
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $status = $db->dropColumn($this->getTableName(), $column_name);
@@ -1298,7 +1201,11 @@ class Entity {
         
     }
     
-    function modifyColumn($column_name) {
+    /**
+     * @param  string $column_name
+     * @return bool
+     */
+    public function modifyColumn($column_name) {
     
         $def = $this->getColumnDefinition($column_name);
         $db = \OWA\Core\CoreAPI::dbSingleton();
@@ -1313,7 +1220,13 @@ class Entity {
     
     }
     
-    function renameColumn($old_column_name, $column_name, $use_old_column_for_defs = false) {
+    /**
+     * @param  string $old_column_name
+     * @param  string $column_name
+     * @param  bool   $use_old_column_for_defs define it from the column declared under the old name
+     * @return bool
+     */
+    public function renameColumn($old_column_name, $column_name, $use_old_column_for_defs = false) {
     
         if ($use_old_column_for_defs) {
             $def = $this->getColumnDefinition($old_column_name);
@@ -1332,7 +1245,11 @@ class Entity {
         
     }
     
-    function renameTable($new_table_name) {
+    /**
+     * @param  string $new_table_name
+     * @return bool
+     */
+    public function renameTable($new_table_name) {
         
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $status = $db->renameTable($this->getTableName(), $new_table_name);
@@ -1342,10 +1259,14 @@ class Entity {
         else:
             return false;
         endif;
-        return;
     }
     
-    function getColumnDefinition($column_name, $omit_primary_key = false) {
+    /**
+     * @param  string $column_name
+     * @param  bool   $omit_primary_key
+     * @return string
+     */
+    public function getColumnDefinition($column_name, $omit_primary_key = false) {
     
         return $this->getColumn($column_name)->getDefinition($omit_primary_key);
     }
@@ -1356,21 +1277,50 @@ class Entity {
      * Separate from its definition because an index is a table-level clause:
      * createTable() may write it inline, an ALTER may not. See
      * DbColumn::getDefinition().
+     *
+     * @param  string $column_name
+     * @return bool
      */
-    function isColumnIndexed($column_name) {
+    public function isColumnIndexed($column_name) {
     
         return $this->getColumn($column_name)->isIndexed();
     }
     
     /**
      * The DbColumn object behind a column name.
+     *
+     * REFUSES A COLUMN THE ENTITY DOES NOT DECLARE, by name, because the two
+     * callers that reach here with one are both migrations and both mean the
+     * same mistake.
+     *
+     * An update that DROPS a column has a down() which must put it back -- and
+     * by then the entity no longer declares it, because removing it is what
+     * up() did. So addColumn()/addColumnIfMissing() ask here for a definition
+     * that cannot exist, and the upgrade cycle is the only job that runs it.
+     *
+     * The fix is always the same and the message says it: a down() restoring a
+     * removed column spells out its own type, the way Update039 and Update046
+     * do.
+     *
+     * @param string $column_name
+     * @return \OWA\Module\Base\Classes\DbColumn
+     * @throws \InvalidArgumentException
      */
-    function getColumn($column_name) {
+    public function getColumn($column_name) {
     
         if (empty($this->properties)) {
             return $this->$column_name;
         }
-        
+
+        if ( ! array_key_exists( $column_name, $this->properties ) ) {
+
+            throw new \InvalidArgumentException( sprintf(
+                '%s does not declare a column called "%s". If this is an update\'s '
+              . 'down() restoring a column its up() removed, the entity cannot '
+              . 'describe it any more -- spell the type out in the update itself.',
+                get_class( $this ), $column_name ) );
+        }
+
         return $this->properties[$column_name];
     }
     
@@ -1379,7 +1329,7 @@ class Entity {
      *
      * @return string|null
      */
-    function getPrimaryKeyColumn() {
+    public function getPrimaryKeyColumn() {
         
         if (isset($this->_tableProperties['primary_key'])) {
             return $this->_tableProperties['primary_key'];
@@ -1401,11 +1351,13 @@ class Entity {
      * Partition this entity's table by range on a column.
      *
      * The column has to be part of every unique key, so declaring it also makes
-     * the primary key composite -- see Db::createTable().
+     * the primary key composite: (primary key column, this column), or the key
+     * setCompositePrimaryKey() declares. See Db::createTable().
      *
-     * @param string $column
+     * @param  string $column
+     * @return void
      */
-    function setPartitionColumn($column) {
+    public function setPartitionColumn($column) {
         
         $this->_tableProperties['partition_column'] = $column;
     }
@@ -1424,24 +1376,86 @@ class Entity {
      * generated name would have to be regenerated identically by every update
      * that ever removes one.
      *
-     * @param string $name    index name, unique within the table
-     * @param array  $columns column names, in key order -- order is the index
+     * @param  string       $name    index name, unique within the table
+     * @param  list<string> $columns column names, in key order -- order is the index
+     * @return void
      */
-    function addCompositeIndex( $name, array $columns ) {
+    public function addCompositeIndex( $name, array $columns ) {
         
         $this->_tableProperties['composite_indexes'][ $name ] = $columns;
     }
     
     /**
-     * The multi-column indexes declared on this entity, name => columns.
+     * Declare a UNIQUE index, by name.
      *
-     * @return array
+     * For a table whose clustered key is not the column it is unique on: the
+     * primary key orders the rows on disk, so a random natural key belongs in
+     * a secondary index and an ascending surrogate in the primary one.
+     *
+     * @param  string       $name
+     * @param  list<string> $columns
+     * @return void
      */
-    function getCompositeIndexes() {
+    public function addUniqueIndex( $name, array $columns ) {
+
+        $this->_tableProperties['unique_indexes'][ $name ] = $columns;
+    }
+
+    /**
+     * Declare a primary key over several columns, in key order.
+     *
+     * For a table whose rows are identified by what they count, such as
+     * owa_spam_block's (day, Profile, rule), where a derived id column would
+     * be a second spelling of the same three values. Db::createTable() emits
+     * it at table level, in place of any column's DbColumn::setPrimaryKey().
+     *
+     * A partitioned table that declares none is keyed on its primary key
+     * column followed by the partition column. One that declares one must
+     * include the partition column in it, as owa_event_raw's (yyyymmdd, id)
+     * does. getPrimaryKeyColumn() still names the column a row is loaded by.
+     *
+     * @param  list<string> $columns
+     * @return void
+     */
+    public function setCompositePrimaryKey( array $columns ) {
+
+        $this->_tableProperties['composite_primary_key'] = array_values( $columns );
+    }
+
+    /**
+     * The columns of a composite primary key, or none.
+     *
+     * @return list<string>
+     */
+    public function getCompositePrimaryKey() {
+
+        return isset( $this->_tableProperties['composite_primary_key'] )
+            ? $this->_tableProperties['composite_primary_key']
+            : [];
+    }
+
+    /**
+     * The UNIQUE indexes declared on this entity.
+     *
+     * @return array<string, list<string>> name => columns
+     */
+    public function getUniqueIndexes() {
+
+        return isset( $this->_tableProperties['unique_indexes'] )
+            ? $this->_tableProperties['unique_indexes']
+            : [];
+    }
+
+    /**
+     * The multi-column indexes declared on this entity.
+     *
+     * @return array<string, list<string>> name => columns
+     */
+    public function getCompositeIndexes() {
         
         return isset( $this->_tableProperties['composite_indexes'] )
             ? $this->_tableProperties['composite_indexes']
-            : array();
+            : [];
     }
     
     /**
@@ -1449,151 +1463,104 @@ class Entity {
      *
      * @return string|null
      */
-    function getPartitionColumn() {
+    public function getPartitionColumn() {
         
         return isset($this->_tableProperties['partition_column']) ? $this->_tableProperties['partition_column'] : null;
     }
-    
-    function setProperty($obj) {
-        
-        $this->properties[$obj->get('name')] = $obj;
-        
-        if ($obj->isForeignKey()) {
-            $fk = $obj->getForeignKey();
-            
-            $this->_tableProperties['relatedEntities'][$fk[0]] = $obj->getName();
-            $this->_tableProperties['foreign_keys'][$obj->getName()] = $fk[0];
+
+    /**
+     * How much of this table's lead is DAILY, where that differs from the rest.
+     *
+     * Zero for every ordinary table: a fact table holds one granularity across
+     * the whole of its lead. A reporting cube holds a mix -- the front daily so
+     * a rebuild is a day rather than a month -- and overrides this.
+     *
+     * Declared here beside the partition column rather than discovered with
+     * method_exists(), so "is this a cube" is a question every partitioned
+     * entity answers rather than one that depends on which class happens to
+     * define a method.
+     *
+     * @return int months
+     */
+    public function getDailyLeadMonths() {
+
+        return 0;
+    }
+
+    /**
+     * How many partitions this table's lead needs: a cube about 73 -- two
+     * months of daily plus the coarse remainder -- where an ordinary fact
+     * table needs a dozen.
+     *
+     * The partition commands do not ask it: they hold every table to one
+     * ceiling (PartitionsCli::partitionLimit()). Tests read it.
+     *
+     * The lead only. History is compaction's business, and what it leaves
+     * depends on how much there is.
+     *
+     * @param string $granularity  what the rest of the lead is cut at
+     * @return int  partitions, including the catch-all
+     */
+    public function partitionsNeeded($granularity = 'monthly') {
+
+        if (!$this->getPartitionColumn()) {
+
+            return 0;
         }
-        
+
+        $daily = (int) $this->getDailyLeadMonths();
+
+        // +1 for pmax, which every partitioned table carries.
+        return count(\OWA\Core\Db::makeLeadRanges($daily, $granularity)) + 1;
     }
     
-    function getProperty($name) {
+    /**
+     * Declare a column.
+     *
+     * @param  \OWA\Module\Base\Classes\DbColumn $obj
+     * @return void
+     */
+    public function setProperty($obj) {
+        
+        $this->properties[$obj->get('name')] = $obj;
+    }
+    
+    /**
+     * @param  string $name
+     * @return \OWA\Module\Base\Classes\DbColumn|null null for an undeclared column
+     */
+    public function getProperty($name) {
         if (array_key_exists($name, $this->properties)) {
             return $this->properties[$name];
         }
-    }
-    
-    function generateRandomUid($seed = '') {
-        
-        return \OWA\Core\Lib::generateRandomUid();
-         
-        //return crc32($_SERVER['SERVER_ADDR'].$_SERVER['SERVER_NAME'].getmypid().$this->getTableName().microtime().$seed.rand());
+
+        return null;
     }
     
     /**
      * Create guid from string
      *
      * @param     string $string
-     * @return     integer
+     * @return     int|string|null see Lib::setStringGuid()
      */
-    function generateId($string) {
-        //require_once(OWA_DIR.'owa_lib.php');
+    public function generateId($string) {
         return \OWA\Core\Lib::setStringGuid($string);
     }
 
+    
     /**
-     * Report a dimension row that was found by a content-derived id but does
-     * NOT hold that content.
-     *
-     * Dimension handlers all share one shape: derive an id from the content,
-     * load the row at that id, and if a row comes back, reuse it. That last
-     * step silently assumes the row IS the content it was derived from, which
-     * is true right up until two different values hash to the same id. Then the
-     * fact row's foreign key points at somebody else's dimension, and the two
-     * are merged in every report that touches them, permanently and invisibly.
-     *
-     * Widening the hash makes this rare rather than impossible: at 63 bits, a
-     * table of ten million dimension rows carries roughly a 0.0005% chance of
-     * one collision. Rare and silent is a bad combination, so it is worth one
-     * comparison to turn it into something that leaves a trace.
-     *
-     * Deliberately does NOT refuse or alter the row. There is no correct
-     * recovery to perform here -- both values legitimately own that id under
-     * this scheme -- and dropping the event would lose data over an event this
-     * rare. Reporting is the whole job.
-     *
-     * @param string $column  the property holding the content the id came from
-     * @param string $source  the content the id was just derived from
-     * @return bool  true when a collision was detected
+     * @return string|null see $name
      */
-    public function detectIdCollision( $column, $source ) {
-
-        $stored = $this->get( $column );
-
-        // A row that was not found, or content we cannot compare, tells us
-        // nothing. Only a row that exists AND disagrees is evidence.
-        if ( ! $this->wasPersisted() || $stored === null || $stored === '' || $source === null || $source === '' ) {
-
-            return false;
-        }
-
-        if ( (string) $stored === (string) $source ) {
-
-            return false;
-        }
-
-        \OWA\Core\CoreAPI::notice( sprintf(
-            'ID COLLISION on %s id %s: stored %s = "%s" but this event derived the same id from "%s". '
-          . 'Both are now recorded against one dimension row and reports will merge them.',
-            $this->getTableName(),
-            (string) $this->get( 'id' ),
-            $column,
-            self::truncateForLog( $stored ),
-            self::truncateForLog( $source )
-        ) );
-
-        return true;
-    }
-
-    /**
-     * @param string $value
-     * @return string
-     */
-    protected static function truncateForLog( $value ) {
-
-        $value = (string) $value;
-
-        return strlen( $value ) > 120 ? substr( $value, 0, 120 ) . '...' : $value;
-    }
-    
-    function setCacheExpirationPeriod($seconds) {
-        
-        $this->_tableProperties['cache_expiration_period'] = $seconds;
-    }
-    
-    function getCacheExpirationPeriod() {
-        
-        if (array_key_exists('cache_expiration_period', $this->_tableProperties)) {
-            return $this->_tableProperties['cache_expiration_period'];
-        } else {
-            // default of thirty days
-            return (3600);
-        }
-    }
-    
-    function getName() {
+    public function getName() {
         
         return $this->name;
     }
     
-    function setSummaryLevel($num) {
-        
-        $this->_tableProperties['summary_level'] = $num;
-    }
-    
-    function getSummaryLevel() {
-        
-        if (array_key_exists('summary_level', $this->_tableProperties)) {
-            
-            return $this->_tableProperties['summary_level'];
-        
-        } else {
-        
-            return 0;
-        }
-    }
-    
-    function setCharacterEncoding($encoding) {
+    /**
+     * @param  string|null $encoding null for the installation's default
+     * @return void
+     */
+    public function setCharacterEncoding($encoding) {
 
         $this->_tableProperties['character_encoding'] = $encoding;
 
@@ -1606,7 +1573,7 @@ class Entity {
      *
      * @return string|null
      */
-    function getCharacterEncoding() {
+    public function getCharacterEncoding() {
 
         return isset( $this->_tableProperties['character_encoding'] )
             ? $this->_tableProperties['character_encoding']
@@ -1650,9 +1617,10 @@ class Entity {
         }
     }
     
-    function wasPersisted() {
+    /**
+     * @return bool|null see $wasPersisted
+     */
+    public function wasPersisted() {
         return $this->wasPersisted;
     }
 }
-
-?>

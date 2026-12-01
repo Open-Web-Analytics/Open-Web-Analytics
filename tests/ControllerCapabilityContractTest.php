@@ -47,8 +47,6 @@ final class ControllerCapabilityContractTest extends TestCase
         // they cannot require a login by definition.
         'ProcessEvent',
         'ProcessRequest',
-        'ProcessFirstRequest',
-        'NotifyNewSession',
 
         // Authentication entry points -- these are how a session is
         // established in the first place.
@@ -66,13 +64,20 @@ final class ControllerCapabilityContractTest extends TestCase
         'UsersSetPassword',
         'UsersPasswordEntry',
         'UsersNewAccount',
+        // The mail to an account's previous address after its address
+        // changed: run in-process by its event handler, never by a request.
+        'UsersEmailChanged',
 
-        // REST plumbing. ApiRequest runs the same capability check itself
-        // before dispatching; CorsPreflight answers OPTIONS only.
-        'ApiRequest',
+        // Application password revoke link: the e-mailed key is the
+        // credential (AppPasswords::forRevokeLink()), and it must work signed
+        // out. Its mail is run in-process only.
+        'AppPasswordRevokeLink',
+        'AppPasswordCreatedMail',
+
+        // REST plumbing: CorsPreflight answers OPTIONS only.
         'CorsPreflight',
 
-        // Report dispatch, and the same shape as ApiRequest above: it resolves
+        // Report dispatch: it resolves
         // a reportId to a report and hands the request on, delegating at
         // doAction() -- which is where checkCapabilityAndAuthenticateUser()
         // lives, so the TARGET report's own requirement is what runs.
@@ -87,12 +92,18 @@ final class ControllerCapabilityContractTest extends TestCase
         'Report',
 
         // CLI-only. Core\Controller\Cli::__construct() exits unless
-        // request_mode === 'cli', so these are not web-reachable.
-        'FlushCacheCli',
-        'InstallCli',
-        'UpdatesApplyCli',
-        // Runs from the scheduler and the shell only, like the others here.
-        'NotificationsFetchCli',
+        // request_type === 'cli', so these are not web-reachable.
+        'CoreUpdateSchemaCli',
+        // Publishes Profiles' tracking bundles; the scheduler and the shell only.
+        'TrackerPublishCli',
+        // Writes the English string catalogue from the code; the shell only.
+        'StringsExtractCli',
+        // What the code is (release.php), from the files alone: run before
+        // OWA boots, so there is no user.
+        'VersionInfoCli',
+        // Archives and restores a Property from the shell, where cli.php
+        // runs as the administrator.
+        'PropertyCli',
 
         // Public/embeddable UI surfaces.
         'OverlayLauncher',
@@ -153,22 +164,18 @@ final class ControllerCapabilityContractTest extends TestCase
     /**
      * base.updatesApply declares NO capability and NO nonce, deliberately.
      *
-     * Pinned as its own test because it reverses an earlier decision and the
-     * reasoning has to survive: the schema must be brought forward before the
-     * rest of the application can be relied on, and the authentication path is
-     * part of what may be waiting on it. Gating it made the documented upgrade
-     * unusable for a signed-out admin -- reported as #979 -- because
-     * base.updates renders anonymously, so its Apply link carried a nonce minted
-     * with no user_id, and createNonce() binds to user_id, so that nonce could
-     * never verify once they signed in. The request was turned away and correct
-     * credentials appeared to be rejected.
+     * The schema must be brought forward before the rest of the application
+     * can be relied on, and the authentication path is part of what may be
+     * waiting on it. base.updates renders anonymously, so its Apply link would
+     * carry a nonce minted with no user_id, and createNonce() binds to
+     * user_id, so that nonce could never verify once the admin signed in: the
+     * documented upgrade would be unusable for a signed-out admin.
      *
      * WordPress takes the same position for the equivalent step:
      * wp-admin/upgrade.php loads wp-load.php rather than admin.php and calls
      * wp_upgrade() with no capability check and no nonce.
      *
-     * Re-gating it would reintroduce that flow, so this fails rather than lets
-     * it happen quietly.
+     * This fails rather than lets a re-gating happen quietly.
      */
     public function testUpdatesApplyIsDeliberatelyUngated(): void
     {
@@ -181,13 +188,10 @@ final class ControllerCapabilityContractTest extends TestCase
             . 'link on the anonymous notice page carries a nonce that can never verify.'
         );
 
-        $source = (string) file_get_contents(
-            dirname(__DIR__) . '/modules/Base/Controller/UpdatesApply.php'
-        );
+        require_once __DIR__ . '/bootstrap_owa.php';
 
-        $this->assertStringNotContainsString(
-            'setNonceRequired',
-            $source,
+        $this->assertFalse(
+            (new \OWA\Module\Base\Controller\UpdatesApply([]))->is_nonce_required,
             'base.updatesApply must not require a nonce: the notice page it is reached '
             . 'from renders anonymously, so the nonce is minted without a user_id and '
             . 'cannot verify afterwards.'
@@ -203,8 +207,10 @@ final class ControllerCapabilityContractTest extends TestCase
         $root = dirname(__DIR__);
         $files = array_merge(
             glob($root . '/modules/*/Controller/*.php') ?: [],
+            glob($root . '/modules/*/Controller/Traits/*.php') ?: [],
             glob($root . '/Core/*.php') ?: [],
-            glob($root . '/Core/Controller/*.php') ?: []
+            glob($root . '/Core/Controller/*.php') ?: [],
+            glob($root . '/Core/Controller/Rest/*.php') ?: []
         );
 
         $classes = [];
@@ -214,12 +220,16 @@ final class ControllerCapabilityContractTest extends TestCase
                 continue;
             }
 
-            if (! preg_match('/^\s*(?:abstract\s+)?class\s+(\w+)(?:\s+extends\s+([\\\\\w]+))?/m', $src, $m)) {
+            if (! preg_match('/^\s*(?:abstract\s+)?(class|trait)\s+(\w+)(?:\s+extends\s+([\\\\\w]+))?/m', $src, $m)) {
                 continue;
             }
 
-            $name   = $m[1];
-            $parent = isset($m[2]) ? substr(strrchr('\\' . $m[2], '\\'), 1) : '';
+            $name   = $m[2];
+            $parent = isset($m[3]) ? substr(strrchr('\\' . $m[3], '\\'), 1) : '';
+
+            // The traits it uses, a route's own among them: a capability set in one is the class's.
+            preg_match_all('/^[ \t]+use\s+([\\\\\w]+)\s*[;{,]/m', $src, $uses);
+            $traits = array_map(static fn ($t) => substr(strrchr('\\' . $t, '\\'), 1), $uses[1]);
 
             // Only real CALLS on $this -- never the method definition in the
             // base class, and never a variable argument.
@@ -230,8 +240,10 @@ final class ControllerCapabilityContractTest extends TestCase
 
             $classes[$name] = [
                 'parent'        => $parent,
+                'traits'        => $traits,
                 'capability'    => $capability,
-                'is_controller' => strpos($file, '/Controller/') !== false
+                'is_controller' => $m[1] === 'class'
+                                   && strpos($file, '/Controller/') !== false
                                    && strpos($file, '/modules/') !== false,
             ];
         }
@@ -252,7 +264,18 @@ final class ControllerCapabilityContractTest extends TestCase
         }
         $seen[$name] = true;
 
-        return $classes[$name]['capability']
-            ?? $this->effectiveCapability($classes[$name]['parent'], $classes, $seen);
+        if ($classes[$name]['capability'] !== null) {
+            return $classes[$name]['capability'];
+        }
+
+        foreach ($classes[$name]['traits'] as $trait) {
+            $capability = $this->effectiveCapability($trait, $classes, $seen);
+
+            if ($capability !== null) {
+                return $capability;
+            }
+        }
+
+        return $this->effectiveCapability($classes[$name]['parent'], $classes, $seen);
     }
 }

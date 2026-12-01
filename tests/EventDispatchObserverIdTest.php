@@ -32,7 +32,6 @@ final class EventDispatchObserverIdTest extends TestCase
     private function ids( object $dispatch ): array
     {
         $property = new \ReflectionProperty( $dispatch, 'listeners' );
-        $property->setAccessible( true );
 
         return array_keys( (array) $property->getValue( $dispatch ) );
     }
@@ -41,8 +40,7 @@ final class EventDispatchObserverIdTest extends TestCase
      * Enough registrations that a six-digit random would very likely collide.
      *
      * 2000 ids out of a million values is a collision with probability ~86% --
-     * so this fails almost every run against the old scheme and passes always
-     * against a counter, which is the difference worth pinning.
+     * so a random id would fail almost every run, and a counter always passes.
      */
     public function testManyRegistrationsProduceNoDuplicateIds(): void
     {
@@ -50,7 +48,7 @@ final class EventDispatchObserverIdTest extends TestCase
 
         for ( $i = 0; $i < 2000; $i++ ) {
 
-            $dispatch->attach( 'test.event.' . $i, array( 'SomeClass', 'method' . $i ) );
+            $dispatch->attach( 'test.event.' . $i, [ 'SomeClass', 'method' . $i ] );
         }
 
         $ids = $this->ids( $dispatch );
@@ -72,9 +70,9 @@ final class EventDispatchObserverIdTest extends TestCase
 
         for ( $i = 0; $i < 1000; $i++ ) {
 
-            $dispatch->attach( 'test.event.' . $i, array( 'SomeClass', 'listener' . $i ) );
+            $dispatch->attach( 'test.event.' . $i, [ 'SomeClass', 'listener' . $i ] );
             $dispatch->attachFilter( 'test.property.' . $i,
-                array( 'SomeClass', 'filter' . $i ), 0 );
+                [ 'SomeClass', 'filter' . $i ], 0 );
         }
 
         $ids = $this->ids( $dispatch );
@@ -95,10 +93,9 @@ final class EventDispatchObserverIdTest extends TestCase
         $dispatch = $this->dispatch();
 
         $dispatch->attachFilter( 'cv1_name',
-            array( 'OWA\\Module\\Base\\Classes\\TrackingEventHelpers', 'lowercaseString' ), 0 );
+            [ 'OWA\\Module\\Base\\Classes\\TrackingEventHelpers', 'lowercaseString' ], 0 );
 
         $byEventType = new \ReflectionProperty( $dispatch, 'listenersByEventType' );
-        $byEventType->setAccessible( true );
 
         $this->assertArrayNotHasKey( 'cv1_name', (array) $byEventType->getValue( $dispatch ),
             'a filter must not be reachable from notify(), which would call it with one '

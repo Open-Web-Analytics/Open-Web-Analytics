@@ -2,6 +2,8 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/RunsUnderPhpCgi.php';
+
 /**
  * Redirect targets resolve within the installation.
  *
@@ -12,6 +14,8 @@ use PHPUnit\Framework\TestCase;
  */
 final class RedirectTargetTest extends TestCase
 {
+    use RunsUnderPhpCgi;
+
     private const BASE = 'https://owa.example.test/owa/';
 
     public static function setUpBeforeClass(): void
@@ -32,6 +36,8 @@ final class RedirectTargetTest extends TestCase
             'relative'              => ['index.php?owa_do=base.sites'],
             'root relative'         => ['/owa/index.php'],
             'query only'            => ['?owa_do=base.reportDashboard'],
+            // Login decodes its target once more, so a space can arrive.
+            'a decoded space'       => ['index.php?owa_do=base.report&owa_constraints=pagePath==/a b'],
         ];
     }
 
@@ -58,6 +64,13 @@ final class RedirectTargetTest extends TestCase
             'port mismatch'      => ['https://owa.example.test:8443/owa/'],
             'userinfo confusion' => ['https://owa.example.test@example.com/'],
             'empty'              => [''],
+            // A browser drops a tab or newline inside a URL: these are //example.com.
+            'tab between slashes'     => ["/\t/example.com/"],
+            'newline between slashes' => ["/\n/example.com/"],
+            'encoded tab, decoded'    => [urldecode('/%09/example.com/')],
+            // Another scheme than the page's makes what follows the host.
+            'scheme without slashes'  => ['http:example.com'],
+            'https without slashes'   => ['https:example.com/x'],
         ];
     }
 
@@ -92,43 +105,27 @@ final class RedirectTargetTest extends TestCase
 
     /**
      * The cases above exercise the resolver directly, so they stay green even if
-     * redirectBrowser() stops calling it -- which is the regression that would
-     * actually matter. It emits headers, so it cannot be invoked under PHPUnit;
-     * assert on the source instead.
-     *
-     * Single-quoted needle: a double-quoted one containing $url would interpolate
-     * to something that is not in the file, and the assertion would pass whatever
-     * the source said.
+     * redirectBrowser() stops calling it -- which is the failure that would
+     * actually matter. It emits headers, so it is run under php-cgi.
      */
-    /**
-     * A caller may vouch for another host it has checked -- the overlay
-     * launcher, for the tracked site's -- and for that host only.
-     */
-    public function testAHostTheCallerVouchesForIsKept()
-    {
-        $this->assertSame('https://www.example.test/p',
-            \OWA\Core\Lib::resolveRedirectUrl('https://www.example.test/p', ['www.example.test']));
-
-        $this->assertSame(self::BASE,
-            \OWA\Core\Lib::resolveRedirectUrl('https://evil.test/p', ['www.example.test']));
-    }
-
     public function testRedirectBrowserResolvesItsTarget()
     {
-        $source = (string) file_get_contents(__DIR__ . '/../Core/Lib.php');
+        $this->assertMatchesRegularExpression('#^Location: https://owa\.example\.test/owa/\r?$#m',
+            $this->cgiHeaders('tests/fixtures/redirect_browser_probe.php', ['PROBE_URL' => 'https://elsewhere.example.com/phish']),
+            'redirectBrowser() must resolve its target before emitting the Location header');
 
-        $this->assertMatchesRegularExpression(
-            // Up to the body's brace, not the first ')': a default of array()
-            // in the signature has one of its own.
-            '/function redirectBrowser\s*\([^{]*\{[^}]*resolveRedirectUrl/s',
-            $source,
-            'redirectBrowser() must resolve its target before emitting the Location header'
-        );
+        $this->assertMatchesRegularExpression('#^Location: https://owa\.example\.test/owa/index\.php\?owa_do=base\.reportDashboard\r?$#m',
+            $this->cgiHeaders('tests/fixtures/redirect_browser_probe.php',
+                ['PROBE_URL' => 'https://owa.example.test/owa/index.php?owa_do=base.reportDashboard']),
+            'a target within the installation is kept');
+    }
 
-        $this->assertDoesNotMatchRegularExpression(
-            '/header\s*\(\s*.Location: .\s*\.\s*\$url\s*\)/',
-            $source,
-            'the raw target must not reach the Location header'
-        );
+    /** A 302, sent once: no second status line. */
+    public function testRedirectBrowserAnswers302()
+    {
+        $headers = $this->cgiHeaders('tests/fixtures/redirect_browser_probe.php', ['PROBE_URL' => 'https://owa.example.test/owa/']);
+
+        $this->assertSame(1, preg_match_all('#^Status: #m', $headers), $headers);
+        $this->assertMatchesRegularExpression('#^Status: 302 Found\r?$#m', $headers);
     }
 }

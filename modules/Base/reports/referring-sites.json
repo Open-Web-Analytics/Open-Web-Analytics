@@ -1,5 +1,6 @@
 {
     "title": "Referring Web Sites",
+    "description": "Sessions referred by other web sites, by referring host.",
     "widgets": [
         {
             "type": "trend",
@@ -8,21 +9,25 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {visits.formatted} visits from referrals."
+            }
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "referralWebSite",
-                "sort": "visits-",
+                "dimensions": "sessionSource",
+                "sort": "sessions-",
                 "resultsPerPage": 30
             }
         }
     ],
     "settings": {
-        "constraints": "medium==referral"
+        "constraints": [
+            {
+                "dimension": "sessionMedium",
+                "value": "referral"
+            }
+        ]
     }
 }

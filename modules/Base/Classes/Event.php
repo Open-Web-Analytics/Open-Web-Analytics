@@ -1,52 +1,47 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Abstract OWA Event Class
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class Event {
 
     /**
-     * Event Properties
+     * Event Properties: name => what the tracker or OWA set, any type
      *
-     * @var array
+     * @var array<string, mixed>
      */
-    var $properties = array();
+    public $properties = [];
+
+    /** @var string */
+    public $eventType;
 
     /**
-     * State
+     * The key the listener system routes this event on -- NOT its name.
+     *
+     * `event_type` is what the tracker set and what a report groups by: it is
+     * stored in owa_event_raw.event_type and read by the eventName dimension. The
+     * dispatch key is plumbing, shared with OWA's internal events
+     * (install_complete, base.set_password). They were the same string, which
+     * worked while every event name was known at registration time -- and v2 ended
+     * that, because a site can send an event with any legal name and a handler
+     * wanting them all has nothing to enumerate.
+     *
+     * SET ONCE, ON THE WAY IN, by CoreAPI::logEvent(): the only entry point that
+     * knows a tracker sent this. Nothing downstream derives it. Two earlier
+     * attempts did derive it and both were wrong -- inferring "is this a tracking
+     * event" from the NAME matches install_complete, which replaced the install
+     * handler with ingest; and deriving it from a flattened name turned a dotted
+     * type into a different dispatch key and routed it past its own handler.
+     *
+     * A CLASS VAR, deliberately not in $properties: the property bag is the wire
+     * surface, and OWA's routing state does not belong in it. Survives the queue
+     * the way eventType does, the event being serialised whole.
      *
      * @var string
      */
-    //var $state;
-
-    var $eventType;
+    public $dispatchName = '';
 
     /**
      * Time since last request.
@@ -55,71 +50,35 @@ class Event {
      *
      * @var integer $time_since_lastreq
      */
-    var $time_since_lastreq;
+    public $time_since_lastreq;
 
     /**
      * Event guid
      *
      * @var string
      */
-    var $guid;
+    public $guid;
 
     /**
      * Creation Timestamp in UNIX EPOC UTC
      *
      * @var int
      */
-    var $timestamp;
+    public $timestamp;
 
-    /**
-     * Last error msg set by handler
-     *
-     * @var string
-     */
-    var $last_error_msg;
-
-    /**
-     * Number of times event was received from message quque
-     *
-     * @var integer
-     */
-    var $receive_count = 0;
-
-    /**
-     * Timestamp of last receipt from message queue
-     *
-     * @var string
-     */
-    var $last_receive_timestamp;
-
-    /**
-     * Timestamp of first receipt from message queue
-     *
-     * @var string
-     */
-    var $first_receive_timestamp;
-
-    /**
-     * Timestamp not to handled event before
-     *
-     * @var string
-     */
-    var $do_not_receive_before_timestamp;
-
-    var $status;
-
-    // backwards compat. remove soon.
-    var $old_queue_id;
+    /** @var string handled, unhandled or failed */
+    public $status;
 
     const handled = 'handled';
     const unhandled = 'unhandled';
-    const broken = 'broken';
+    /** A handler returned OWA_EHS_EVENT_FAILED: not ingested, worth retrying. */
+    const failed = 'failed';
 
     /**
      * Constructor
      * @access public
      */
-    function __construct() {
+    public function __construct() {
 
         // Set GUID for event
         $this->guid = $this->set_guid();
@@ -130,32 +89,47 @@ class Event {
         $this->status = self::unhandled;
     }
 
-    function setStatusAsHandled() {
+    /**
+     * @return void
+     */
+    public function setStatusAsHandled() {
 
         $this->status = self::handled;
-        //clear any error
-        $this->last_error_msg = '';
     }
 
-    function setStatusAsBroken() {
+    /**
+     * @return void
+     */
+    public function setStatusAsFailed() {
 
-        $this->status = self::broken;
+        $this->status = self::failed;
     }
 
-    function getTimestamp() {
+    /**
+     * @return int
+     */
+    public function getTimestamp() {
 
         return $this->timestamp;
     }
 
-    function set($name, $value) {
+    /**
+     * @param  string $name
+     * @param  mixed  $value any type the property takes
+     * @return void
+     */
+    public function set($name, $value) {
 
         $this->properties[$name] = $value;
     }
 
-    function get($name) {
+    /**
+     * @param  string $name
+     * @return mixed the property, any type; false when it is not set
+     */
+    public function get($name) {
 
         if(array_key_exists($name, $this->properties)) {
-            //print_r($this->properties[$name]);
             return $this->properties[$name];
         } else {
             return false;
@@ -164,8 +138,11 @@ class Event {
 
     /**
      * removes a property
+     *
+     * @param  string $name
+     * @return void
      */
-    function delete( $name ) {
+    public function delete( $name ) {
 
         if (array_key_exists( $name, $this->properties ) ) {
 
@@ -176,9 +153,10 @@ class Event {
     /**
      * Sets time related event properties
      *
-     * @param integer $timestamp
+     * @param  int|null $timestamp
+     * @return void
      */
-    function setTime($timestamp = null) {
+    public function setTime($timestamp = null) {
 
         if ( $timestamp ) {
             $this->set('timestamp', $timestamp);
@@ -205,29 +183,23 @@ class Event {
 
     }
 
-    function setCookieDomain($domain) {
+    /**
+     * @param  string $domain
+     * @return void
+     */
+    public function setCookieDomain($domain) {
 
         $this->properties['cookie_domain'] = $domain;
-    }
-
-    /**
-     * Determines the time since the last request from this borwser
-     *
-     * @access private
-     * @return integer
-     */
-    function timeSinceLastRequest() {
-
-        return ($this->get('timestamp') - $this->get('last_req'));
     }
 
     /**
      * Applies calling application specific properties to request
      *
      * @access     private
-     * @param     array $properties
+     * @param     array<string, mixed>|null $properties
+     * @return    void
      */
-    function setProperties($properties = null) {
+    public function setProperties($properties = null) {
 
         if(!empty($properties)) {
 
@@ -240,67 +212,40 @@ class Event {
     }
 
     /**
-     * Adds new properties to the eventt without overwriting values
-     * for properties that are already set.
-     *
-     * @param     array $properties
-     */
-    function setNewProperties( $properties = array() ) {
-
-        $this->properties = array_merge($properties, $this->properties);
-
-    }
-
-    /**
      * Exports Event Class variables
      *
-     * @return     array
+     * @return     array<string, mixed> member name => its value
      */
-     function export() {
+     public function export() {
 
          return get_object_vars( $this );
      }
 
     /**
-     * Properties a remote sender is allowed to set on an incoming event.
+     * What loadFromArray() may set, and nothing else.
      *
-     * This is an ALLOWLIST because loadFromArray()'s only caller is queue.php,
-     * which is fed straight from an unauthenticated HTTP request. Everything
-     * absent from this list is queue bookkeeping that belongs to the RECEIVING
-     * instance, not to whoever posted the event.
-     *
-     * Letting a sender set those was a real (if narrow) problem. sendMessage()
-     * uses the event's guid as the queue-item PRIMARY KEY, and the retry
-     * machinery reads receive_count / do_not_receive_before_timestamp. A caller
-     * that could set them could collide with an existing queue item, park an
-     * event arbitrarily far in the future, or arrive pre-loaded with a receive
-     * count that trips the retry limits.
-     *
-     * Dropping them is also more correct on the merits: a freshly received
-     * event SHOULD start with fresh queue state, which is exactly what the
-     * constructor already gives it.
-     *
-     * guid and timestamp stay settable on purpose -- the remote-queue forwarder
-     * (HttpEventQueue) relays both, the guid is what makes a retried forward
-     * idempotent rather than duplicating the queue item, and the timestamp is
-     * the real event time from the upstream instance rather than the moment the
-     * forward happened to arrive. Both are validated below instead.
+     * Its caller is the tracker-ingest drain rebuilding an event from a queued
+     * envelope (TrackerIngest::event()), and a queue's contents are only as
+     * trustworthy as whatever can write to it. So it sets the event's name,
+     * properties, guid and time -- the last two validated below -- and none
+     * of the object's other state.
      *
      * @var string[]
      */
-    private static $remote_settable = array(
+    private static $remote_settable = [
         'eventType',
         'properties',
         'guid',
         'timestamp',
-    );
+    ];
 
     /**
      * Loads Event class variables from an array.
      *
-     * @param  array $vars
+     * @param  array<string, mixed> $vars member name => value
+     * @return void
      */
-     function loadFromArray ( $vars ) {
+     public function loadFromArray ( $vars ) {
 
         if ( ! is_array( $vars ) ) {
             return;
@@ -320,10 +265,9 @@ class Event {
 
             $value = $vars[ $name ];
 
-            // guid and timestamp are numeric by construction -- generateRandomUid()
-            // returns time().rand(6).serverId(3) and the guid column is a BIGINT.
-            // A non-numeric value here is not a valid event identifier, and the
-            // guid reaches the queue item's primary key.
+            // guid and timestamp are numeric by construction: the guid is
+            // Lib::randomId()'s digits and the time is unix seconds.
+            // Anything else is not an event this install made.
             if ( ( $name === 'guid' || $name === 'timestamp' )
                  && ! ( is_int( $value ) || is_string( $value ) && ctype_digit( $value ) ) ) {
                 continue;
@@ -333,7 +277,11 @@ class Event {
         }
     }
 
-    function replaceProperties($properties) {
+    /**
+     * @param  array<string, mixed> $properties
+     * @return void
+     */
+    public function replaceProperties($properties) {
 
         $this->properties = $properties;
     }
@@ -341,77 +289,99 @@ class Event {
     /**
      * Create guid from process id
      *
-     * @return    integer
+     * @return    string
      * @access     private
      */
-    function set_guid() {
+    public function set_guid() {
 
-        return \OWA\Core\Lib::generateRandomUid();
+        return \OWA\Core\Lib::randomId();
     }
 
     /**
-     * Create guid from string
-     *
-     * @param     string $string
-     * @return     integer
-     * @access     private
+     * @return array<string, mixed>
      */
-    function set_string_guid($string) {
-
-        return crc32(strtolower($string));
-
-    }
-
-    /**
-     * Attempts to make a unique ID out of http request variables.
-     * This should only be used when storing state in a cookie is impossible.
-     *
-     * @return integer
-     */
-    function setEnvGUID() {
-
-        return crc32( $this->get('ua') . $this->get('ip_address') );
-
-    }
-
-    function getProperties() {
+    public function getProperties() {
 
         return $this->properties;
     }
 
-    function getEventType() {
+    /**
+     * What this event IS. Read from the class member and nowhere else.
+     *
+     * NOT FROM THE PROPERTY BAG. EventRawHandlers::announce() copies a beacon's
+     * properties onto a fresh notice, so a base.new_session notice carries an
+     * event_type property reading "page_view"; read from the bag, it would be
+     * dispatched as a page view. The same holds for every internal event that
+     * inherits properties from one that came off the wire.
+     *
+     * So an event's type comes from its MEMBER, set at construction (makeEvent),
+     * at the endpoint (log.php) or by logEvent(). The property is what the beacon
+     * SENT, which is what the column records -- data, not identity.
+     *
+     * @return string
+     */
+    public function getEventType() {
 
-        if (!empty($this->eventType)) {
-            return $this->eventType;
-        } elseif ($this->get('event_type')) {
-            return $this->get('event_type');
-        } else {
-
-            return 'unknown_event_type';
-        }
+        return ! empty( $this->eventType ) ? $this->eventType : 'unknown_event_type';
     }
 
-    function setEventType($value) {
+    /**
+     * @param  string $value
+     * @return void
+     */
+    public function setEventType($value) {
         $this->eventType = $value;
     }
 
-    function cleanProperties() {
+    /**
+     * Route this event under a dispatch key. Called by logEvent().
+     *
+     * @param  string $value
+     * @return void
+     */
+    public function setDispatchName( $value ) {
 
-        return $this->setProperties(\OWA\Core\Lib::inputFilter($this->getProperties()));
+        $this->dispatchName = (string) $value;
     }
 
-    function setPageTitle($value) {
+    /**
+     * The dispatch key, falling back to the event type.
+     *
+     * An event OWA raises internally never had one set and its name has always
+     * been its routing key, so the fallback is the existing behaviour rather than
+     * a new default.
+     *
+     * @return string
+     */
+    public function getDispatchName() {
 
-        $this->set('page_title', $value);
+        return $this->dispatchName !== '' ? $this->dispatchName : $this->getEventType();
     }
 
-    function setSiteId($value) {
+    /**
+     * Did this event arrive from a tracker? True once logEvent() has named it.
+     *
+     * @return bool
+     */
+    public function isTrackingEvent() {
+
+        return $this->dispatchName !== '';
+    }
+
+    /**
+     * @param  string $value
+     * @return void
+     */
+    public function setSiteId($value) {
 
         $this->set('siteId', $value);
         $this->set('site_id', $value);
     }
 
-    function getSiteId() {
+    /**
+     * @return mixed siteId, else site_id, as set; false when neither is
+     */
+    public function getSiteId() {
 
         if ( $this->get('siteId') ) {
             return $this->get('siteId');
@@ -422,95 +392,20 @@ class Event {
 
     }
 
-    function setPageType($value) {
-
-        $this->set('page_type', $value);
-    }
-
-    function getGuid() {
+    /**
+     * @return string
+     */
+    public function getGuid() {
 
         return $this->guid;
     }
 
-    function getSiteSpecificGuid($site_id) {
-
-        return \OWA\Core\Lib::generateRandomUid();
-    }
-
-    function getStatus() {
+    /**
+     * @return string
+     */
+    public function getStatus() {
 
         return $this->status;
     }
 
-    function setDoNotReceiveBeforeTimestamp( $time ) {
-
-        $this->do_not_receive_before_timestamp = $time;
-    }
-
-    function wasReceived() {
-
-        $time = time();
-
-        $this->last_receive_timestamp = $time;
-
-        if ( $this->receive_count === 0 ) {
-
-            $this->first_receive_timestamp = $time;
-        }
-
-        $this->incrementReceiveCount();
-    }
-
-    function incrementReceiveCount() {
-
-        $this->receive_count++;
-    }
-
-    function getReceiveCount() {
-
-        return $this->receive_count;
-    }
-
-    function setErrorMeg( $error_msg ) {
-
-        $this->last_error_msg = $error_msg;
-    }
-
-    function getErrorMsg() {
-
-        return $this->last_error_msg;
-    }
-
-    function getLastReceiveTimestamp() {
-
-        return $this->last_receive_timestamp;
-    }
-
-    function getDoNotReceiveBeforeTimestamp() {
-
-        return $this->do_not_receive_before_timestamp;
-    }
-
-    // backwards compat for dbEventQueue. remove_soon.
-    function setOldQueueId( $id ) {
-
-        if ( $id != $this->getGuid() ) {
-
-            $this->old_queue_id = $id;
-        }
-    }
-
-    function getQueueGuid() {
-
-        if ( $this->old_queue_id ) {
-
-            return $this->old_queue_id;
-
-        } else {
-
-            return $this->getGuid();
-        }
-    }
 }
-
-?>

@@ -6,20 +6,32 @@ namespace OWA\Module\Base\Controller;
  * The edit form for ONE Property.
  *
  * Reached from the site control's Properties column, which is where the
- * hierarchy is navigated now -- there is no Property roster screen. A roster
- * was a second place to browse the same tree, answering a question people ask
- * while looking at reports, on a screen reached from the admin menu.
+ * hierarchy is navigated -- there is no Property roster screen.
  */
 class PropertyProfile extends \OWA\Core\AdminController {
 
-    function __construct( $params ) {
+    // edit_sites on the Property acted on, not on the request's siteId;
+    // create_properties when there is none.
+    use \OWA\Core\PropertyScopedAccess;
+
+    /**
+     * No propertyId: the form makes a new Property, whatever the siteId.
+     *
+     * @return bool
+     */
+    protected function createsProperty() {
+
+        return (string) $this->getParam( 'propertyId' ) === '';
+    }
+
+    public function __construct( $params ) {
 
         $this->setRequiredCapability( 'edit_sites' );
 
         parent::__construct( $params );
     }
 
-    function action() {
+    public function action() {
 
         $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
 
@@ -36,19 +48,14 @@ class PropertyProfile extends \OWA\Core\AdminController {
         $this->set( 'property', $property->_getProperties() );
         $this->set( 'propertyId', $this->getParam( 'propertyId' ) );
 
+
         /*
          * How many Profiles the delete would take with it, so the confirmation
          * can say a number rather than "and its Profiles". Counted live: a
          * Property gains and loses Profiles from other screens, and a stale
          * number in a destructive confirmation is worse than none.
          */
-        $this->set( 'profileCount', $this->countLiveProfiles( $this->getParam( 'propertyId' ) ) );
-        /*
-         * The hierarchy wrapper, not base.options: the left column is the site
-         * control, because that is what these screens are reached from and what
-         * they describe. The settings nav belongs to install-wide options.
-         */
-        $this->set( 'site_hierarchy', $this->getSiteHierarchy( $this->getSitesAllowedForCurrentUser() ) );
+        $this->set( 'profileCount', self::countLiveProfiles( $this->getParam( 'propertyId' ) ) );
         /*
          * A current Profile even here, so the tile shows all three tiers rather
          * than the Organization over two blank lines -- and so the nav can
@@ -57,19 +64,37 @@ class PropertyProfile extends \OWA\Core\AdminController {
         $siteId = $this->resolveCurrentSiteId(
             $this->getParam( 'siteId' ), $this->getParam( 'propertyId' ) );
 
-        $this->set( 'params', array_merge( (array) $this->params, array( 'siteId' => $siteId ) ) );
-        /* Tier 2: this screen is about a Property, so the context line stops there. */
-        $this->set( 'hierarchy_tier', 2 );
-        $this->set( 'hierarchy_nav', $this->getHierarchyNav(
-            $siteId, $this->getParam( 'propertyId' ) ) );
-        $this->setView( 'base.optionsHierarchy' );
-        $this->setSubview( 'base.propertyProfile' );
+        $this->settingsChrome( [ 'siteId' => $siteId ], '', $this->getParam( 'propertyId' ) );
+        $this->setSubview( 'base.propertyProfile', self::screen( $this->getParam( 'propertyId' ) ) );
+    }
+
+    /**
+     * The details screen, which PropertyEdit draws again for a refused save.
+     * A Property not yet saved has no id.
+     *
+     * @param string $propertyId
+     * @return array<string, mixed> as setSubview() takes it
+     */
+    public static function screen( $propertyId ) {
+
+        return [
+            'template' => 'property_profile.php',
+            'vars'     => [
+                'headline' => $propertyId ? \OWA\Core\CoreAPI::t( 'Property Details' ) : \OWA\Core\CoreAPI::t( 'New Property' ),
+                'property', 'propertyId',
+                // A refused save's values, to show in place of what is stored.
+                'posted',
+            ],
+        ];
     }
 
     /**
      * Profiles this Property still has, archived ones excluded.
+     *
+     * @param  string $propertyId
+     * @return int
      */
-    private function countLiveProfiles( $propertyId ) {
+    public static function countLiveProfiles( $propertyId ) {
 
         if ( ! $propertyId ) {
 
@@ -96,5 +121,3 @@ class PropertyProfile extends \OWA\Core\AdminController {
         return $live;
     }
 }
-
-?>

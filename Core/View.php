@@ -1,123 +1,113 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Abstract View Class
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class View extends \OWA\Core\Base {
+
+    /**
+     * Where a layout with a left column wants the page's messages: the top of
+     * its content column. wrapper_default.php puts them there instead of across
+     * the whole page.
+     */
+    const BANNER_SLOT = '<!-- owa:banners -->';
+
+    /**
+     * Where a layout with a left column wants the footer: the foot of its
+     * content column. At full width that column is the only part of the page
+     * that scrolls (owa.shell.css), and the footer scrolls with it; below the
+     * column it would be a strip of the window that never scrolls.
+     */
+    const FOOTER_SLOT = '<!-- owa:footer -->';
+
+    /**
+     * The request params a report link carries forward (makeLink( ..., true )),
+     * besides any state keys the controller adds. A controller building a link
+     * on a Template of its own, which has no link state, reads them from here.
+     */
+    const LINK_STATE_KEYS = [ 'period', 'startDate', 'endDate', 'siteId', 'propertyId', 'startTime', 'endTime',
+        'compare', 'compareStartDate', 'compareEndDate' ];
 
     /**
      * Main view template object
      *
      * @var object
      */
-    var $t;
+    public $t;
 
     /**
      * Body content template object
      *
      * @var object
      */
-    var $body;
+    public $body;
 
     /**
      * Sub View object
      *
-     * @var object
+     * @var \OWA\Core\View|null
      */
-    var $subview;
+    public $subview;
 
     /**
      * Rednered subview
      *
      * @var string
      */
-    var $subview_rendered;
+    public $subview_rendered;
 
-    /**
-     * CSS file for main template
-     *
-     * @var mixed
-     */
-    var $css_file;
 
-    /**
-     * The priviledge level required to access this view
-     * @depricated
-     * @var string
-     */
-    var $priviledge_level;
-
-    /**
-     * Type of page
-     *
-     * @var string
-     */
-    var $page_type;
 
     /**
      * Request Params
      *
-     * @var array
+     * @var array<mixed>
      */
-    var $params;
+    public $params;
 
     /**
      * Authorization object
      *
      * @var object
      */
-    var $auth;
+    public $auth;
 
-    var $module; // set by factory.
+    public $module; // set by factory.
 
-    var $data;
+    /**
+     * The <module>.<view> this view was made for, set by CoreAPI::viewFactory().
+     *
+     * @var string
+     */
+    public $name = '';
 
-    var $default_subview;
+    /** @var array<mixed> the controller's data */
+    public $data;
 
-    var $is_subview;
+    /** @var string|null the <module>.<view> loaded when the controller names no subview */
+    public $default_subview;
 
-    var $js = array();
+    /** @var bool|null true for a view CoreAPI::subViewFactory() made */
+    public $is_subview;
 
-    var $css = array();
+    /** @var array<string, array<string, mixed>> id => url, path, deps, version */
+    public $js = [];
 
-    var $postProcessView = false;
+    /** @var array<string, array<string, mixed>> path => url, path, deps, version */
+    public $css = [];
 
-    var $renderJsInline;
+    /** @var bool assembleView() answers postProcess() rather than the page */
+    public $postProcessView = false;
 
     /**
      * Constructor
      *
      */
-    function __construct($params = null) {
+    public function __construct() {
 
-        parent::__construct($params);
+        parent::__construct();
 
         $this->t = new \OWA\Core\Template();
         $this->body = new \OWA\Core\Template($this->module);
@@ -129,12 +119,19 @@ class View extends \OWA\Core\Base {
      * Assembles the view using passed model objects
      *
      * @param mixed $data
-     * @return unknown
+     * @return mixed
      */
-    function assembleView($data) {
+    public function assembleView($data) {
 
         $this->e->debug('Assembling view: '.get_class($this));
 
+        // The response's headers are this view's kind's: the last view to render is the response's.
+        $kind = $this->is_subview ? null : $this->responseKind();
+
+        if ( $kind !== null ) {
+
+            \OWA\Core\Response::current()->setKind( $kind );
+        }
 
         // set view name in template class. used for navigation.
         if (array_key_exists('view', $this->data)) {
@@ -146,6 +143,7 @@ class View extends \OWA\Core\Base {
         endif;
 
         $this->setSettingsPageTitle();
+        $this->renderDeclaredTemplate();
 
         if (array_key_exists('subview', $this->data)):
             $this->body->caller_params['subview'] = $this->data['subview'];
@@ -181,9 +179,9 @@ class View extends \OWA\Core\Base {
             // Load subview
             $this->loadSubView($this->data['subview']);
         endif;
-		
-		$this->pre();
-		
+        
+        $this->pre();
+        
         // construct main view.  This might set some properties of the subview.
         if (method_exists($this, 'render')) {
             $this->render($this->data);
@@ -195,19 +193,12 @@ class View extends \OWA\Core\Base {
         // UNCONDITIONALLY so a form template can always read it: a template that
         // renders both a fresh form and a re-submitted one with errors should not
         // have to care which branch of the controller it arrived through. The
-        // subview equivalent below already does this. Empty array, not null, so
-        // if()/empty() keep behaving exactly as they did when the key was absent.
+        // subview equivalent below does the same. Empty array, not null, so
+        // if()/empty() behave as for an absent key.
         $this->body->set(
             'validation_errors',
             $this->data['validation_errors'] ?? []
         );
-
-        // pagination
-        if (array_key_exists('pagination', $this->data)) {
-            $this->body->set('pagination', $this->data['pagination']);
-        }
-
-        //$this->_setLinkState();
 
         // assemble subview
         if (!empty($this->data['subview'])) {
@@ -215,13 +206,8 @@ class View extends \OWA\Core\Base {
             // set view name in template. used for navigation.
             $this->subview->body->caller_params['view'] = $this->data['subview'];
 
-            // Set validation errors
-            $this->subview->body->set('validation_errors', $this->get('validation_errors'));
-
-            // pagination
-            if (array_key_exists('pagination', $this->data)) {
-                $this->subview->body->set('pagination', $this->data['pagination']);
-            }
+            // Set validation errors: an empty array when there are none, as on a page.
+            $this->subview->body->set('validation_errors', $this->data['validation_errors'] ?? []);
 
             if (array_key_exists('params', $this->data)) {
                 $this->subview->body->set('params', $this->data['params']);
@@ -242,7 +228,7 @@ class View extends \OWA\Core\Base {
 
         // assign validation errors
         if (!empty($this->data['validation_errors'])) {
-	        
+            
             $this->t->set('validation_errors', $this->data['validation_errors']);
         }
 
@@ -276,20 +262,22 @@ class View extends \OWA\Core\Base {
         }
     }
     
-	/**
+    /**
      * Abstract pre render hook
      *
+     * @return mixed not read
      */
-	function pre() {
-		
-		return false;
-	}
-	
+    public function pre() {
+        
+        return false;
+    }
+    
     /**
      * Abstract Alternative rendering method reuires the setting of $this->postProcessView to fire
      *
+     * @return mixed what assembleView() answers
      */
-    function postProcess() {
+    public function postProcess() {
 
         return false;
     }
@@ -297,8 +285,10 @@ class View extends \OWA\Core\Base {
     /**
      * Post method fired right before view is rendered and returned
      * as output
+     *
+     * @return mixed not read
      */
-    function post() {
+    public function post() {
 
         return false;
     }
@@ -307,8 +297,9 @@ class View extends \OWA\Core\Base {
     /**
      * Sets the theme to be used by a view
      *
+     * @return void
      */
-    function setTheme() {
+    public function setTheme() {
 
         // report_wrapper is a config-file / settings value; reduce it to a
         // safe basename before handing it to the template loader so that a
@@ -327,9 +318,10 @@ class View extends \OWA\Core\Base {
     /**
      * Abstract method for assembling a view
      * @depricated
-     * @param array $data
+     * @param array<mixed> $data
+     * @return void
      */
-    function construct($data) {
+    public function construct($data) {
 
         return;
 
@@ -338,30 +330,32 @@ class View extends \OWA\Core\Base {
     /**
      * Assembles subview
      *
-     * @param string $subview
+     * @param string|null $subview <module>.<view>; default_subview when empty
+     * @return void
      */
-    function loadSubView($subview) {
+    public function loadSubView($subview) {
 
         if (empty($subview)):
             if (!empty($this->default_subview)):
                 $subview = $this->default_subview;
                 $this->data['subview'] = $this->default_subview;
             else:
-                return $this->e->debug("No Subview was specified by caller.");
+                $this->e->debug("No Subview was specified by caller.");
+                return;
             endif;
         endif;
 
-        $this->subview = \OWA\Core\CoreAPI::subViewFactory($subview);
-        //print_r($subview.'///');
+        $this->subview = \OWA\Core\CoreAPI::subViewFactory($subview, $this->data);
         $this->subview->setData($this->data);
     }
 
     /**
      * Assembles subview
      *
-     * @param array $data
+     * @param array<mixed> $data
+     * @return void
      */
-    function renderSubView($data) {
+    public function renderSubView($data) {
 
         // Stores subview as string into $this->subview
         $this->subview_rendered = $this->subview->assembleSubView($data);
@@ -372,12 +366,6 @@ class View extends \OWA\Core\Base {
     }
 
     /**
-     * Assembles the view using passed model objects
-     *
-     * @param mixed $data
-     * @return unknown
-     */
-    /**
      * Hand the page the name its settings-nav link carries.
      *
      * Read from the same registration the nav draws from -- see
@@ -386,12 +374,13 @@ class View extends \OWA\Core\Base {
      * Called from BOTH assembly paths, which is the whole point of it being a
      * method. A main view goes through assembleView() and a subview through
      * assembleSubView(), and every settings screen is a subview while the
-     * Maxmind screen renders through neither: wiring this into one path alone
-     * left the other rendering blank, because ViewScope throws on a template
-     * variable that was never set rather than falling back to empty.
+     * Maxmind screen renders through neither. A path without it would render
+     * blank, because ViewScope throws on a template variable that was never set.
      *
      * Empty for anything that is not a registered settings page -- reports, the
      * install wizard -- whose templates do not read it.
+     *
+     * @return void
      */
     protected function setSettingsPageTitle() {
 
@@ -406,11 +395,68 @@ class View extends \OWA\Core\Base {
             \OWA\Core\CoreAPI::settingsPageTitle( $do ) );
     }
 
-    function assembleSubView($data) {
+    /**
+     * The template the controller declared for this view's name
+     * (Controller::setView(), setSubview()): the body is that file from the
+     * view's module, and reads each declared var: a name is the controller's
+     * value of that name, false when it set none; name => value is the value.
+     * On a page, not a subview, the declaration also names the wrapper and the
+     * page title.
+     *
+     * Before render(), so a View class of the module's own still has the last
+     * word. Called from both assembly paths.
+     *
+     * @return void
+     */
+    protected function renderDeclaredTemplate() {
+
+        $declared = $this->data['templates'][ $this->name ] ?? null;
+
+        if ( ! $declared ) {
+
+            return;
+        }
+
+        $this->body->setTemplateFile( $this->module, $declared['template'] );
+
+        foreach ( (array) ( $declared['vars'] ?? [] ) as $key => $var ) {
+
+            if ( is_int( $key ) ) {
+
+                $this->body->set( $var, $this->get( $var ) );
+
+            } else {
+
+                $this->body->set( $key, $var );
+            }
+        }
+
+        if ( $this->is_subview ) {
+
+            return;
+        }
+
+        if ( ! empty( $declared['wrapper'] ) ) {
+
+            $this->t->set_template( $declared['wrapper'] );
+        }
+
+        if ( isset( $declared['title'] ) ) {
+
+            $this->setTitle( $declared['title'] );
+        }
+    }
+
+    /**
+     * @param  array<mixed> $data the controller's data
+     * @return string
+     */
+    public function assembleSubView($data) {
 
         // Before render(), so a subview that wants to override its own title
         // still can -- and so it is set whichever branch below runs.
         $this->setSettingsPageTitle();
+        $this->renderDeclaredTemplate();
 
         // construct main view.  This might set some properties of the subview.
         if (method_exists($this, 'render')) {
@@ -432,132 +478,110 @@ class View extends \OWA\Core\Base {
 
     }
 
-    function setCss($path, $version = null, $deps = array(), $ie_only = false) {
+    /**
+     * The ?version= a built asset is requested with.
+     *
+     * The built file's modification time, which changes with each build:
+     * Env::VERSION is 'master' in a source checkout, the same string for every
+     * build.
+     *
+     * @param  string $path under the public asset tree
+     * @return string
+     */
+    public static function assetVersion( $path ) {
+
+        $file  = \OWA\Core\CoreAPI::getSetting( 'base', 'public_path' ) . $path;
+        $mtime = is_file( $file ) ? filemtime( $file ) : false;
+
+        return $mtime ? \OWA\Core\Env::version() . '.' . $mtime : \OWA\Core\Env::version();
+    }
+
+    /**
+     * @param  string       $path    under the public asset tree
+     * @param  string|null  $version assetVersion()'s when empty
+     * @param  array<mixed> $deps
+     * @param  bool         $ie_only ignored: head.php has always emitted the stylesheet regardless
+     * @return void
+     */
+    public function setCss($path, $version = null, $deps = [], $ie_only = false) {
 
         if ( ! $version ) {
-	        
-            $version = OWA_VERSION;
+
+            $version = self::assetVersion( $path );
         }
 
         $uid = $path;
         // Built stylesheets are served from the public/ asset tree, not the module
-        // source tree -- see settings.php setupPaths() (assets_url).
-        $url = sprintf('%s?version=%s', \OWA\Core\CoreAPI::getSetting('base', 'assets_url').$path, $version);
+        // source tree -- see Settings::assetsUrl().
+        $url = sprintf('%s?version=%s', \OWA\Core\CoreAPI::configSingleton()->assetsUrl().$path, $version);
         $this->css[$uid]['url'] = $url;
         // build file system path just in case we need to concatenate the JS into a single file.
-        $fs_path = OWA_MODULES_DIR.$path;
+        $fs_path = \OWA\Core\Env::modulesDir() . $path;
         $this->css[$uid]['path'] = $fs_path;
         $this->css[$uid]['deps'] = $deps;
         $this->css[$uid]['version'] = $version;
-        $this->css[$uid]['ie_only'] = $ie_only;
     }
 
-    function setJs($name, $path, $version ='', $deps = array(), $ie_only = false) {
+    /**
+     * @param  string       $name
+     * @param  string       $path    under the public asset tree
+     * @param  string       $version assetVersion()'s when empty
+     * @param  array<mixed> $deps
+     * @param  bool         $ie_only true: the script is not emitted. It was written inside
+     *                               an IE conditional comment, which no browser OWA supports reads
+     * @return void
+     */
+    public function setJs($name, $path, $version ='', $deps = [], $ie_only = false) {
+
+        if ( $ie_only ) {
+
+            return;
+        }
 
         if (empty($version)) {
-	        
-            $version = OWA_VERSION;
+
+            $version = self::assetVersion( $path );
         }
 
         $uid = $name.$version;
 
         // Built scripts are served from the public/ asset tree, not the module source
-        // tree -- see settings.php setupPaths() (assets_url).
-        $url = sprintf('%s?version=%s', \OWA\Core\CoreAPI::getSetting('base', 'assets_url').$path, $version);
+        // tree -- see Settings::assetsUrl().
+        $url = sprintf('%s?version=%s', \OWA\Core\CoreAPI::configSingleton()->assetsUrl().$path, $version);
         $this->js[$uid]['url'] = $url;
 
         // build file system path just in case we need to concatenate the JS into a single file.
-        $fs_path = OWA_MODULES_DIR.$path;
+        $fs_path = \OWA\Core\Env::modulesDir() . $path;
         $this->js[$uid]['path'] = $fs_path;
         $this->js[$uid]['deps'] = $deps;
         $this->js[$uid]['version'] = $version;
-        $this->js[$uid]['ie_only'] = $ie_only;
-    }
-
-    function concatinateJs() {
-
-        $js_libs = '';
-
-        foreach ($this->js as $lib) {
-
-            $js_libs .= file_get_contents($lib['path']);
-            $js_libs .= "\n\n";
-        }
-
-        $this->body->set('js_includes', $js_libs);
-    }
-
-    /**
-     * Sets flag to tell view to render the JS inline as <SCRIPT> blocks
-     * @todo not yet implemented
-     */
-    function renderJsInline() {
-
-        $this->renderJsInLine = true;
     }
 
 
-    /**
-     * Sets the Priviledge Level required to access this view
-     *
-     * @param string $level
-     */
-    function _setPriviledgeLevel( $level ) {
-
-        $this->priviledge_level = $level;
-
-        return;
-    }
-
-    /**
-     * Sets the page type of this view. Used for tracking.
-     *
-     * @param string $page_type
-     */
-    function _setPageType( $page_type ) {
-
-        $this->page_type = $page_type;
-
-        return;
-    }
 
 
     /**
      * Sets properties that are needed to maintain state in links to
      * reports. This is used by many template functions.
      *
+     * @param array<mixed> $p the request's params; the view's params when empty
+     * @return void
      */
-    function _setLinkState( $p = array() ) {
+    public function _setLinkState( $p = [] ) {
 
         // if an array is not passed them just use params
         if ( ! $p ) {
-	        
+            
             $p = $this->get( 'params' );
         }
         
         // control array - will check for these params. If they exist it will return.
-        $sp = [
-	        
-            'period' => null,
-            'startDate' => null,
-            'endDate' => null,
-            'siteId' => null,
-            'startTime' => null,
-            'endTime' => null
-        ];
+        $sp = array_fill_keys( self::LINK_STATE_KEYS, null );
                 
-        // merge in any stte keys passed from the controller.
-        $state_keys = $this->get('state_keys') ?: [];
-        
-        foreach ( $state_keys as $k) {
-	        
-	        $sp[$k] = null;
-        }
-
         // final result array
-        $link_params = array();
-		
-		// load the state array with values
+        $link_params = [];
+        
+        // load the state array with values
         if ( ! empty( $p ) ) {
 
             $link_params = array_intersect_key($p, $sp);
@@ -566,80 +590,106 @@ class View extends \OWA\Core\Base {
         // needed for backward compatability with old use of site_id key name
         // @todo research if this is still required.
         if ( array_key_exists( 'site_id', $link_params ) && ! array_key_exists( 'siteId', $link_params ) ) {
-	        
+            
             $link_params['siteId'] = $link_params['site_id'];
         }
-		
-		// pass link stte to the various templates
+        
+        // pass link stte to the various templates
         $this->t->caller_params['link_state'] =  $link_params;
         
         $this->body->caller_params['link_state'] =  $link_params;
 
         if( ! empty( $this->subview ) ) {
-	        
+            
             $this->subview->body->caller_params[ 'link_state' ] =  $link_params;
         }
     }
 
-    function get( $name ) {
+    /**
+     * Every link the view's templates make keeps these keys of the link
+     * state, unless it asks for state of its own (Template::makeLink()). A
+     * settings screen keeps the Property and the period this way, in its
+     * links, its tabs and its forms' actions alike.
+     *
+     * @param string[] $keys
+     * @return void
+     */
+    public function keepStateInLinks( $keys ) {
+
+        $this->body->caller_params['keep_state'] = $keys;
+
+        if ( ! empty( $this->subview ) ) {
+
+            $this->subview->body->caller_params['keep_state'] = $keys;
+        }
+    }
+
+    /**
+     * @param  string $name
+     * @return mixed false when the controller set no such value
+     */
+    public function get( $name ) {
 
         if ( array_key_exists( $name, $this->data ) ) {
-	        
+            
             return $this->data[ $name ];
             
         } else {
-	        
+            
             return false;
         }
     }
 
-    function set($name, $value) {
+    /**
+     * @param  string $name
+     * @param  mixed  $value
+     * @return void
+     */
+    public function set($name, $value) {
 
         $this->data[$name] = $value;
     }
 
-    function setSubViewProperty($name, $value) {
-
-        $this->subview->set($name, $value);
-    }
-
-    function getSubViewProperty($name) {
-        return $this->subview->get($name);
-    }
-
-    function setData($data) {
+    /**
+     * @param  array<mixed> $data the controller's data
+     * @return void
+     */
+    public function setData($data) {
         $this->data = $data;
     }
 
-    function setTitle($title, $suffix = '') {
+    /**
+     * @param  string $title
+     * @param  string $suffix
+     * @return void
+     */
+    public function setTitle($title, $suffix = '') {
 
         $this->t->set('page_title', $title);
         $this->t->set('titleSuffix', $suffix);
     }
 
-    function setContentTypeHeader($type = 'html') {
+    /**
+     * The kind of response this view renders (Response::SETS): a page. A
+     * view that renders no response, a mail or a command's output, answers
+     * null.
+     *
+     * @return string|null
+     */
+    public function responseKind() {
+
+        return \OWA\Core\Response::PAGE;
+    }
+
+    /**
+     * Sets the response's Content-Type (Lib::setContentTypeHeader()).
+     *
+     * @param  string $type html, xml, json or csv
+     * @return void
+     */
+    public function setContentTypeHeader($type = 'html') {
 
         \OWA\Core\Lib::setContentTypeHeader($type);
     }
 
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-?>

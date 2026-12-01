@@ -1,6 +1,7 @@
 {
     "title": "Traffic Sources",
-    "metrics": "visits",
+    "description": "Where sessions came from: channels, campaigns, sources, referring sites and landing pages.",
+    "metrics": "sessions",
     "widgets": [
         {
             "type": "trend-card",
@@ -10,10 +11,9 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date",
-                "metrics": "visits,uniqueVisitors,visitDuration"
+                "metrics": "sessions,totalUsers"
             },
-            "chartMetric": "visits",
-            "headline": "There were {visits.formatted} {visits|visit|visits} from all mediums."
+            "chartMetric": "sessions"
         },
         {
             "type": "grid-card",
@@ -22,49 +22,65 @@
             "title": "Entry Pages",
             "colspan": 6,
             "query": {
-                "metrics": "visits",
-                "dimensions": "entryPageTitle",
-                "sort": "visits-"
+                "metrics": "sessions",
+                "dimensions": "landingPage",
+                "sort": "sessions-"
             },
             "more": {
-                "reportId": "entry-pages",
-                "label": "View Full Report \u00bb"
+                "reportId": "entry-pages"
             }
         },
         {
             "type": "pie",
-            "id": "medium",
+            "id": "attributedChannel",
             "container": "traffic-sources",
-            "colspan": 4,
-            "chartMetric": "visits",
+            "colspan": 6,
+            "chartMetric": "sessions",
             "query": {
-                "dimensions": "medium",
-                "sort": "visits-"
+                "metrics": "sessions",
+                "dimensions": "attributedChannel",
+                "sort": "sessions-"
             },
-            "title": "Mediums"
+            "title": "Channels"
         },
         {
             "type": "pie",
-            "id": "source",
-            "container": "traffic-sources-source",
-            "title": "Sources",
-            "colspan": 4,
-            "chartMetric": "visits",
-            "query": {
-                "dimensions": "source",
-                "sort": "visits-"
-            }
-        },
-        {
-            "type": "pie",
-            "id": "campaign",
+            "id": "attributedCampaign",
             "container": "traffic-sources-campaign",
             "title": "Campaigns",
-            "colspan": 4,
-            "chartMetric": "visits",
+            "colspan": 6,
+            "chartMetric": "sessions",
             "query": {
-                "dimensions": "campaign",
-                "sort": "visits-"
+                "metrics": "sessions",
+                "dimensions": "attributedCampaign",
+                "sort": "sessions-"
+            },
+            "constraints": [
+                {
+                    "dimension": "attributedCampaign",
+                    "operator": "notEmpty"
+                },
+                {
+                    "dimension": "attributedCampaign",
+                    "operator": "!~",
+                    "value": "^[(](direct|organic|ai-agent|referral)[)]$"
+                }
+            ]
+        },
+        {
+            "type": "grid-card",
+            "id": "topsources",
+            "container": "top-sources",
+            "title": "Top Sources",
+            "colspan": 6,
+            "query": {
+                "metrics": "sessions",
+                "dimensions": "attributedSourceMedium",
+                "sort": "sessions-",
+                "resultsPerPage": 25
+            },
+            "more": {
+                "reportId": "sources"
             }
         },
         {
@@ -74,59 +90,19 @@
             "title": "Referring Web Sites",
             "colspan": 6,
             "query": {
-                "metrics": "visits",
-                "dimensions": "referralWebSite",
-                "sort": "visits-"
+                "metrics": "sessions",
+                "dimensions": "sessionSource",
+                "sort": "sessions-"
             },
             "more": {
-                "reportId": "referring-sites",
-                "label": "View Full Report \u00bb"
-            }
-        },
-        {
-            "type": "grid-card",
-            "id": "countries",
-            "container": "visitor-countries",
-            "title": "Countries",
-            "colspan": 6,
-            "query": {
-                "metrics": "visits",
-                "dimensions": "country",
-                "sort": "visits-"
+                "reportId": "referring-sites"
             },
-            "more": {
-                "reportId": "geolocation",
-                "label": "View Full Report \u00bb"
-            }
-        },
-        {
-            "type": "grid",
-            "id": "topsources",
-            "container": "top-sources",
-            "title": "Top Sources",
-            "colspan": 6,
-            "query": {
-                "dimensions": "source,medium",
-                "sort": "visits-",
-                "resultsPerPage": 25
-            },
-            "link": {
-                "linkColumn": "source",
-                "template": {
-                    "do": "base.report",
-                    "reportId": "source-detail",
-                    "source": "%s",
-                    "medium": "%s"
-                },
-                "valueColumns": [
-                    "source",
-                    "medium"
-                ]
-            },
-            "more": {
-                "reportId": "sources",
-                "label": "View Full Report \u00bb"
-            }
+            "constraints": [
+                {
+                    "dimension": "sessionMedium",
+                    "value": "referral"
+                }
+            ]
         }
     ]
 }

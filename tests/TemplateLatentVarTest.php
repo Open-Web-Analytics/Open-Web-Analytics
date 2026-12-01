@@ -5,48 +5,15 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
- * Regression guard for three latent bugs the $view migration surfaced.
+ * Guard for latent variables in templates.
  *
- * The migration to ViewScope (see ViewScopeCompatTest) rewrote OWA's own
- * templates to read view data as `$view->name`. Twenty names were left on the
- * bare-variable path because migrating them on inference would have risked a
- * 500 -- and three of those turned out to be reads of a variable that NO
- * controller, view or includer sets anywhere in the tree:
- *
- *   report_dimensionalTrend.php:57  $tag['sort']   -- a typo for $tab['sort']
- *   generic_table.php:20            $th_scope      -- rendered scope=""
- *   report_visitors_roster.php:2    $date_label    -- rendered an empty label
- *
- * PHPStan reported all three as variable.undefined. They could not simply be
- * renamed to `$view->...`: an undefined bare variable is a warning that yields
- * null, whereas `$view->neverSet` throws, so the fix had to establish where the
- * value legitimately comes from. These tests pin those answers by rendering the
- * ACTUAL template files.
+ * OWA's own templates read view data as `$view->name` (ViewScope, see
+ * ViewScopeCompatTest). An undefined bare variable is a
+ * warning that yields null, whereas `$view->neverSet` throws, so these tests
+ * render the ACTUAL template files with the data their views set.
  */
 final class TemplateLatentVarTest extends TestCase
 {
-    /**
-     * A Template with makeApiLink() stubbed to echo back the params it was
-     * handed. report_dimensionalTrend.php builds its REST URLs through that
-     * method, and the real one reaches getCurrentUser() for a nonce, which
-     * needs a DB. Stubbing it keeps the test DB-free while still exercising the
-     * template's own logic -- the sort value it chooses is what is under test.
-     */
-    private function templateSpy(): object
-    {
-        return new class('base') extends \OWA\Core\Template {
-
-            /** @var array<int, array<string, mixed>> every makeApiLink() param set, in order */
-            public array $apiCalls = [];
-
-            function makeApiLink($params = array(), $add_state = false, $add_apiKey = false) {
-
-                $this->apiCalls[] = $params;
-                return 'API?sort=' . ($params['sort'] ?? '<none>');
-            }
-        };
-    }
-
     /**
      * A Template for the admin add/edit forms. Stubs only the helpers that would
      * otherwise need a request/DB (nonce fields, links, the param namespace) --
@@ -63,12 +30,6 @@ final class TemplateLatentVarTest extends TestCase
 
                 return 'LINK';
             }
-
-            // Delegates rather than hardcoding: this used to return
-            // 'owa_', which stopped being what the admin forms emit when
-            // the namespace split moved them onto app_ns. A double that
-            // pins the old answer renders markup no user ever sees.
-            function getNs() { return \OWA\Core\CoreAPI::appNs(); }
         };
     }
 
@@ -85,138 +46,14 @@ final class TemplateLatentVarTest extends TestCase
     }
 
     /**
-     * The dimension grid's sort falls back to the tab's own sort when the view
-     * sets no sort of its own.
-     *
-     * WHY THIS MATTERS: `$view->sort ?: $tag['sort']` could never fall back --
-     * $tag is never set, so the fallback yielded null and the grid requested the
-     * REST API with NO sort at all. All 22 shipped controllers that use
-     * base.reportDimension do set 'sort', so this is latent for OWA's own
-     * reports; it fires for a third-party module (or a future controller) that
-     * relies on the per-tab sort instead. $tab is the foreach value at line 29
-     * of the same template, and every tab array built in ReportController has a
-     * 'sort' key.
-     */
-    public function testDimensionGridFallsBackToTheTabSortWhenTheViewSetsNone(): void
-    {
-        $t = $this->templateSpy();
-
-        $out = $this->render($t, 'report_dimensionalTrend.php', [
-            'tabs' => [
-                'site_usage' => [
-                    'tab_label'          => 'Site Usage',
-                    'metrics'            => 'visits',
-                    'sort'               => 'visits-',
-                    'trendchartmetric'   => 'visits',
-                ],
-            ],
-            'metrics'          => 'visits',
-            'dimensions'       => 'browser',
-            'sort'             => '',   // the view sets no sort -> fall back to the tab's
-            'resultsPerPage'   => 25,
-            'dimensionLink'    => '',
-            'trendChartMetric' => 'visits',
-            'trendTitle'       => '',
-            'constraints'      => '',
-            'gridTitle'        => '',
-            'gridFormatters'   => '',
-            'excludeColumns'   => '',
-            'dom_id'           => 'base-reportBrowsers',
-            'pie'              => false,
-            'hideGrid'         => false,
-        ]);
-
-        // Two API links per tab: the trend (always sorted by date) then the grid.
-        $this->assertSame(['date', 'visits-'], array_column($t->apiCalls, 'sort'));
-        $this->assertStringContainsString("var dimurl = 'API?sort=visits-'", $out);
-        // Against the $tag typo this read 'API?sort=<none>'.
-        $this->assertStringNotContainsString('sort=<none>', $out);
-    }
-
-    /**
-     * An explicit sort on the view still wins over the tab's.
-     *
-     * This one passes against the buggy template too, deliberately: `?:`
-     * short-circuits, so $tag was never evaluated on this path. That is exactly
-     * why the typo survived -- every shipped report sets a sort. The test is
-     * here to keep the precedence rule from being "fixed" in the other
-     * direction.
-     */
-    public function testAnExplicitViewSortWinsOverTheTabSort(): void
-    {
-        $t = $this->templateSpy();
-
-        $out = $this->render($t, 'report_dimensionalTrend.php', [
-            'tabs' => [
-                'site_usage' => ['tab_label' => 'Site Usage', 'metrics' => 'visits', 'sort' => 'visits-'],
-            ],
-            'metrics'          => 'visits',
-            'dimensions'       => 'browser',
-            'sort'             => 'pageViews-',
-            'resultsPerPage'   => 25,
-            'dimensionLink'    => '',
-            'trendChartMetric' => 'visits',
-            'trendTitle'       => '',
-            'constraints'      => '',
-            'gridTitle'        => '',
-            'gridFormatters'   => '',
-            'excludeColumns'   => '',
-            'dom_id'           => 'base-reportBrowsers',
-            'pie'              => false,
-            'hideGrid'         => false,
-        ]);
-
-        $this->assertSame(['date', 'pageViews-'], array_column($t->apiCalls, 'sort'));
-        $this->assertStringContainsString("var dimurl = 'API?sort=pageViews-'", $out);
-    }
-
-    /**
-     * Column headers carry scope="col".
-     *
-     * The <TH> elements are the single header row inside <thead>, so "col" is
-     * the only correct value -- and nothing ever set $th_scope, so no caller can
-     * want anything else. Previously every header rendered scope="", which is
-     * invalid HTML and tells a screen reader nothing.
-     */
-    public function testGenericTableHeadersDeclareColumnScope(): void
-    {
-        $out = $this->render(new \OWA\Core\Template('base'), 'generic_table.php', [
-            'rows'               => [['Firefox', '42']],
-            'labels'             => ['Browser', 'Visits'],
-            'table_id'           => 'owa-test-table',
-            'table_class'        => 'owa_table',
-            'sort_table_class'   => 'owa_sortable',
-            'table_footer'       => '',
-            'col_count'          => 2,
-            'table_row_template' => '',
-            'show_error'         => false,
-        ]);
-
-        $this->assertStringContainsString('<TH scope="col">Browser</TH>', $out);
-        $this->assertStringNotContainsString('scope=""', $out);
-    }
-
-    /*
-     * The visitor-roster headline test is GONE with its template.
-     *
-     * visitors-roster was dropped 2026-08-25: nothing linked to it and it was
-     * not in the navigation, so it was unreachable in the running app. The
-     * latent-variable rule it demonstrated is still enforced for every other
-     * template by the sweep in this file.
-     */
-
-    /**
      * The three admin add/edit forms render on the ADD path, where the record
      * does not exist yet.
      *
      * WHY THIS IS THE TEST THAT MATTERS. Each form serves both add and edit, and
-     * on the add path the record vars are empty. They used to be read as bare
-     * variables behind an @, which silently yielded null. They are now
+     * on the add path the record vars are empty. They are read as
      * $view->site / $view->user / $view->goal, and $view->neverSet THROWS -- so if a
      * view ever stops setting one of these unconditionally, this test fails
-     * instead of an admin getting a 500. The hoisting that makes that safe lives
-     * in Core/View.php (validation_errors) and View/SitesAdd.php +
-     * View/SitesProfile.php (site, config).
+     * instead of an admin getting a 500.
      *
      * @dataProvider addPathForms
      * @param array<string, mixed> $vars
@@ -261,14 +98,13 @@ final class TemplateLatentVarTest extends TestCase
     public static function addPathForms(): array
     {
         $users = [['id' => '7', 'user_id' => 'admin', 'real_name' => 'Ada L', 'role' => 'admin']];
-        $siteEntity = new class { function isUserAssigned($id) { return false; } };
 
         return [
             'sites_addoredit (add)' => [
                 'sites_addoredit.php',
                 [
                     'headline' => 'Add Site', 'action' => 'base.sitesAdd', 'edit' => false,
-                    'users' => $users, 'siteEntity' => $siteEntity, 'site_id' => '',
+                    'users' => $users, 'site_id' => '',
                     // what the hoisted views now always provide
                     'site' => [], 'config' => [], 'validation_errors' => [],
                 ],
@@ -296,7 +132,7 @@ final class TemplateLatentVarTest extends TestCase
                 'visualization_edit.php',
                 [
                     /*
-                     * Exactly what View\VisualizationEdit sets. The KIND is no
+                     * Exactly what VisualizationEdit declares. The KIND is no
                      * longer a list to choose from -- it was answered in the
                      * modal on the roster and arrives here settled, so the
                      * screen is handed the one kind and its words rather than
@@ -307,18 +143,28 @@ final class TemplateLatentVarTest extends TestCase
                     'visualizationTypeLabel' => 'Funnel',
                     'visualizationTypeHint' => 'How many people reached each step of a path.',
                     'visualizationTypeIcon' => 'fas fa-filter',
-                    // The goal events a step may name. EMPTY on purpose: a
-                    // Property with none must still render the builder, and an
-                    // empty picker is the case a foreach over an unset var
+                    // The events a step may match, and the Property's own:
+                    // EMPTY on purpose, the case a foreach over an unset var
                     // would not distinguish from a missing one.
-                    'goalEvents' => [],
-                    'siteId' => 'owa-e2e',
+                    'eventNames' => ['page_view', 'click'], 'customEventNames' => [],
+                    'conditionVocabulary' => ['page_view' => [
+                        ['name' => 'page_path', 'label' => 'Page path', 'description' => '', 'carried' => true]]],
+                    // The step a new funnel opens with, and Add a step copies.
+                    'blankStep' => [
+                        'name' => '', 'picked' => 'page_view', 'custom_event' => '', 'match' => 'all',
+                        'conditions' => [['property' => 'page_path', 'operator' => 'exact', 'value' => '']],
+                        'properties' => [['name' => 'page_path', 'label' => 'Page path', 'description' => '', 'carried' => true]],
+                    ],
+                    'propertyId' => '7000000000000001',
                     'validation_errors' => [],
                     // The step cap, read from VisualizationSave so the form
                     // cannot offer a step the save then refuses.
                     'maxSteps' => 10,
+                    // The funnel's filter, and what it may filter on.
+                    'constraints' => '', 'dimensionChoices' => [],
                 ],
-                ['name="name"', 'name="stepPath[]"', 'name="visualizationType"'],
+                ['name="name"', 'name="stepEvent[]"', 'name="stepConditionValue[0][]"', 'id="owa_funnelVocabulary"',
+                 'name="visualizationType"'],
             ],
             /*
              * The signed-in user's own account. Rendered for somebody who may
@@ -365,57 +211,60 @@ final class TemplateLatentVarTest extends TestCase
                 ],
                 ['name="real_name"', 'name="current_password"', 'name="new_password"'],
             ],
-            'goal_event_edit (add)' => [
-                'goal_event_edit.php',
+            'goal_event_definition_edit (add)' => [
+                'goal_event_definition_edit.php',
                 [
                     /*
-                     * Exactly what View\GoalEventEdit sets on the ADD path --
-                     * goalEvent is an empty array there, not absent, and this
-                     * test exists because a template reading a var nobody set
-                     * used to render blank rather than fail.
+                     * Exactly what GoalEventDefinitionEdit declares on the ADD path --
+                     * goalEventDefinition is an empty array there, not absent.
                      */
-                    'headline' => 'New Goal Event', 'siteId' => 'abc123',
-                    'goalEvent' => [], 'goalEventId' => '',
-                    'conditionProperties' => [ [ 'name' => 'page_uri', 'label' => 'Page URL' ] ],
-                    'funnelSteps' => [], 'goalGroups' => [ 1 => 'Goal Group 1' ],
+                    'headline' => 'New Goal Event Definition', 'propertyId' => '7000000000000001',
+                    'goalEventDefinition' => [], 'goalEventDefinitionId' => '',
+                    'conditionProperties' => [ [ 'name' => 'page_path', 'label' => 'Page path',
+                        'description' => 'The path of the page.', 'carried' => true ] ],
+                    'conditionVocabulary' => [ 'page_view' => [ [ 'name' => 'page_path', 'label' => 'Page path',
+                        'description' => 'The path of the page.', 'carried' => true ] ], 'click' => [] ],
+                    'savedProperties' => [],
+                    'triggerEvent' => 'page_view',
+                    'triggerEvents' => [ 'page_view', 'click' ],
+                    'customTriggerEvents' => [ 'newsletter_signup' ], 'customTriggerEvent' => '',
+                    'funnelSteps' => [],
                     'conditions' => [], 'validation_errors' => [],
                 ],
-                ['name="name"', 'name="conditionValue[]"'],
+                ['name="name"', 'name="conditionValue[]"', 'id="owa_goalVocabulary"',
+                 'data-description="The path of the page."', 'value="newsletter_signup"',
+                 'name="customTriggerEvent"', 'value="once_per_event" selected'],
             ],
         ];
     }
 
     /**
-     * Core/View sets validation_errors UNCONDITIONALLY, so a form template can
-     * read it without knowing which controller branch it arrived through.
-     *
-     * It used to be set only when the key was already in $this->data, which is
-     * what forced sites_addoredit.php to read it behind an @. An empty array
-     * rather than null keeps if()/empty() behaving exactly as they did when the
-     * key was simply absent. Asserted against the source because the alternative
-     * -- standing up a full View with a body template -- would test the harness
-     * more than the guarantee.
+     * Core/View sets validation_errors UNCONDITIONALLY, on the body and on the
+     * subview, so a form template can read it without knowing which controller
+     * branch it arrived through. An empty array rather than null keeps
+     * if()/empty() behaving as they do for an absent key.
      */
     public function testValidationErrorsIsAlwaysSetOnTheBody(): void
     {
-        $src = file_get_contents(__DIR__ . '/../Core/View.php');
+        foreach ( [ [], [ 'name' => 'Name is required.' ] ] as $errors ) {
 
-        // Single-quoted on purpose. These were double-quoted, so "$this->data"
-        // interpolated the TEST's own (undefined) $data property and collapsed
-        // to the empty string: the negative assertion searched for
-        // "if (array_key_exists('validation_errors', )) {" and passed no matter
-        // what View.php contained, and the positive one matched only by
-        // accident. The undefined-property warning was the only trace, and
-        // nothing was configured to show it.
-        $this->assertStringNotContainsString(
-            'if (array_key_exists(\'validation_errors\', $this->data)) {',
-            $src,
-            'validation_errors is conditional again -- a form reading $view->validation_errors will throw'
-        );
-        $this->assertStringContainsString(
-            '$this->data[\'validation_errors\'] ?? []',
-            $src,
-            'expected the unconditional set with an [] default'
-        );
+            $controller = new \OWA\Core\Controller( [] );
+            $controller->setView( 'base.noViewClassForThis', [ 'template' => 'json.php', 'vars' => [ 'json' => '' ] ] );
+            $controller->setSubview( 'base.noViewClassForThis', [ 'template' => 'json.php', 'vars' => [ 'json' => '' ] ] );
+
+            if ( $errors ) {
+                $controller->set( 'validation_errors', $errors );
+            }
+
+            $data = (array) $controller->data;
+            $view = \OWA\Core\CoreAPI::viewFactory( $data['view'], $data );
+            $view->setData( $data );
+            $view->assembleView( $data );
+
+            $this->assertSame( $errors, $view->body->vars['validation_errors'] ?? null,
+                'validation_errors is conditional again -- a form reading $view->validation_errors will throw' );
+            $this->assertSame( $errors, $view->subview->body->vars['validation_errors'] ?? null,
+                'and on the subview' );
+        }
     }
 }

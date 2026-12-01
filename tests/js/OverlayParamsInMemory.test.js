@@ -1,41 +1,25 @@
-// startOverlaySession() dispatches into Heatmap.js/Player.js, which call
-// jQuery(...). Same interop fix as DomStreamPlayback.test.js: babel-jest's
-// wildcard namespace is not callable, so mark the real jQuery as an ES module.
-jest.mock('jquery', () => {
-    const jq = jest.requireActual('jquery');
-    jq.__esModule = true;
-    return jq;
-});
-
 import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';
 
 /**
  * Overlay params are held in memory, not in a cookie -- and are actually
  * readable by the code that needs them.
  *
- * They used to be written to an `owa_overlay` cookie on the *tracked* site's
- * own domain, path `/`, so Heatmap.fetchData() and Player.fetchData() could
- * read `api_url` back out. That put a credential somewhere every other script
- * on the page could read and the browser re-sent to that site on every
- * request.
- *
- * The cookie was never necessary: startOverlaySession() already receives the
- * decoded params from the URL fragment. It now keeps them for the page's
- * lifetime instead.
+ * A cookie on the *tracked* site's own domain would put a credential (api_url)
+ * where every other script on the page could read it and the browser would
+ * re-send it to that site on every request. startOverlaySession() receives the
+ * decoded params from the URL fragment and keeps them for the page's lifetime.
  *
  * These tests exist because the failure mode of getting this wrong is silent.
  * If getOverlayParams() returned nothing, `var url = params.api_url` would be
- * undefined, jQuery.ajax would be called with an undefined URL, and the overlay
+ * undefined, the fetch would go to an undefined URL, and the overlay
  * would simply never draw -- no error, no exception, nothing for a suite that
- * only asserts DOM construction to catch. The existing overlay e2e explicitly
- * does not assert the fetch ("it simply never calls back in this harness"), so
- * nothing else covers this.
+ * only asserts DOM construction to catch.
  */
 describe('overlay params are kept in memory', () => {
 
     const params = {
         action: 'loadHeatmap',
-        api_url: 'https://reporting.example.com/owa/api/index.php?owa_do=reports&owa_overlayToken=abc',
+        api_url: 'https://reporting.example.com/owa/api/index.php?owa_do=clicks&owa_overlayToken=abc',
     };
 
     beforeEach(() => {
@@ -134,6 +118,6 @@ describe('an overlay link must point at this OWA server', () => {
     });
 
     test('a URL on the OWA server is allowed', () => {
-        expect(OWA.isOwaServerUrl('https://reporting.example.com/owa/api/index.php?owa_do=reports')).toBe(true);
+        expect(OWA.isOwaServerUrl('https://reporting.example.com/owa/api/index.php?owa_do=clicks')).toBe(true);
     });
 });

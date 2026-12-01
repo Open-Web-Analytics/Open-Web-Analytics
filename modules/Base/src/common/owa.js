@@ -2,6 +2,13 @@ import { StateManager } from './StateManager.js';
 import { Util } from './Util.js';
 
 /**
+ * The prefix on OWA's cookie names, the owa_state cross-domain handoff and the
+ * owa_overlay anchor: everything OWA writes into a tracked page's URL or
+ * cookie jar. The server's CoreAPI::NS.
+ */
+const NS = 'owa_';
+
+/**
  * OWA Global Object 
  *	
  * @author      Peter Adams <peter@openwebanalytics.com>
@@ -20,19 +27,17 @@ class OWA {
 	    };
 	    
 	    this.overlay = '';
+
+	    /*
+	     * Overlay modes by action name. The overlay params name an action, and
+	     * whatever registered it runs it. Base registers the heatmap; a module
+	     * registers its own (registerOverlayMode) from code compiled into the
+	     * bundle.
+	     */
+	    this.overlayModes = {
+	        loadHeatmap: ( p ) => this.loadHeatmap( p ),
+	    };
 	    this.config = {
-	        // The WIRE namespace: cookie names, the owa_state cross-domain
-	        // handoff and the owa_overlay anchor -- everything OWA writes into a
-	        // TRACKED PAGE's URL or cookie jar, where the names belong to the
-	        // site owner and a collision is theirs to suffer.
-	        ns: 'owa_',
-	        // The namespace for OWA's OWN channels, which is empty. The beacon's
-	        // query string is one: it is written by the tracker and read by
-	        // log.php, and nothing else contributes a param to it, so there is
-	        // nothing to collide with and the prefix was ~4 bytes per property
-	        // on every hit. The server accepts both spellings, so trackers
-	        // cached on customer sites keep working while they age out.
-	        app_ns: '',
 	        baseUrl: '',
 	        hashCookiesToDomain: true,
 	        debug: false
@@ -92,12 +97,6 @@ class OWA {
         return this.state.registerStore(name, expiration, length, format, behaviour);
     }
     
-    checkForState( store_name ) {
-    
-        this.initializeStateManager();
-        return this.state.isPresent( store_name );
-    }
-    
     setState(store_name, key, value, is_perminant, format) {
     
         this.initializeStateManager();
@@ -134,12 +133,6 @@ class OWA {
         return this.state.getStoreFormat(store_name);
     }
     
-    setStateStoreFormat(store_name, format) {
-
-        this.initializeStateManager();
-        return this.state.setStoreFormat(store_name, format);
-    }
-
     /**
      * Declare a storage migration, to run once the cookie domain is known and
      * before anything downstream reads state.
@@ -156,12 +149,23 @@ class OWA {
 
     /**
      * Read a value out of a store's cookie without merging anything into
-     * memory. For the values the session decision itself depends on.
+     * memory. For the values the session decision itself depends on. `live`
+     * reads the jar as it is now rather than as it was when the page loaded.
      */
-    getPersistedState( store_name, key ) {
+    getPersistedState( store_name, key, live ) {
 
         this.initializeStateManager();
-        return this.state.getPersisted( store_name, key );
+        return this.state.getPersisted( store_name, key, live );
+    }
+
+    /**
+     * Write a store back to its cookie from memory if the browser no longer
+     * holds it. Answers whether it wrote. See StateManager restoreIfMissing().
+     */
+    restoreStateIfMissing( store_name ) {
+
+        this.initializeStateManager();
+        return this.state.restoreIfMissing( store_name );
     }
 
     /**
@@ -265,9 +269,9 @@ class OWA {
      * The fallback below is a trap and has never executed: on a tracked page
      * `baseUrl` is where the tracker *logs*, which need not be where reporting
      * lives. OWA supports split deployment on purpose -- separate logger and
-     * API endpoints, the RemoteQueue module, and OWA_USE_STATIC_CONFIG_ONLY for
-     * a logging-only node that never touches the reporting database -- so the
-     * admin interface can be on a different domain entirely.
+     * API endpoints, and server roles: a collector that only receives beacons
+     * and never touches the reporting database -- so the admin interface can
+     * be on a different domain entirely.
      *
      * In practice startOverlaySession() always calls setApiEndpoint() with the
      * URL the *admin interface* minted, because that origin is the only one
@@ -281,38 +285,45 @@ class OWA {
         return this.config['rest_api_endpoint'] || this.getSetting('baseUrl') + 'api/';
     }
     
+    /**
+     * The URL of OWA's public/ directory, ending in '/': window.owa_assetsUrl
+     * when the page sets it, otherwise baseUrl + 'public/'.
+     *
+     * @return {string}
+     */
+    getAssetsUrl() {
+
+        return window.owa_assetsUrl || this.getSetting('baseUrl') + 'public/';
+    }
+
+    /**
+     * Run `fn( params )` when an overlay session names `action`.
+     *
+     * @param {string}   action
+     * @param {function} fn
+     */
+    registerOverlayMode( action, fn ) {
+
+        if ( typeof action === 'string' && action && typeof fn === 'function' ) {
+
+            this.overlayModes[ action ] = fn;
+        }
+    }
+
     loadHeatmap(p) {
 	    
         var that = this;
         
         // load css for heatmap class
-        Util.loadCss(this.getSetting('baseUrl')+'public/base/css/owa.overlay.css', function(){});
+        Util.loadCss( this.getAssetsUrl() + 'base/css/owa.overlay.css', function(){});
         
         // dynamic import of the Heatmap class
 	    import(/* webpackChunkName: "owa.heatmap" */ '../tracker/Heatmap.js').then( ( { Heatmap } ) => { 
     
 	        that.overlay = new Heatmap();
-            //hm.setParams(p);
-            //hm.options.demoMode = true;
             that.overlay.options.liveMode = true;
             that.overlay.generate();
         });
-    }
-    
-    loadPlayer() {
-	    
-        this.debug("about to load Domstream Player");
-        
-        var that = this;
-
-        Util.loadCss(this.getSetting('baseUrl')+'public/base/css/owa.overlay.css', function(){});
-
-	    // dynamic import of the Player class
-	    import(/* webpackChunkName: "owa.player" */ '../tracker/Player.js').then( ( { Player } ) => { 
-			that.debug("Loading Domstream Player");
-            that.overlay = new Player();   
-            that.overlay.init(); 
-        });    
     }
     
     /**
@@ -362,15 +373,11 @@ class OWA {
         // set global is overlay actve flag
         this.overlayActive = true;
         
-        // Hold the overlay params for this page's lifetime.
-        //
-        // They used to be written to an owa_overlay cookie on the TRACKED
-        // site's own domain, so Heatmap.fetchData() and Player.fetchData()
-        // could read api_url back out -- which meant every other script on
-        // that page could read the credential in it, and the browser re-sent
-        // it to that site on every request. The params only ever need to
-        // survive from page load until the overlay fetches, so memory is the
-        // right lifetime and a cookie bought persistence nothing wanted.
+        // Hold the overlay params for this page's lifetime, in memory: they carry
+        // a credential (api_url), and a cookie on the TRACKED site's domain would
+        // let every other script on that page read it and send it to that site on
+        // every request. The params only need to survive from page load until the
+        // overlay fetches.
         this.overlayParams = p;
         
         if (p.hasOwnProperty('api_url')) {
@@ -378,12 +385,16 @@ class OWA {
             this.setApiEndpoint(p.api_url);
         }
         
-        var params = p;
-        // evaluate the action param
-        if (params.action === 'loadHeatmap') {
-            this.loadHeatmap(p);
-        } else if (params.action === 'loadPlayer') {
-            this.loadPlayer(p);
+        var mode = p && Object.prototype.hasOwnProperty.call( this.overlayModes, p.action )
+            ? this.overlayModes[ p.action ] : null;
+
+        if ( typeof mode === 'function' ) {
+
+            mode( p );
+
+        } else {
+
+            this.debug( 'No overlay mode registered for action: ' + ( p ? p.action : '' ) );
         }
         
     }
@@ -392,7 +403,7 @@ class OWA {
         
         // Erase any owa_overlay cookie an older tracker left on this domain,
         // then drop the in-memory copy.
-        Util.eraseCookie(this.getSetting('ns') + 'overlay', document.domain);
+        Util.eraseCookie(NS + 'overlay', document.domain);
         this.overlayParams = null;
         this.overlayActive = false;
     }
@@ -400,8 +411,8 @@ class OWA {
     /**
      * The params for the overlay session running on this page, or null.
      *
-     * Heatmap.fetchData() and Player.fetchData() read api_url from here. If
-     * this is missing they get undefined, jQuery.ajax is called with an
+     * The overlays' fetchData() read api_url from here. If
+     * this is missing they get undefined, the fetch goes to an
      * undefined URL, and the overlay silently never draws -- so it is covered
      * by tests/js/OverlayParamsInMemory.test.js rather than trusted.
      */
@@ -476,10 +487,7 @@ class OWA {
 	
 	        // Arrow functions: these callbacks reference `this` to debug, and a
 	        // plain function passed to forEach is called with `this` undefined
-	        // under the strict mode an ES module always runs in. Registering a
-	        // single filter therefore threw a TypeError before this ran. It went
-	        // unnoticed because nothing in the tree calls addFilter -- applyFilters
-	        // is only ever reached with an empty list, which skips this block.
+	        // under the strict mode an ES module always runs in.
 	        filters.forEach( ( hooks ) => {
 
 	            hooks.forEach( ( callback ) => {
@@ -530,45 +538,31 @@ class OWA {
 	/**
 	 * Remove an Action callback
 	 *
-	 * Must be the exact same callback signature.
-	 * Note: Anonymous functions can not be removed.
-	 * @param tag		The tag specified by applyFilters
+	 * Removes every registration of that function under the tag, whatever its
+	 * priority. It must be the same function object that was added, so an
+	 * anonymous function passed inline can not be removed.
+	 * @param tag		The tag specified by doAction
 	 * @param callback	The callback function to remove
 	 */
 	removeAction( tag, callback ) {
 		
-		this.hooks.actions[ tag ] = this.hooks.actions[ tag ] || [];
-
-	    this.hooks.actions[ tag ].forEach( function( filter, i ) {
-		    
-	        if( filter.callback === callback ) {
-	            this.hooks.actions[ tag ].splice(i, 1);
-	        }
-	        
-	    });
+		this.hooks.actions[ tag ] = ( this.hooks.actions[ tag ] || [] ).filter( ( hook ) => hook.callback !== callback );
 	}
 	
 	/**
 	 * Remove a Filter callback
 	 *
-	 * Must be the exact same callback signature.
-	 * Note: Anonymous functions can not be removed.
+	 * Removes every registration of that function under the tag, whatever its
+	 * priority. It must be the same function object that was added, so an
+	 * anonymous function passed inline can not be removed.
 	 * @param tag		The tag specified by applyFilters
 	 * @param callback	The callback function to remove
 	 */
-	removeFilter( tag, callabck ) {
-		
-		this.hooks.filters[ tag ] = this.hooks.filters[ tag ] || [];
-	
-	    this.hooks.filters[ tag ].forEach( function( filter, i ) {
-		    
-	        if( filter.callback === callback ) {
-	            this.hooks.filters[ tag ].splice(i, 1);
-	        }
-	        
-	    });
+	removeFilter( tag, callback ) {
+
+		this.hooks.filters[ tag ] = ( this.hooks.filters[ tag ] || [] ).filter( ( hook ) => hook.callback !== callback );
 	}
 }
 
 const OWA_instance = new OWA();
-export { OWA_instance };
+export { OWA_instance, NS };

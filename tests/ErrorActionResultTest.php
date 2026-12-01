@@ -9,24 +9,23 @@ require_once __DIR__ . '/bootstrap_owa.php';
  *
  * WHAT THIS IS ABOUT
  *
- * The success path hands back whatever action() returns. The validation-failure
- * path called errorAction() for its side effects and then returned $this->data
- * regardless -- so a controller that answers a refusal by DELEGATING (building
- * another controller and returning its doAction()) had that answer discarded,
- * and the caller rendered the refusing controller's own data. For a write that
- * redirects on success, that data names no view at all, and the result was a
- * blank page. base.customReportSave did exactly that for a missing report name.
+ * The success path hands back whatever action() returns, and so does the
+ * validation-failure path with what errorAction() returns: a controller that
+ * answers a refusal by DELEGATING (building another controller and returning
+ * its doAction()) has that answer rendered. Returning $this->data instead
+ * would render the refusing controller's own data, which for a write that
+ * redirects on success names no view at all -- a blank page.
  *
- * The two shapes are tested rather than one, because the fix has to leave the
- * common one alone: nearly every errorAction() in the tree returns nothing and
- * sets a view instead, and those must behave exactly as they did.
+ * The two shapes are tested rather than one, because the common one must be
+ * left alone: nearly every errorAction() in the tree returns nothing and sets
+ * a view instead.
  */
 final class ErrorActionResultTest extends TestCase
 {
     /** A controller whose validation always fails. */
     private function failing( callable $errorAction ): object
     {
-        return new class( array(), $errorAction ) extends \OWA\Core\Controller {
+        return new class( [], $errorAction ) extends \OWA\Core\Controller {
 
             /** @var callable */
             private $onError;
@@ -64,7 +63,7 @@ final class ErrorActionResultTest extends TestCase
      */
     public function testAReturnedResultIsUsed(): void
     {
-        $delegated = array( 'view' => 'base.report', 'subview' => 'base.customReportEdit' );
+        $delegated = [ 'view' => 'base.report', 'subview' => 'base.customReportEdit' ];
 
         $controller = $this->failing( static function () use ( $delegated ) {
 
@@ -115,7 +114,7 @@ final class ErrorActionResultTest extends TestCase
 
             $self->set( 'ran', 'empty' );
 
-            return array();
+            return [];
         } );
 
         $result = (array) $controller->doAction();
@@ -133,6 +132,35 @@ final class ErrorActionResultTest extends TestCase
 
         $result = (array) $controller->doAction();
 
+        $this->assertNotSame( 'action', $result['ran'] ?? null );
+    }
+
+    /**
+     * A controller with no errorAction() of its own gets the error page.
+     *
+     * Controller declared none, so a failed validation in such a controller --
+     * base.usersDelete asked to delete the signed-in user, base.propertyDelete
+     * without a propertyId -- was an "undefined method" Error.
+     */
+    public function testAControllerWithoutAnErrorActionAnswersWithTheErrorPage(): void
+    {
+        $controller = new class( [] ) extends \OWA\Core\Controller {
+
+            public function validate() {
+
+                $this->addValidation( 'required_thing', '', 'required' );
+            }
+
+            function action() {
+
+                $this->set( 'ran', 'action' );
+            }
+        };
+
+        $result = (array) $controller->doAction();
+
+        $this->assertSame( 'base.error', $result['view'] ?? null );
+        $this->assertNotEmpty( $result['validation_errors'] ?? null );
         $this->assertNotSame( 'action', $result['ran'] ?? null );
     }
 }

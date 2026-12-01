@@ -16,7 +16,7 @@ namespace OWA\Module\Base\Controller;
  */
 class OrganizationEdit extends \OWA\Core\AdminController {
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         parent::__construct( $params );
 
@@ -27,12 +27,12 @@ class OrganizationEdit extends \OWA\Core\AdminController {
     public function validate() {
 
         $this->addValidation( 'name', trim( (string) $this->getParam( 'name' ) ), 'required',
-            array( 'errorMsg' => 'An Organization needs a name.' ) );
+            [ 'errorMsg' => \OWA\Core\CoreAPI::t( 'Name is required.' ) ] );
     }
 
-    function action() {
+    public function action() {
 
-        $sm = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'siteManager' );
+        $sm = new \OWA\Module\Base\Classes\SiteManager();
 
         $organization = \OWA\Core\CoreAPI::entityFactory( 'base.organization' );
         $organization->load( $sm->ensureOrganization() );
@@ -41,14 +41,18 @@ class OrganizationEdit extends \OWA\Core\AdminController {
         $organization->update();
 
         $this->setRedirectAction( 'base.organizationProfile' );
-        $this->set( 'status_code', 3201 );
+        $this->setStatusCode( 3201 );
     }
 
-    function errorAction() {
+    /**
+     * The Organization's screen drawn again with the posted name and the
+     * refusal (SettingsForm::redrawRefused()).
+     *
+     * @return mixed the screen's answer
+     */
+    public function errorAction() {
 
-        $this->setRedirectAction( 'base.organizationProfile' );
-        $this->set( 'error_msg', implode( ' ', (array) $this->getValidationErrorMsgs() ) );
+        return \OWA\Module\Base\Classes\SettingsForm::redrawRefused( $this->params, (array) $this->getValidationErrorMsgs(),
+            OrganizationProfile::class );
     }
 }
-
-?>

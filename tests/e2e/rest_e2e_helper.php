@@ -2,27 +2,18 @@
 /**
  * REST route fixture provisioner for the self-host e2e runner.
  *
- * The REST routes have unit coverage but nothing exercises them over HTTP, so a
- * registration or wiring error -- a class that no longer exists, a route name
- * that no longer matches, a controller that cannot be constructed -- passes both
- * suites and only surfaces in production. This helper supplies what a spec needs
+ * A registration or wiring error in a REST route -- a class that does not exist,
+ * a route name that does not match, a controller that cannot be constructed --
+ * passes the unit suite and only surfaces over HTTP. This helper supplies what a spec needs
  * to call them for real:
  *
  *   provision            create an admin user + a site, return their identifiers
- *                        along with the auth key needed to sign requests
+ *                        and an application password for the user
  *   cleanup              remove what provision() created
  *   modules              which modules are active -- a module that is not active
  *                        never runs registerRestApiRoute(), so its routes do not
  *                        exist and a spec must not assert them
- *
- * Requests are signed rather than run with OWA_REST_DEBUG enabled. That constant
- * makes authByApiKey() skip signature verification entirely, so a suite relying
- * on it would never exercise the auth path it is meant to be calling through.
- * The signature scheme is Auth::generateSignature():
- *
- *   base64( hash('sha256', 'OWASIGNATURE' . apiKey . requestUrl . Ymd(UTC) . OWA_AUTH_KEY ) )
- *
- * -- note it base64-encodes the HEX digest, not raw bytes.
+ *   routes               every registered route, as METHOD module/version/route
  *
  * Like the other e2e helpers this writes, so it HARD-REFUSES unless booted
  * against the throwaway scratch DB the self-host harness provisions.
@@ -40,9 +31,9 @@ const FIXTURE_TAG         = 'e2e-rest';
 
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
-new owa(['tracking_mode' => true, 'instance_role' => 'logger']);
+new owa(['tracking_mode' => true, 'request_type' => 'tracking']);
 
-$connected_db = (string) owa_coreAPI::getSetting('base', 'db_name');
+$connected_db = (string) \OWA\Core\CoreAPI::getSetting('base', 'db_name');
 $allowed_db   = getenv('OWA_E2E_DB_NAME') ?: SCRATCH_DB_SENTINEL;
 
 if ($connected_db !== $allowed_db) {
@@ -57,10 +48,31 @@ $cmd = $argv[1] ?? '';
 switch ($cmd) {
     case 'provision': out(provision()); break;
     case 'cleanup':   out(cleanup());   break;
-    case 'modules':   out(['active' => (array) owa_coreAPI::getSetting('base', 'modules')]); break;
+    case 'modules':   out(['active' => (array) \OWA\Core\CoreAPI::getSetting('base', 'modules')]); break;
+    case 'routes':    out(['routes' => routes()]); break;
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: provision | cleanup | modules\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: provision | cleanup | modules | routes\n");
         exit(2);
+}
+
+/** @return list<string> every registered route, "<METHOD> <module>/<version>/<route>", sorted */
+function routes(): array
+{
+    $out = [];
+
+    foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->restApiRoutes as $module => $versions) {
+        foreach ((array) $versions as $version => $routes) {
+            foreach ((array) $routes as $route => $methods) {
+                foreach (array_keys((array) $methods) as $method) {
+                    $out[] = "$method $module/$version/$route";
+                }
+            }
+        }
+    }
+
+    sort($out);
+
+    return $out;
 }
 
 function out(array $result): void
@@ -69,9 +81,8 @@ function out(array $result): void
 }
 
 /**
- * An admin user (so every route's capability check passes) and a site to
- * operate on. Returns the auth key too: without it a spec cannot sign a
- * request, and unsigned requests are rejected before reaching any controller.
+ * An admin user (so every route's capability check passes), an application
+ * password for it, and a site to operate on.
  */
 function provision(): array
 {
@@ -79,13 +90,13 @@ function provision(): array
 
     $user_id = FIXTURE_TAG . '-admin@owatest.example.com';
 
-    $u = owa_coreAPI::entityFactory('base.user');
+    $u = \OWA\Core\CoreAPI::entityFactory('base.user');
     $u->createNewUser($user_id, 'admin', 'pw-' . FIXTURE_TAG, $user_id, 'OWA REST e2e admin');
     $u->load($u->generateId($user_id), 'user_id');
 
     $site_domain = 'https://' . FIXTURE_TAG . '.example.com';
 
-    $s = owa_coreAPI::entityFactory('base.site');
+    $s = \OWA\Core\CoreAPI::entityFactory('base.site');
     $s->set('id', $s->generateId($site_domain));
     $s->set('site_id', $s->generateId($site_domain));
     $s->set('domain', $site_domain);
@@ -95,8 +106,7 @@ function provision(): array
 
     return [
         'user_id'  => $user_id,
-        'api_key'  => $u->get('api_key'),
-        'auth_key' => defined('OWA_AUTH_KEY') ? OWA_AUTH_KEY : '',
+        'token'    => (string) (\OWA\Module\Base\Classes\AppPasswords::create($user_id, 'e2e REST')['token'] ?? ''),
         'site_id'  => $s->get('site_id'),
         'domain'   => $site_domain,
     ];
@@ -104,7 +114,9 @@ function provision(): array
 
 function cleanup(): array
 {
-    $db = owa_coreAPI::dbSingleton();
+    \OWA\Module\Base\Classes\AppPasswords::revokeAllForUser(FIXTURE_TAG . '-admin@owatest.example.com');
+
+    $db = \OWA\Core\CoreAPI::dbSingleton();
 
     // Users and sites this fixture created, matched on the tag so a stray run
     // cannot delete anything a different spec relies on.
@@ -112,7 +124,7 @@ function cleanup(): array
     $db->where('user_id', '%' . FIXTURE_TAG . '%', 'LIKE');
     $db->executeQuery();
 
-    $db = owa_coreAPI::dbSingleton();
+    $db = \OWA\Core\CoreAPI::dbSingleton();
     $db->deleteFrom('owa_site');
     $db->where('domain', '%' . FIXTURE_TAG . '%', 'LIKE');
     $db->executeQuery();

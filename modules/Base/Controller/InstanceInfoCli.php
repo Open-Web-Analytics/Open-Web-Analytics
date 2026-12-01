@@ -1,27 +1,12 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
 /**
  * One report describing the whole instance: `php cli.php cmd=instance-info`.
  *
- * WHY THIS EXISTS. Everything it reports could already be found out, and that
- * was the problem -- it took eight commands, two SQL queries and knowing which
- * settings to read, so nobody did it, and the things that fail QUIETLY are
- * exactly the things nobody went looking for. A stale user-agent database does
+ * WHY THIS EXISTS. Everything it reports can be found out otherwise, but only
+ * with several commands, SQL queries and knowing which settings to read, and
+ * the things that fail QUIETLY are the things nobody goes looking for. A stale user-agent database does
  * not error, it misattributes. An un-run scheduler does not error, it does
  * nothing. Retention that was never configured does not error, it accumulates.
  *
@@ -31,8 +16,35 @@ namespace OWA\Module\Base\Controller;
  * It exits 0 whether or not it finds problems, because it is an INFO command
  * and its name says so. Pass `strict=1` to exit non-zero when anything is in a
  * FAIL state, which is what makes it usable from monitoring.
+ *
+ * @phpstan-import-type Row from \OWA\Core\Db
+ * @phpstan-import-type JobRegistration from \OWA\Core\Module
  */
 class InstanceInfoCli extends \OWA\Core\Controller\Cli {
+
+    /** See \OWA\Core\Controller\Cli::serverRoles(). A diagnostic: every server can report on itself. */
+    public static function serverRoles() {
+
+        return \OWA\Core\ServerRole::ALL;
+    }
+
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
+
+        return [
+            'description' => 'Prints one read-only report on the whole installation: versions, scheduler, retention, partitions and the other things that fail without an error. Exits 0 whatever it finds unless strict=1.',
+            'arguments'   => [
+                '--strict' => [
+                    'type'        => 'flag',
+                    'description' => 'Exit non-zero when anything is in a FAIL state, for monitoring.',
+                ],
+                '--no-color' => [
+                    'type'        => 'flag',
+                    'description' => 'Plain output with no colour. Also off when NO_COLOR is set.',
+                ],
+            ],
+        ];
+    }
 
     /** Status ranks, worst last -- the summary reports the worst seen. */
     const OK   = 'ok';
@@ -49,9 +61,9 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
     private $colour = false;
 
     /** @var array<string,int> */
-    private $tally = array( self::OK => 0, self::WARN => 0, self::FAIL => 0 );
+    private $tally = [ self::OK => 0, self::WARN => 0, self::FAIL => 0 ];
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         /*
          * The same gate the other administrative CLI commands use. It reports
@@ -63,28 +75,42 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         parent::__construct( $params );
     }
 
-    function action() {
+    public function action() {
 
         $this->colour = $this->useColour();
 
-        $lines = array();
+        $lines = [];
+
+        // A server without a database (a collector) reports what it has.
+        $database = \OWA\Core\ServerRole::current()->hasDatabase();
 
         $lines = array_merge( $lines, $this->heading() );
         $lines = array_merge( $lines, $this->section( 'Environment',  $this->environment() ) );
         $lines = array_merge( $lines, $this->section( 'Modules',      $this->modules() ) );
-        $lines = array_merge( $lines, $this->section( 'Schema',       $this->schema() ) );
-        $lines = array_merge( $lines, $this->section( 'Scheduler',    $this->scheduler() ) );
-        $lines = array_merge( $lines, $this->section( 'Fact tables',  $this->factTables() ) );
-        $lines = array_merge( $lines, $this->section( 'Freshness',    $this->freshness() ) );
-        $lines = array_merge( $lines, $this->section( 'Event queue',  $this->queue() ) );
-        $lines = array_merge( $lines, $this->section( 'Contents',     $this->contents() ) );
+
+        if ( $database ) {
+
+            $lines = array_merge( $lines, $this->section( 'Schema',       $this->schema() ) );
+            $lines = array_merge( $lines, $this->section( 'Scheduler',    $this->scheduler() ) );
+            $lines = array_merge( $lines, $this->section( 'Fact tables',  $this->factTables() ) );
+            $lines = array_merge( $lines, $this->section( 'Freshness',    $this->freshness() ) );
+        }
+
+        $lines = array_merge( $lines, $this->section( 'Tracker ingest', $this->queue() ) );
+
+        if ( $database ) {
+
+            $lines = array_merge( $lines, $this->section( 'Settings',     $this->settings() ) );
+            $lines = array_merge( $lines, $this->section( 'Contents',     $this->contents() ) );
+        }
+
         $lines = array_merge( $lines, $this->summary() );
 
         $this->write( $lines );
 
-        if ( $this->getParam( 'strict' ) && $this->tally[ self::FAIL ] ) {
+        if ( $this->param( 'strict' ) && $this->tally[ self::FAIL ] ) {
 
-            return $this->fail( sprintf( '%d check(s) failed.', $this->tally[ self::FAIL ] ) );
+            return $this->fail( sprintf( '%d check%s failed.', $this->tally[ self::FAIL ], $this->tally[ self::FAIL ] === 1 ? '' : 's' ) );
         }
     }
 
@@ -92,35 +118,41 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * Who this instance is. No status marks: these are facts, not judgements.
+     *
+     * @return list<string> report lines
      */
     private function heading() {
 
-        $url = \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' ) ?: '(no public url set)';
+        $url  = \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' ) ?: '(no public url set)';
+        $role = \OWA\Core\ServerRole::current();
 
-        $rows = array(
-            $this->fact( 'Version',   OWA_VERSION ),
-            $this->fact( 'Location',  OWA_DIR ),
+        $rows = [
+            $this->fact( 'Version',   \OWA\Core\Env::version() ),
+            $this->fact( 'Location',  \OWA\Core\Env::root() . '/' ),
+            $this->fact( 'Server role', sprintf( '%s (serves %s)', $role->name(), implode( ', ', $role->requestTypes() ) ) ),
             $this->fact( 'Public URL', $url ),
-            $this->fact( 'Database',  $this->databaseName() ),
+            $this->fact( 'Database',  $role->hasDatabase() ? $this->databaseName() : '(none: this role has no database)' ),
             $this->fact( 'PHP',       phpversion() . ' (' . PHP_OS . ')' ),
             $this->fact( 'Timezone',  $this->timezone() ),
             $this->fact( 'Reported',  date( 'Y-m-d H:i:s' ) ),
-        );
+        ];
 
         return array_merge(
-            array( '', $this->bold( 'Open Web Analytics -- instance info' ), '' ),
+            [ '', $this->bold( 'Open Web Analytics -- instance info' ), '' ],
             $rows );
     }
 
     /**
      * The same questions the installer asks, from the same definition.
+     *
+     * @return list<string> report lines
      */
     private function environment() {
 
-        $rows = array();
+        $rows = [];
 
         foreach ( \OWA\Module\Base\Classes\EnvironmentCheck::all(
-                      $this->c->get( 'base', 'config_file' ) ) as $check ) {
+                      \OWA\Core\CoreAPI::getSetting( 'base', 'config_file' ) ) as $check ) {
 
             $rows[] = $this->row(
                 $check['passed'] ? self::OK : self::FAIL,
@@ -155,10 +187,12 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
      * often than any setting is: it is on disk, it looks installed, and it is
      * simply switched off. Being active is not a pass or a fail, so these carry
      * no status mark -- they are inventory.
+     *
+     * @return list<string> report lines
      */
     private function modules() {
 
-        $rows = array();
+        $rows = [];
 
         $active  = (array) \OWA\Core\CoreAPI::getActiveModules();
         $present = (array) \OWA\Core\CoreAPI::getPresentModules();
@@ -166,7 +200,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         $rows[] = $this->fact( 'Active',
             $active ? implode( ', ', $active ) : 'none' );
 
-        $inactive = array();
+        $inactive = [];
 
         foreach ( $present as $dir ) {
 
@@ -200,10 +234,12 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
      * different answer type: which modules exist is inventory, whether their
      * tables match the code is a health check that stops the scheduler dead
      * when it fails.
+     *
+     * @return list<string> report lines
      */
     private function schema() {
 
-        $rows = array();
+        $rows = [];
 
         $pending = (bool) \OWA\Core\CoreAPI::isUpdateRequired();
 
@@ -220,9 +256,10 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
             /*
              * The STORED version, which is not the same question as the one the
-             * verdict beside it answers. Module::getSchemaVersion() defaults an
-             * absent value to 1, so a module that was never installed reads as
-             * current; printing the raw setting instead rendered "(schema )".
+             * verdict beside it answers. Module::getSchemaVersion() reads an
+             * absent value as 1 for a module with no tables, so a module that
+             * was never installed reads as current; printing the raw setting
+             * instead rendered "(schema )".
              * Both are reported, because the gap between them IS the finding.
              */
             $stored = \OWA\Core\CoreAPI::getSetting( $name, 'schema_version' );
@@ -233,28 +270,40 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
                 sprintf( '%s (schema %s)',
                     $current ? 'up to date' : 'UPDATE REQUIRED',
                     $stored ? (string) $stored : 'not recorded' ),
-                "Run 'php cli.php cmd=update'. Until you do, the job scheduler "
+                "Run 'php cli.php cmd=core-update-schema'. Until you do, the job scheduler "
               . 'refuses every job.' );
 
             /*
              * Active, but never installed.
              *
-             * install() is what creates a module's tables and records its
-             * version; activate() only sets is_active. A module enabled by the
-             * older cmd=activate therefore runs with no tables and no version,
-             * and nothing says so -- the default of 1 makes it read as current.
-             * Harmless while a module has no updates and no entities, which is
-             * why it has gone unnoticed; the first update such a module ships
-             * will run against tables that were never created.
+             * EVERY module records a version on its first activation, with or
+             * without tables: install() writes one whenever none is recorded and
+             * every table is new, and for a module with no entities the table
+             * loop never runs, so that is trivially true (Core\Module::install).
+             * activate() alone writes nothing.
+             *
+             * So an active module with no version is an anomaly whatever it
+             * owns, and gets the same warning either way. Splitting it by
+             * whether the module has tables said that a schemaless one was
+             * expected to be missing a version, which is not what install()
+             * does.
              */
-            if ( ! $stored ) {
+            $module = \OWA\Core\CoreAPI::serviceSingleton()->getModule( $name );
+
+            if ( ! $stored && $module instanceof \OWA\Core\Module && $module->hasUnknownSchemaState() ) {
+
+                $rows[] = $this->row( self::FAIL, '  ' . $name, 'tables, but no recorded schema version',
+                    \OWA\Core\Module::unknownStateMessage( $name ) );
+
+            } elseif ( ! $stored ) {
 
                 $rows[] = $this->row( self::WARN, '  ' . $name,
                     'active, but never installed',
                     sprintf( 'No schema version was recorded, so this module was activated '
                            . 'without being installed and its tables may never have been '
                            . "created. Run 'php cli.php cmd=activate module=%s' to install "
-                           . 'it properly; that is safe to run on an installed module.',
+                           . 'it properly -- that calls install(), not activate(), and is '
+                           . 'safe to run on an installed module.',
                              $name ) );
             }
         }
@@ -265,7 +314,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
                 $pending ? self::FAIL : self::OK,
                 'Modules',
                 $pending ? 'UPDATE REQUIRED' : 'up to date',
-                "Run 'php cli.php cmd=update'." );
+                "Run 'php cli.php cmd=core-update-schema'." );
         }
 
         return $rows;
@@ -273,17 +322,18 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * Nothing periodic happens without the cron entry, and nothing says so.
+     *
+     * @return list<string> report lines
      */
     private function scheduler() {
 
-        $rows = array();
+        $rows = [];
 
-        $enabled = (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'scheduler_enabled' );
+        $role = \OWA\Core\ServerRole::current();
 
-        $rows[] = $this->row(
-            $enabled ? self::OK : self::WARN,
-            'Enabled', $enabled ? 'yes' : 'no (OWA_SCHEDULER_ENABLED is off)',
-            'No job will run while the scheduler is disabled.' );
+        $rows[] = $this->fact( 'Runs here', $role->runsScheduler()
+            ? 'yes'
+            : sprintf( 'no (role %s): the full server runs the jobs', $role->name() ) );
 
         $problem = \OWA\Module\Base\Classes\SchedulerHealth::problem();
 
@@ -320,7 +370,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
                 sprintf( '%s, last run %s%s',
                     (string) ( $row['last_status'] ?? 'unknown' ),
                     $last ? date( 'Y-m-d H:i', $last ) : 'never',
-                    $failures ? sprintf( ', %d failure(s)', $failures ) : '' ),
+                    $failures ? sprintf( ', %d failure%s', $failures, $failures === 1 ? '' : 's' ) : '' ),
                 "See 'php cli.php cmd=schedule-status' for the detail." );
         }
 
@@ -329,16 +379,18 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * Partitioning, and whether anything ever deletes.
+     *
+     * @return list<string> report lines
      */
     private function factTables() {
 
-        $rows   = array();
+        $rows   = [];
         $counts = $this->partitionCounts();
 
         if ( $counts === null ) {
 
-            return array( $this->row( self::WARN, 'Partitioning', 'could not be read',
-                'Partition metadata was not readable. This needs MySQL 5.7 or later.' ) );
+            return [ $this->row( self::WARN, 'Partitioning', 'could not be read',
+                $this->partitionsUnreadableReason() ) ];
         }
 
         $partitioned = count( array_filter( $counts ) );
@@ -348,61 +400,53 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
             $partitioned ? self::OK : self::WARN,
             'Partitioned tables',
             sprintf( '%d of %d', $partitioned, $total ),
-            "Not an error. Run 'php cli.php cmd=partition-init' to partition them, or "
-          . 'ignore this if the instance is small.' );
+            'An install or upgrade creates these tables partitioned.' );
 
         foreach ( $counts as $table => $n ) {
 
             $rows[] = $this->fact( '  ' . $table,
-                $n ? sprintf( '%d partition(s)', $n ) : 'not partitioned' );
+                $n ? sprintf( '%d partition%s', $n, $n === 1 ? '' : 's' ) : 'not partitioned' );
         }
 
         /*
          * Retention is opt-in and silent. rotate-partitions EXTENDS the tables
-         * and merges old periods; it deletes nothing unless it is given a
-         * 'keep'. An instance that wanted a retention window and never set one
+         * and merges old periods; it deletes nothing unless raw_retention_months
+         * is set. An instance that wanted a retention window and never set one
          * looks identical to an instance that wanted to keep everything.
          */
-        $jobs = $this->registeredJobs();
-        $keep = $jobs['rotate-partitions']['params']['keep'] ?? null;
+        $keep = \OWA\Module\Base\Classes\Retention::rawMonths();
 
         $rows[] = $this->row(
             $keep ? self::OK : self::WARN,
             'Retention',
-            $keep ? sprintf( 'keeping %d month(s)', (int) $keep ) : 'unlimited (nothing is deleted)',
-            'Not an error, and a reasonable default -- but it is a choice. Set a '
-          . "'keep' param on the rotate-partitions job in owa-config.php to bound it." );
+            $keep ? sprintf( 'keeping %d month%s of event data', $keep, $keep === 1 ? '' : 's' ) : 'unlimited (nothing is deleted)',
+            'Not an error, and a reasonable default -- but it is a choice. Set it on the '
+          . 'Data Retention settings page.' );
 
         return $rows;
     }
 
     /**
-     * The two datasets that rot without erroring.
+     * The user-agent patterns the parser uses (Browscap::regexesFile()) and
+     * the GeoIP database.
+     *
+     * @param  string|null $data_dir a test's; else the installation's
+     * @return list<string> report lines
      */
-    private function freshness() {
+    private function freshness( $data_dir = null ) {
 
-        $rows = array();
+        $rows = [];
 
-        $dir  = \OWA\Core\CoreAPI::getSetting( 'base', 'ua_regexes_dir' ) ?: OWA_DATA_DIR . 'ua-parser/';
-        $file = $dir . 'regexes.php';
+        $file = \OWA\Module\Base\Classes\Browscap::regexesFile( $data_dir );
 
-        if ( file_exists( $file ) ) {
+        if ( $file !== null ) {
 
-            $age = (int) floor( ( time() - filemtime( $file ) ) / 86400 );
-
-            $rows[] = $this->row(
-                $age > 180 ? self::WARN : self::OK,
-                'User-agent patterns',
-                sprintf( 'updated %s (%d day(s) ago)', date( 'Y-m-d', filemtime( $file ) ), $age ),
-                "Run 'php cli.php cmd=update-ua-regexes'. Stale patterns do not error -- "
-              . 'new browsers and crawlers are just counted as something else.' );
+            $rows[] = $this->row( self::OK, 'User-agent patterns',
+                sprintf( '%s, updated %s', $file, date( 'Y-m-d', filemtime( $file ) ) ) );
 
         } else {
 
-            $rows[] = $this->row( self::WARN, 'User-agent patterns',
-                'never updated (using the bundled copy)',
-                "Run 'php cli.php cmd=update-ua-regexes'. The bundled patterns are as old "
-              . "as the PHP library's last release, so updating the dependency does not help." );
+            $rows[] = $this->row( self::OK, 'User-agent patterns', 'the copy that ships with this release' );
         }
 
         $geo = $this->geoipStatus();
@@ -416,34 +460,139 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
-     * A queue that stops draining accumulates in silence.
+     * The tracker-ingest intake: a queue that stops draining
+     * accumulates in silence, and a dead letter is a beacon not yet in a
+     * report.
+     *
+     * @return list<string> report lines
      */
     private function queue() {
 
-        $rows = array();
+        try {
 
-        $item = \OWA\Core\CoreAPI::entityFactory( 'base.queue_item' );
-        $table = $item->getTableName();
+            $intake   = \OWA\Module\Base\Classes\TrackerIngest::queue();
+            $main     = $intake->stats();
+            $dlq      = $intake->deadLetterQueue() ? $intake->deadLetterQueue()->stats() : null;
+            $fallback = \OWA\Module\Base\Classes\TrackerIngest::fallback();
+            $kept     = $fallback ? $fallback->stats() : null;
 
-        $total = $this->countOf( sprintf( 'SELECT COUNT(*) AS n FROM %s', $table ) );
+        } catch ( \Throwable $t ) {
 
-        if ( $total === null ) {
-
-            return array( $this->fact( 'Queued events', 'table not present' ) );
+            return [ $this->row( self::WARN, 'Tracker ingest', 'unavailable', $t->getMessage() ) ];
         }
 
+        $rows   = [];
+        $rows[] = $this->fact( 'Queue type', \OWA\Module\Base\Classes\TrackerIngest::backend() );
+        $rows[] = $this->fact( 'Queueing', \OWA\Module\Base\Classes\TrackerIngest::isQueued() ? 'on' : 'off (direct; failed writes retried)' );
+
+        $behind = $main['oldest_age'] !== null && $main['oldest_age'] > 600;
+
+        if ( $main['messages'] === null ) {
+
+            $rows[] = $this->row( self::FAIL, 'Waiting', 'unknown',
+                'The queue could not be read' . ( ! empty( $main['error'] ) ? ': ' . $main['error'] : '' )
+                . ". Nothing is drained until it can: 'php cli.php cmd=drain-tracker-ingest' shows the error." );
+
+        } else {
+
+            $rows[] = $this->row( $behind ? self::WARN : self::OK,
+                'Waiting', (string) $main['messages'],
+                "The oldest has waited over ten minutes: check 'php cli.php cmd=schedule-status' for drain-tracker-ingest." );
+        }
+
+        if ( $kept ) {
+
+            $rows[] = $this->row( $kept['messages'] ? self::WARN : self::OK,
+                'Kept in the file queue', (string) (int) $kept['messages'],
+                'Beacons the queue did not take. drain-tracker-ingest forwards them once it answers.' );
+        }
+
+        if ( $dlq ) {
+
+            $rows[] = $this->row( $dlq['messages'] ? self::WARN : self::OK,
+                'Dead letters', $dlq['messages'] === null ? 'unknown' : (string) $dlq['messages'],
+                "Fix the cause, then 'php cli.php cmd=tracker-ingest-replay'." );
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The settings registry, and the mistakes in it that fail silently.
+     *
+     * Every problem here has the same shape: something LOOKS configured and is
+     * not. A stored value for a setting nobody declared is loaded and then
+     * ignored, so an administrator who saved it sees the code default and no
+     * error. A fieldset naming an unregistered setting renders an empty row; one
+     * naming a static setting renders a form whose save writes nothing. None of
+     * these raise, and none of them are visible from the screens themselves --
+     * which is the argument for reporting them somewhere an operator looks.
+     *
+     * The counts above them are the other half: what boot costs. Eager keys are
+     * the ones fetched on every request, and a module that has not declared has
+     * ALL of its rows fetched, because nothing says which ones it needs.
+     *
+     * @return list<string> report lines
+     */
+    private function settings() {
+
+        $c = \OWA\Core\CoreAPI::configSingleton();
+
+        if ( ! method_exists( $c, 'declarationProblems' ) ) {
+
+            return [];
+        }
+
+        $rows = [];
+
+        $declared = (array) $c->declaredModules();
+        $fields   = (array) $c->registeredFields();
+
+        $eager = 0;
+
+        foreach ( (array) $c->eagerSettings() as $keys ) {
+
+            $eager += count( (array) $keys );
+        }
+
+        $rows[] = $this->fact( 'Declared',
+            sprintf( '%d setting%s across %d module%s',
+                count( $fields ), \OWA\Core\Lib::plural( count( $fields ), '', 's' ), count( $declared ), \OWA\Core\Lib::plural( count( $declared ), '', 's' ) ) );
+
+        $rows[] = $this->fact( 'Fetched at boot', sprintf( '%d', $eager ) );
+
+        /*
+         * Not a fault. It is the compatibility clause working as intended, and
+         * a third-party module is entitled to rely on it -- but it is also the
+         * only way to know which modules still are, and the clause is going to
+         * be removed.
+         */
+        $undeclared = (array) $c->undeclaredModules();
+
         $rows[] = $this->row(
-            $total > 10000 ? self::WARN : self::OK,
-            'Queued events', (string) $total,
-            'A queue this size usually means the drain stopped. Check '
-          . "'php cli.php cmd=processEventQueue' and the error log." );
+            $undeclared ? self::WARN : self::OK,
+            'Modules declaring',
+            $undeclared
+                ? sprintf( 'all but %s', implode( ', ', $undeclared ) )
+                : 'all of them',
+            'Those modules store settings but ship no settings.php, so every row they own '
+          . 'is loaded at boot. That fallback is temporary: when it is removed their '
+          . 'stored values will revert to code defaults. Declare their settings in '
+          . 'modules/<Module>/settings.php.' );
 
-        $oldest = $this->countOf( sprintf(
-            'SELECT MIN(not_before_timestamp) AS n FROM %s', $table ) );
+        foreach ( (array) $c->declarationProblems() as $problem ) {
 
-        if ( $total && $oldest ) {
+            $rows[] = $this->row( self::WARN, '  stored', $problem,
+                'The row is in the database and the value is not used. Either declare the '
+              . "setting storable, or delete the row -- right now it reads as configured "
+              . 'and is not.' );
+        }
 
-            $rows[] = $this->fact( '  oldest', date( 'Y-m-d H:i', (int) $oldest ) );
+        foreach ( (array) $c->fieldSetProblems() as $problem ) {
+
+            $rows[] = $this->row( self::FAIL, '  fieldset', $problem,
+                'The settings screen builds from the registry, so this field renders as an '
+              . 'empty row or as a control whose save does nothing.' );
         }
 
         return $rows;
@@ -451,17 +600,19 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * What the instance actually holds.
+     *
+     * @return list<string> report lines
      */
     private function contents() {
 
-        $rows = array();
+        $rows = [];
 
-        foreach ( array(
+        foreach ( [
             'Organizations' => 'base.organization',
             'Properties'    => 'base.property',
             'Sites'         => 'base.site',
             'Users'         => 'base.user',
-        ) as $label => $entity ) {
+        ] as $label => $entity ) {
 
             $n = null;
 
@@ -484,6 +635,28 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
     // ----------------------------------------------------------------- helpers
 
     /**
+     * Why partition metadata could not be read: the database server's version
+     * when the installer would refuse it (DatabaseRequirement), else that the
+     * query failed.
+     *
+     * @return string
+     */
+    private function partitionsUnreadableReason() {
+
+        try {
+
+            $problem = \OWA\Module\Base\Classes\DatabaseRequirement::problem();
+
+        } catch ( \Throwable $e ) {
+
+            $problem = null;
+        }
+
+        return $problem ?: 'The partition list could not be read. The database error is in '
+          . 'OWA\'s error log.';
+    }
+
+    /**
      * Partition count per fact table, or null when the metadata is unreadable.
      *
      * Through the dialect's listPartitions() rather than a query written here:
@@ -503,25 +676,14 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
             return null;
         }
 
-        $tables = array(
-            'request', 'session', 'click', 'domstream',
-            'action_fact', 'commerce_transaction_fact', 'commerce_line_item_fact',
-        );
+        // v2's partitioned tables: the raw store and one cube per Property.
+        $tables = array_merge(
+            [ \OWA\Core\CoreAPI::entityFactory( 'base.event_raw' )->getTableName() ],
+            array_values( \OWA\Module\Base\Classes\Cube\Cubes::existing() ) );
 
-        $counts = array();
+        $counts = [];
 
-        foreach ( $tables as $short ) {
-
-            try {
-
-                $e = \OWA\Core\CoreAPI::entityFactory( 'base.' . $short );
-
-            } catch ( \Throwable $ex ) {
-
-                continue;
-            }
-
-            $table = $e->getTableName();
+        foreach ( $tables as $table ) {
 
             try {
 
@@ -540,6 +702,8 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * The GeoIP database, when the module that uses it is active.
+     *
+     * @return string|null a report line; null when the module is not active
      */
     private function geoipStatus() {
 
@@ -548,12 +712,12 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
             return null;
         }
 
-        $file = OWA_DATA_DIR . 'maxmind/GeoLite2-City.mmdb';
+        $file = \OWA\Module\MaxmindGeoip\Classes\Maxmind::dbFile();
 
         if ( ! file_exists( $file ) ) {
 
             return $this->row( self::WARN, 'GeoIP database', 'not downloaded',
-                "Run 'php cli.php cmd=update-geoip-db'. Needs a MaxMind licence key." );
+                "Run 'php cli.php cmd=geoip-update-db'. Needs a MaxMind licence key." );
         }
 
         $age = (int) floor( ( time() - filemtime( $file ) ) / 86400 );
@@ -561,8 +725,8 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         return $this->row(
             $age > 60 ? self::WARN : self::OK,
             'GeoIP database',
-            sprintf( 'updated %s (%d day(s) ago)', date( 'Y-m-d', filemtime( $file ) ), $age ),
-            "Run 'php cli.php cmd=update-geoip-db'. A stale database does not fail; it "
+            sprintf( 'updated %s (%d day%s ago)', date( 'Y-m-d', filemtime( $file ) ), $age, $age === 1 ? '' : 's' ),
+            "Run 'php cli.php cmd=geoip-update-db'. A stale database does not fail; it "
           . 'answers, and the reports look normal.' );
     }
 
@@ -573,7 +737,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
      * by a module as well as declared in owa-config.php, and reading the setting
      * alone reports zero jobs on an instance that is running several.
      *
-     * @return array<string,array>
+     * @return array<string, JobRegistration>
      */
     private function registeredJobs() {
 
@@ -587,18 +751,18 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
         } catch ( \Throwable $e ) {
 
-            return array();
+            return [];
         }
     }
 
     /**
      * Scheduler state rows, keyed by job name.
      *
-     * @return array<string,array>
+     * @return array<string, Row> job name => its owa_scheduled_job row
      */
     private function jobState() {
 
-        $out = array();
+        $out = [];
 
         try {
 
@@ -613,7 +777,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
         } catch ( \Throwable $ex ) {
 
-            return array();
+            return [];
         }
 
         return $out;
@@ -625,6 +789,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
      * Db::query() swallows errors and returns falsy, so "0" and "the table is
      * not there" are the same value unless they are told apart here.
      *
+     * @param  string $sql
      * @return int|null
      */
     private function countOf( $sql ) {
@@ -647,6 +812,9 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         return (int) $row['n'];
     }
 
+    /**
+     * @return string
+     */
     private function databaseName() {
 
         $name = \OWA\Core\CoreAPI::getSetting( 'base', 'db_name' );
@@ -655,6 +823,9 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         return $name ? $name . ( $host ? ' @ ' . $host : '' ) : '(not configured)';
     }
 
+    /**
+     * @return string
+     */
     private function timezone() {
 
         return \OWA\Core\CoreAPI::getSetting( 'base', 'timezone' ) ?: date_default_timezone_get();
@@ -664,6 +835,12 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * A row with a status mark, counted towards the summary.
+     *
+     * @param  string $status OK, WARN or FAIL
+     * @param  string $label
+     * @param  string $value
+     * @param  string $remedy
+     * @return string
      */
     private function row( $status, $label, $value, $remedy = '' ) {
 
@@ -685,22 +862,34 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * A row with no judgement attached -- a number or a name.
+     *
+     * @param  string     $label
+     * @param  string|int $value
+     * @return string
      */
     private function fact( $label, $value ) {
 
         return sprintf( '     %s%s', $this->pad( $label ), $value );
     }
 
+    /**
+     * @param  string       $title
+     * @param  list<string> $rows
+     * @return list<string> nothing for a section with no rows
+     */
     private function section( $title, $rows ) {
 
         if ( ! $rows ) {
 
-            return array();
+            return [];
         }
 
-        return array_merge( array( '', $this->bold( strtoupper( $title ) ) ), $rows );
+        return array_merge( [ '', $this->bold( strtoupper( $title ) ) ], $rows );
     }
 
+    /**
+     * @return list<string> report lines
+     */
     private function summary() {
 
         $bad  = $this->tally[ self::FAIL ];
@@ -708,26 +897,30 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
         if ( $bad ) {
 
-            $verdict = $this->paint( sprintf( '%d problem(s) need fixing', $bad ), self::FAIL );
+            $verdict = $this->paint( sprintf( $bad === 1 ? '%d problem needs fixing' : '%d problems need fixing', $bad ), self::FAIL );
 
         } elseif ( $warn ) {
 
-            $verdict = $this->paint( sprintf( '%d thing(s) worth a look', $warn ), self::WARN );
+            $verdict = $this->paint( sprintf( '%d thing%s worth a look', $warn, $warn === 1 ? '' : 's' ), self::WARN );
 
         } else {
 
             $verdict = $this->paint( 'Everything checks out', self::OK );
         }
 
-        return array(
+        return [
             '',
             str_repeat( '-', 64 ),
-            sprintf( '  %s   (%d ok, %d warning(s), %d failure(s))',
-                $verdict, $this->tally[ self::OK ], $warn, $bad ),
+            sprintf( '  %s   (%d ok, %d warning%s, %d failure%s)',
+                $verdict, $this->tally[ self::OK ], $warn, $warn === 1 ? '' : 's', $bad, $bad === 1 ? '' : 's' ),
             '',
-        );
+        ];
     }
 
+    /**
+     * @param  string $label
+     * @return string
+     */
     private function pad( $label ) {
 
         $width = self::LABEL_WIDTH;
@@ -737,6 +930,10 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
     /**
      * Wrap a remedy so a long one does not run off the terminal.
+     *
+     * @param  string $text
+     * @param  int    $indent
+     * @return string
      */
     private function wrap( $text, $indent ) {
 
@@ -744,9 +941,13 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
             wordwrap( $text, 72 - $indent, "\n", false ) );
     }
 
+    /**
+     * @param  string $status OK, WARN or FAIL
+     * @return string
+     */
     private function mark( $status ) {
 
-        $glyphs = array( self::OK => '+', self::WARN => '!', self::FAIL => 'x' );
+        $glyphs = [ self::OK => '+', self::WARN => '!', self::FAIL => 'x' ];
 
         return $this->paint( $glyphs[ $status ], $status );
     }
@@ -756,10 +957,12 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
      *
      * Piped or redirected output gets none: escape codes in a log file or a
      * monitoring check are noise that the reader cannot turn off.
+     *
+     * @return bool
      */
     private function useColour() {
 
-        if ( $this->getParam( 'no-color' ) || getenv( 'NO_COLOR' ) !== false ) {
+        if ( $this->param( 'no-color' ) || getenv( 'NO_COLOR' ) !== false ) {
 
             return false;
         }
@@ -772,6 +975,11 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         return function_exists( 'stream_isatty' ) ? @stream_isatty( STDOUT ) : false;
     }
 
+    /**
+     * @param  string $text
+     * @param  string $status OK, WARN or FAIL
+     * @return string
+     */
     private function paint( $text, $status ) {
 
         if ( ! $this->colour ) {
@@ -779,16 +987,24 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
             return $text;
         }
 
-        $codes = array( self::OK => '0;32', self::WARN => '0;33', self::FAIL => '0;31' );
+        $codes = [ self::OK => '0;32', self::WARN => '0;33', self::FAIL => '0;31' ];
 
         return "\033[" . $codes[ $status ] . 'm' . $text . "\033[0m";
     }
 
+    /**
+     * @param  string $text
+     * @return string
+     */
     private function bold( $text ) {
 
         return $this->colour ? "\033[1m" . $text . "\033[0m" : $text;
     }
 
+    /**
+     * @param  string $text
+     * @return string
+     */
     private function dim( $text ) {
 
         return $this->colour ? "\033[2m" . $text . "\033[0m" : $text;

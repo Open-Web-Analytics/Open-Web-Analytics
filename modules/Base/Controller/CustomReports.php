@@ -1,57 +1,35 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
-
 /**
  * The custom report roster.
  *
- * GATED ON view_site_list, which is the capability that means "any signed-in
- * user". Not edit_reports -- a reader who cannot author a report can still be
- * sent one, and the roster is where they find what they have. And not
- * view_reports either, which looks like the obvious choice and is wrong:
- * view_reports is listed in capabilitiesThatRequireSiteAccess, so it is only
- * satisfied against a particular site. The roster has no site -- it lists
- * reports, and a custom report is site-agnostic -- so requiring view_reports
- * refuses every non-admin with "No access to any site", which is what the e2e
- * suite caught.
+ * Gated on view_reports, held on the Property the request names, as every
+ * report screen is (ReportController, PropertyScopedAccess): a non-admin
+ * is refused a Property they have no Profile of, and a request that names no
+ * Property. Not edit_reports -- a reader who cannot author a report can still
+ * be sent one, and the roster is where they find what they have.
+ *
+ * It lists the reports of ONE PROPERTY, the one pre() resolved: a report
+ * belongs to the Property it was made on, and is listed there alone.
  *
  * What edit_reports changes is whether the New and Edit controls appear.
  *
  * WHAT THE ROSTER FILTERS, AND WHAT IT DOES NOT
  *
- * Ownership decides what is LISTED. An admin sees every report; everyone else
- * sees the ones they created. It does not decide what may be OPENED -- a
- * report reached by its URL renders for anyone who may view reports, which is
- * what makes a custom report shareable. That is safe because a custom report
- * is a saved QUERY rather than saved data: every figure in it is one its reader
- * could already have asked for through the ordinary reporting UI.
- *
- * @since owa 1.8.0
+ * Ownership decides what is LISTED and what may be opened, the same set
+ * (CustomReports::mayView()): an admin sees every report; everyone else the
+ * ones they created and the ones their authors have shared.
  */
 class CustomReports extends \OWA\Core\ReportController {
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         parent::__construct( $params );
-        $this->setRequiredCapability( 'view_site_list' );
+        $this->setRequiredCapability( 'view_reports' );
     }
 
-    function action() {
+    public function action() {
 
         $user    = \OWA\Core\CoreAPI::getCurrentUser();
         $user_id = (string) $user->getUserData( 'user_id' );
@@ -104,7 +82,7 @@ class CustomReports extends \OWA\Core\ReportController {
 
         $reports = \OWA\Module\Base\Classes\CustomReports::roster(
             $user_id, $sees_all, $sort, $descending, null, $this->rosterType(),
-            $mine_only, $favorites_only );
+            $mine_only, $favorites_only, (string) $this->getParam( 'propertyId' ) );
 
         // What the headings need to draw themselves: which one is active, and
         // which way, so each can link to the OPPOSITE of what it shows now.
@@ -113,8 +91,28 @@ class CustomReports extends \OWA\Core\ReportController {
             ? ( $sort === \OWA\Module\Base\Classes\CustomReports::ROSTER_DEFAULT_SORT )
             : $descending );
 
+        /*
+         * Which ones cannot be drawn, and why. Here and not in roster(): the
+         * navigation reads the roster on every page, and this costs about half
+         * a millisecond a report. A report saved before an upgrade can name
+         * something that no longer exists, and it should say so in the list,
+         * not only when someone opens it.
+         *
+         * Against the report's own Property, which is the one the roster is
+         * on: one grouped by a custom dimension draws only where it is applied.
+         */
+        foreach ( $reports as $i => $report ) {
+
+            $reports[ $i ]['kind']    = self::kindOf( $report );
+            $reports[ $i ]['invalid'] = $reports[ $i ]['kind'] === 'report'
+                ? \OWA\Module\Base\Classes\CustomReports::validate(
+                    (array) ( $report['definition'] ?? [] ),
+                    \OWA\Module\Base\Classes\CustomReports::propertyOf( $report ) )
+                : '';
+        }
+
         $this->set( 'custom_reports', $reports );
-        $this->set( 'roster_type', $this->rosterType() );
+        $this->set( 'roster_count', count( $reports ) );
         $this->set( 'sees_all', $sees_all );
         $this->set( 'roster_mine', $mine_only );
         $this->set( 'roster_favorites', $favorites_only );
@@ -123,51 +121,77 @@ class CustomReports extends \OWA\Core\ReportController {
     }
 
     /**
-     * Which kind this roster lists.
+     * Which kinds this roster lists: both. Reports and funnels are one list,
+     * told apart by its Type column.
      *
-     * Reports and visualizations share a table and a set of screens -- same
-     * ownership, access control, editable titles, delete -- and differ only in
-     * how they are drawn. So the roster is one class asked which kind it is,
-     * rather than two that would drift.
-     *
-     * @return string
+     * @return string|null
      */
     protected function rosterType() {
 
-        return \OWA\Module\Base\Entity\CustomReport::TYPE_REPORT;
+        return null;
     }
 
-    function success() {
+    /**
+     * What the Type column calls a row: 'report', or the visualization's own
+     * kind ('funnel').
+     *
+     * @param array<string, mixed> $report a roster row
+     * @return string
+     */
+    public static function kindOf( array $report ) {
 
-        $this->setSubview( 'base.customReports' );
+        if ( ( $report['report_type'] ?? '' ) !== \OWA\Module\Base\Entity\CustomReport::TYPE_VISUALIZATION ) {
+
+            return 'report';
+        }
+
+        $type = (string) ( $report['visualization_type'] ?? '' );
+
+        return isset( \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPES[ $type ] )
+            ? $type
+            : (string) array_key_first( \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPES );
+    }
+
+    public function success() {
+
+        $this->setSubview( 'base.customReports', [
+            'template' => 'custom_reports.php',
+            'vars'     => [ 'custom_reports', 'roster_count',
+                            // Empty for a reader who may not author, which is what stops the
+                            // "what do you want to make" modal rendering for them.
+                            'new_kinds',
+                            'sees_all', 'may_author', 'current_user_id', 'roster_sort', 'roster_desc',
+                            'roster_mine', 'roster_favorites' ] ] );
         $this->setView( 'base.report' );
-        $this->set( 'title', 'Custom Reports' );
-
-        /*
-         * $this->data, NOT $this->get().
-         *
-         * Controller::get() is getParam() -- it reads the REQUEST. Asking it
-         * for something action() set returns whatever the URL happened to
-         * carry, which is nothing, so the count read as 0 and the New button
-         * was never offered.
-         */
-        $this->set( 'title_count', count( (array) ( $this->data['custom_reports'] ?? array() ) ) );
+        $this->set( 'title', \OWA\Core\CoreAPI::t( 'Custom reports' ) );
 
         /*
          * New sits on the title's line, because it acts on the whole screen.
          * Offered only to someone who may author one -- a reader who cannot
          * would get a button that leads to a refusal.
+         *
+         * $this->data, NOT $this->get(): Controller::get() reads the REQUEST.
+         *
+         * Hooked by the roster template, which asks what to make (a report or
+         * a funnel) in a modal. Still a real link: with no JavaScript it opens
+         * the report builder, on this Property. A Template made here has no
+         * link state of its own, so it is given this request's.
          */
         if ( ! empty( $this->data['may_author'] ) ) {
 
-            $this->set( 'title_actions', array(
-                array(
-                    'url'   => \OWA\Core\CoreAPI::supportClassFactory( 'base', 'template' )
-                                   ->makeLink( array( 'do' => 'base.customReportEdit' ) ),
-                    'label' => 'New Custom Report',
+            $state = array_intersect_key( $this->params, array_flip( \OWA\Core\View::LINK_STATE_KEYS ) );
+
+            $this->set( 'title_actions', [
+                [
+                    'url'   => ( new \OWA\Core\Template( null, [ 'link_state' => $state ] ) )
+                                   ->makeLink( [ 'do' => 'base.customReportEdit' ], true ),
+                    'label' => \OWA\Core\CoreAPI::t( 'New' ),
                     'icon'  => 'fa-plus',
-                ),
-            ) );
+                    'class' => 'owa_newCustomReport is-primary',
+                ],
+            ] );
+
+            $this->set( 'new_kinds', self::newKinds() );
         }
 
         /*
@@ -179,15 +203,39 @@ class CustomReports extends \OWA\Core\ReportController {
          * not a report of a time range, and neither control would change
          * anything on the page.
          *
-         * THE SITES FILTER STAYS, though it used to go with them on the same
-         * reasoning -- that a custom report is site-agnostic, so the list reads
-         * the same whichever Profile is selected. The list does; the page does
-         * not. Every report link on it carries the current siteId (add_state),
-         * because a report opened from here has to open FOR somewhere. So the
-         * Profile is live on this screen and decides where these links land --
-         * hiding the control that shows it left that state invisible and
-         * unchangeable, which is how it read as the tile going missing.
+         * THE SITES FILTER STAYS. The list is of the Property it shows, and
+         * every report link on it carries that propertyId (add_state); hidden,
+         * that state would be invisible and unchangeable.
          */
         $this->hideTimeControls();
+    }
+
+    /**
+     * What + New offers, in order: a report, then each visualization.
+     *
+     * @return array<string, array{label: string, hint: string, icon: string, params: array<string, string>}> key => the builder's link
+     */
+    public static function newKinds() {
+
+        $kinds = [
+            'report' => [
+                'label'  => \OWA\Core\CoreAPI::t( 'Report' ),
+                'hint'   => \OWA\Core\CoreAPI::t( 'Tables, trends and totals laid out on a grid. You pick the metrics and dimensions for each widget.' ),
+                'icon'   => 'fas fa-th-large',
+                'params' => [ 'do' => 'base.customReportEdit' ],
+            ],
+        ];
+
+        foreach ( \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPES as $key => $label ) {
+
+            $kinds[ $key ] = [
+                'label'  => \OWA\Core\Strings::translate( $label ),
+                'hint'   => \OWA\Core\Strings::translate( \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPE_HINTS[ $key ] ),
+                'icon'   => \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPE_ICONS[ $key ],
+                'params' => [ 'do' => 'base.visualizationEdit', 'visualizationType' => $key ],
+            ];
+        }
+
+        return $kinds;
     }
 }

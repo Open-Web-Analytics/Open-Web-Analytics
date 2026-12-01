@@ -1,0 +1,910 @@
+/*
+ * The grid of a result set's rows (OWA.dataGrid in owa.resultSetExplorer.js).
+ *
+ *   .owa_gridControls   the bar: Filter and its chips, then Rows per page,
+ *                       Go to and the pager
+ *   .owa_gridTable      the rows; a Total row first, every second row shaded,
+ *                       and a rule after the last dimension column
+ *   .owa_gridShowMore   a card's bar under its rows, in place of a pager
+ *   .owa_gridPop        a popover: choosing a dimension, or adding a filter
+ *
+ * The bar wraps rather than scrolls: in a half-width widget the paging goes
+ * under the filters. The table scrolls sideways inside .owa_gridScroll when its
+ * columns need more room than the widget has.
+ */
+
+/* A container, so the bar can lay itself out by the grid's width: a grid in a
+   half-width widget is narrow on a wide screen. */
+.owa_grid {
+    container-type: inline-size;
+    font-size: 0.875rem;
+    color: #1f2937;
+}
+
+/* ---- the bar ----------------------------------------------------------- */
+
+.owa_gridControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px 20px;
+    padding: 10px 0;
+    border-top: 1px solid #e5e7eb;
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.owa_gridFilters {
+    flex: 1 1 240px;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.owa_gridPaging {
+    flex: 0 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 20px;
+    font-size: 0.8125rem;
+    color: #4b5563;
+    white-space: nowrap;
+}
+
+/* A rule between the two halves while they share a line. */
+.owa_gridFilters + .owa_gridPaging {
+    padding-left: 20px;
+    border-left: 1px solid #e5e7eb;
+}
+
+.owa_gridPagingItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-weight: normal;
+}
+
+.owa_grid .owa_gridButton {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    background: #ffffff;
+    font: inherit;
+    font-size: 0.875rem;
+    color: #111827;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.owa_grid .owa_gridButton:hover {
+    border-color: #cfd4dc;
+}
+
+.owa_grid .owa_gridButton[aria-expanded="true"] {
+    border-color: #1874CD;
+    box-shadow: 0 0 0 1px #1874CD;
+}
+
+.owa_grid .owa_gridButton:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.owa_grid .owa_gridIconButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 16px;
+    background: transparent;
+    color: #4b5563;
+    cursor: pointer;
+}
+
+.owa_grid .owa_gridIconButton:hover {
+    background: #f3f5f8;
+    color: #111827;
+}
+
+.owa_grid .owa_gridIconButton:disabled {
+    color: #c7ced8;
+    background: transparent;
+    cursor: default;
+}
+
+.owa_grid .owa_gridPageSize,
+.owa_grid .owa_gridGoTo {
+    height: 32px;
+    padding: 0 8px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background: #ffffff;
+    font: inherit;
+    font-size: 0.8125rem;
+    color: #111827;
+    box-sizing: border-box;
+}
+
+.owa_grid .owa_gridGoTo {
+    width: 64px;
+    font-variant-numeric: tabular-nums;
+}
+
+.owa_gridPager {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.owa_gridRange {
+    color: #111827;
+    font-variant-numeric: tabular-nums;
+}
+
+.owa_gridChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 4px 0 12px;
+    border-radius: 16px;
+    background: #eef4fb;
+    color: #0f4f8f;
+    font-size: 0.8125rem;
+    box-sizing: border-box;
+}
+
+.owa_gridChipText strong {
+    font-weight: 600;
+}
+
+.owa_grid .owa_gridChipRemove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: #0f4f8f;
+    cursor: pointer;
+}
+
+.owa_grid .owa_gridChipRemove:hover {
+    background: #dbe8f7;
+}
+
+.owa_gridEmpty,
+.owa_loadError {
+    margin: 0;
+    padding: 24px 12px;
+    color: #6b7280;
+}
+
+/* ---- the table --------------------------------------------------------- */
+
+.owa_gridScroll {
+    overflow-x: auto;
+}
+
+/*
+ * A table wider than its box shows a shadow on each edge it runs past
+ * (OWA.dataGrid.scrollCue puts has-more-left / has-more-right on the frame
+ * from the scroll position), so a column cut at the edge reads as more to
+ * the side rather than as the end of the table. The left one starts where the
+ * sticky first column ends.
+ */
+.owa_gridScrollFrame {
+    position: relative;
+}
+
+.owa_gridScrollFrame::before,
+.owa_gridScrollFrame::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 3;
+    width: 20px;
+    pointer-events: none;
+    opacity: 0;
+}
+
+.owa_gridScrollFrame::before {
+    left: var(--owa-grid-lead, 0px);
+    background: linear-gradient(to right, rgba(17, 24, 39, 0.16), rgba(17, 24, 39, 0));
+}
+
+.owa_gridScrollFrame::after {
+    right: 0;
+    background: linear-gradient(to left, rgba(17, 24, 39, 0.16), rgba(17, 24, 39, 0));
+}
+
+.owa_gridScrollFrame.has-more-left::before,
+.owa_gridScrollFrame.has-more-right::after {
+    opacity: 1;
+}
+
+.owa_grid .owa_gridTable {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.owa_grid .owa_gridTable th {
+    padding: 12px;
+    border-bottom: 1px solid #e5e7eb;
+    vertical-align: top;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: #6b7280;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.owa_grid .owa_gridTable td {
+    padding: 12px;
+    border-bottom: 1px solid #f1f3f6;
+    vertical-align: top;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.owa_grid .owa_gridTable .owa_gridDim {
+    text-align: left;
+}
+
+/*
+ * A dimension's value wraps rather than widening the table without end: a
+ * full URL is one word as far as the browser is concerned.
+ */
+.owa_grid .owa_gridTable td.owa_gridDim {
+    min-width: 7em;
+    max-width: 28em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.owa_grid .owa_gridTable .owa_gridDimEnd {
+    border-right: 1px solid #e5e7eb;
+}
+
+.owa_grid .owa_gridTable .owa_gridRowNum {
+    width: 1%;
+    padding-right: 4px;
+    text-align: left;
+    color: #6b7280;
+}
+
+.owa_grid .owa_gridRow.is-alt td {
+    background: #f7f8fa;
+}
+
+/* A row's values, in a full grid and a card alike. */
+.owa_grid .owa_gridRow td.owa_gridMetric {
+    font-weight: 500;
+    color: #111827;
+}
+
+.owa_grid .owa_gridTotal td {
+    padding-top: 14px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #e5e7eb;
+    font-weight: 600;
+    color: #111827;
+}
+
+.owa_gridShare {
+    font-weight: 400;
+    color: #6b7280;
+}
+
+.owa_grid .owa_gridTable a {
+    color: #1874CD;
+    text-decoration: none;
+}
+
+.owa_grid .owa_gridTable a:hover {
+    color: #0f5596;
+    text-decoration: underline;
+}
+
+/* A heading that sorts. */
+.owa_grid .owa_gridSort,
+.owa_grid .owa_gridHeadLabel {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 4px;
+    max-width: 140px;
+    padding: 6px 0 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    line-height: 1.25rem;
+    color: inherit;
+    text-align: inherit;
+    white-space: normal;
+    cursor: pointer;
+}
+
+.owa_grid .owa_gridSort:hover {
+    color: #111827;
+}
+
+.owa_grid .owa_gridSort .fas {
+    line-height: 1.25rem;
+}
+
+.owa_grid th.is-sorted .owa_gridSort,
+.owa_grid th.is-sorted .owa_gridHeadLabel {
+    color: #1874CD;
+    font-weight: 600;
+}
+
+/* A heading with a description: its name opens the description
+   (owa.metricinfo.js) and the arrow after it sorts. The arrow's place is
+   kept when it is hidden, so a heading does not move when it shows. */
+.owa_grid .owa_gridHeadDescribed {
+    display: inline-flex;
+    align-items: flex-start;
+}
+
+.owa_grid .owa_gridSortArrow {
+    position: relative;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #6b7280;
+    font-size: 0.75rem;
+    line-height: 20px;
+    cursor: pointer;
+    visibility: hidden;
+}
+
+.owa_grid th:hover .owa_gridSortArrow,
+.owa_grid th:focus-within .owa_gridSortArrow,
+.owa_grid th.is-describing .owa_gridSortArrow,
+.owa_grid th.is-sorted .owa_gridSortArrow {
+    visibility: visible;
+}
+
+.owa_grid th.is-sorted .owa_gridSortArrow {
+    color: #0d4f91;
+}
+
+.owa_grid .owa_gridSortArrow:hover {
+    color: #1874CD;
+}
+
+.owa_grid .owa_gridSortArrow:focus-visible {
+    outline: 2px solid #1874CD;
+    outline-offset: 1px;
+}
+
+.owa_gridDimHead {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.owa_grid .owa_gridDimButton {
+    font-weight: 600;
+}
+
+.owa_grid .owa_gridDimButton .fas {
+    font-size: 0.6875rem;
+    color: #6b7280;
+}
+
+.owa_grid .owa_gridDimAdd {
+    color: #1874CD;
+}
+
+.owa_grid .owa_gridDimAdd[aria-expanded="true"] {
+    background: #eef4fb;
+}
+
+/* ---- a card: a ranked list --------------------------------------------- */
+
+/* The headings are there for a screen reader; the card's title names it. */
+.owa_grid .owa_gridTable.is-compact thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+.owa_grid .owa_gridTable.is-compact td {
+    padding: 10px 0 0;
+    border-bottom: 0;
+}
+
+.owa_grid .owa_gridTable.is-compact td.owa_gridDim {
+    padding-right: 16px;
+    color: #1f2937;
+}
+
+.owa_grid .owa_gridTable.is-compact td.owa_gridDimEnd {
+    border-right: 0;
+}
+
+.owa_grid .owa_gridTable.is-compact .owa_gridBarRow td {
+    padding: 8px 0 10px;
+}
+
+.owa_gridBar {
+    display: block;
+    height: 2px;
+    border-radius: 1px;
+    background: #f1f3f6;
+}
+
+.owa_gridBarFill {
+    display: block;
+    height: 2px;
+    border-radius: 1px;
+    background: #1874CD;
+}
+
+/* ---- popovers ---------------------------------------------------------- */
+
+.owa_gridPop {
+    position: fixed;
+    z-index: 1000;
+    width: 300px;
+    max-width: calc(100vw - 16px);
+    overflow-y: auto;
+    padding: 12px;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 16px 40px rgba(17, 24, 39, 0.16), 0 2px 6px rgba(17, 24, 39, 0.08);
+    box-sizing: border-box;
+    font-size: 0.875rem;
+    color: #111827;
+    text-align: left;
+}
+
+.owa_grid .owa_gridFilterField:focus,
+.owa_grid input.owa_gridFilterInput:focus {
+    outline: none;
+    border-color: #1874CD;
+    box-shadow: 0 0 0 1px #1874CD;
+}
+
+.owa_gridPopSorts {
+    display: flex;
+    flex-direction: column;
+    margin: 0 0 8px;
+    padding: 0 0 8px;
+    border-bottom: 1px solid #eef0f3;
+}
+
+.owa_grid .owa_gridPopOption {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    font: inherit;
+    font-size: 0.875rem;
+    color: #1f2937;
+    text-align: left;
+    cursor: pointer;
+}
+
+.owa_grid .owa_gridPopOption:hover,
+.owa_grid .owa_gridPopOption:focus-visible {
+    background: #f3f5f8;
+}
+
+.owa_grid .owa_gridPopOption:focus-visible {
+    outline: 2px solid var(--owa-focus, #1874CD);
+    outline-offset: -2px;
+}
+
+.owa_grid .owa_gridPopOption.is-current {
+    background: #eef4fb;
+    color: #0f4f8f;
+    font-weight: 600;
+}
+
+.owa_grid .owa_gridPopOption:disabled {
+    color: #9ca3af;
+    background: transparent;
+    cursor: default;
+}
+
+.owa_gridPop .owa_gridFilterPop {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 8px;
+}
+
+.owa_gridPop:has(.owa_gridFilterPop) {
+    width: 360px;
+}
+
+.owa_gridPopTitle {
+    margin-bottom: 16px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+}
+
+.owa_grid .owa_gridFieldLabel {
+    display: block;
+    margin: 16px 0 6px;
+    padding: 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #4b5563;
+}
+
+.owa_grid .owa_gridPopTitle + .owa_gridFieldLabel {
+    margin-top: 0;
+}
+
+.owa_grid .owa_gridFilterField,
+.owa_grid input.owa_gridFilterInput {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background: #ffffff;
+    font: inherit;
+    font-size: 0.875rem;
+    color: #111827;
+    box-sizing: border-box;
+}
+
+.owa_grid .owa_gridFilterOps {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    margin: 16px 0 0;
+    padding: 0;
+    border: 0;
+}
+
+.owa_grid .owa_gridFilterOps legend {
+    grid-column: 1 / -1;
+    margin: 0 0 6px;
+}
+
+.owa_grid .owa_gridFilterOp {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: normal;
+    cursor: pointer;
+}
+
+.owa_grid .owa_gridFilterOp:has(input:checked) {
+    background: #eef4fb;
+    color: #0f4f8f;
+    font-weight: 600;
+}
+
+.owa_grid .owa_gridFilterOp input {
+    margin: 0;
+    accent-color: #1874CD;
+}
+
+.owa_gridPopHint {
+    margin: 12px 0 0;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: #6b7280;
+}
+
+.owa_gridPopActions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 20px;
+}
+
+.owa_grid .owa_gridQuiet {
+    border-color: transparent;
+    color: #4b5563;
+}
+
+.owa_grid .owa_gridQuiet:hover {
+    border-color: transparent;
+    background: #f3f5f8;
+}
+
+.owa_grid .owa_gridPrimary {
+    border-color: #1874CD;
+    background: #1874CD;
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.owa_grid .owa_gridPrimary:hover {
+    border-color: #0f5596;
+    background: #0f5596;
+}
+
+/* ---- a card's Show more: a bar across the card, a chevron in its middle - */
+
+/* ---- a card's summary: what it counts, then the total ------------------ */
+
+.owa_grid .owa_cardSummary {
+    margin: 0 0 16px;
+}
+
+.owa_grid .owa_cardExplain {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--owa-text-muted, #6b7280);
+}
+
+.owa_grid .owa_cardTotal {
+    margin: 12px 0 0;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 8px;
+}
+
+.owa_grid .owa_cardTotalNumber {
+    font-size: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    color: #111827;
+    font-variant-numeric: tabular-nums;
+}
+
+.owa_grid .owa_cardTotal .owa_gridChange {
+    display: inline;
+    font-size: 0.8125rem;
+}
+
+/* The grid fills the card's body, so the bar sits on the card's floor. */
+.owa_grid.is-card {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+}
+
+.owa_grid .owa_gridShowMore {
+    margin-top: auto;
+    border-top: 1px solid #e5e7eb;
+}
+
+.owa_grid .owa_gridShowMore {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 32px;
+    padding: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #6b7280;
+    font: inherit;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.owa_grid .owa_gridShowMore:hover {
+    background: #f3f5f8;
+    color: #111827;
+}
+
+.owa_grid .owa_gridShowMore:focus-visible {
+    outline: 2px solid var(--owa-focus, #1874CD);
+    outline-offset: -2px;
+}
+
+.owa_grid .owa_gridShowMore[aria-busy="true"] {
+    background: transparent;
+    color: #c7ced8;
+    cursor: progress;
+}
+
+/* A finger's target on a phone or a touch screen: 44px. */
+@media (max-width: 600px), (pointer: coarse) {
+
+    .owa_grid .owa_gridShowMore,
+    .owa_grid .owa_gridButton,
+    .owa_grid .owa_gridSort,
+    .owa_grid .owa_gridHeadLabel {
+        min-height: 44px;
+    }
+
+    .owa_grid .owa_gridButton {
+        height: auto;
+    }
+
+    .owa_grid .owa_gridSort,
+    .owa_grid .owa_gridHeadLabel {
+        align-items: center;
+        padding-top: 0;
+    }
+
+    .owa_grid .owa_gridHeadDescribed {
+        align-items: center;
+    }
+
+    /* 44px tall, and 44px wide over the cell's 12px padding to its right and
+       the end of the name to its left, so the column is no wider for it. */
+    .owa_grid .owa_gridSortArrow {
+        min-height: 44px;
+        margin-top: 0;
+    }
+
+    .owa_grid .owa_gridSortArrow::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: -12px;
+        width: 44px;
+    }
+
+    .owa_grid .owa_gridIconButton,
+    .owa_grid .owa_gridChipRemove {
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+    }
+
+    .owa_grid .owa_gridChip {
+        min-height: 44px;
+        border-radius: 22px;
+    }
+
+    .owa_grid .owa_gridPageSize,
+    .owa_grid .owa_gridGoTo {
+        height: 44px;
+        font-size: max(16px, 0.8125rem);
+    }
+
+    .owa_grid .owa_gridRowActions {
+        min-height: 44px;
+        padding: 0 8px;
+    }
+
+    .owa_grid .owa_gridPopOption {
+        min-height: 44px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .owa_grid .owa_gridShowMore {
+        transition: none;
+    }
+}
+
+/* ---- narrow ------------------------------------------------------------ */
+
+@container (max-width: 640px) {
+
+    /* The paging goes under the filters, so the rule between them goes. */
+    .owa_gridFilters + .owa_gridPaging {
+        padding-left: 0;
+        border-left: 0;
+    }
+
+    .owa_gridPaging {
+        gap: 8px 12px;
+    }
+}
+
+/*
+ * A phone-width grid: no row numbers, and the first dimension column stays
+ * in place, narrower, while the metrics scroll past it.
+ */
+@container (max-width: 600px) {
+
+    .owa_grid .owa_gridTable .owa_gridRowNum {
+        display: none;
+    }
+
+    .owa_grid .owa_gridTable:not(.is-compact) .owa_gridLead {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        background: #ffffff;
+    }
+
+    /* A collapsed border stays with the table; the rule moves with the column. */
+    .owa_grid .owa_gridTable:not(.is-compact) .owa_gridLead.owa_gridDimEnd {
+        box-shadow: inset -1px 0 0 #e5e7eb;
+    }
+
+    .owa_grid .owa_gridTable:not(.is-compact) td.owa_gridLead {
+        min-width: 6em;
+        max-width: 42vw;
+    }
+
+    .owa_grid .owa_gridTable:not(.is-compact) .owa_gridRow.is-alt td.owa_gridLead {
+        background: #f7f8fa;
+    }
+}
+
+/* ---- a row's actions: "Actions" and a chevron beside its first value --- */
+
+.owa_grid .owa_gridRowActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 6px;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--owa-text-muted, #6b7280);
+    font: inherit;
+    font-size: 0.75rem;
+    line-height: 1.2;
+    vertical-align: middle;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.owa_grid .owa_gridRowActions .fas {
+    font-size: 0.5625rem;
+}
+
+/* The dotted rule the grid draws under a heading with more to show. */
+.owa_grid .owa_gridRowActions .owa_gridRowActionsLabel {
+    padding-bottom: 1px;
+    border-bottom: 1px dotted #9ca3af;
+}
+
+.owa_grid .owa_gridRowActions:hover,
+.owa_grid .owa_gridRowActions:focus-visible,
+.owa_grid .owa_gridRowActions[aria-expanded="true"] {
+    background: #eef4fb;
+    color: #0f5596;
+}
+
+.owa_grid .owa_gridRowActions:focus-visible {
+    outline: 2px solid var(--owa-focus, #1874CD);
+    outline-offset: 1px;
+}
+
+.owa_gridPop.is-menu {
+    width: auto;
+    min-width: 200px;
+    padding: 6px;
+}
+
+.owa_grid .owa_gridRowActionsMenu a.owa_gridPopOption {
+    text-decoration: none;
+}

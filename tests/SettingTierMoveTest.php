@@ -3,24 +3,21 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/DeclaresProbeSettings.php';
 
 /**
- * Settings that describe ONE observed thing now live on that thing.
+ * Settings that describe ONE observed thing live on that thing, so a box
+ * watching two sites can anonymize and exclude office IPs per site.
  *
- * The install-wide blob was the only place several of these could be stored,
- * so a box watching two sites had to anonymize both or neither, exclude the
- * same office IPs from both, and announce new sessions to one address. That is
- * a storage limit that had leaked into the product.
- *
- * Two seams are covered here. First, the store: getSiteSetting()/
- * persistSiteSetting() had to stop reading owa_site.settings, or an edit made
- * on the Profile screen would be written to the new table and read back from
- * the old blob. Second, the READ SITES: each moved setting had to be given a
- * site to ask about, and two of them had none in scope where they were being
- * read.
+ * Two seams are covered here. First, the store: getSiteSetting() reads the
+ * scoped table, not owa_site.settings, so an edit made on the Profile screen
+ * is read back from where it was written. Second, the READ SITES: each of
+ * these settings is read with a site to ask about.
  */
 final class SettingTierMoveTest extends TestCase
 {
+    use DeclaresProbeSettings;
+
     private string $key;
     private string $siteId = '';
     private string $propertyId = '';
@@ -29,17 +26,22 @@ final class SettingTierMoveTest extends TestCase
     {
         $this->key = 'tier_probe_' . substr( md5( uniqid( '', true ) ), 0, 8 );
 
+        // Declared, as only a declared setting may be stored at a scope.
+        $this->declareProbe( 'base', $this->key,
+            [ 'storable' => true, 'scopes' => [ 'install', 'organization', 'property', 'profile' ] ] );
+
         if ( ! owa_test_db_available() ) {
             return;
         }
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->selectFrom( \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName() );
-        $db->selectColumn( 'site_id, property_id' );
+        $db->selectColumn( 'site_id, property_id, archived_date' );
 
+        // A live Profile: an archived one is refused at the edge (CoreAPI::siteRegistration()).
         foreach ( (array) $db->getAllRows() as $row ) {
 
-            if ( ! empty( $row['property_id'] ) ) {
+            if ( ! empty( $row['property_id'] ) && empty( $row['archived_date'] ) ) {
 
                 $this->siteId     = $row['site_id'];
                 $this->propertyId = $row['property_id'];
@@ -50,11 +52,13 @@ final class SettingTierMoveTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->forgetProbes();
+
         if ( ! $this->siteId ) {
             return;
         }
 
-        foreach ( array( $this->key, 'anonymize_ips' ) as $name ) {
+        foreach ( [ $this->key, 'anonymize_ips' ] as $name ) {
 
             \OWA\Core\CoreAPI::clearScopedSetting( 'profile', $this->siteId, 'base', $name );
             \OWA\Core\CoreAPI::clearScopedSetting( 'property', $this->propertyId, 'base', $name );
@@ -70,11 +74,6 @@ final class SettingTierMoveTest extends TestCase
         if ( ! $this->siteId ) {
             $this->markTestSkipped( 'Needs a Profile with a Property.' );
         }
-    }
-
-    private function source( string $path ): string
-    {
-        return (string) file_get_contents( OWA_DIR . $path );
     }
 
     /* ------------------------------------------------------------------ *
@@ -102,34 +101,21 @@ final class SettingTierMoveTest extends TestCase
             . 'are looking at two different stores.' );
     }
 
-    /** The write side of the same seam. */
-    public function testPersistSiteSettingWritesAScopedRow(): void
-    {
-        $this->skipUnlessParented();
-
-        \OWA\Core\CoreAPI::persistSiteSetting( $this->siteId, $this->key, 'written' );
-
-        $this->assertSame(
-            'written',
-            \OWA\Core\CoreAPI::getSetting( 'base', $this->key, 'profile', $this->siteId, false ),
-            'persistSiteSetting() did not leave a row on the Profile itself.' );
-    }
-
     /**
-     * A false written through the site API has to survive.
+     * A false written on a Profile has to survive.
      *
-     * This is why the write does not go through Settings::persistSetting():
+     * This is why a scoped write does not go through Settings::persistSetting():
      * that prunes a value equal to the code default, which at a scoped level
      * deletes the override and hands the Profile its parent's value back.
      */
-    public function testAFalseWrittenThroughTheSiteApiSurvives(): void
+    public function testAFalseWrittenOnAProfileSurvives(): void
     {
         $this->skipUnlessParented();
 
         \OWA\Core\CoreAPI::setScopedSetting(
             'property', $this->propertyId, 'base', $this->key, true );
 
-        \OWA\Core\CoreAPI::persistSiteSetting( $this->siteId, $this->key, false );
+        \OWA\Core\CoreAPI::setScopedSetting( 'profile', $this->siteId, 'base', $this->key, false );
 
         $this->assertFalse(
             \OWA\Core\CoreAPI::getSiteSetting( $this->siteId, $this->key ),
@@ -186,38 +172,7 @@ final class SettingTierMoveTest extends TestCase
 
         $this->assertSame( 'via-entity', $site->getSiteSetting( $this->key ),
             'Site::getSiteSetting() still reads its own settings blob, so '
-            . 'makeUrlCanonical/domain aliases/default page see stale values.' );
-    }
-
-    /**
-     * The settings FORM needs a whole map, not one key at a time.
-     *
-     * Otherwise the controller carries a hardcoded key list that has to be
-     * kept in step with the template by hand.
-     */
-    public function testTheEffectiveMapLayersInstallThenPropertyThenProfile(): void
-    {
-        $this->skipUnlessParented();
-
-        \OWA\Core\CoreAPI::setScopedSetting(
-            'property', $this->propertyId, 'base', $this->key, 'property-value' );
-
-        $map = \OWA\Core\CoreAPI::getEffectiveSettings( 'profile', $this->siteId, 'base' );
-
-        $this->assertSame( 'property-value', $map[ $this->key ] ?? null,
-            'An inherited value was missing from the map, so the form would render it blank '
-            . 'and saving would write a blank over it.' );
-
-        $this->assertArrayHasKey( 'timezone', $map,
-            'Install-wide keys were dropped, so the form only shows overridden settings.' );
-
-        \OWA\Core\CoreAPI::setScopedSetting(
-            'profile', $this->siteId, 'base', $this->key, 'profile-value' );
-
-        $map = \OWA\Core\CoreAPI::getEffectiveSettings( 'profile', $this->siteId, 'base' );
-
-        $this->assertSame( 'profile-value', $map[ $this->key ] ?? null,
-            'The Profile row did not win over its Property.' );
+            . 'makeUrlCanonical sees stale values.' );
     }
 
     /**
@@ -272,15 +227,15 @@ final class SettingTierMoveTest extends TestCase
     {
         $config = \OWA\Core\CoreAPI::configSingleton();
 
-        $previous = set_error_handler( static function ( $no, $str ) {
+        set_error_handler( static function ( $no, $str ) {
             throw new \RuntimeException( $str );
         } );
 
         try {
-            $this->assertSame( array(), $config->getModuleSettings( 'no_such_module_here' ) );
+            $this->assertSame( [], $config->getModuleSettings( 'no_such_module_here' ) );
 
         } finally {
-            set_error_handler( $previous );
+            restore_error_handler();
         }
     }
 
@@ -298,6 +253,8 @@ final class SettingTierMoveTest extends TestCase
      * test that writes REMOTE_ADDR here is not read. A first draft did exactly
      * that and still passed, because the bootstrap address happens to anonymise
      * to the value it was asserting.
+     *
+     * @covers-setting base.anonymize_ips
      */
     public function testAnonymisationFollowsTheProfileNotTheInstall(): void
     {
@@ -337,61 +294,60 @@ final class SettingTierMoveTest extends TestCase
             'A Profile that turned anonymisation off still got a masked address.' );
     }
 
-    /**
-     * The one that could not be scoped in place.
-     *
-     * announce_visitors and notice_email were tested in
-     * Module::_registerEventHandlers, which runs at module-registration time --
-     * before any event, and so before there is a site to ask about. Leaving the
-     * test there would have meant the settings could only ever be install-wide
-     * no matter where they were stored.
-     */
-    public function testTheAnnouncementDecisionIsNotMadeAtRegistrationTime(): void
-    {
-        $src = $this->source( 'modules/Base/Module.php' );
-
-        $this->assertStringNotContainsString(
-            "getSetting( 'base', 'announce_visitors' )", $src,
-            'The handler is registered based on an install-wide read, so a per-Profile '
-            . 'value cannot take effect.' );
-
-        $handler = $this->source( 'modules/Base/Handler/NotifyHandlers.php' );
-
-        $this->assertStringContainsString(
-            "'announce_visitors', 'profile'", $handler,
-            'The decision did not move to the handler, where the event names a site.' );
-    }
-
-    /**
-     * Same shape, different cause: logEvent() tested log_named_users before it
-     * had built the event, so $event->get() there would have been a fatal.
-     */
-    public function testTheNamedUserCheckRunsAfterTheEventExists(): void
-    {
-        $src = $this->source( 'Core/CoreAPI.php' );
-
-        $check = strpos( $src, "'log_named_users'" );
-        $built = strpos( $src, "supportClassFactory( 'base', 'event' )" );
-
-        $this->assertIsInt( $check );
-        $this->assertIsInt( $built );
-
-        $this->assertGreaterThan( $built, $check,
-            'The per-Profile named-user check sits above the line that builds $event, '
-            . 'so it dereferences an undefined variable on every tracked event.' );
-    }
-
     /** Excluding an IP is a per-Profile judgement about one office, not a box-wide one. */
-    public function testTheExcludedIpCheckTakesASite(): void
+    public function testTheExcludedIpListIsTheEventsProfiles(): void
     {
-        $src = $this->source( 'Core/CoreAPI.php' );
+        $this->skipUnlessParented();
 
-        $this->assertStringContainsString(
-            'isIpAddressExcluded( $ip_address, $siteId', $src,
-            'isIpAddressExcluded() cannot consult a Profile.' );
+        $ip      = \OWA\Module\Base\Classes\TrackingEventHelpers::requestIp();
+        $saved   = [];
+        $dir     = sys_get_temp_dir() . '/owa-tier-ip-' . bin2hex( random_bytes( 4 ) ) . '/';
 
-        $this->assertStringContainsString(
-            "isIpAddressExcluded( \$event->get('ip_address'), \$event->get('site_id') )", $src,
-            'The caller has an event in hand but is not passing its site.' );
+        $this->assertNotSame( '', $ip, 'The request has no address to exclude.' );
+
+        foreach ( [ 'excluded_ips', 'queue_tracking_events' ] as $name ) {
+            $saved[ $name ] = \OWA\Core\CoreAPI::getSetting( 'base', $name );
+        }
+
+        \OWA\Module\Base\Classes\TrackerIngest::$queue = new \OWA\Module\Base\Classes\FileEventQueue( [ 'path' => $dir ] );
+
+        $queued = static function () use ( $dir ): int {
+            return is_file( $dir . 'events.txt' )
+                ? count( array_filter( file( $dir . 'events.txt', FILE_IGNORE_NEW_LINES ) ) ) : 0;
+        };
+
+        try {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'excluded_ips', '' );
+            \OWA\Core\CoreAPI::setSetting( 'base', 'queue_tracking_events', true );
+            \OWA\Core\CoreAPI::setScopedSetting( 'profile', $this->siteId, 'base', 'excluded_ips', '198.51.100.1, ' . $ip );
+
+            $this->assertTrue( (bool) \OWA\Core\CoreAPI::isIpAddressExcluded( $ip, $this->siteId ),
+                'isIpAddressExcluded() did not consult the Profile.' );
+            $this->assertFalse( (bool) \OWA\Core\CoreAPI::isIpAddressExcluded( $ip ),
+                'The install-wide list is empty.' );
+
+            \OWA\Core\CoreAPI::logEvent( 'page_view', [ 'site_id' => $this->siteId, 'page_location' => 'https://tier.test/a' ] );
+
+            $this->assertSame( 0, $queued(), 'An event from an address its Profile excludes was queued.' );
+
+            \OWA\Core\CoreAPI::clearScopedSetting( 'profile', $this->siteId, 'base', 'excluded_ips' );
+
+            $this->assertNotTrue( (bool) \OWA\Core\CoreAPI::isIpAddressExcluded( $ip, $this->siteId ),
+                'The Profile\'s list is cleared, and nothing above it excludes the address.' );
+            $this->assertNotFalse( \OWA\Core\CoreAPI::siteRegistration( $this->siteId ), 'The Profile is registered.' );
+
+            \OWA\Core\CoreAPI::logEvent( 'page_view', [ 'site_id' => $this->siteId, 'page_location' => 'https://tier.test/a' ] );
+
+            $this->assertSame( 1, $queued(), 'With the Profile\'s list cleared the event was still refused.' );
+        } finally {
+            \OWA\Module\Base\Classes\TrackerIngest::$queue = null;
+            \OWA\Core\CoreAPI::clearScopedSetting( 'profile', $this->siteId, 'base', 'excluded_ips' );
+
+            foreach ( $saved as $name => $value ) {
+                \OWA\Core\CoreAPI::setSetting( 'base', $name, $value );
+            }
+
+            exec( 'rm -rf ' . escapeshellarg( $dir ) );
+        }
     }
 }

@@ -1,51 +1,53 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * OWA Request Params
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
-// TODO: replace with explicit property declarations (deprecated in PHP 8.2).
+// Request values are set as undeclared properties; this attribute is PHP 8.2's
+// supported way to allow it.
 #[\AllowDynamicProperties]
 class RequestContainer {
 
-    var $cli_args;
-    var $is_https;
-    var $owa_params = array();
-    var $cookies = array();
-    var $owa_cookies = array();
-    var $session = array();
-    var $request = array();
-    var $server;
-    var $guid;
-    var $state;
-    var $request_type = '';
-    var $timestamp;
+    /** @var list<string>|null the CLI's argv; null on a web request */
+    public $cli_args;
+
+    /**
+     * The request's params by their un-namespaced names.
+     *
+     * Keyed by name; PHP turns a numeric name into an int key.
+     *
+     * @var array<mixed> a string, or an array PHP decoded; setParam() stores anything
+     */
+    public $owa_params = [];
+
+    /** @var array<list<string>> name => each value a cookie of that name carried */
+    public $cookies = [];
+
+    /** @var array<list<string>> the cookies in OWA's namespace, the prefix removed */
+    public $owa_cookies = [];
+
+    /** @var array<mixed> the PHP session's values */
+    public $session = [];
+
+    /** @var array<mixed> the request's params, cleaned, as named on the request */
+    public $request = [];
+
+    /** @var array<mixed>|null the request's server variables */
+    public $server;
+
+    /** @var string */
+    public $guid;
+
+    /** @var \OWA\Module\Base\Classes\State */
+    public $state;
+
+    /** @var string REQUEST_METHOD, 'cli', or '' */
+    public $request_type = '';
+
+    /** @var int the edge receipt in seconds */
+    public $timestamp;
 
     /**
      * The same instant as $timestamp, in microseconds.
@@ -57,15 +59,39 @@ class RequestContainer {
      *
      * @var int
      */
-    var $timestamp_usec;
+    public $timestamp_usec;
 
-    var $current_url;
+    /** @var string|null null on a CLI request */
+    public $current_url;
+
+    /** The largest JSON request body read, in bytes. */
+    const JSON_BODY_MAX_BYTES = 1048576;
+
+    /** The methods whose body is read. */
+    const BODY_METHODS = [ 'POST', 'PUT', 'PATCH', 'DELETE' ];
+
+    /** jsonBodyProblem(): the body is not JSON. */
+    const BODY_MALFORMED = 'malformed';
+
+    /** jsonBodyProblem(): the body is JSON, but not an object. */
+    const BODY_NOT_OBJECT = 'not_object';
+
+    /** jsonBodyProblem(): the body is longer than JSON_BODY_MAX_BYTES. */
+    const BODY_TOO_LARGE = 'too_large';
+
+    /**
+     * Why a JSON body was not read: a BODY_ constant. Null when it was read,
+     * or when the request has none.
+     *
+     * @var string|null
+     */
+    protected $json_body_problem = null;
 
     /**
      * Constructor
      *
      */
-    function __construct() {
+    public function __construct() {
 
         /*
          * EDGE RECEIPT. One reading, taken once, for the life of this request.
@@ -87,18 +113,13 @@ class RequestContainer {
         $this->timestamp      = (int) $now;
         $this->timestamp_usec = (int) round( $now * 1000000 );
 
-        $this->guid = \OWA\Core\Lib::generateRandomUid();
+        $this->guid = \OWA\Core\Lib::randomId();
 
         // php's server variables
         $this->server = $_SERVER;
       
-        // files
-        if (!empty($_FILES)) {
-            $this->files = $_FILES;
-        }
-
         // setup cookies
-        $this->cookies = array();
+        $this->cookies = [];
 
         // look for access to the raw HTTP cookie string. This is needed becuause OWA can set settings cookies
         // with the same name under different subdomains. Multiple cookies with the same name are not
@@ -115,7 +136,7 @@ class RequestContainer {
 
         } else {
             // just use the normal cookie global
-            if ( $_COOKIE && is_array($_COOKIE) ) {
+            if ( $_COOKIE ) {
 
                 foreach ($_COOKIE as $n => $v) {
                     // hack against other frameworks sanitizing cookie data and blowing away our '>' delimiter
@@ -124,19 +145,16 @@ class RequestContainer {
                         $v = str_replace("&gt;", ">", $v);
                     }
 
-                    // $this->cookies, not a local: this branch used to
-                    // populate an undeclared $cookies that went out of scope
-                    // immediately, so a request whose Cookie header held a
-                    // SINGLE cookie -- the only way to reach this branch, since
-                    // the raw-header path above requires a ';' -- arrived with
-                    // no cookies at all, and OWA saw a stateless visitor.
+                    // $this->cookies, not a local: a request whose Cookie header holds a
+                    // SINGLE cookie reaches only this branch, since the raw-header path above
+                    // requires a ';'.
                     $this->cookies[ $n ][] = $v;
                 }
             }
         }
 
         // populate owa_cookie container with just the cookies that have the owa namespace.
-        $this->owa_cookies = \OWA\Core\Lib::stripParams( $this->cookies, \OWA\Core\CoreAPI::getSetting('base', 'ns') );
+        $this->owa_cookies = \OWA\Core\Lib::stripParams( $this->cookies, \OWA\Core\CoreAPI::NS );
 
 
         // session
@@ -147,10 +165,10 @@ class RequestContainer {
         /* STATE CONTAINER */
 
         // state
-        $this->state = \OWA\Core\CoreAPI::supportClassFactory('base', 'state');
+        $this->state = new \OWA\Module\Base\Classes\State();
         // merges session
         if (!empty($this->session)) {
-            $this->state->addStores(\OWA\Core\Lib::stripParams($this->session, \OWA\Core\CoreAPI::getSetting('base', 'ns')));
+            $this->state->addStores(\OWA\Core\Lib::stripParams($this->session, \OWA\Core\CoreAPI::NS));
         }
 
         // merges cookies
@@ -160,63 +178,70 @@ class RequestContainer {
         }
 
         // create request params and type
-        $params = array();
-		if ( array_key_exists('REQUEST_METHOD', $_SERVER) ) {
-				
-				$this->request_type = $_SERVER['REQUEST_METHOD'];
-				
-			if ( $_SERVER['REQUEST_METHOD'] === 'PUT' || $_SERVER['REQUEST_METHOD'] === 'DELETE' ) {
-			
-				parse_str( trim(file_get_contents("php://input") ), $post_vars );
-				$params = array_merge( $_GET, $post_vars);
-				
-			} else if ( $_SERVER['REQUEST_METHOD'] === 'GET' ) {
-				
-				$params = $_GET;
-				
-			} else if ( $_SERVER['REQUEST_METHOD'] === 'POST' ) {
-				
-				// merge in POST vars. GET and POST can occure on the same request.		
-				$params = array_merge( $_GET, $_POST);
-			}
-			
-			$this->current_url = \OWA\Core\Lib::get_current_url();
-			
-			// Names only: a value can be a password, a reset key or a cookie.
-			\OWA\Core\CoreAPI::debug( 'Request params: ' . implode( ', ', array_keys( (array) $params ) ) );
-			
-		} else {
-			
-			// CLI Request
-			if (array_key_exists( 'argv', $_SERVER ) ) {
-				
-				$this->cli_args = $_SERVER['argv'];
+        $params = [];
+        if ( array_key_exists('REQUEST_METHOD', $_SERVER) ) {
 
-	            // parse arguments into key value pairs
-	            for ( $i=1; $i < count( $this->cli_args ); $i++ ) {
-	                
-	                $it = explode( "=", $this->cli_args[$i] );
-	
-	                if ( isset( $it[1] ) ) {
-	                    
-	                    $params[ $it[0] ] = $it[1];
-	                
-	                } else {
-	                       
-	                    $params[ $it[0] ] = '';
-	                }
-	            }
-	
-	            $this->request_type = 'cli';
-			}
-		}
-		
+                $this->request_type = $_SERVER['REQUEST_METHOD'];
+
+            if ( in_array( $_SERVER['REQUEST_METHOD'], self::BODY_METHODS, true ) && $this->getMediaType() === 'application/json' ) {
+
+                // The body's values win over the query string's, as a form's do.
+                $params = array_merge( $_GET, $this->readJsonBody() );
+
+            } else if ( in_array( $_SERVER['REQUEST_METHOD'], [ 'PUT', 'PATCH', 'DELETE' ], true ) ) {
+
+                parse_str( trim( $this->readBody( -1 ) ), $post_vars );
+                $params = array_merge( $_GET, $post_vars);
+
+            } else if ( $_SERVER['REQUEST_METHOD'] === 'GET' || $_SERVER['REQUEST_METHOD'] === 'HEAD' ) {
+
+                // HEAD is a GET without the body.
+                $params = $_GET;
+                
+            } else if ( $_SERVER['REQUEST_METHOD'] === 'POST' ) {
+                
+                // merge in POST vars. GET and POST can occure on the same request.
+                $params = array_merge( $_GET, $_POST);
+            }
+            
+            $this->current_url = \OWA\Core\Lib::get_current_url();
+            
+            // Names only. The values include whatever a form posted, a
+            // password among them, and this is written to a file.
+            \OWA\Core\CoreAPI::debug( 'Request params: ' . implode( ', ', array_keys( (array) $params ) ) );
+            
+        } else {
+            
+            // CLI Request
+            if (array_key_exists( 'argv', $_SERVER ) ) {
+                
+                $this->cli_args = $_SERVER['argv'];
+
+                // parse arguments into key value pairs
+                for ( $i=1; $i < count( $this->cli_args ); $i++ ) {
+                    
+                    $it = explode( "=", $this->cli_args[$i] );
+    
+                    if ( isset( $it[1] ) ) {
+                        
+                        $params[ $it[0] ] = $it[1];
+                    
+                    } else {
+                           
+                        $params[ $it[0] ] = '';
+                    }
+                }
+    
+                $this->request_type = 'cli';
+            }
+        }
+        
         // Clean Input arrays
         if ( $params ) {
 
             if ( ! \OWA\Core\CoreAPI::getSetting('base', 'tracking_mode') ) {
 
-                $params = \OWA\Module\Base\Classes\Sanitize::cleanInput( $params, array( 'remove_html' => true, 'escape_html' => false ) );
+                $params = \OWA\Module\Base\Classes\Sanitize::cleanInput( $params, [ 'remove_html' => true, 'escape_html' => false ] );
 
             }
             if ( is_array( $params ) && ! empty( $params ) ) {
@@ -225,8 +250,7 @@ class RequestContainer {
             }
         }
 
-        // get namespace
-        $ns = \OWA\Core\CoreAPI::getSetting('base', 'ns');
+        $ns = \OWA\Core\CoreAPI::NS;
 
         // strip action and do params of nasty include exploits.
         //
@@ -234,7 +258,7 @@ class RequestContainer {
         // runs, so the un-namespaced forms have to be sanitized the moment they
         // become readable -- filtering only the prefixed spelling would leave
         // the bare one an unfiltered path into the same dispatch.
-        foreach ( array( $ns . 'action', $ns . 'do', 'action', 'do' ) as $exploitable ) {
+        foreach ( [ $ns . 'action', $ns . 'do', 'action', 'do' ] as $exploitable ) {
 
             if ( array_key_exists( $exploitable, $this->request ) ) {
 
@@ -246,9 +270,9 @@ class RequestContainer {
         /*
          * Resolve every param to its un-namespaced name.
          *
-         * OWA emits its own admin and reporting URLs without the prefix now
-         * (see the 'app_ns' setting), but every bookmark, saved report link and
-         * third-party API caller in existence still spells them 'owa_do=...'.
+         * OWA emits its own admin and reporting URLs without the prefix, but every
+         * bookmark, saved report link and third-party API caller in existence
+         * still spells them 'owa_do=...'.
          * Both are read. Where the two spellings of the SAME name collide, the
          * namespaced value wins: it is the older contract, so a stray bare param
          * can never displace one a caller deliberately namespaced.
@@ -260,34 +284,29 @@ class RequestContainer {
          * the form body -- resolves to whichever sits LATER in the array. Any
          * regrouping silently changes which controller runs. Building both
          * spellings into one pass keeps each param in the position it arrived
-         * in, which is what preserved that behaviour when the bare spelling was
-         * added.
+         * in.
          *
-         * The gate matters too. stripParams() does not just rename keys, it
-         * FILTERS: anything without the prefix is dropped. That is what stops a
-         * host application's query string reaching OWA's dispatcher when OWA is
-         * embedded in someone else's request -- WordPress's own 'action' param
-         * is exactly the collision the namespace was invented for. So bare
-         * names are accepted only for entry points that own their whole query
-         * string, and a caller that sets no instance_role -- which is every
-         * embedded integration -- keeps the prefixed-only behaviour.
+         * Bare names are always read: OWA owns the whole query string of every
+         * entry point, as embedding OWA in another application's request is not
+         * supported. Cookies and the session are still read prefixed-only
+         * (stripParams()).
          */
-        $ns_len = strlen( (string) $ns );
+        $ns_len = strlen( $ns );
 
-        $from_ns      = array();
+        $from_ns      = [];
 
-        $this->owa_params = array();
+        $this->owa_params = [];
 
         foreach ( $this->request as $n => $v ) {
 
             $n = (string) $n;
 
-            if ( $ns && strpos( $n, $ns ) === 0 ) {
+            if ( strpos( $n, $ns ) === 0 ) {
 
                 $name = substr( $n, $ns_len );
 
                 // a param named exactly the namespace has no name left
-                if ( $name === '' || $name === false ) {
+                if ( $name === '' ) {
                     continue;
                 }
 
@@ -309,14 +328,153 @@ class RequestContainer {
 
         // translate certain request variables that are reserved in javascript
         $this->owa_params = \OWA\Core\Lib::rekeyArray($this->owa_params, array_flip(\OWA\Core\CoreAPI::getSetting('base', 'reserved_words')));
-
-        // set https flag
-        if( \OWA\Core\Lib::isHttps() ) {
-            $this->is_https = true;
-        }
     }
 
-    function getParam($name) {
+    /**
+     * The request's Content-Type without its parameters, in lower case: ''
+     * when it has none.
+     *
+     * @return string
+     */
+    public function getMediaType() {
+
+        $type = (string) ( $this->getServerParam( 'CONTENT_TYPE' ) ?: $this->getServerParam( 'HTTP_CONTENT_TYPE' ) );
+
+        return strtolower( trim( explode( ';', $type )[0] ) );
+    }
+
+    /**
+     * Why the JSON body was not read (BODY_MALFORMED, BODY_NOT_OBJECT,
+     * BODY_TOO_LARGE); null when it was, or when there is none. Its params
+     * are then the query string's alone. Controller\Rest\V2 and
+     * Controller\Ajax refuse such a request (JsonEnvelope).
+     *
+     * @return string|null
+     */
+    public function jsonBodyProblem() {
+
+        return $this->json_body_problem;
+    }
+
+    /**
+     * The request body: at most $max bytes and one more, so a longer body can
+     * be told from one exactly $max long. -1 reads it all.
+     *
+     * @param  int $max
+     * @return string
+     */
+    protected function readBody( $max ) {
+
+        $body = $max < 0
+            ? file_get_contents( 'php://input' )
+            : file_get_contents( 'php://input', false, null, 0, $max + 1 );
+
+        return is_string( $body ) ? $body : '';
+    }
+
+    /**
+     * The params of a JSON body, as decodeJsonBody() gives them. A body that
+     * is refused gives none, and jsonBodyProblem() says why.
+     *
+     * @return array<mixed>
+     */
+    protected function readJsonBody() {
+
+        $length = $this->getServerParam( 'CONTENT_LENGTH' );
+
+        if ( is_numeric( $length ) && (int) $length > self::JSON_BODY_MAX_BYTES ) {
+
+            $this->json_body_problem = self::BODY_TOO_LARGE;
+
+            return [];
+        }
+
+        $decoded = self::decodeJsonBody( $this->readBody( self::JSON_BODY_MAX_BYTES ) );
+
+        $this->json_body_problem = $decoded['problem'];
+
+        return $decoded['params'];
+    }
+
+    /**
+     * A JSON request body as request params.
+     *
+     * The body is an object; an empty body is one with no members. Its
+     * values arrive as a form's would, so a controller reads the same values
+     * from either: a string as it is, a number as its digits, true as '1'
+     * and false as '0'. A null member is not given. An array or an object is
+     * an array of such values.
+     *
+     * @param  string $raw
+     * @return array{params: array<mixed>, problem: string|null} problem is a BODY_ constant
+     */
+    public static function decodeJsonBody( $raw ) {
+
+        $raw = (string) $raw;
+
+        if ( strlen( $raw ) > self::JSON_BODY_MAX_BYTES ) {
+
+            return [ 'params' => [], 'problem' => self::BODY_TOO_LARGE ];
+        }
+
+        if ( trim( $raw ) === '' ) {
+
+            return [ 'params' => [], 'problem' => null ];
+        }
+
+        $decoded = json_decode( $raw, true, 64, JSON_BIGINT_AS_STRING );
+
+        if ( json_last_error() !== JSON_ERROR_NONE ) {
+
+            return [ 'params' => [], 'problem' => self::BODY_MALFORMED ];
+        }
+
+        // [] and {} both decode to an empty array; only an object starts with {.
+        if ( ! is_array( $decoded ) || ltrim( $raw )[0] !== '{' ) {
+
+            return [ 'params' => [], 'problem' => self::BODY_NOT_OBJECT ];
+        }
+
+        return [ 'params' => self::formValues( $decoded ), 'problem' => null ];
+    }
+
+    /**
+     * @param  array<mixed> $values decoded JSON
+     * @return array<mixed>
+     */
+    private static function formValues( array $values ) {
+
+        $out = [];
+
+        foreach ( $values as $k => $v ) {
+
+            if ( $v === null ) {
+
+                continue;
+            }
+
+            if ( is_array( $v ) ) {
+
+                $out[ $k ] = self::formValues( $v );
+
+            } elseif ( is_bool( $v ) ) {
+
+                $out[ $k ] = $v ? '1' : '0';
+
+            } else {
+
+                $out[ $k ] = (string) $v;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  string $name
+     * @return mixed  as owa_params holds it; false when absent
+     */
+    public function getParam($name) {
 
         if (array_key_exists($name, $this->owa_params)) {
             return $this->owa_params[$name];
@@ -326,23 +484,22 @@ class RequestContainer {
 
     }
 
-    function setParam($name, $value) {
+    /**
+     * @param  string $name
+     * @param  mixed  $value any type a caller stores
+     * @return true
+     */
+    public function setParam($name, $value) {
 
         $this->owa_params[$name] = $value;
         return true;
     }
 
-    function getCookie($name) {
-
-        if (array_key_exists($name, $this->cookies)) {
-            return $this->cookies[$name];
-        } else {
-            return false;
-        }
-
-    }
-
-    function getRequestParam($name) {
+    /**
+     * @param  string $name
+     * @return mixed  as the request carried it; false when absent
+     */
+    public function getRequestParam($name) {
 
         if (array_key_exists($name, $this->request)) {
             return $this->request[$name];
@@ -351,72 +508,97 @@ class RequestContainer {
         }
     }
 
-    function getAllRequestParams() {
-
-        return $this->request;
-    }
-
-    function getAllOwaParams() {
+    /**
+     * @return array<mixed>
+     */
+    public function getAllOwaParams() {
 
         return $this->owa_params;
     }
 
-    function mergeParams($params) {
+    /**
+     * @param  array<mixed> $params name => value; each replaces the one held
+     * @return void
+     */
+    public function mergeParams($params) {
 
         $this->owa_params = array_merge($this->owa_params, $params);
         return;
     }
 
-    function getServerParam($name) {
+    /**
+     * @param  string $name
+     * @return mixed  as $_SERVER holds it; false when absent
+     */
+    public function getServerParam($name) {
 
-        if (array_key_exists($name, $this->server)) {
+        // Null on a request built without $_SERVER, as a CLI one can be.
+        if (is_array($this->server) && array_key_exists($name, $this->server)) {
             return $this->server[$name];
         } else {
             return false;
         }
     }
 
-    function decodeRequestParams() {
+    /**
+     * URL-decode every param a second time, after PHP's decode. For an older
+     * beacon only: Beacon\Compat::decodeOlderBeacon() decides.
+     *
+     * @return void
+     */
+    public function decodeRequestParams() {
 
-        $params = array();
+        $params = [];
         // Apply caller specific params
         foreach ($this->owa_params as $k => $v) {
+            // An array's values are kept as PHP decoded them.
             if (is_array($v)) {
-                array_walk_recursive($v, array($this, 'arrayUrlDecode'));
                 $params[$k] = $v;
             } else {
                 $params[$k] = is_null($v)?$v:rawurldecode($v);
             }
         }
 
-        // clean params after decode
-        //$params = owa_lib::inputFilter($params);
         // replace owa params
         $this->owa_params = $params;
         //debug
+        // Names only, as for the request's own params.
         \OWA\Core\CoreAPI::debug( 'Decoded OWA params: ' . implode( ', ', array_keys( (array) $this->owa_params ) ) );
         return;
 
     }
 
-    function arrayUrlDecode(&$val, $index) {
-        
-        rawurldecode($val);
-    }
-
-    function getOwaCookie($name) {
-
-        if (array_key_exists($name, $this->owa_cookies)) {
-            return $this->owa_cookies[$name];
-        } else {
-            return false;
-        }
-
-    }
-
+    /**
+     * @return int
+     */
     public function getTimestamp() {
 
         return $this->timestamp;
+    }
+
+    /**
+     * Move the request clock, BOTH readings of it.
+     *
+     * $timestamp is seconds and $timestamp_usec is the same instant in
+     * microseconds; the constructor takes them from a single microtime() reading
+     * so they cannot disagree, and this keeps them that way. Assigning
+     * ->timestamp alone would not move what v2 reads: `ts` is
+     * TrackingEventHelpers::edgeTimestampMicroseconds(), yyyymmdd is derived from
+     * ts, and the event id is a hash over ts.
+     *
+     * Seconds in, because that is what every caller has and it is the coarser of
+     * the two: multiplying up cannot invent precision, where truncating down would
+     * throw some away.
+     *
+     * Nothing in OWA calls it; tests use it to fix the request's time.
+     *
+     * @param  int $seconds
+     * @return void
+     */
+    public function setTimestamp( $seconds ) {
+
+        $this->timestamp      = (int) $seconds;
+        $this->timestamp_usec = ( (int) $seconds ) * 1000000;
     }
 
     /**
@@ -429,16 +611,20 @@ class RequestContainer {
         return $this->timestamp_usec;
     }
 
+    /**
+     * @return string|null
+     */
     public function getCurrentUrl() {
 
         return $this->current_url;
     }
 
+    /**
+     * @return string
+     */
     public function getRequestType() {
 
         return strtoupper( $this->request_type );
     }
 
 }
-
-?>

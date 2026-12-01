@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  *
  *   - the player's controller declares siteId required, so it answered 422 and
  *     the overlay was visibly broken;
- *   - the heatmap's reports route does not, so it answered *200* for a query
+ *   - the heatmap's clicks route does not, so it answered *200* for a query
  *     with no site filter and a defaulted period. Wrong clicks, reported as
  *     success -- no status code, no console error, and nothing in the DOM to
  *     tell a passing overlay from one plotting another site's data.
@@ -49,17 +49,17 @@ final class OverlayApiLinkTest extends TestCase
     {
         /*
          * The real heatmap query: clicks grouped by coordinate, constrained on
-         * the page. The token pins `constraints`, because that is the parameter
-         * carrying which page the link is for -- there is no clicks report and
-         * no document_id any more.
+         * the page AND to clicks. The token pins `constraints`, because that is
+         * the parameter carrying which page the link is for -- there is no
+         * clicks report and no document_id.
          */
         return $t->makeOverlayApiLink([
-            'metrics'     => 'domClicks',
+            'metrics'     => 'eventCount',
             'dimensions'  => 'clickX,clickY',
-            'constraints' => 'pagePath==' . urlencode('/pricing'),
+            'constraints' => 'pagePath==/pricing,eventName==click',
             'module'      => 'base',
-            'version'     => 'v1',
-            'do'          => 'reports',
+            'version'     => 'overlay',
+            'do'          => 'clicks',
         ], 'constraints');
     }
 
@@ -67,7 +67,7 @@ final class OverlayApiLinkTest extends TestCase
     {
         $link = $this->heatmapLink($this->reportTemplate());
 
-        // Without this the reports route still answers 200, for the wrong site.
+        // Without this the clicks route still answers 200, for the wrong site.
         $this->assertStringContainsString('siteId=site-under-report', $link);
     }
 
@@ -76,13 +76,13 @@ final class OverlayApiLinkTest extends TestCase
         $t = $this->reportTemplate();
 
         $link = $t->makeOverlayApiLink([
-            'domstream_guid' => '4921417228',
-            'module'         => 'domstream',
-            'version'        => 'v1',
-            'do'             => 'domstreams',
-        ], 'domstream_guid');
+            'recording_id' => '4921417228',
+            'module'       => 'domstream',
+            'version'      => 'overlay',
+            'do'           => 'recording',
+        ], 'recording_id');
 
-        // DomstreamsRestController::validate() declares siteId required.
+        // OverlayRecording::params() declares siteId required.
         $this->assertStringContainsString('siteId=', $link);
         $this->assertStringContainsString('site-under-report', $link);
     }
@@ -96,9 +96,9 @@ final class OverlayApiLinkTest extends TestCase
     {
         $link = $this->heatmapLink($this->reportTemplate());
 
-        $this->assertStringContainsString('metrics=domClicks', $link);
+        $this->assertStringContainsString('metrics=eventCount', $link);
         $this->assertStringContainsString('constraints=', $link);
-        $this->assertStringContainsString('do=reports', $link);
+        $this->assertStringContainsString('do=clicks', $link);
         $this->assertStringContainsString('overlayToken=', $link);
     }
 
@@ -119,14 +119,60 @@ final class OverlayApiLinkTest extends TestCase
         // once. This read a hand-written constraint instead -- the encoded one
         // the token was minted over -- so it passed while every real request,
         // which arrives decoded, was refused.
-        $this->assertSame('pagePath==/pricing', $q['owa_constraints'] ?? ($q['constraints'] ?? null));
+        $this->assertSame('pagePath==/pricing,eventName==click', $q['constraints'] ?? null);
 
         $permitted = \OWA\Core\OverlayToken::permits(
             $token,
-            'reports',
-            static fn($name) => (string) ($q['owa_' . $name] ?? ($q[$name] ?? ''))
+            'clicks',
+            static fn($name) => (string) ($q[$name] ?? '')
         );
 
         $this->assertTrue($permitted, 'the minted token does not permit its own link');
+
+        // The same link pointed at another Property, or asking for more, is not.
+        foreach (['propertyId' => '999', 'siteId' => 'another-site', 'metrics' => 'eventCount,revenue'] as $key => $value) {
+
+            $edited = array_merge($q, [$key => $value]);
+
+            $this->assertFalse(\OWA\Core\OverlayToken::permits(
+                $token, 'clicks', static fn($name) => (string) ($edited[$name] ?? '')
+            ), "the token accepted its link with $key changed");
+        }
+    }
+
+    /**
+     * The heatmap link of a report carries the report's period, and its token
+     * accepts that link and no other dates.
+     */
+    public function testTheHeatmapLinkIsBoundToTheReportsPeriod(): void
+    {
+        $t  = $this->reportTemplate();
+        $tp = \OWA\Core\CoreAPI::supportClassFactory('base', 'timePeriod');
+        $tp->set('date_range', ['startDate' => '20261001', 'endDate' => '20261007']);
+        $t->set('timePeriod', $tp);
+
+        parse_str((string) parse_url($this->heatmapLink($t), PHP_URL_QUERY), $q);
+
+        $this->assertSame('20261001', $q['startDate'] ?? null);
+        $this->assertSame('20261007', $q['endDate'] ?? null);
+
+        $token = $q['overlayToken'] ?? '';
+
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'clicks',
+            static fn($name) => (string) ($q[$name] ?? '')), 'the minted token does not permit its own link');
+
+        foreach ([
+            'startDate' => '20200101',
+            'endDate'   => '20301231',
+            'period'    => 'last_year',
+            'compare'   => 'previous_period',
+        ] as $key => $value) {
+
+            $edited = array_merge($q, [$key => $value]);
+
+            $this->assertFalse(\OWA\Core\OverlayToken::permits(
+                $token, 'clicks', static fn($name) => (string) ($edited[$name] ?? '')
+            ), "the token accepted its link with $key changed");
+        }
     }
 }

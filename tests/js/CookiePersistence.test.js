@@ -1,9 +1,3 @@
-jest.mock('jquery', () => {
-    const jq = jest.requireActual('jquery');
-    jq.__esModule = true;
-    return jq;
-});
-
 import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';
 import { Util } from '../../modules/Base/src/common/Util.js';
 import { OWATracker } from '../../modules/Base/src/tracker/Tracker.js';
@@ -12,12 +6,8 @@ import { CommandQueue } from '../../modules/Base/src/tracker/CommandQueue.js';
 /**
  * Session-only cookies, via the cookiePersistence option. Issue #941.
  *
- * cookie_persistence has made SERVER-set cookies session-only since 2016
- * (CoreAPI::setCookie sets $expires = 0). The JavaScript tracker never read it
- * -- there is no reference to the setting anywhere under modules/Base/src -- so
- * an install that turned persistence off still got a year-long visitor cookie
- * from every page the tracker ran on. A privacy setting that reports success and
- * does nothing is worse than one that is missing, because nobody goes looking.
+ * cookie_persistence makes SERVER-set cookies session-only (CoreAPI::setCookie
+ * sets $expires = 0); the tracker reads the cookiePersistence option for its own.
  *
  * WHY THIS IS NOT "EXPIRATION 0". writePersistedStore() turns any falsy
  * expiration into the shipped 364 for permanent stores, so a configured zero is
@@ -57,7 +47,6 @@ function reset() {
 
 beforeEach(() => {
     reset();
-    OWA.setSetting('ns', 'owa_');
     OWA.setSetting('cookie_domain', 'example.com');
 });
 

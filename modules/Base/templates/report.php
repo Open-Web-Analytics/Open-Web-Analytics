@@ -1,53 +1,9 @@
 <?php /** @var \OWA\Core\ViewScope $view */ ?>
-<script>
-OWA.items['<?php $view->out( $view->dom_id );?>'] = new OWA.report();
-OWA.items['<?php $view->out( $view->dom_id );?>'].dom_id = "<?php $view->out( $view->dom_id );?>";
-OWA.items['<?php $view->out( $view->dom_id );?>'].page_num = "<?php $view->out( $view->getValue( 'page_num', 'pagination' ),false );?>1";
-OWA.items['<?php $view->out( $view->dom_id );?>'].max_page_num = "<?php $view->out( $view->getValue( 'max_page_num', 'pagination' ), false );?>";
-OWA.items['<?php $view->out( $view->dom_id );?>'].max_page_num = "<?php $view->out( $view->getValue( 'more_pages', 'pagination' ), false );?>";
-OWA.items['<?php $view->out( $view->dom_id );?>'].properties = <?php echo $view->makeJson($view->params);?>;
-
-<?php if ( ! $view->get( 'hideReportingNavigation' ) ):?>
-// Bind event handlers
-jQuery(document).ready(function(){   
-	
-	
-	/*
-	 * Open the group holding the current report.
-	 *
-	 * .owa_admin_nav_subgroup is display:none in CSS, so this is the only thing
-	 * that opens one -- if no link is marked current the whole nav renders
-	 * collapsed on every page load, which is exactly what it did while the
-	 * current-link check could not see a reportId.
-	 *
-	 * Scoped to the TOP MENU item: the current report's own line carries
-	 * .owa_current too now, and a bare '.owa_current' would match both.
-	 *
-	 * show(), not toggle(): the intent is "open the group I am in", and a toggle
-	 * would close it in any state where it had already been opened.
-	 */
-	var owaCurrentGroup = jQuery('.owa_admin_nav_topmenu_item.owa_current');
-
-	if ( owaCurrentGroup.next('.owa_admin_nav_subgroup').length ) {
-
-		owaCurrentGroup.next('.owa_admin_nav_subgroup').show();
-		owaCurrentGroup.children('.owa_admin_nav_topmenu_toggle')
-			.removeClass('fa-caret-right').addClass('fa-caret-down');
-	}
-	
-    // report side navigaion panels - toggle
-    jQuery('.owa_admin_nav_topmenu_toggle').click(function () {
-	    
-	    if ( jQuery(this).parent().siblings('.owa_admin_nav_subgroup').length ) { 
-			 jQuery(this).parent().siblings('.owa_admin_nav_subgroup').toggle();
-			 jQuery(this).toggleClass('fa-caret-right fa-caret-down');
-		}
-		
-    });
-    
-});
-<?php endif;?>
-</script>
+<?php // The report's object, made by the bundle when it is first asked for (OWA.report.item()). ?>
+<script type="application/json" data-ui="report:item"><?php echo \OWA\Core\Template::scriptJson( [
+    'dom_id'     => (string) $view->dom_id,
+    'properties' => (object) (array) $view->params,
+], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE ); ?></script>
 
 <div id="<?php $view->out( $view->dom_id );?>" class="owa_reportContainer">
 
@@ -56,30 +12,56 @@ jQuery(document).ready(function(){
         <TR>
             <?php if ( ! $view->get( 'hideReportingNavigation' ) ):?>
             <TD valign="top" class="owa_reportLeftNavColumn">
-                <div>
+                <?php
+                    /*
+                     * On a narrow screen this leaves the page and slides in over
+                     * the report from the menu button, closing again when a
+                     * report is chosen (owa.reportnav.js, owa.report.css). At
+                     * full width it is the column it always was.
+                     */
+                ?>
+                <div class="owa_reportNavRail" id="owa_reportNavRail">
+                    <?php // On a narrow screen: the logo, which the header gives up to the menu button, and the close button. ?>
+                    <div class="owa_reportNavRailHead">
+                        <span class="owa_railLogo"><?php include( 'logo_image.php' );?></span>
+                        <button type="button" class="owa_reportNavClose" aria-label="<?php $view->out( \OWA\Core\CoreAPI::t( 'Hide the report menu' ) );?>">
+                            <i class="fas fa-times" aria-hidden="true"></i>
+                        </button>
+                    </div>
                     <?php
                         /*
                          * The site control sits ABOVE the nav because it scopes
                          * it: every report in the menu below is a report of the
-                         * Profile named here.
+                         * Property named here.
                          */
                     ?>
-                    <?php if ( ! $view->get( 'hideSitesFilter' ) ):?>
-                    <?php include('site_control.php');?>
-                    <?php endif;?>
-                    <div id="owa_reportNavPanel">
-                        <?php echo $view->makeNavigationMenu($view->top_level_report_nav, $view->currentSiteId, $view->params ?? array());?>
-                    </div>
+                    <?php
+                        /*
+                         * The Property chooser is in the header; on a narrow
+                         * screen owa.report.js moves it here, into the menu.
+                         */
+                    ?>
+                    <div class="owa_railSiteControl"></div>
+                    <?php
+                        // Without a Property there is nothing for its links to be of.
+                        if ( (string) $view->currentPropertyId !== '' ):
+                        $owa_rail   = $view->navRail( $view->top_level_report_nav, (string) $view->currentPropertyId,
+                            $view->params ?? [] );
+                        $owa_column = \OWA\Core\Template::reportColumn( $owa_rail );
+                        include( 'nav_shell.php' );
+                        endif;
+                    ?>
                 </div>
             </TD>
             <?php endif;?>
-            <TD valign="top" width="*">
+            <TD valign="top" width="*" class="owa_reportContentColumn">
+                <?php // At full width this box scrolls, not the window (owa.shell.css). ?>
+                <div class="owa_contentScroll" data-ui="shell:content">
+                <?php // The skip link's target (wrapper_default.php). ?>
+                <main id="owa_main">
+                <?php echo \OWA\Core\View::BANNER_SLOT; // the page's messages go here, not across the nav ?>
 
                 <div class="reportSectionContainer">
-                    <?php if ( ! $view->get( 'hideTimeControls' ) ):?>
-                    <div id="owa_timePeriodControl" class="owa_reportPeriod" style="float:right;"></div>
-                    <div id="liveViewSwitch" style="width:auto;float:right; padding-right:30px;"></div>
-                    <?php endif;?>
                     <?php
                         /*
                          * Actions belonging to the SCREEN, on the title's line.
@@ -88,8 +70,7 @@ jQuery(document).ready(function(){
                          * as markup a controller echoes, so a controller cannot
                          * put arbitrary HTML into the report header.
                          *
-                         * Floated right like the period picker, which is what
-                         * puts them on the title's line rather than under it.
+                         * Beside the period picker, opposite the title.
                          */
                     ?>
                     <?php
@@ -109,7 +90,7 @@ jQuery(document).ready(function(){
                          * for the split -- an icon needs a subject and the
                          * title is it.
                          */
-                        $owa_titleActions  = (array) ( $view->get( 'title_actions' ) ?: array() );
+                        $owa_titleActions  = (array) ( $view->get( 'title_actions' ) ?: [] );
 
                         $owa_titleMarks = array_values( array_filter( $owa_titleActions,
                             function ( $a ) { return ! empty( $a['iconOnly'] ); } ) );
@@ -117,28 +98,6 @@ jQuery(document).ready(function(){
                         $owa_titleButtons = array_values( array_filter( $owa_titleActions,
                             function ( $a ) { return empty( $a['iconOnly'] ); } ) );
                     ?>
-                    <?php if ( $owa_titleButtons ): ?>
-                    <div class="owa_titleActions">
-                        <?php foreach ( $owa_titleButtons as $owa_action ): ?>
-                        <?php
-                            /*
-                             * An optional class, so an action can be HOOKED as
-                             * well as followed. The visualizations roster asks
-                             * which kind first, in a modal, and needs something
-                             * to bind to -- while the href stays a real link,
-                             * so the action still works with no JavaScript.
-                             */
-                        ?>
-                        <a class="owa_button<?php
-                            if ( ! empty( $owa_action['class'] ) ): ?> <?php
-                                $view->out( $owa_action['class'] ); endif; ?>"
-                           href="<?php $view->out( $owa_action['url'], false ); ?>"><?php
-                            if ( ! empty( $owa_action['icon'] ) ): ?><i class="fa <?php
-                                $view->out( $owa_action['icon'] ); ?> owa_titleActionIcon"></i><?php
-                            endif; ?><?php $view->out( $owa_action['label'] ); ?></a>
-                        <?php endforeach; ?>
-                    </div>
-                    <?php endif; ?>
 
                     <?php
                         /*
@@ -161,17 +120,22 @@ jQuery(document).ready(function(){
                             && $owa_titleCount !== null
                             && $owa_titleCount !== '';
                     ?>
-                    <div class="owa_reportTitle"><?php echo $view->title;
+                    <?php // The title and when its numbers are from; the period and the screen's actions opposite. ?>
+                    <?php // A screen that is its own header (the report editor) has none. ?>
+                    <?php if ( ! $view->get( 'hideReportHead' ) ): ?>
+                    <div class="owa_reportHead">
+                    <div class="owa_reportHeadText">
+                    <h1 class="owa_reportTitle"><?php $view->out( $view->title );
                         ?><?php if ( $owa_hasCount ): ?><span
                             class="owa_titleCount"><?php $view->out( $owa_titleCount ); ?></span><?php
-                        endif; ?><span class="titleSuffix"><?php echo $view->get('titleSuffix');?></span><?php
+                        endif; ?><span class="titleSuffix"><?php $view->out( $view->get('titleSuffix') );?></span><?php
                         /*
                          * The label is not drawn, so it has to be said twice:
                          * title for a reader hovering, aria-label for one who
                          * never sees the glyph.
                          */
                         foreach ( $owa_titleMarks as $owa_mark ): ?><a
-                            class="owa_titleActionMark" href="<?php $view->out( $owa_mark['url'], false ); ?>"
+                            class="owa_titleActionMark" href="<?php $view->out( $owa_mark['url'] ); ?>"
                             title="<?php $view->out( $owa_mark['label'] ); ?>"
                             aria-label="<?php $view->out( $owa_mark['label'] ); ?>"><i class="<?php
                             /*
@@ -184,22 +148,89 @@ jQuery(document).ready(function(){
                              * in 5.13 and renders as an empty box.)
                              */
                             $view->out( $owa_mark['icon'] ); ?>"></i></a><?php
-                        endforeach; ?></div>
+                        endforeach;
+                        // Words about the report, such as Shared, after its controls.
+                        foreach ( (array) ( $view->get( 'title_tags' ) ?: [] ) as $owa_tag ): ?><span
+                            class="owa_titleTag"><?php $view->out( $owa_tag ); ?></span><?php
+                        endforeach; ?></h1>
+                    <?php if ( ! $view->get( 'hideTimeControls' ) ):?>
+                    <?php
+                        /*
+                         * Where Live View was. It re-polled widgets that read the
+                         * cube, which moves only at a build, so it refreshed
+                         * nothing; the reader needs when the numbers were built.
+                         * The time arrives with the widgets' results.
+                         */
+                        $owa_asOf = $view->get( 'report_as_of' );
+                    ?>
+                    <?php if ( $owa_asOf ): ?>
+                    <div id="owa_reportAsOf" class="owa_reportAsOf<?php echo $owa_asOf['warning'] ? ' owa_reportAsOfStale' : ''; ?>"
+                         data-timezone="<?php $view->out( $owa_asOf['timezone'] ); ?>">
+                        <?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'Data as of %s' ), '<span class="owa_reportAsOfTime">&hellip;</span>' ); ?>
+                        <?php if ( $owa_asOf['warning'] ): ?>
+                            &mdash; <?php $view->out( $owa_asOf['warning'] ); ?><?php if ( $owa_asOf['can_view'] ): ?>
+                            (<a href="<?php echo $view->makeLink( [ 'do' => 'base.cubeStatusDetail',
+                                'propertyId' => $owa_asOf['property_id'] ] ); ?>"><?php $view->out( \OWA\Core\CoreAPI::t( 'details' ) ); ?></a>)<?php endif; ?>
+                        <?php endif; ?>
+                    </div>
+                    <?php endif; ?>
+                    <?php endif;?>
+                    </div>
+                    <div class="owa_reportHeadControls">
+                    <?php if ( $owa_titleButtons ): ?>
+                    <div class="owa_titleActions">
+                        <?php foreach ( $owa_titleButtons as $owa_action ): ?>
+                        <?php
+                            /*
+                             * An optional class, so an action can be HOOKED as
+                             * well as followed. The visualizations roster asks
+                             * which kind first, in a modal, and needs something
+                             * to bind to -- while the href stays a real link,
+                             * so the action still works with no JavaScript.
+                             */
+                        ?>
+                        <a class="owa_button<?php
+                            if ( ! empty( $owa_action['class'] ) ): ?> <?php
+                                $view->out( $owa_action['class'] ); endif; ?>"
+                           href="<?php $view->out( $owa_action['url'] ); ?>"><?php
+                            if ( ! empty( $owa_action['icon'] ) ): ?><i class="fa <?php
+                                $view->out( $owa_action['icon'] ); ?> owa_titleActionIcon" aria-hidden="true"></i><?php
+                            endif; ?><?php $view->out( $owa_action['label'] ); ?></a>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php endif; ?>
+                    <?php if ( ! $view->get( 'hideTimeControls' ) ):?>
+                    <div id="owa_timePeriodControl" class="owa_reportPeriod"></div>
+                    <?php endif;?>
+                    </div>
+                    </div>
+                    <?php endif; ?>
 
                     <div class="clear"></div>
-                    <?php echo $view->subview;?>
+                    <?php echo $view->subview; /* trusted: a rendered template */ ?>
 
+                </div>
+                </main>
+                <?php echo \OWA\Core\View::FOOTER_SLOT; // the footer goes here, not across the nav ?>
                 </div>
             </TD>
         </TR>
     </table>
 </div>
-<script>
-<?php if ( ! $view->get( 'hideTimeControls' ) ):?>
-OWA.items['<?php $view->out( $view->dom_id );?>'].displayTimePeriodPicker('#owa_timePeriodControl');
-OWA.items['<?php $view->out( $view->dom_id );?>'].showAutoRefreshControl({label: 'Live View:', target: '#liveViewSwitch'});
-<?php endif;?>
-<?php if ( ! $view->get( 'hideSitesFilter' ) ):?>
-OWA.items['<?php $view->out( $view->dom_id );?>'].showSiteFilter();
-<?php endif;?>
-</script>
+<?php
+    /*
+     * The period picker, the "as of" line and the site filter, for
+     * owa.reportWidgets.js, which starts them after the widgets. The picker's
+     * config is absent when the time controls are hidden.
+     */
+    $owa_controls = [
+        'report'     => (string) $view->dom_id,
+        'siteFilter' => ! $view->get( 'hideSitesFilter' ),
+    ];
+
+    if ( ! $view->get( 'hideTimeControls' ) ) {
+
+        $owa_controls['periodPicker'] = $view->get( 'period_picker' ) ?: new \stdClass();
+    }
+?>
+<script type="application/json" data-ui="report:controls"><?php echo $view->scriptJson( $owa_controls ); ?></script>

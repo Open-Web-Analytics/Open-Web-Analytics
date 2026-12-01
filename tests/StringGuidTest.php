@@ -14,15 +14,15 @@ use PHPUnit\Framework\TestCase;
  * works if the derivation is total and stable: every node, every PHP version,
  * every platform must agree, and the result must be storable.
  *
- * The wide-hash scheme did not meet that bar. `hexdec( substr( sha1( $s ), 0, 16 ) )`
- * asks for a full 64 bits when PHP_INT_MAX is 2^63-1, so PHP returned a float
- * for about half of all inputs and the cast to int wrapped those negative.
- * Floats carry 53 bits of mantissa, so the low bits were gone before the cast,
- * and casting an out-of-range float is undefined behaviour in PHP -- it wraps
- * consistently on x86-64 today, and nothing promises it will elsewhere.
+ * `hexdec( substr( sha1( $s ), 0, 16 ) )` does not meet that bar: it asks for
+ * a full 64 bits when PHP_INT_MAX is 2^63-1, so PHP returns a float for about
+ * half of all inputs and the cast to int wraps those negative. Floats carry 53
+ * bits of mantissa, so the low bits are gone before the cast, and casting an
+ * out-of-range float is undefined behaviour in PHP -- it wraps consistently on
+ * x86-64, and nothing promises it will elsewhere.
  *
- * These cases pin the replacement and, in one case, the defect itself, so that
- * anyone tempted by the shorter expression can see what it does.
+ * These cases pin the derivation and, in one case, what the shorter
+ * expression does.
  */
 final class StringGuidTest extends TestCase
 {
@@ -66,18 +66,20 @@ final class StringGuidTest extends TestCase
      */
     public function testTheNaiveSixteenCharacterFormOverflows(): void
     {
-        $negative = 0;
+        $overflows = 0;
         $sample   = $this->corpus(2000);
 
         foreach ($sample as $s) {
-            if ((int) hexdec(substr(sha1(strtolower($s)), 0, 16)) < 0) {
-                $negative++;
+            // hexdec() answers a float once the value passes PHP_INT_MAX: an
+            // id that no longer fits a signed BIGINT.
+            if (is_float(hexdec(substr(sha1(strtolower($s)), 0, 16)))) {
+                $overflows++;
             }
         }
 
         $this->assertGreaterThan(
             count($sample) * 0.3,
-            $negative,
+            $overflows,
             'hexdec() over 16 hex characters is expected to overflow for roughly half of all inputs'
         );
     }
@@ -134,6 +136,8 @@ final class StringGuidTest extends TestCase
      * Inverted deliberately: the value that needs explaining is the legacy one,
      * and it is removable. Once the migration clears the flag an installation
      * falls through to the default with nothing left behind to explain.
+     *
+     * @covers-setting base.use_32bit_hash
      */
     public function testWideIsTheDefaultAndTheFlagIsTheException(): void
     {
@@ -151,7 +155,7 @@ final class StringGuidTest extends TestCase
                 (string) \OWA\Core\Lib::setStringGuid('https://example.com/')
             );
 
-            // Flagged: the old scheme, whatever the schema says.
+            // Flagged: the narrow scheme, whatever the schema says.
             \OWA\Core\CoreAPI::setSetting('base', 'use_32bit_hash', true);
 
             $this->assertTrue(\OWA\Core\Lib::useNarrowGuid());
@@ -166,7 +170,7 @@ final class StringGuidTest extends TestCase
     }
 
     /**
-     * The gap this exists for: new files are on disk, cmd=update has NOT run,
+     * The gap this exists for: new files are on disk, cmd=core-update-schema has NOT run,
      * and log.php is still ingesting. Without the schema check such an
      * installation would derive wide ids against crc32 history and then revert
      * once the update finally ran, duplicating every dimension touched in

@@ -23,12 +23,9 @@ import { Util } from '../../modules/Base/src/common/Util.js';
  * bytes can answer it, because two versions can write the same-looking bytes
  * with different meanings.
  *
- * That is not hypothetical here. The stored shape has already changed under
- * live visitors twice: assoc to JSON, and a single shared session store to a
- * per-site 's_<siteId>'. Both were survivable only because someone knew the
- * change was happening and hand-wrote a migration for it. A visitor arriving
- * with the old shape and no migration would have been read confidently and
- * wrong.
+ * The stored shape can change under live visitors (assoc to JSON; a shared
+ * session store to a per-site 's_<siteId>'), and a visitor arriving with an old
+ * shape and no migration would be read confidently and wrong.
  *
  * The direction that has no answer at all is a value written by a NEWER
  * tracker. It happens without anyone deploying anything twice -- a visitor
@@ -70,7 +67,7 @@ function seedVisitorCookie(version) {
     if (version !== null) {
         value.sv = version;
     }
-    Util.setCookie(OWA.getSetting('ns') + 'v', JSON.stringify(value), 364, '/',
+    Util.setCookie('owa_v', JSON.stringify(value), 364, '/',
         OWA.getSetting('cookie_domain'));
     OWA.state.cookies = Util.readAllCookies();
 }
@@ -87,13 +84,13 @@ function seedRawCookie(store, value) {
     if (OWA.getSetting('hashCookiesToDomain') && !value.cdh) {
         value.cdh = Util.getCookieDomainHash(OWA.getSetting('cookie_domain'));
     }
-    Util.setCookie(OWA.getSetting('ns') + store, JSON.stringify(value), 364, '/',
+    Util.setCookie('owa_' + store, JSON.stringify(value), 364, '/',
         OWA.getSetting('cookie_domain'));
     OWA.state.cookies = Util.readAllCookies();
 }
 
 function rawCookie(store) {
-    const name = OWA.getSetting('ns') + store;
+    const name = 'owa_' + store;
     const all = Util.readAllCookies();
     let raw = all[name];
     while (Array.isArray(raw)) { raw = raw[0]; }
@@ -167,14 +164,14 @@ describe('persisted store format version', () => {
 
         expect(beacon.visitor_id).toBeTruthy();
         expect(beacon.visitor_id).not.toBe(SEEDED_VID);
-        expect(beacon.is_new_visitor).toBeTruthy();
+        expect(beacon.is_new_visitor_created).toBeTruthy();
     });
 
     test('the marker never reaches the beacon as a tracking property', () => {
         const t = newTracker();
         pageView(t);
         OWA.setState('d', 'sv', 7);
-        OWA.setState('d', 'page_type', 'article');
+        OWA.setState('d', 'page_title', 'Article');
 
         const props = t.collectPageProperties();
 
@@ -185,7 +182,7 @@ describe('persisted store format version', () => {
         expect(props).not.toHaveProperty('cdh');
         // ...while an actual page-scoped property still gets through, so this
         // is testing an exclusion rather than an empty collector.
-        expect(props.page_type).toBe('article');
+        expect(props.page_title).toBe('Article');
     });
 
     test('a collapsed legacy store lands marked by the tracker that merged it', () => {

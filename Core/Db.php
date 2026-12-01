@@ -1,33 +1,34 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Database Connection Class
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * The query methods every driver implements (Db\Mysql, Db\Pdo); declared
+ * here so code holding a Db can call them. A row comes back column => value.
+ * Db\Mysql and Db\Pdo give every value as a string or NULL; another driver
+ * may give other scalars.
+ *
+ * @phpstan-type Row array<string, scalar|null>
+ * @phpstan-type Bindings array<scalar|null>
+ * @phpstan-type QueryResult \mysqli_result|\PDOStatement|bool
+ * @phpstan-type ConstraintValue scalar|array<scalar|null>|null
+ * @phpstan-type Constraint array{name: string, value: ConstraintValue, operator: string, sql?: bool}
+ * @phpstan-type PartitionRanges array<string, string>
+ * @phpstan-type Partition array{name: string, less_than: string, rows: int}
+ * @phpstan-type Span array{name: string, start: string, less_than: string}
+ * @phpstan-type Reshape array{names: list<string>, ranges: PartitionRanges, start: string, less_than: string}
+ *
+ * Bindings are bound in order; their keys are ignored. PartitionRanges are
+ * partition name => the yyyymmdd it is less than. QueryResult is a result set,
+ * true for a statement with none, false on failure.
+ *
+ * @method QueryResult    query( string $sql, Bindings $params = array() )
+ * @method Row|null       get_row( string $sql, Bindings $params = array() )
+ * @method list<Row>|null get_results( string $sql, Bindings $params = array() )
+ * @method \Generator<int, Row, mixed, void> get_result_iterator( string $sql, Bindings $params = array() )
+ * @method bool           tableExists( string $table_name )
  */
 class Db extends \OWA\Core\Base {
 
@@ -37,7 +38,7 @@ class Db extends \OWA\Core\Base {
      * value that reaches _makeConstraintClause() outside this set would be
      * a SQL-injection primitive.
      *
-     * Set matches the Data Access API docs (==, !=, >, >=, <, <=, =~, !~,
+     * Set matches the Reporting API docs (==, !=, >, >=, <, <=, =~, !~,
      * =@, !@) plus the bare '=' default used by internal PHP callers and
      * 'between' used by internal range constraints. '<>' is NOT included:
      * the docs use '!=' as the canonical not-equals and no caller emits
@@ -50,107 +51,96 @@ class Db extends \OWA\Core\Base {
         'between',
         '=~', '!~',
         '=@', '!@',
+        'empty', 'notempty',
+        // The empty test of a number column, where '' would compare as 0.
+        'null', 'notnull',
+        // Internal, like between: a list of values. Not in the REST
+        // constraint syntax (ResultSetManager::CONSTRAINT_OPERATORS).
+        'in',
     ];
 
     /**
-     * Database Connection
+     * Database Connection, null when there is none
      *
-     * @var object
+     * @var object|null
      */
-    var $connection;
-
-    var $connectionParams;
+    public $connection;
 
     /**
-     * Number of queries
+     * What the constructor was given, by name.
+     *
+     * @var array{host: string, port: int|string|null, user: string, password: string, name: string, open_new_connection: bool, persistant: bool}
+     */
+    public $connectionParams;
+
+    /**
+     * Queries issued on this connection.
+     *
+     * The drivers count here because a claim about how many queries a code path
+     * costs is otherwise untestable -- settingRowsForChain()
+     * exists to turn one query per key per scope into one per chain, and that
+     * is only a fact if something can count.
      *
      * @var integer
      */
-    var $num_queries;
+    public $num_queries = 0;
 
     /**
-     * Raw result object
+     * The driver's raw result: false when a query failed, empty before one ran
      *
-     * @var object
+     * @var object|string|false|null
      */
-    var $new_result;
+    public $new_result;
 
     /**
      * Rows
      *
-     * @var array
+     * @var list<Row>
      */
-    var $result;
+    public $result;
 
     /**
      * Caller Params
      *
-     * @var array
+     * @var array<string, mixed>
      */
-    var $params = array();
-
-    /**
-     * Status of selecting a databse
-     *
-     * @var boolean
-     */
-    var $database_selection;
+    public $params = [];
 
     /**
      * Status of connection
      *
      * @var boolean
      */
-    var $connection_status;
-
-    /**
-     * Number of rows in result set
-     *
-     * @var integer
-     */
-    var $num_rows;
+    public $connection_status;
 
     /**
      * Number of rows affected by insert/update/delete statements
      *
-     * @var integer
+     * @var int|null
      */
-    var $rows_affected;
+    public $rows_affected;
 
     /**
-     * Microtime Start of Query
+     * Storage Array for components of sql queries: clause => its parts, a
+     * different shape per clause
      *
-     * @var float
+     * @var array<string, mixed>
      */
-    var $_start_time;
-
-    /**
-     * Total Elapsed time of query
-     *
-     * @var string
-     */
-    var $_total_time;
-
-    /**
-     * Storage Array for components of sql queries
-     *
-     * @var array
-     */
-    var $_sqlParams = array();
+    public $_sqlParams = [];
 
     /**
      * Sql Statement
      *
      * @var string
      */
-    var $_sql_statement;
+    public $_sql_statement;
 
     /**
      * Last Sql Statement
      *
      * @var string
      */
-    var $_last_sql_statement;
+    public $_last_sql_statement;
 
     /**
      * Values bound to the statement being built, in placeholder order.
@@ -160,13 +150,13 @@ class Db extends \OWA\Core\Base {
      * makers are evaluated as sprintf() ARGUMENTS in generateSelectQuerySql(),
      * and PHP evaluates arguments left to right in the order the format string
      * lays them out -- so the order they append in is the order they appear in.
-     * A future rearrangement that builds clauses into variables first, then
-     * assembles them in a different order, would silently transpose values
-     * between columns. DbBindingTest pins the order for exactly this reason.
+     * Building clauses into variables first, then assembling them in a different
+     * order, would silently transpose values between columns. DbBindingTest pins
+     * the order.
      *
-     * @var array
+     * @var list<mixed> whatever bindValue() was given
      */
-    var $_bindings = array();
+    public $_bindings = [];
 
     /**
      * How many query errors one process will spell out before going quiet.
@@ -182,17 +172,69 @@ class Db extends \OWA\Core\Base {
     protected static $query_error_count = 0;
 
     /**
+     * What the server said about the most recent statement it refused.
+     *
+     * @var string
+     */
+    protected $last_query_error = '';
+
+    /**
+     * What the server said about the most recent statement it refused.
+     *
+     * Empty when nothing has failed, and NOT cleared on success, so read it
+     * immediately after the call that answered false. It exists because the
+     * drivers report every kind of refusal the same way -- as false -- and a
+     * caller that wants to explain one otherwise has to guess. A message
+     * asserting a cause nobody checked is worse than one that admits it does
+     * not know.
+     *
+     * @return string
+     */
+    public function lastQueryError() {
+
+        return $this->last_query_error;
+    }
+
+    /**
+     * Whether the most recent refused statement was stopped by a key or
+     * foreign key: the outcome a check-then-insert race expects.
+     *
+     * @var bool
+     */
+    protected $last_query_was_constraint_violation = false;
+
+    /**
+     * Whether the most recent refused statement was stopped by a key or foreign
+     * key. Like lastQueryError(), not cleared on success: read it immediately
+     * after the call that answered false.
+     *
+     * @return bool
+     */
+    public function lastQueryWasConstraintViolation() {
+
+        return $this->last_query_was_constraint_violation;
+    }
+
+    /**
+     * How many statements have been refused in this process.
+     *
+     * A read that answers no row and a read that failed both come back empty;
+     * comparing this before and after the call is how a caller tells them
+     * apart without a second query.
+     *
+     * @return int
+     */
+    public function queryErrorCount() {
+
+        return self::$query_error_count;
+    }
+
+    /**
      * Report a statement the database refused.
      *
-     * This used to be $this->e->debug(), which under the production error
-     * handler is not written anywhere -- so a refused write produced NOTHING.
-     * That is how a strict sql_mode silently dropped page views on a live
-     * installation: the INSERT failed, the failure propagated as a false return
-     * that the tracking path does not inspect, and no log line existed to
-     * contradict the impression that everything was fine.
-     *
-     * Verified against the production handler: notice, warning and error are
-     * written; debug is not.
+     * At notice or above, because the production error handler writes notice,
+     * warning and error and drops debug -- and a refused write on the tracking
+     * path returns a false nothing inspects, so the log line is the only trace.
      *
      * The query is truncated because some of them are enormous, and the error
      * message is what identifies the problem -- the SQL is context. The full
@@ -201,12 +243,15 @@ class Db extends \OWA\Core\Base {
      *
      * @param string $message  what the database said
      * @param string $sql      the statement it refused
+     * @param bool   $is_constraint_violation  a key or foreign key stopped it
      * @return void
      */
     protected function logQueryError( $message, $sql, $is_constraint_violation = false ) {
 
-        // Full detail for development, unconditionally: this is the level that
-        // was already being used, so nothing that worked before is lost.
+        $this->last_query_error = (string) $message;
+        $this->last_query_was_constraint_violation = (bool) $is_constraint_violation;
+
+        // Full detail for development, unconditionally.
         $this->e->debug( sprintf( 'A database error occurred. Error: %s. Query: %s', $message, $sql ) );
 
         self::$query_error_count++;
@@ -257,20 +302,29 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    function __construct($db_host, $db_port, $db_name, $db_user, $db_password, $open_new_connection = true, $persistant = false) {
+    /**
+     * @param string $db_host
+     * @param int|string|null $db_port  empty for the server's default
+     * @param string $db_name
+     * @param string $db_user
+     * @param string $db_password
+     * @param bool   $open_new_connection unused; kept for drivers that implement this signature
+     * @param bool   $persistant
+     */
+    public function __construct($db_host, $db_port, $db_name, $db_user, $db_password, $open_new_connection = true, $persistant = false) {
 
-        $this->connectionParams = array('host' => $db_host,
+        $this->connectionParams = ['host' => $db_host,
                                         'port' => $db_port,
                                          'user' => $db_user,
                                          'password' => $db_password,
                                          'name' => $db_name,
                                          'open_new_connection' => $open_new_connection,
-                                         'persistant' => $persistant);
+                                         'persistant' => $persistant];
                                                                           
         parent::__construct();
     }
 
-    function __destruct() {
+    public function __destruct() {
 
         if ( $this->isConnectionEstablished() ) {
 
@@ -278,13 +332,22 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    function connect() {
+    /**
+     * Open the connection. The base class has no transport.
+     *
+     * @return bool
+     */
+    public function connect() {
 
 
         return false;
     }
 
-    /** While true, a failed connect logs nothing: canConnect() is asking. */
+    /**
+     * While true, a failed connect logs nothing: canConnect() is asking.
+     *
+     * @var bool
+     */
     protected $quiet_connect = false;
 
     /**
@@ -301,7 +364,7 @@ class Db extends \OWA\Core\Base {
      *
      * @return bool
      */
-    function canConnect() {
+    public function canConnect() {
 
         $this->quiet_connect = true;
 
@@ -319,7 +382,11 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    /** Log a failed connect, unless canConnect() is asking. */
+    /**
+     * Log a failed connect, unless canConnect() is asking.
+     *
+     * @return void
+     */
     protected function connectFailed() {
 
         if ( ! $this->quiet_connect ) {
@@ -328,34 +395,35 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    function pconnect() {
+    /**
+     * Close the connection. The base class has none to close.
+     *
+     * @return bool|void
+     */
+    public function close() {
 
         return false;
     }
 
-    function close() {
-
-        return false;
-    }
-
-    function isConnectionEstablished() {
+    /**
+     * @return bool
+     */
+    public function isConnectionEstablished() {
 
         return $this->connection_status;
     }
 
-    function getConnectionParam($name) {
+    /**
+     * @param  string $name a key of $connectionParams
+     * @return int|string|bool|void|null the value; nothing for a name that is not one
+     */
+    public function getConnectionParam($name) {
 
         if (array_key_exists($name, $this->connectionParams)) {
             return $this->connectionParams[$name];
         }
     }
 
-    /**
-     * Prepare string
-     *
-     * @param string $string
-     * @return string
-     */
     /**
      * Record a value for binding and return the placeholder that stands for it.
      *
@@ -367,21 +435,11 @@ class Db extends \OWA\Core\Base {
      * @param mixed $value
      * @return string
      */
-    function bindValue( $value ) {
+    public function bindValue( $value ) {
 
-        // NULL is bound as a real SQL NULL.
-        //
-        // The escaping path could not do this: prepare( null ) returned null and
-        // sprintf( "'%s'", null ) produced '', so every unset value was written
-        // as an empty string and a permissive sql_mode coerced that to 0 in a
-        // numeric column. That is the coercion the strict-mode work exists to
-        // remove -- under STRICT_ALL_TABLES the same write is rejected outright
-        // with "Incorrect integer value: '' for column ...".
-        //
-        // Writing NULL means callers must stop relying on the coercion. The one
-        // that did is owa_queue_item.not_before_timestamp, whose due check now
-        // reads a missing value as "due now" rather than depending on '' having
-        // silently become 0. See DbEventQueue::getNextItems().
+        // NULL is bound as a real SQL NULL, not as '': under STRICT_ALL_TABLES an
+        // empty string in a numeric column is refused, and a permissive sql_mode would
+        // coerce it to 0.
         $this->_bindings[] = $value;
 
         return '?';
@@ -395,63 +453,82 @@ class Db extends \OWA\Core\Base {
      * generateSelectQuerySql() is public and the parity tests use it that way.
      * Without this, bindings from a discarded statement would prepend
      * themselves to the next one.
+     *
+     * @return void
      */
-    function resetBindings() {
+    public function resetBindings() {
 
-        $this->_bindings = array();
+        $this->_bindings = [];
     }
 
-    function getBindings() {
+    /**
+     * @return list<mixed> the values bindValue() was given, in order
+     */
+    public function getBindings() {
 
         return $this->_bindings;
     }
 
-    function prepare_string($string) {
+    /**
+     * Placeholders for an IN list of $count bound values: "?, ?, ?". A list
+     * needs at least one value; IN () is not SQL.
+     *
+     * @param int $count
+     * @return string
+     */
+    public static function placeholders( $count ) {
 
-        $chars = array("\t", "\n");
-        return str_replace($chars, " ", $string);
+        $count = (int) $count;
+
+        if ( $count < 1 ) {
+
+            throw new \InvalidArgumentException( 'An IN list needs at least one value.' );
+        }
+
+        return implode( ', ', array_fill( 0, $count, '?' ) );
     }
 
     /**
-     * Starts the query microtimer
-     *
+     * @param  string|array{0: string, 1: string} $name a column or expression, or [it, alias]
+     * @param  string $as
+     * @return void
      */
-    function _timerStart() {
-
-        $this->_start_time = microtime(true);
-        return;
-    }
-
-    /**
-     * Ends the query microtimer and populates $this->_total_time
-     *
-     */
-    function _timerEnd() {
-
-        $endtime = microtime(true);
-        $this->_total_time = number_format($endtime - $this->_start_time, 6);
-
-        return;
-
-    }
-
-    function selectColumn($name, $as = '') {
+    public function selectColumn($name, $as = '') {
 
         if (is_array($name)) {
             $as = $name[1];
             $name = $name[0];
         }
 
-        $this->_sqlParams['select_values'][] = array('name' => $name, 'as' => $as);
+        $this->_sqlParams['select_values'][] = ['name' => $name, 'as' => $as];
 
         return;
     }
 
-    function select($name, $as = '') {
-        return $this->selectColumn($name, $as = '');
+    /**
+     * selectColumn().
+     *
+     * @param  string|array{0: string, 1: string} $name
+     * @param  string $as
+     * @return void
+     */
+    public function select($name, $as = '') {
+        $this->selectColumn($name, $as);
     }
 
-    function where($name, $value, $operator = '=') {
+    /**
+     * A condition on $name. One per name replaces the last, unless $key sets it
+     * apart: a second condition on the same column (ResultSetManager, a
+     * dimension filtered twice in one request) passes its own key, and both
+     * apply. The clause is built from 'name', never the key.
+     *
+     * @param  string $name
+     * @param  ConstraintValue $value  a list for 'in'; ['start' => .., 'end' => ..] for 'between'
+     * @param  string $operator  one of ALLOWED_OPERATORS
+     * @param  string|null $key
+     * @return void
+     */
+    public function where($name, $value, $operator = '=', $key = null) {
 
         if ( ! \OWA\Core\Lib::isEmpty( $value ) ) {
 
@@ -460,11 +537,35 @@ class Db extends \OWA\Core\Base {
                 $value = '';
             }
 
-            $this->_sqlParams['where'][$name] = array('name' => $name, 'value' => $value, 'operator' => $operator);
+            $this->_sqlParams['where'][ $key ?? $name ] = ['name' => $name, 'value' => $value, 'operator' => $operator];
         }
     }
 
-    function having($name, $value, $operator = '=') {
+    /**
+     * A WHERE condition written as SQL, for one the operators cannot say. The
+     * SQL is the caller's own, never a request's; $bindings are its values, in
+     * the order of its placeholders.
+     *
+     * @param string $key
+     * @param string $sql
+     * @param Bindings $bindings
+     * @return void
+     */
+    public function whereSql( $key, $sql, array $bindings = [] ) {
+
+        $this->_sqlParams['where'][ $key ] = [ 'name' => $sql, 'value' => $bindings, 'operator' => 'sql', 'sql' => true ];
+    }
+
+    /**
+     * As where(), for a metric.
+     *
+     * @param  string $name
+     * @param  ConstraintValue $value
+     * @param  string $operator
+     * @param  string|null $key
+     * @return void
+     */
+    public function having($name, $value, $operator = '=', $key = null) {
 
         if ( ! \OWA\Core\Lib::isEmpty( $value ) ) {
 
@@ -473,65 +574,68 @@ class Db extends \OWA\Core\Base {
                 $value = '';
             }
 
-            $this->_sqlParams['having'][$name] = array('name' => $name, 'value' => $value, 'operator' => $operator);
+            $this->_sqlParams['having'][ $key ?? $name ] = ['name' => $name, 'value' => $value, 'operator' => $operator];
         }
     }
 
-    function multiWhere($where_array = array()) {
-
-        if (!empty($where_array)):
-
-            foreach ($where_array as $k => $v) {
-                if ( ! \OWA\Core\Lib::isEmpty($v) ):
-
-                    if (empty($v['operator'])):
-                        $v['operator'] = '=';
-                    endif;
-
-                    $this->_sqlParams['where'][$k] = array('name' => $k, 'value' => $v['value'], 'operator' => $v['operator']);
-                endif;
-            }
-
-        endif;
-    }
-
-    function groupBy($col) {
+    /**
+     * @param  string $col
+     * @return void
+     */
+    public function groupBy($col) {
 
         $this->_sqlParams['groupby'][] = $col;
         return;
     }
 
-    function orderBy($col, $flag = '') {
+    /**
+     * @param  string $col
+     * @param  string $flag ASC or DESC; anything else is the default direction
+     * @return void
+     */
+    public function orderBy($col, $flag = '') {
 
-        $this->_sqlParams['orderby'][] = array($col, $flag);
+        $this->_sqlParams['orderby'][] = [$col, $flag];
         return;
     }
 
-    function order($flag) {
-
-        $this->_sqlParams['order'] = $flag;
-        return;
-    }
-
-    function limit($value) {
+    /**
+     * @param  int|string $value
+     * @return void
+     */
+    public function limit($value) {
 
         $this->_sqlParams['limit'] = $value;
         return;
     }
 
-    function offset($value) {
+    /**
+     * @param  int|string $value
+     * @return void
+     */
+    public function offset($value) {
 
         $this->_sqlParams['offset'] = $value;
         return;
     }
 
-    function set($name, $value) {
+    /**
+     * @param  string $name
+     * @param  mixed  $value  bound as given
+     * @return void
+     */
+    public function set($name, $value) {
 
-        $this->_sqlParams['set_values'][] = array('name' => $name, 'value' => $value);
+        $this->_sqlParams['set_values'][] = ['name' => $name, 'value' => $value];
         return;
     }
 
-    function executeQuery() {
+    /**
+     * Run the statement built.
+     *
+     * @return list<Row>|QueryResult|null  get_results() for a select, query() otherwise
+     */
+    public function executeQuery() {
 
         switch($this->_sqlParams['query_type']) {
 
@@ -557,24 +661,43 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    function getAllRows() {
+    /**
+     * @return list<Row>|null  null for no rows
+     */
+    public function getAllRows() {
 
          return $this->_selectQuery();
     }
 
-    function getOneRow() {
+    /**
+     * @return Row|null
+     */
+    public function getOneRow() {
 
         $this->limit(1);
         $ret = $this->_selectQuery();
         return (is_array($ret) && isset($ret[0])) ? $ret[0] : null;
-        //return is_null($ret)?null:$ret[0];
     }
 
-    function _setSql($sql) {
+    /**
+     * @param  string $sql
+     * @return void
+     */
+    public function _setSql($sql) {
         $this->_sql_statement = $sql;
     }
 
-    function selectFrom($name, $as = '') {
+    /**
+     * $bindings are the values of a subselect's placeholders, in order. They
+     * are bound when the FROM clause is generated, so they take their place
+     * between the select list's and the WHERE clause's.
+     *
+     * @param  string|array{0: string, 1: string} $name a table or a subselect, or [it, alias]
+     * @param  string $as
+     * @param  Bindings $bindings
+     * @return void
+     */
+    public function selectFrom($name, $as = '', array $bindings = []) {
 
         if (is_array($name)) {
             $as = $name[1];
@@ -582,36 +705,56 @@ class Db extends \OWA\Core\Base {
         }
 
         $this->_sqlParams['query_type'] = 'select';
-        $this->_sqlParams['from'][$name] = array('name' => $name, 'as' => $as);
+        $this->_sqlParams['from'][$name] = ['name' => $name, 'as' => $as, 'bindings' => $bindings];
     }
 
-    function from( $name, $as = '' ) {
+    /**
+     * @param  string|array{0: string, 1: string} $name
+     * @param  string $as
+     * @param  Bindings $bindings
+     * @return void
+     */
+    public function from( $name, $as = '', array $bindings = [] ) {
 
-        return $this->selectFrom( $name, $as );
+        $this->selectFrom( $name, $as, $bindings );
     }
 
-    function insertInto($table) {
+    /**
+     * @param  string $table
+     * @return void
+     */
+    public function insertInto($table) {
 
         $this->_sqlParams['query_type'] = 'insert';
         $this->_sqlParams['table'] = $table;
     }
 
-    function deleteFrom($table) {
+    /**
+     * @param  string $table
+     * @return void
+     */
+    public function deleteFrom($table) {
 
         $this->_sqlParams['query_type'] = 'delete';
         $this->_sqlParams['table'] = $table;
     }
 
-    function updateTable($table) {
+    /**
+     * @param  string $table
+     * @return void
+     */
+    public function updateTable($table) {
 
         $this->_sqlParams['query_type'] = 'update';
         $this->_sqlParams['table'] = $table;
     }
 
-    function _insertQuery() {
+    /**
+     * @return list<Row>|QueryResult|null  query()'s result
+     */
+    public function _insertQuery() {
 
         $this->resetBindings();
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
         $params = $this->_fetchSqlParams('set_values');
 
         $count = count($params);
@@ -636,16 +779,16 @@ class Db extends \OWA\Core\Base {
 
             endif;
         }
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
         $this->_setSql(sprintf(OWA_SQL_INSERT_ROW, $this->_sqlParams['table'], $sql_cols, $sql_values));
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
         $ret = $this->_query();
-        \OWA\Core\CoreAPI::profile($this, __FUNCTION__, __LINE__);
         return $ret;
 
     }
 
-    function generateSelectQuerySql() {
+    /**
+     * @return string
+     */
+    public function generateSelectQuerySql() {
 
         $this->resetBindings();
 
@@ -689,7 +832,10 @@ class Db extends \OWA\Core\Base {
         return $sql;
     }
 
-    function _selectQuery() {
+    /**
+     * @return list<Row>|QueryResult|null  get_results()'s result
+     */
+    public function _selectQuery() {
 
         $this->generateSelectQuerySql();
         return $this->_query();
@@ -697,7 +843,10 @@ class Db extends \OWA\Core\Base {
     }
 
 
-    function _updateQuery() {
+    /**
+     * @return list<Row>|QueryResult|null  query()'s result; false when refused
+     */
+    public function _updateQuery() {
 
         if ( $this->refusesUnfiltered( 'UPDATE' ) ) {
 
@@ -718,9 +867,6 @@ class Db extends \OWA\Core\Base {
 
         foreach ($params as $k => $v) {
 
-            //$sql_cols = $sql_cols.$key;
-            //$sql_values = $sql_values."'".$this->prepare($value)."'";
-
             // Add commas
             if ($i != 0):
 
@@ -738,7 +884,10 @@ class Db extends \OWA\Core\Base {
         return $this->_query();
     }
 
-    function _deleteQuery() {
+    /**
+     * @return list<Row>|QueryResult|null  query()'s result; false when refused
+     */
+    public function _deleteQuery() {
 
         if ( $this->refusesUnfiltered( 'DELETE' ) ) {
 
@@ -752,18 +901,11 @@ class Db extends \OWA\Core\Base {
         return $this->_query();
     }
 
-    function rawQuery($sql) {
-
-        $this->_setSql($sql);
-
-        return $this->_query();
-    }
-
     /**
      * A built DELETE or UPDATE with no WHERE is refused.
      *
      * where() drops a condition whose value is empty, so a caller passing an
-     * empty id built `DELETE FROM owa_user` and emptied the table. Every caller
+     * empty id would build `DELETE FROM owa_user` and empty the table. Every caller
      * of deleteFrom() and updateTable() means to touch some rows, never all.
      * The builder is reset, as after a query.
      *
@@ -779,16 +921,20 @@ class Db extends \OWA\Core\Base {
 
         \OWA\Core\CoreAPI::notice( sprintf( 'Refusing %s on %s with no WHERE clause, from %s.',
             $verb, $this->_sqlParams['table'] ?? '(no table)',
-            \OWA\Core\Lib::callSiteOutside( array( 'Db.php', 'Entity.php' ) ) ) );
+            \OWA\Core\Lib::callSiteOutside( [ 'Db.php', 'Entity.php' ] ) ) );
 
         $this->_sql_statement = '';
-        $this->_sqlParams = array();
+        $this->_sqlParams = [];
         $this->resetBindings();
 
         return true;
     }
 
-    function _fetchSqlParams($sql_params_name) {
+    /**
+     * @param  string $sql_params_name  a clause's key in $_sqlParams
+     * @return mixed  the clause's parts as stored, a different shape per clause; false when empty
+     */
+    public function _fetchSqlParams($sql_params_name) {
 
         if (array_key_exists($sql_params_name, $this->_sqlParams)):
             if (!empty($this->_sqlParams[$sql_params_name])):
@@ -801,7 +947,10 @@ class Db extends \OWA\Core\Base {
         endif;
     }
 
-    function _makeWhereClause() {
+    /**
+     * @return string|void  nothing with no conditions
+     */
+    public function _makeWhereClause() {
 
         $params = $this->_fetchSqlParams('where');
 
@@ -811,7 +960,10 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    function _makeHavingClause() {
+    /**
+     * @return string|void  nothing with no conditions
+     */
+    public function _makeHavingClause() {
 
         $params = $this->_fetchSqlParams('having');
 
@@ -828,13 +980,18 @@ class Db extends \OWA\Core\Base {
      * already: a row with no value genuinely does not equal, exceed or precede
      * anything.
      */
-    const NULL_TOLERANT_OPERATORS = array( '!=', '!~', '!@' );
+    const NULL_TOLERANT_OPERATORS = [ '!=', '!~', '!@' ];
 
     /**
      * Widen a comparison so a row holding no value satisfies it.
      *
      * Returns the expression untouched when tolerance does not apply, so the
      * call sites read the same whether or not the operator negates.
+     *
+     * @param  bool   $apply
+     * @param  string $name
+     * @param  string $expression
+     * @return string
      */
     protected function tolerateNull( $apply, $name, $expression ) {
 
@@ -843,14 +1000,32 @@ class Db extends \OWA\Core\Base {
             return $expression;
         }
 
-        return sprintf( '( %s OR %s IS NULL )', $expression, $this->prepare( $name ) );
+        return sprintf( '( %s OR %s IS NULL )', $expression, $name );
     }
 
     /**
-     *  Generates the SQL constraint string
-     *  @type string    'WHERE' || 'HAVING'
+     * Generates the SQL constraint string.
+     *
+     * @param string $type 'WHERE' or 'HAVING'
+     *
+     * WHY THE OPERAND IS NOT ESCAPED.
+     *
+     * It is not a value. It is a column name, an expression a dimension
+     * declared, or the SQL a metric generates for itself -- resolved through
+     * the registry before it ever arrives, which is the boundary that keeps a
+     * request from naming an arbitrary column. Only $v['value'] comes from
+     * outside, and that is bound.
+     *
+     * Escaping an IDENTIFIER protects nothing -- an attacker who could choose
+     * the operand would not need a quote to do damage -- and corrupts every
+     * operand that legitimately contains one: a metric with a condition
+     * generates `sum(CASE WHEN event_type = 'page_view' ...)`, and a dimension
+     * built from several columns carries its separators as string literals.
+     *
+     * @param  array<string, Constraint>|false $params
+     * @return string|void  nothing with no conditions
      */
-    function _makeConstraintClause( $type, $params ) {
+    public function _makeConstraintClause( $type, $params ) {
          
         if ( ! empty( $params ) ) {
 
@@ -860,15 +1035,38 @@ class Db extends \OWA\Core\Base {
             $constraint = $type.' ';
 
             foreach ($params as $k => $v) {
-                \OWA\Core\CoreAPI::debug($v);
+
+                // whereSql(): its placeholders are in the SQL, so its values bind here, in order.
+                if ( ! empty( $v['sql'] ) ) {
+
+                    foreach ( $v['value'] as $value ) {
+
+                        $this->bindValue( $value );
+                    }
+
+                    $constraint .= '( ' . $v['name'] . ' )';
+
+                    if ( $i < $count - 1 ) {
+
+                        $constraint .= ' AND ';
+                    }
+
+                    $i++;
+
+                    continue;
+                }
 
                 $op = strtolower( $v['operator'] );
 
+                /*
+                 * A disallowed operator matches nothing. Skipped, it left the
+                 * AND written for it dangling ("WHERE a = 1 AND ", or a bare
+                 * "WHERE "), and dropping it from a working clause would widen
+                 * the statement it filters.
+                 */
                 if ( ! in_array( $op, self::ALLOWED_OPERATORS, true ) ) {
                     \OWA\Core\CoreAPI::debug( sprintf( 'Refusing constraint with disallowed operator: %s', $v['operator'] ) );
-                    // still bump the counter so the AND-join positions stay correct
-                    $i++;
-                    continue;
+                    $op = 'none';
                 }
 
                 /*
@@ -897,39 +1095,73 @@ class Db extends \OWA\Core\Base {
 
                 switch ( $op ) {
 
+                    case 'none':
+                        $constraint .= '1 = 0';
+                        break;
+
                     case '==':
-                        $constraint .= sprintf("%s = %s", $this->prepare( $v['name'] ), $this->bindValue( $v['value'] ) );
+                        $constraint .= sprintf("%s = %s", $v['name'], $this->bindValue( $v['value'] ) );
                         break;
 
                     case 'between':
-                        $constraint .= sprintf("%s BETWEEN %s AND %s", $this->prepare( $v['name'] ), $this->bindValue( $v['value']['start'] ), $this->bindValue( $v['value']['end'] ) );
+                        $constraint .= sprintf("%s BETWEEN %s AND %s", $v['name'], $this->bindValue( $v['value']['start'] ), $this->bindValue( $v['value']['end'] ) );
+                        break;
+
+                    // Each value bound. An empty list matches nothing rather
+                    // than everything (where() already drops an empty value).
+                    case 'in':
+                        $values = array_values( (array) $v['value'] );
+                        $constraint .= $values
+                            ? sprintf( '%s IN (%s)', $v['name'], implode( ', ', array_map( [ $this, 'bindValue' ], $values ) ) )
+                            : '1 = 0';
                         break;
 
                     case '=~':
-                        $constraint .= sprintf("%s %s %s", $this->prepare( $v['name'] ), OWA_SQL_REGEXP, $this->bindValue( $v['value'] ) );
+                        $constraint .= sprintf("%s %s %s", $v['name'], OWA_SQL_REGEXP, $this->bindValue( $v['value'] ) );
+                        break;
+
+                    /*
+                     * THE EMPTY TEST. Unary: the value is ignored. Empty is NULL
+                     * or '', the two states "(not set)" labels. notempty is not
+                     * null-tolerant -- excluding unset rows is all it is for.
+                     */
+                    case 'empty':
+                        $constraint .= sprintf( "( %1\$s IS NULL OR %1\$s = '' )", $v['name'] );
+                        break;
+
+                    case 'notempty':
+                        $constraint .= sprintf( "( %1\$s IS NOT NULL AND %1\$s <> '' )", $v['name'] );
+                        break;
+
+                    case 'null':
+                        $constraint .= sprintf( '%s IS NULL', $v['name'] );
+                        break;
+
+                    case 'notnull':
+                        $constraint .= sprintf( '%s IS NOT NULL', $v['name'] );
                         break;
 
                     case '!~':
                         $constraint .= $this->tolerateNull( $tolerateNull, $v['name'],
-                            sprintf("%s %s %s",$this->prepare( $v['name'] ), OWA_SQL_NOTREGEXP, $this->bindValue( $v['value'] ) ) );
+                            sprintf("%s %s %s",$v['name'], OWA_SQL_NOTREGEXP, $this->bindValue( $v['value'] ) ) );
                         break;
 
                     case '=@':
                         // Dialect-owned, like =~ and !~ above: the expression
                         // for "contains" is not the same SQL everywhere.
-                        $constraint .= sprintf( OWA_SQL_CONTAINS, $this->bindValue( $v['value'] ), $this->prepare( $v['name'] ) );
+                        $constraint .= sprintf( OWA_SQL_CONTAINS, $this->bindValue( $v['value'] ), $v['name'] );
                         break;
 
                     case '!@':
                         $constraint .= $this->tolerateNull( $tolerateNull, $v['name'],
-                            sprintf( OWA_SQL_NOT_CONTAINS, $this->bindValue( $v['value'] ), $this->prepare( $v['name'] ) ) );
+                            sprintf( OWA_SQL_NOT_CONTAINS, $this->bindValue( $v['value'] ), $v['name'] ) );
                         break;
 
                     default:
                         // $op has already been validated against ALLOWED_OPERATORS,
                         // so this covers '=', '!=', '>', '>=', '<', '<='.
                         $constraint .= $this->tolerateNull( $tolerateNull, $v['name'],
-                            sprintf("%s %s %s",$this->prepare( $v['name'] ), $op, $this->bindValue( $v['value'] ) ) );
+                            sprintf("%s %s %s",$v['name'], $op, $this->bindValue( $v['value'] ) ) );
                         break;
                 }
 
@@ -945,27 +1177,6 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    function join($type, $table, $as, $foreign_key, $primary_key = '') {
-
-        if (!$primary_key) {
-
-            if (!$as) {
-                    $as = $table;
-            }
-
-            $primary_key = $as.'.id';
-        }
-
-
-
-        $this->_sqlParams['joins'][$as] = array('type' => $type,
-                                             'table' => $table,
-                                             'as' => $as,
-                                             'foreign_key' => $foreign_key,
-                                             'primary_key' => $primary_key);
-
-    }
-
     /**
      * Escape a value for interpolation into a statement.
      *
@@ -974,22 +1185,15 @@ class Db extends \OWA\Core\Base {
      * driver knows. There is no correct database-agnostic version, so the base
      * class refuses rather than offering a plausible-looking one.
      *
-     * It used to offer Sanitize::stripSql(), which was not escaping at all: it
-     * deleted parentheses, commas, and any word matching a list of SQL keywords
-     * from the value. That is not a defence -- values were already escaped by
-     * the real drivers -- and it silently corrupted data whenever it was
-     * reached. It ran on this installation's user agents for six months, giving
-     * every browser two identities and roughly quadrupling the cardinality of
-     * the user-agent dimension.
-     *
-     * A third-party driver at plugins/db/ that reaches this is not escaping its
+     * A third-party driver that reaches this is not escaping its
      * values, which is a defect worth hearing about immediately rather than
      * discovering later.
      *
-     * @param string $string
+     * @param string|null $string
+     * @return string|null
      * @throws \RuntimeException always
      */
-    function prepare ( $string ) {
+    public function prepare ( $string ) {
 
         throw new \RuntimeException( sprintf(
             '%s does not implement prepare(). A database driver must escape values itself, '
@@ -999,41 +1203,10 @@ class Db extends \OWA\Core\Base {
         ) );
     }
 
-    function _makeJoinClause() {
-
-        $params = $this->_fetchSqlParams('joins');
-
-        if (!empty($params)):
-
-            $join_clause = '';
-
-            foreach ($params as $k => $v) {
-
-                if (!empty($v['as'])):
-                    $join_clause .= sprintf(" %s %s AS %s ON %s = %s", $v['type'],
-                                                                 $v['table'],
-                                                                 $v['as'],
-                                                                 $v['foreign_key'],
-                                                                 $v['primary_key']);
-                else:
-                    $join_clause .= sprintf(" %s %s ON %s = %s", $v['type'],
-                                                                 $v['table'],                                                                                                                          $v['foreign_key'],
-                                                                 $v['primary_key']);
-                endif;
-
-
-
-            }
-
-            return $join_clause;
-
-        else:
-            return;
-        endif;
-
-    }
-
-    function _makeFromClause() {
+    /**
+     * @return string|false  false with no table
+     */
+    public function _makeFromClause() {
 
         $from = '';
         $i = 0;
@@ -1046,6 +1219,11 @@ class Db extends \OWA\Core\Base {
             foreach ($params as $k => $v) {
 
                 $from .= $v['name'];
+
+                foreach ( $v['bindings'] ?? [] as $value ) {
+
+                    $this->bindValue( $value );
+                }
 
                 // Add as
                 if (!empty($v['as'])):
@@ -1065,8 +1243,6 @@ class Db extends \OWA\Core\Base {
 
             }
 
-            $from .= $this->_makeJoinClause();
-
             return $from;
         else:
             $this->e->debug("No SQL FROM params set.");
@@ -1075,7 +1251,10 @@ class Db extends \OWA\Core\Base {
 
     }
 
-    function _makeGroupByClause() {
+    /**
+     * @return string|void
+     */
+    public function _makeGroupByClause() {
 
         $params = $this->_fetchSqlParams('groupby');
 
@@ -1090,25 +1269,20 @@ class Db extends \OWA\Core\Base {
 
     }
 
-    function _makeOrderByClause() {
+    /**
+     * @return string|void
+     */
+    public function _makeOrderByClause() {
 
         $sorts = $this->_fetchSqlParams('orderby');
-        //print_r($sorts);
         if (!empty($sorts)) {
-
-            $order = $this->_fetchSqlParams('order');
 
             $i = 1;
             $sort_string = '';
             $count = count($sorts);
             foreach ($sorts as $sort) {
 
-                // needed for backwards compatibility.
-                if (!isset($sort[1])) {
-                    $sort[1] = $order;
-                }
-                
-                if ( ! $this->isValidSortDirectionValue( $sort[1] ) ) {
+                if ( ! isset( $sort[1] ) || ! $this->isValidSortDirectionValue( $sort[1] ) ) {
                     
                     $sort[1] = $this->getDefaultSortDirection();
                 }
@@ -1129,7 +1303,10 @@ class Db extends \OWA\Core\Base {
         }
     }
 
-    function _makeLimitClause() {
+    /**
+     * @return string|void
+     */
+    public function _makeLimitClause() {
 
         $param = $this->_fetchSqlParams('limit');
 
@@ -1147,7 +1324,10 @@ class Db extends \OWA\Core\Base {
 
     }
 
-    function _makeOffsetClause() {
+    /**
+     * @return string|void
+     */
+    public function _makeOffsetClause() {
 
         $param = $this->_fetchSqlParams('offset');
 
@@ -1161,37 +1341,11 @@ class Db extends \OWA\Core\Base {
 
 
     /**
-     * Creates a delimited value list from an array or arrays.
-     *
+     * @param  list<string>|string $values  a string is returned as it is
+     * @param  string $delimiter
+     * @return string
      */
-    function _makeDelimitedValueListArray($values, $delimiter = ', ', $inner_delimiter = ' ') {
-
-        $items = '';
-        $i = 0;
-        $count = count($values);
-
-        //print_r($values);
-
-        foreach ($values as $k) {
-
-            $items .= implode($inner_delimiter, $k);
-
-            // Add commas
-            if ($i < $count - 1):
-
-                $items .= $delimiter;
-
-            endif;
-
-            $i++;
-
-        }
-
-        return $items;
-
-    }
-
-    function _makeDelimitedValueList($values, $delimiter = ', ') {
+    public function _makeDelimitedValueList($values, $delimiter = ', ') {
 
         $items = '';
         $i = 0;
@@ -1224,7 +1378,14 @@ class Db extends \OWA\Core\Base {
 
     }
 
-    function _query() {
+    /**
+     * Run the statement built, by its query type, and reset the builder.
+     *
+     * @return list<Row>|QueryResult|null  null when no query type was set
+     */
+    public function _query() {
+
+        $ret = null;
 
         switch($this->_sqlParams['query_type']) {
 
@@ -1235,11 +1396,6 @@ class Db extends \OWA\Core\Base {
             case 'select':
 
                 $ret = $this->get_results($this->_sql_statement, $this->_bindings);
-
-                if (array_key_exists('result_format', $this->_sqlParams)):
-                    $ret = $this->_formatResults($ret);
-                endif;
-
                 break;
 
             case 'update':
@@ -1254,94 +1410,60 @@ class Db extends \OWA\Core\Base {
 
         $this->_last_sql_statement = $this->_sql_statement;
         $this->_sql_statement = '';
-        $this->_sqlParams = array();
+        $this->_sqlParams = [];
         $this->resetBindings();
         return $ret;
-
-    }
-
-    function removeNs($string, $ns = '') {
-
-        if (empty($ns)):
-            $ns = $this->config['ns'];
-        endif;
-
-        $ns_len = strlen($ns);
-        return substr($string, $ns_len);
-
-    }
-
-    function setFormat($value) {
-
-        $this->_sqlParams['result_format'] = $value;
-        return;
-    }
-
-    function _formatResults($results) {
-
-        switch ($this->_sqlParams['result_format']) {
-
-                case "single_array":
-                    return $results[0];
-                    break;
-                case "single_row":
-                    return $results[0];
-                    break;
-                case "inverted_array":
-                    return \OWA\Core\Lib::deconstruct_assoc($results);
-                    break;
-                default:
-                    return $results;
-                    break;
-        }
 
     }
 
         /**
      * Drops a table
      *
+     * @param  string $table_name
+     * @return QueryResult
      */
-    function dropTable($table_name) {
+    public function dropTable($table_name) {
 
         return $this->query(sprintf(OWA_SQL_DROP_TABLE, $table_name));
 
     }
 
     /**
-     * Change table type
-     *
-     */
-    function alterTableType($table_name, $engine) {
-
-        return $this->query(sprintf(OWA_SQL_ALTER_TABLE_TYPE, $table_name, $engine));
-
-    }
-
-
-    /**
      * Rename a table
      *
+     * @param  string $table_name
+     * @param  string $new_table_name
+     * @return QueryResult
      */
-    function renameTable($table_name, $new_table_name) {
+    public function renameTable($table_name, $new_table_name) {
 
         return $this->query(sprintf(OWA_SQL_RENAME_TABLE, $table_name, $new_table_name));
     }
 
     /**
-     * Renames column
-     * idempotent
+     * Renames column. Fails when $old does not exist.
+     *
+     * @param  string $table_name
+     * @param  string $old
+     * @param  string $new
+     * @param  string $defs  the column's definition
+     * @return QueryResult
      */
-    function renameColumn($table_name, $old, $new, $defs) {
+    public function renameColumn($table_name, $old, $new, $defs) {
 
         return $this->query(sprintf(OWA_SQL_RENAME_COLUMN, $table_name, $old, $new, $defs));
     }
 
 
     /**
-     * Adds new column to table
-     * idempotent
+     * Adds new column to table. Fails when the column already exists.
+     *
+     * @param  string $table_name
+     * @param  string $column_name
+     * @param  string $column_definition
+     * @return QueryResult
      */
-    function addColumn($table_name, $column_name, $column_definition) {
+    public function addColumn($table_name, $column_name, $column_definition) {
 
         return $this->query(sprintf(OWA_SQL_ADD_COLUMN, $table_name, $column_name, $column_definition));
     }
@@ -1349,8 +1471,11 @@ class Db extends \OWA\Core\Base {
     /**
      * Drops a column from a table
      *
+     * @param  string $table_name
+     * @param  string $column_name
+     * @return QueryResult
      */
-    function dropColumn($table_name, $column_name) {
+    public function dropColumn($table_name, $column_name) {
 
         return $this->query(sprintf(OWA_SQL_DROP_COLUMN, $table_name, $column_name));
 
@@ -1359,8 +1484,12 @@ class Db extends \OWA\Core\Base {
     /**
      * Changes the definition of a column
      *
+     * @param  string $table_name
+     * @param  string $column_name
+     * @param  string $column_definition
+     * @return QueryResult
      */
-    function modifyColumn($table_name, $column_name, $column_definition) {
+    public function modifyColumn($table_name, $column_name, $column_definition) {
 
         return $this->query(sprintf(OWA_SQL_MODIFY_COLUMN, $table_name, $column_name, $column_definition));
     }
@@ -1372,10 +1501,13 @@ class Db extends \OWA\Core\Base {
      * comparison against information_schema needs the form GROUP_CONCAT
      * produces, so whitespace is removed. Returns an empty array if any part is
      * not a bare identifier, which is the caller's signal to refuse.
+     *
+     * @param  string $column_name
+     * @return list<string>
      */
     protected function normalizeIndexColumns( $column_name ) {
 
-        $cols = array();
+        $cols = [];
 
         foreach ( explode( ',', (string) $column_name ) as $col ) {
 
@@ -1383,7 +1515,7 @@ class Db extends \OWA\Core\Base {
 
             if ( ! preg_match( '/^[A-Za-z0-9_]+$/', $col ) ) {
 
-                return array();
+                return [];
             }
 
             $cols[] = $col;
@@ -1398,23 +1530,14 @@ class Db extends \OWA\Core\Base {
      * Schema introspection is driver-specific, so the driver answers this. A
      * driver that cannot introspect reports false, which preserves the old
      * add-unconditionally behaviour rather than silently skipping the index.
+     *
+     * @param  string $table_name
+     * @param  string $column_name  one column, or several comma-separated
+     * @return bool
      */
-    function indexExists( $table_name, $column_name ) {
+    public function indexExists( $table_name, $column_name ) {
 
         return false;
-    }
-
-    /**
-     * Every non-primary index on the OWA tables.
-     *
-     * Schema introspection is driver-specific. A driver that cannot introspect
-     * reports nothing, so callers see no indexes rather than a wrong answer.
-     *
-     * @return array
-     */
-    function listIndexes() {
-
-        return array();
     }
 
     /**
@@ -1422,7 +1545,7 @@ class Db extends \OWA\Core\Base {
      *
      * @return bool
      */
-    function supportsPartitioning() {
+    public function supportsPartitioning() {
 
         return false;
     }
@@ -1431,37 +1554,153 @@ class Db extends \OWA\Core\Base {
      * The partitions on a table. Nothing, where partitioning is unsupported.
      *
      * @param string $table_name
-     * @return array
+     * @return list<Partition>
      */
-    function listPartitions( $table_name ) {
+    public function listPartitions( $table_name ) {
 
-        return array();
+        return [];
     }
 
     /**
-     * The columns of a table's primary key. Unknown, without introspection.
+     * Whether a database exists. Unknown, without introspection.
+     *
+     * @param  string $name
+     * @return bool|null  null when it cannot be told
+     */
+    public function databaseExists( $name ) {
+
+        return null;
+    }
+
+    /**
+     * Create a database. Not supported without a dialect that can.
+     *
+     * @param  string $name
+     * @return bool
+     */
+    public function createDatabase( $name ) {
+
+        return false;
+    }
+
+    /**
+     * Drop a database. Not supported without a dialect that can.
+     *
+     * @param  string $name
+     * @return bool
+     */
+    public function dropDatabase( $name ) {
+
+        return false;
+    }
+
+    /**
+     * A SELECT's rows streamed from the server rather than held, one at a
+     * time. The connection can run nothing else until the rows are read, so
+     * a caller gives it a connection of its own (CoreAPI::dbFactory()). A
+     * failure, at the start or part way, is a refused statement
+     * (queryErrorCount()). A driver without streaming buffers, as
+     * get_result_iterator() does.
+     *
+     * @param string $sql with its values written in; nothing is bound
+     * @return \Generator<int, array<string, string|null>, mixed, void>
+     */
+    public function get_unbuffered_iterator( $sql ) {
+
+        foreach ( $this->get_result_iterator( $sql ) as $row ) {
+
+            yield $row;
+        }
+    }
+
+    /**
+     * The base tables whose names start with $prefix. None, without
+     * introspection; the dialect overrides it (cmd=backup).
+     *
+     * @param string $prefix
+     * @return list<string>
+     */
+    public function listTables( $prefix ) {
+
+        return [];
+    }
+
+    /**
+     * The columns an INSERT can write, column => binary, integer or text. None,
+     * without introspection.
      *
      * @param string $table_name
-     * @return string[]
+     * @return array<string, string>
      */
-    function getPrimaryKeyColumns( $table_name ) {
+    public function copyableColumns( $table_name ) {
 
-        return array();
+        return [];
     }
 
     /**
-     * Spare open-file slots on this server. Unknown, without introspection.
-     *
-     * @return int|null
+     * @param string $table_name
+     * @return list<string> the primary key's columns; none, without introspection
      */
-    function getPartitionBudget() {
+    public function primaryKeyColumns( $table_name ) {
+
+        return [];
+    }
+
+    /**
+     * @param string $table_name
+     * @return string|null the statement that creates the table; null, without a dialect that can say
+     */
+    public function createTableStatement( $table_name ) {
+
+        return null;
+    }
+
+    /**
+     * Run $fn in the session a dump is read in. As it is, without a dialect.
+     *
+     * @param callable $fn
+     * @return mixed $fn's result
+     */
+    public function withDumpSession( callable $fn ) {
+
+        return $fn();
+    }
+
+    /**
+     * Run $fn in one consistent snapshot. Unguarded, without a dialect.
+     *
+     * @param callable $fn
+     * @return mixed $fn's result
+     */
+    public function withConsistentSnapshot( callable $fn ) {
+
+        return $fn();
+    }
+
+    /**
+     * What a dump sets before and after its statements. Nothing, without a dialect.
+     *
+     * @return array{before: string, after: string}
+     */
+    public function dumpPreamble() {
+
+        return [ 'before' => '', 'after' => '' ];
+    }
+
+    /**
+     * A table's size as the server estimates it. Unknown, without introspection.
+     *
+     * @param string $table_name
+     * @return array{rows: int, bytes: int}|null
+     */
+    public function tableSize( $table_name ) {
 
         return null;
     }
 
     /**
      * The scheduler's lock table, resolved through the entity so the namespace
-     * prefix is not duplicated here.
+     * prefix is not duplicated here. Db\JobLocks reads it from here.
      *
      * @return string
      */
@@ -1471,12 +1710,7 @@ class Db extends \OWA\Core\Base {
     }
 
     /**
-     * Take a job lock. Fails, without raising, when someone already holds it.
-     *
-     * A plain INSERT: job_name is the primary key, so the database itself
-     * decides the race and the loser simply gets a falsy result. That is what
-     * makes this portable -- no advisory locks, no SELECT ... FOR UPDATE, no
-     * engine-specific syntax.
+     * Delegates to Db\JobLocks::insertJobLock().
      *
      * @param string $job_name
      * @param string $owner
@@ -1484,97 +1718,70 @@ class Db extends \OWA\Core\Base {
      * @param int    $expires_at
      * @return bool
      */
-    function insertJobLock( $job_name, $owner, $now, $expires_at ) {
+    public function insertJobLock( $job_name, $owner, $now, $expires_at ) {
 
-        return (bool) $this->query( sprintf(
-            "INSERT INTO %s (job_name, owner, acquired_at, expires_at) VALUES ('%s', '%s', %d, %d)",
-            $this->jobLockTable(),
-            $this->prepare( (string) $job_name ),
-            $this->prepare( (string) $owner ),
-            (int) $now,
-            (int) $expires_at
-        ) );
+        return $this->jobLocks()->insertJobLock( $job_name, $owner, $now, $expires_at );
     }
 
     /**
-     * Clear an abandoned lock for one job.
-     *
-     * Scoped to a genuinely expired row, so it can never disturb a live holder.
-     * This is the only thing that ever frees a lock left behind by a process
-     * that died -- there is no reaper and no timer.
+     * Delegates to Db\JobLocks::deleteJobLock().
      *
      * @param string $job_name
      * @param int    $now
      * @return bool
      */
-    function deleteJobLock( $job_name, $now ) {
+    public function deleteJobLock( $job_name, $now ) {
 
-        return (bool) $this->query( sprintf(
-            "DELETE FROM %s WHERE job_name = '%s' AND expires_at <= %d",
-            $this->jobLockTable(),
-            $this->prepare( (string) $job_name ),
-            (int) $now
-        ) );
+        return $this->jobLocks()->deleteJobLock( $job_name, $now );
     }
 
     /**
-     * Extend a lock we still hold.
-     *
-     * Scoped to the owner token: a run that has already been taken over must
-     * not be able to extend a lock it no longer owns.
+     * Delegates to Db\JobLocks::refreshJobLock().
      *
      * @param string $job_name
      * @param string $owner
      * @param int    $expires_at
      * @return bool
      */
-    function refreshJobLock( $job_name, $owner, $expires_at ) {
+    public function refreshJobLock( $job_name, $owner, $expires_at ) {
 
-        return (bool) $this->query( sprintf(
-            "UPDATE %s SET expires_at = %d WHERE job_name = '%s' AND owner = '%s'",
-            $this->jobLockTable(),
-            (int) $expires_at,
-            $this->prepare( (string) $job_name ),
-            $this->prepare( (string) $owner )
-        ) );
+        return $this->jobLocks()->refreshJobLock( $job_name, $owner, $expires_at );
     }
 
     /**
-     * Release a lock, but only our own.
-     *
-     * A job that overran its lease and was taken over finds its token no longer
-     * matches and deletes nothing, which is correct: a late finisher must not
-     * yank the lock from the run that replaced it.
+     * Delegates to Db\JobLocks::releaseJobLock().
      *
      * @param string $job_name
      * @param string $owner
      * @return bool
      */
-    function releaseJobLock( $job_name, $owner ) {
+    public function releaseJobLock( $job_name, $owner ) {
 
-        return (bool) $this->query( sprintf(
-            "DELETE FROM %s WHERE job_name = '%s' AND owner = '%s'",
-            $this->jobLockTable(),
-            $this->prepare( (string) $job_name ),
-            $this->prepare( (string) $owner )
-        ) );
+        return $this->jobLocks()->releaseJobLock( $job_name, $owner );
     }
 
     /**
-     * The lock row for a job, for reporting. Null when unheld.
+     * Delegates to Db\JobLocks::getJobLock().
      *
      * @param string $job_name
-     * @return array|null
+     * @return Row|null
      */
-    function getJobLock( $job_name ) {
+    public function getJobLock( $job_name ) {
 
-        $row = $this->get_row( sprintf(
-            "SELECT job_name, owner, acquired_at, expires_at FROM %s WHERE job_name = '%s'",
-            $this->jobLockTable(),
-            $this->prepare( (string) $job_name )
-        ) );
+        return $this->jobLocks()->getJobLock( $job_name );
+    }
 
-        return $row ? (array) $row : null;
+    /**
+     * The job locks this Db delegates to.
+     *
+     * A new one per call: one held here would make a cycle with the Db and
+     * hold off its __destruct().
+     *
+     * @return Db\JobLocks
+     */
+    private function jobLocks() {
+
+        return new \OWA\Core\Db\JobLocks( $this );
     }
 
     /**
@@ -1583,1742 +1790,685 @@ class Db extends \OWA\Core\Base {
      * @param string $table_name
      * @param string $partition
      * @param string $column
-     * @return array|null
+     * @return array{rows: int, min: string|null, max: string|null}|null
      */
-    function getPartitionContents( $table_name, $partition, $column = 'yyyymmdd' ) {
+    public function getPartitionContents( $table_name, $partition, $column = 'yyyymmdd' ) {
 
         return null;
     }
 
     /**
-     * Is this table partitioned?
+     * Delegates to Db\Partitions::isPartitioned().
      *
      * @param string $table_name
      * @return bool
      */
-    function isPartitioned( $table_name ) {
+    public function isPartitioned( $table_name ) {
 
-        return (bool) $this->listPartitions( $table_name );
+        return $this->partitions()->isPartitioned( $table_name );
     }
 
-    /**
-     * Where a month is cut, by day of month.
-     *
-     * Named for how many parts a month is divided into, never for a duration:
-     * months vary from 28 to 31 days, so any name carrying a day count would be
-     * wrong in some month. A third of January is 11 days and a third of
-     * February is 8; both are still a third of their month.
-     *
-     * Cutting only on days of the month is also what keeps every boundary
-     * aligned to a month start, which is what lets a granularity change rewrite
-     * one month at a time instead of the whole table.
-     */
-    /**
-     * Partitions per table beyond which an operation asks to be confirmed.
-     *
-     * Each partition is a file, and they are shared with every other table
-     * through innodb_open_files, which is typically 4,000. Past that limit
-     * MySQL closes and reopens tablespaces under load, which degrades
-     * everything on the instance, and metadata operations slow in proportion to
-     * the count. Quarter-month over a decade is 480 per table, so this is
-     * reachable without trying.
-     *
-     * It is a prompt, not a ceiling: force=1 is there for someone who has done
-     * the arithmetic.
-     */
-    const PARTITION_COUNT_LIMIT = 400;
+    /** The value of Db\Partitions::PARTITION_COUNT_LIMIT. */
+    const PARTITION_COUNT_LIMIT = \OWA\Core\Db\Partitions::PARTITION_COUNT_LIMIT;
+
+    /** The value of Db\Partitions::PARTITION_MONTHS_AHEAD. */
+    const PARTITION_MONTHS_AHEAD = \OWA\Core\Db\Partitions::PARTITION_MONTHS_AHEAD;
+
+    /** The value of Db\Partitions::CUBE_DAILY_MONTHS. */
+    const CUBE_DAILY_MONTHS = \OWA\Core\Db\Partitions::CUBE_DAILY_MONTHS;
+
+    /** The value of Db\Partitions::FACT_LOWER_BOUND_SLACK_DAYS. */
+    const FACT_LOWER_BOUND_SLACK_DAYS = \OWA\Core\Db\Partitions::FACT_LOWER_BOUND_SLACK_DAYS;
+
+    /** The value of Db\Partitions::PARTITION_CUTS. */
+    const PARTITION_CUTS = \OWA\Core\Db\Partitions::PARTITION_CUTS;
 
     /**
-     * How many whole future months of partitions to keep ahead of today.
-     *
-     * The catch-all exists so that a write past the last boundary is accepted
-     * rather than rejected, but anything landing in it cannot be dropped by a
-     * retention cutoff -- it has no upper bound, so it is never wholly older
-     * than any date. Keeping a year of partitions ahead means the catch-all
-     * stays empty in normal operation: every write finds a real bounded
-     * partition, retention reaches the date asked for, and the periodic top-up
-     * splits an empty catch-all, which is cheap. It also means a top-up that
-     * stops running has a year of slack before anything is affected.
-     */
-    const PARTITION_MONTHS_AHEAD = 12;
-
-    /**
-     * Days of slack on the lower bound used to prune per-session queries.
-     *
-     * See factLowerBound(). Sized empirically against observed anomalies, not
-     * from a known mechanism -- the one unexplained case measured in the field
-     * was two days.
-     */
-    const FACT_LOWER_BOUND_SLACK_DAYS = 30;
-
-    /**
-     * Day-of-month cut points per granularity, coarsest first.
-     *
-     * `daily` is listed last and is the only entry whose cuts a month can fail
-     * to carry -- cutsForMonth() clamps the 29th through 31st away in a short
-     * month, which is why anything comparing a table's boundaries against this
-     * list must compare against the clamped result and not against the constant.
-     *
-     * It is also the only one that changes the arithmetic of the lead. The lead
-     * is a count of MONTHS filled at the table's own granularity, so
-     * PARTITION_MONTHS_AHEAD of 12 is twelve partitions monthly and around 365
-     * daily -- past PARTITION_COUNT_LIMIT on its own, before any history. Daily
-     * is for a short lead over a short detail window (a rebuild horizon), not
-     * for a table kept daily the way the other three are kept.
-     */
-    const PARTITION_CUTS = array(
-        'monthly'       => array( 1 ),
-        'half-month'    => array( 1, 16 ),
-        'quarter-month' => array( 1, 8, 15, 22 ),
-        'daily'         => array(
-             1,  2,  3,  4,  5,  6,  7,  8,  9, 10,
-            11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-            21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
-            31,
-        ),
-    );
-
-    /**
-     * The upper boundary a table needs for a given lead of whole future months.
-     *
-     * Counted from the start of the current month, so the result does not move
-     * within a month: the current period plus the lead. Twelve months ahead of
-     * mid-August 2026 is 1 September 2027 -- September 2026 through August 2027
-     * being the twelve future months.
+     * Delegates to Db\Partitions::partitionLeadBoundary().
      *
      * @param int $months
      * @return string yyyymmdd
      */
-    static function partitionLeadBoundary( $months = self::PARTITION_MONTHS_AHEAD ) {
+    public static function partitionLeadBoundary( $months = self::PARTITION_MONTHS_AHEAD ) {
 
-        return date( 'Ymd', strtotime( date( 'Ym' ) . '01 +' . ( (int) $months + 1 ) . ' months' ) );
+        return \OWA\Core\Db\Partitions::partitionLeadBoundary( $months );
     }
 
     /**
-     * Is this a granularity we can partition by?
+     * Delegates to Db\Partitions::makeLeadRanges().
+     *
+     * @param int    $daily_months  how many of the leading months are daily
+     * @param string $granularity   the rest of the lead; the operator's choice
+     * @return PartitionRanges
+     */
+    public static function makeLeadRanges( $daily_months = 0, $granularity = 'monthly' ) {
+
+        return \OWA\Core\Db\Partitions::makeLeadRanges( $daily_months, $granularity );
+    }
+
+    /**
+     * Delegates to Db\Partitions::isPartitionGranularity().
      *
      * @param string $granularity
      * @return bool
      */
     public static function isPartitionGranularity( $granularity ) {
 
-        return isset( self::PARTITION_CUTS[ $granularity ] );
+        return \OWA\Core\Db\Partitions::isPartitionGranularity( $granularity );
     }
 
     /**
-     * The day-of-month cut points for one month.
+     * Delegates to Db\Partitions::makePartitionRanges().
      *
-     * @param \DateTimeImmutable $month  any day within the month
+     * @param int|string $start_yyyymmdd
+     * @param int|string $end_yyyymmdd
      * @param string $granularity
-     * @return int[] ascending days of the month
-     */
-    private static function cutsForMonth( $month, $granularity ) {
-
-        if ( ! isset( self::PARTITION_CUTS[ $granularity ] ) ) {
-
-            return array();
-        }
-
-        $days = (int) $month->format( 't' );
-        $cuts = array();
-
-        foreach ( self::PARTITION_CUTS[ $granularity ] as $day ) {
-
-            // A short month cannot be cut past its end.
-            if ( $day <= $days ) {
-
-                $cuts[] = $day;
-            }
-        }
-
-        return $cuts;
-    }
-
-    /**
-     * Partition boundaries covering a date range.
-     *
-     * Each partition is named for the first day it holds and bounded by the
-     * first day it does not. Rows whose date is malformed -- a handful of
-     * installs carry yyyymmdd values of 0 or 1 -- land in the first partition,
-     * since RANGE has no lower bound.
-     *
-     * @param int    $start_yyyymmdd
-     * @param int    $end_yyyymmdd
-     * @param string $granularity
-     * @return array name => less_than, in range order
+     * @return PartitionRanges in range order
      */
     public static function makePartitionRanges( $start_yyyymmdd, $end_yyyymmdd, $granularity = 'monthly' ) {
 
-        return self::buildRanges( $start_yyyymmdd, $end_yyyymmdd, $granularity, false );
+        return \OWA\Core\Db\Partitions::makePartitionRanges( $start_yyyymmdd, $end_yyyymmdd, $granularity );
     }
 
     /**
-     * Partition boundaries that exactly tile a half-open span.
+     * Delegates to Db\Partitions::makePartitionRangesForSpan().
      *
-     * REORGANIZE requires the replacement partitions to cover precisely the
-     * span of the ones they replace -- no gap, no overhang -- so boundaries
-     * outside the span are clamped to it.
-     *
-     * @param int    $start_yyyymmdd  first day the span holds
-     * @param int    $end_yyyymmdd    first day it does not
+     * @param int|string $start_yyyymmdd  first day the span holds
+     * @param int|string $end_yyyymmdd    first day it does not
      * @param string $granularity
-     * @return array name => less_than
+     * @return PartitionRanges
      */
     public static function makePartitionRangesForSpan( $start_yyyymmdd, $end_yyyymmdd, $granularity = 'monthly' ) {
 
-        return self::buildRanges( $start_yyyymmdd, $end_yyyymmdd, $granularity, true );
+        return \OWA\Core\Db\Partitions::makePartitionRangesForSpan( $start_yyyymmdd, $end_yyyymmdd, $granularity );
     }
 
     /**
-     * Walk the months in a range, emitting a partition per cut point.
-     *
-     * @param int    $start_yyyymmdd
-     * @param int    $end_yyyymmdd
-     * @param string $granularity
-     * @param bool   $exact  treat the end as exclusive and clamp to it
-     * @return array
-     */
-    private static function buildRanges( $start_yyyymmdd, $end_yyyymmdd, $granularity, $exact ) {
-
-        if ( ! self::isPartitionGranularity( $granularity ) ) {
-
-            return array();
-        }
-
-        $start = \DateTimeImmutable::createFromFormat( 'Ymd|', (string) $start_yyyymmdd );
-        $end   = \DateTimeImmutable::createFromFormat( 'Ymd|', (string) $end_yyyymmdd );
-
-        if ( ! $start || ! $end ) {
-
-            return array();
-        }
-
-        if ( $exact ? ( $end <= $start ) : ( $end < $start ) ) {
-
-            return array();
-        }
-
-        $ranges = array();
-        $month  = $start->modify( 'first day of this month' )->setTime( 0, 0 );
-        $limit  = $end->modify( 'first day of next month' )->setTime( 0, 0 );
-
-        while ( $month < $limit ) {
-
-            $next_month = $month->modify( 'first day of next month' );
-
-            $cuts = self::cutsForMonth( $month, $granularity );
-
-            foreach ( $cuts as $i => $day ) {
-
-                $from = $month->setDate( (int) $month->format( 'Y' ), (int) $month->format( 'n' ), $day );
-
-                $to = isset( $cuts[ $i + 1 ] )
-                    ? $month->setDate( (int) $month->format( 'Y' ), (int) $month->format( 'n' ), $cuts[ $i + 1 ] )
-                    : $next_month;
-
-                if ( $exact ) {
-
-                    // Nothing outside the span the replacement has to tile.
-                    if ( $to <= $start || $from >= $end ) {
-
-                        continue;
-                    }
-
-                    if ( $from < $start ) {
-
-                        $from = $start;
-                    }
-
-                    if ( $to > $end ) {
-
-                        $to = $end;
-                    }
-                }
-
-                $ranges[ 'p' . $from->format( 'Ymd' ) ] = $to->format( 'Ymd' );
-            }
-
-            $month = $next_month;
-        }
-
-        return $ranges;
-    }
-
-    /**
-     * Build the clause that partitions a table by range.
+     * Delegates to Db\Partitions::makePartitionClause().
      *
      * @param string $column
-     * @param array  $ranges  name => less_than
+     * @param PartitionRanges $ranges
      * @param bool   $with_maxvalue  append the catch-all
      * @return string  empty when the driver cannot partition
      */
-    function makePartitionClause( $column, $ranges, $with_maxvalue = true ) {
+    public function makePartitionClause( $column, $ranges, $with_maxvalue = true ) {
 
-        if ( ! $this->supportsPartitioning() || ! $ranges ) {
-
-            return '';
-        }
-
-        $parts = array();
-
-        foreach ( $ranges as $name => $less_than ) {
-
-            $parts[] = sprintf( OWA_DTD_PARTITION_LESS_THAN, $name, $less_than );
-        }
-
-        if ( $with_maxvalue ) {
-
-            $parts[] = sprintf( OWA_DTD_PARTITION_LESS_THAN, 'pmax', OWA_DTD_PARTITION_MAXVALUE );
-        }
-
-        return sprintf( OWA_DTD_PARTITION_BY_RANGE, $column, implode( ', ', $parts ) );
+        return $this->partitions()->makePartitionClause( $column, $ranges, $with_maxvalue );
     }
 
     /**
-     * Partition an existing table by range.
-     *
-     * The partitioning column has to be part of every unique key, so the
-     * primary key is widened first. Both statements rebuild the table, which is
-     * why this belongs in a deliberate operation rather than on a request path.
-     *
-     * @param string $table_name
-     * @param string $column
-     * @param array  $ranges
-     * @return bool
-     */
-    function partitionTable( $table_name, $column, $ranges ) {
-
-        if ( ! $this->supportsPartitioning() ) {
-
-            return false;
-        }
-
-        if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name )
-          || ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $column ) ) {
-
-            return false;
-        }
-
-        $clause = $this->makePartitionClause( $column, $ranges );
-
-        if ( ! $clause ) {
-
-            return false;
-        }
-
-        // Every unique key has to contain the partitioning column, so widen the
-        // primary key first where it does not. A table built by createTable()
-        // already has it; one that predates partitioning does not.
-        $pk = $this->getPrimaryKeyColumns( $table_name );
-
-        if ( $pk && ! in_array( $column, $pk, true ) ) {
-
-            $widened = array_merge( $pk, array( $column ) );
-
-            $ret = $this->query( sprintf(
-                'ALTER TABLE %s DROP PRIMARY KEY, ADD PRIMARY KEY (%s)',
-                $table_name, implode( ', ', $widened )
-            ) );
-
-            if ( ! $ret ) {
-
-                return false;
-            }
-        }
-
-        return $this->query( sprintf( 'ALTER TABLE %s%s', $table_name, $clause ) );
-    }
-
-    /**
-     * Drop the named partition.
+     * Delegates to Db\Partitions::dropPartition().
      *
      * @param string $table_name
      * @param string $partition
      * @return bool
      */
-    function dropPartition( $table_name, $partition ) {
+    public function dropPartition( $table_name, $partition ) {
 
-        if ( ! $this->supportsPartitioning()
-          || ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name )
-          || ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $partition ) ) {
-
-            return false;
-        }
-
-        return $this->query( sprintf( OWA_SQL_DROP_PARTITION, $table_name, $partition ) );
+        return $this->partitions()->dropPartition( $table_name, $partition );
     }
 
     /**
-     * Replace one or more contiguous partitions with a different set.
-     *
-     * Only the named partitions are rewritten, so changing granularity can be
-     * done a period at a time rather than rebuilding the whole table.
+     * Delegates to Db\Partitions::reorganizePartitions().
      *
      * @param string $table_name
-     * @param array  $from   partition names being replaced
-     * @param array  $ranges name => less_than to replace them with
+     * @param list<string> $from   partition names being replaced
+     * @param PartitionRanges $ranges to replace them with
      * @return bool
      */
-    function reorganizePartitions( $table_name, $from, $ranges ) {
+    public function reorganizePartitions( $table_name, $from, $ranges ) {
 
-        if ( ! $this->supportsPartitioning() || ! $from || ! $ranges
-          || ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name ) ) {
-
-            return false;
-        }
-
-        foreach ( $from as $name ) {
-
-            if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $name ) ) {
-
-                return false;
-            }
-        }
-
-        $parts = array();
-
-        foreach ( $ranges as $name => $less_than ) {
-
-            $parts[] = sprintf( OWA_DTD_PARTITION_LESS_THAN, $name, $less_than );
-        }
-
-        return $this->query( sprintf(
-            OWA_SQL_REORGANIZE_PARTITION, $table_name, implode( ',', $from ), implode( ', ', $parts )
-        ) );
+        return $this->partitions()->reorganizePartitions( $table_name, $from, $ranges );
     }
 
     /**
-     * Indexes that duplicate another index on the same table, exactly.
+     * Delegates to Db\Partitions::createUnpartitionedCopy().
      *
-     * Same columns in the same order, same uniqueness, same type. The first by
-     * name is kept and the rest are returned as removable, so the result is
-     * stable and one index always survives for each column list.
-     *
-     * Reporting is separated from removing so the decision can be inspected --
-     * and tested -- without touching the schema.
-     *
-     * @return array of ['t' => table, 'i' => index, 'cols' => column list, 'keeping' => index kept]
+     * @param string $new     table to create
+     * @param string $source  partitioned table to copy
+     * @return bool
      */
-    function getDuplicateIndexes( $only_table = null ) {
+    public function createUnpartitionedCopy( $new, $source ) {
 
-        $seen = array();
-        $dupes = array();
-
-        foreach ( $this->listIndexes() as $row ) {
-
-            if ( $only_table !== null && $row['t'] !== $only_table ) {
-
-                continue;
-            }
-
-            // Uniqueness and type are part of the identity: a unique index and a
-            // non-unique one over the same columns are not copies of each other.
-            $key = $row['t'] . "\0" . $row['cols'] . "\0" . $row['nu'] . "\0" . $row['ty'];
-
-            if ( isset( $seen[ $key ] ) ) {
-
-                $dupes[] = array(
-                    't'       => $row['t'],
-                    'i'       => $row['i'],
-                    'cols'    => $row['cols'],
-                    'keeping' => $seen[ $key ],
-                );
-
-            } else {
-
-                $seen[ $key ] = $row['i'];
-            }
-        }
-
-        return $dupes;
+        return $this->partitions()->createUnpartitionedCopy( $new, $source );
     }
 
     /**
-     * The partitions of a table as spans, excluding the catch-all.
+     * Delegates to Db\Partitions::exchangePartition().
      *
-     * RANGE gives each partition an upper bound only, so a partition's lower
-     * bound is the previous partition's upper bound. The first one has none --
-     * it holds everything below its boundary -- and is reported with the start
-     * encoded in its name, which is what this class's own naming provides.
+     * @param string $table_name  the partitioned table
+     * @param string $partition   the partition to exchange
+     * @param string $with_table  an unpartitioned table of identical structure
+     * @return bool
+     */
+    public function exchangePartition( $table_name, $partition, $with_table ) {
+
+        return $this->partitions()->exchangePartition( $table_name, $partition, $with_table );
+    }
+
+    /**
+     * Delegates to Db\Partitions::getPartitionSpans().
      *
      * @param string $table_name
-     * @return array of ['name','start','less_than']
+     * @return list<Span>
      */
-    function getPartitionSpans( $table_name ) {
+    public function getPartitionSpans( $table_name ) {
 
-        $spans = array();
-        $prev  = null;
-
-        foreach ( $this->listPartitions( $table_name ) as $p ) {
-
-            if ( strtoupper( $p['less_than'] ) === OWA_DTD_PARTITION_MAXVALUE ) {
-
-                continue;
-            }
-
-            $start = $prev;
-
-            if ( $start === null ) {
-
-                // No lower bound; recover the intended start from the name.
-                $start = preg_match( '/^p(\d{8})$/', $p['name'], $m ) ? $m[1] : $p['less_than'];
-            }
-
-            $spans[] = array(
-                'name'      => $p['name'],
-                'start'     => (string) $start,
-                'less_than' => (string) $p['less_than'],
-            );
-
-            $prev = $p['less_than'];
-        }
-
-        return $spans;
+        return $this->partitions()->getPartitionSpans( $table_name );
     }
 
     /**
-     * The range of the partitioning column that a known session's fact rows can
-     * occupy, for queries that select them.
+     * Delegates to Db\Partitions::factDateRange().
      *
-     * Partition pruning reads only the partitioning column, so a query
-     * constrained on session_id alone has to visit every partition. A row
-     * belonging to a session cannot be older than the session itself, so the
-     * session's own date is a lower bound that can never exclude a valid row --
-     * it only tells the optimizer which partitions cannot possibly hold one.
-     *
-     * The date must be the one stored on the session row, which the server
-     * assigned. Not the current event's date, which is later for a session
-     * running past midnight, and not a date taken from an id, which the tracker
-     * mints from the browser's clock.
-     *
-     * The slack is empirical, and deliberately generous, because the ways this
-     * invariant can be broken are not fully known.
-     *
-     * Both dates are server-assigned from the same clock: an event takes its
-     * timestamp in Event::__construct(), before it is persisted to the queue,
-     * and yyyymmdd is derived from that timestamp -- so neither queue lag nor a
-     * client clock can move them apart. On a 685,623-row installation four rows
-     * were nonetheless dated before their session. Three are explained: a
-     * sentinel session_id of -1, and two rows joined through a collided 32-bit
-     * crc32 id, which is not a real session at all. The fourth, two days out
-     * with a modern id, has no established cause.
-     *
-     * A month costs one extra partition on a monthly layout, which is cheap
-     * against an anomaly whose mechanism has not been identified. Narrow it
-     * only with evidence about that mechanism, not on the reasoning that both
-     * dates ought to agree -- they ought to, and in one case did not.
-     *
-     * Returns null where the date is unusable, in which case the caller simply
-     * does not constrain -- slower, never wrong.
-     *
-     * @param mixed $session_yyyymmdd
-     * @return array|null ['start','end'] as yyyymmdd, or null where unusable
+     * @param mixed $session_yyyymmdd  a stored date, any type
+     * @return array{start: string, end: string}|null yyyymmdd, or null where unusable
      */
-    static function factDateRange( $session_yyyymmdd ) {
+    public static function factDateRange( $session_yyyymmdd ) {
 
-        $value = (string) $session_yyyymmdd;
+        return \OWA\Core\Db\Partitions::factDateRange( $session_yyyymmdd );
+    }
 
-        // Installations carry rows with a yyyymmdd of 0, and anything that is
-        // not a plausible date cannot bound anything.
-        if ( ! preg_match( '/^\d{8}$/', $value ) || $value <= '19700101' ) {
+    /** The value of Db\Partitions::FACT_DATE_IN_LIMIT. */
+    const FACT_DATE_IN_LIMIT = \OWA\Core\Db\Partitions::FACT_DATE_IN_LIMIT;
 
-            return null;
-        }
+    /**
+     * Delegates to Db\Partitions::factDateConstraint().
+     *
+     * @param mixed $yyyymmdd  a stored date, any type
+     * @return array{}|array{yyyymmdd: array{value: list<int>|array{start: string, end: string}, operator: string}}
+     */
+    public static function factDateConstraint( $yyyymmdd ) {
 
-        $date = \DateTimeImmutable::createFromFormat( 'Ymd|', $value );
-
-        if ( ! $date ) {
-
-            return null;
-        }
-
-        // The upper bound is today, not the session's date: rows are added to a
-        // session as it runs, and one replayed or backfilled later still lands
-        // on the day it was processed. Nothing can be dated ahead of the server
-        // clock that stamps it, so today closes the range -- with a day of
-        // slack, which costs nothing and survives a forward clock step.
-        //
-        // Without it a floor alone leaves the whole lead in play, since every
-        // future partition sits above it: on a table with two years of history
-        // and a year ahead, 15 partitions of 37 rather than 2.
-        $start = $date->modify( '-' . self::FACT_LOWER_BOUND_SLACK_DAYS . ' days' )->format( 'Ymd' );
-        $end   = ( new \DateTimeImmutable( 'tomorrow' ) )->format( 'Ymd' );
-
-        // A session dated in the future inverts the range, and BETWEEN would
-        // then match nothing at all -- turning a summary into a zero rather
-        // than a slow query. Refuse to bound instead.
-        if ( $start > $end ) {
-
-            return null;
-        }
-
-        return array( 'start' => $start, 'end' => $end );
+        return \OWA\Core\Db\Partitions::factDateConstraint( $yyyymmdd );
     }
 
     /**
-     * factDateRange() as a constraint array, ready to hand to a lookup.
-     *
-     * Empty where no usable range exists, so a caller can pass it
-     * unconditionally and simply get an unconstrained query.
-     *
-     * @param mixed $yyyymmdd
-     * @return array
-     */
-    static function factDateConstraint( $yyyymmdd ) {
-
-        $range = self::factDateRange( $yyyymmdd );
-
-        if ( ! $range ) {
-
-            return array();
-        }
-
-        return array( 'yyyymmdd' => array( 'value' => $range, 'operator' => 'between' ) );
-    }
-
-    /**
-     * The range a session's fact rows can occupy, derived from the session id
-     * alone, for callers that have no date at all.
-     *
-     * Ids minted by generateRandomUid() and by the tracker's matching JS begin
-     * with a unix timestamp, so the id carries roughly when its session began.
-     * "Roughly" is the operative word: the tracker mints session, visitor and
-     * domstream ids from the BROWSER's clock, which is not ours. Measured
-     * across two installations of 193,057 and 282,109 tracker-minted sessions,
-     * a window of two days either side covers 99.93% and 99.91% of them; the
-     * tail runs to 5,707 and 88,421 days out, which is a clock set to the wrong
-     * decade rather than drift.
-     *
-     * So this is a hint and never an answer. A caller MUST fall back to an
-     * unbounded query when the bounded one finds nothing, or it will lose rows
-     * for whoever has the wrong clock. Prefer factDateRange() wherever a
-     * server-assigned date is in reach -- it is exact, and it cannot be
-     * influenced from outside.
-     *
-     * @param mixed $id
-     * @param int   $days  window either side
-     * @return array|null ['start','end'] as yyyymmdd, or null where unusable
-     */
-    static function factDateRangeFromId( $id, $days = 2 ) {
-
-        $id = (string) $id;
-
-        // Only the timestamp-prefixed form carries a date. A crc32-era id is
-        // a hash and its leading digits mean nothing.
-        if ( ! preg_match( '/^\d{19}$/', $id ) ) {
-
-            return null;
-        }
-
-        $seconds = (int) substr( $id, 0, 10 );
-
-        if ( $seconds <= 0 ) {
-
-            return null;
-        }
-
-        $date = new \DateTimeImmutable( '@' . $seconds );
-        $date = $date->setTimezone( new \DateTimeZone( date_default_timezone_get() ) );
-
-        return array(
-            'start' => $date->modify( '-' . (int) $days . ' days' )->format( 'Ymd' ),
-            'end'   => $date->modify( '+' . (int) $days . ' days' )->format( 'Ymd' ),
-        );
-    }
-
-    /**
-     * Work out the granularity a table is already using.
-     *
-     * Taken from the boundaries rather than the partition names. The names
-     * encode the same dates -- p20261008 is the period starting on the 8th --
-     * but a name is a label this class chose, while VALUES LESS THAN is what
-     * MySQL enforces and what actually decides where a row goes. Where the two
-     * could disagree, the boundary is the truth.
-     *
-     * Since every cut is a day of the month, the days a month is cut on are
-     * exactly the granularity's entry in PARTITION_CUTS, so this is a lookup
-     * rather than a calculation.
-     *
-     * Only the most recent month is considered. A table is allowed to be coarse
-     * in history and finer over recent periods, and it is the recent end that
-     * says what new periods should look like.
+     * Delegates to Db\Partitions::inferPartitionGranularity().
      *
      * @param string $table_name
      * @return string|null  null where it does not match a known scheme
      */
-    function inferPartitionGranularity( $table_name ) {
+    public function inferPartitionGranularity( $table_name ) {
 
-        $spans = $this->getPartitionSpans( $table_name );
-
-        if ( ! $spans ) {
-
-            return null;
-        }
-
-        $month = substr( $spans[ count( $spans ) - 1 ]['start'], 0, 6 );
-        $days  = array();
-
-        foreach ( $spans as $span ) {
-
-            if ( substr( $span['start'], 0, 6 ) === $month ) {
-
-                $days[] = (int) substr( $span['start'], 6, 2 );
-            }
-        }
-
-        sort( $days );
-
-        $month_start = \DateTimeImmutable::createFromFormat( 'Ymd|', $month . '01' );
-
-        if ( ! $month_start ) {
-
-            return null;
-        }
-
-        foreach ( self::PARTITION_CUTS as $granularity => $cuts ) {
-
-            // Against the cuts this month can actually carry, not against the
-            // constant: a 30-day month has no 31st, so a daily table's
-            // boundaries are 1..30 and never equal PARTITION_CUTS['daily'].
-            // For the three coarser schemes every cut is <= 22, so clamping is
-            // a no-op and this is the same comparison it always was.
-            if ( $days === self::cutsForMonth( $month_start, $granularity ) ) {
-
-                return $granularity;
-            }
-        }
-
-        return null;
+        return $this->partitions()->inferPartitionGranularity( $table_name );
     }
 
     /**
-     * Name the period one partition spans.
-     *
-     * A tiered table does not have "a granularity": recent months are cut at the
-     * granularity in force, older ones have been merged into blocks of months or
-     * years to stay inside the open-file budget. Describing such a table with one
-     * word is wrong in both directions -- it either overstates the resolution of
-     * the tail or understates the head.
-     *
-     * A sub-month period is named by the granularity whose cuts it falls between,
-     * so the vocabulary is the one the reorganize command takes. Anything longer
-     * is named by its own length.
+     * Delegates to Db\Partitions::describePartitionPeriod().
      *
      * @param string $start      yyyymmdd
      * @param string $less_than  yyyymmdd
      * @return string
      */
-    static function describePartitionPeriod( $start, $less_than ) {
+    public static function describePartitionPeriod( $start, $less_than ) {
 
-        $a = \DateTimeImmutable::createFromFormat( 'Ymd|', (string) $start );
-        $b = \DateTimeImmutable::createFromFormat( 'Ymd|', (string) $less_than );
-
-        if ( ! $a || ! $b || $b <= $a ) {
-
-            return 'unknown';
-        }
-
-        // Whole months from the 1st: one calendar month is "monthly", and longer
-        // blocks are named in years where they divide evenly, because that is how
-        // the merged tail is built and how an operator thinks about it.
-        if ( $a->format( 'd' ) === '01' && $b->format( 'd' ) === '01' ) {
-
-            $months = ( (int) $b->format( 'Y' ) - (int) $a->format( 'Y' ) ) * 12
-                    + ( (int) $b->format( 'n' ) - (int) $a->format( 'n' ) );
-
-            if ( $months === 1 ) {
-
-                return 'monthly';
-            }
-
-            if ( $months % 12 === 0 ) {
-
-                $years = intdiv( $months, 12 );
-
-                return $years === 1 ? '1 year' : $years . ' years';
-            }
-
-            return $months . ' months';
-        }
-
-        // Within a month: the granularity that cuts it here.
-        foreach ( self::PARTITION_CUTS as $granularity => $cuts ) {
-
-            $day  = (int) $a->format( 'j' );
-            $at   = array_search( $day, $cuts, true );
-
-            if ( $at === false ) {
-
-                continue;
-            }
-
-            $next = isset( $cuts[ $at + 1 ] )
-                  ? $a->setDate( (int) $a->format( 'Y' ), (int) $a->format( 'n' ), $cuts[ $at + 1 ] )
-                  : $a->modify( 'first day of next month' );
-
-            if ( $next->format( 'Ymd' ) === $b->format( 'Ymd' ) ) {
-
-                return $granularity;
-            }
-        }
-
-        return $a->diff( $b )->days . ' days';
+        return \OWA\Core\Db\Partitions::describePartitionPeriod( $start, $less_than );
     }
 
     /**
-     * What a table's partitioning actually looks like right now.
-     *
-     * Reports the layout as tiers -- runs of adjacent partitions covering the
-     * same length of time -- because that is the shape the commands produce and
-     * a single granularity cannot describe it. The lead is separated out, since
-     * how far the bounded partitions reach into the future is what determines
-     * when the next rotate is due.
-     *
-     * Reads only metadata: no table is scanned. Catch-all contents are counted
-     * separately, by the caller that wants them.
+     * Delegates to Db\Partitions::describePartitionLayout().
      *
      * @param string $table_name
-     * @return array
+     * @return array{partitioned: bool, spans: int, total: int, covers: array{start: string, end: string}|null, granularity: string|null, tiers: list<array{period: string, count: int, start: string, end: string}>, catch_all: string|null, through: string|null, ahead: int|null, lead: int}
      */
-    function describePartitionLayout( $table_name ) {
+    public function describePartitionLayout( $table_name ) {
 
-        $out = array(
-            'partitioned' => false,
-            'spans'       => 0,
-            'total'       => 0,
-            'covers'      => null,
-            'granularity' => null,
-            'tiers'       => array(),
-            'catch_all'   => null,
-            'through'     => null,
-            'ahead'       => null,
-            'lead'        => 0,
-        );
-
-        $all = $this->listPartitions( $table_name );
-
-        if ( ! $all ) {
-
-            return $out;
-        }
-
-        $spans = $this->getPartitionSpans( $table_name );
-
-        $out['partitioned'] = true;
-        $out['total']       = count( $all );
-        $out['spans']       = count( $spans );
-        $out['catch_all']   = $this->getCatchAllPartition( $table_name );
-        $out['granularity'] = $this->inferPartitionGranularity( $table_name );
-
-        if ( ! $spans ) {
-
-            // A catch-all and nothing else: everything is unbounded.
-            return $out;
-        }
-
-        $out['covers']  = array( 'start' => $spans[0]['start'], 'end' => end( $spans )['less_than'] );
-        $out['through'] = end( $spans )['less_than'];
-
-        $today = date( 'Ymd' );
-
-        foreach ( $spans as $span ) {
-
-            $period = self::describePartitionPeriod( $span['start'], $span['less_than'] );
-            $last   = count( $out['tiers'] ) - 1;
-
-            if ( $last >= 0 && $out['tiers'][ $last ]['period'] === $period ) {
-
-                $out['tiers'][ $last ]['count']++;
-                $out['tiers'][ $last ]['end'] = $span['less_than'];
-
-            } else {
-
-                $out['tiers'][] = array(
-                    'period' => $period,
-                    'count'  => 1,
-                    'start'  => $span['start'],
-                    'end'    => $span['less_than'],
-                );
-            }
-
-            // Lead is the partitions that begin after today: periods bought in
-            // advance, which is what running out of them costs.
-            if ( $span['start'] > $today ) {
-
-                $out['lead']++;
-            }
-        }
-
-        $a = \DateTimeImmutable::createFromFormat( 'Ymd|', $today );
-        $b = \DateTimeImmutable::createFromFormat( 'Ymd|', (string) $out['through'] );
-
-        if ( $a && $b ) {
-
-            // Negative where the top boundary is already behind us, which is the
-            // state that matters: new rows are landing in the catch-all.
-            $out['ahead'] = (int) $a->diff( $b )->format( '%r%a' );
-        }
-
-        return $out;
+        return $this->partitions()->describePartitionLayout( $table_name );
     }
 
     /**
-     * One row by id, optionally narrowed. Test seam for the constrained-load
-     * behaviour in Entity::getByColumn(), which is otherwise reachable only
-     * through the entity registry.
-     *
-     * @param string $table_name
-     * @param mixed  $id
-     * @param array  $constraints
-     * @return array
-     */
-    function getOneRowFromTable( $table_name, $id, $constraints = array() ) {
-
-        $this->selectFrom( $table_name );
-        $this->selectColumn( '*' );
-        $this->where( 'id', $id );
-
-        foreach ( $constraints as $name => $constraint ) {
-
-            $this->where( $name, $constraint['value'], $constraint['operator'] );
-        }
-
-        return (array) $this->getOneRow();
-    }
-
-    /**
-     * The name of the catch-all partition, or null where there is none.
+     * Delegates to Db\Partitions::getCatchAllPartition().
      *
      * @param string $table_name
      * @return string|null
      */
-    function getCatchAllPartition( $table_name ) {
+    public function getCatchAllPartition( $table_name ) {
 
-        foreach ( $this->listPartitions( $table_name ) as $p ) {
-
-            if ( strtoupper( $p['less_than'] ) === OWA_DTD_PARTITION_MAXVALUE ) {
-
-                return $p['name'];
-            }
-        }
-
-        return null;
+        return $this->partitions()->getCatchAllPartition( $table_name );
     }
 
     /**
-     * Merge a run of adjacent partitions into one.
-     *
-     * The inverse of extendPartitions(): that splits, this combines. It exists so
-     * that partition count can be kept under the server's open-file budget
-     * WITHOUT deleting anything -- old periods are coarsened rather than dropped.
-     * A table can then hold decades of history in a few dozen files.
-     *
-     * The replacement keeps the p<yyyymmdd> naming, because getPartitionSpans()
-     * recovers the first partition's lower bound from its name and
-     * inferPartitionGranularity() reads the day-of-month out of it. A partition
-     * named anything else reads back as having no usable start.
-     *
-     * The partitions must be adjacent and given in order: REORGANIZE requires the
-     * replacement to tile exactly the range being replaced, so the new upper
-     * bound has to be the last one's.
+     * Delegates to Db\Partitions::mergePartitions().
      *
      * @param string $table_name
-     * @param array  $names      partition names, in ascending order
+     * @param list<string> $names  partition names, in ascending order
      * @param string $start      yyyymmdd the merged partition begins at (its name)
      * @param string $less_than  yyyymmdd upper bound -- the last partition's
      * @return bool
      */
-    function mergePartitions( $table_name, $names, $start, $less_than ) {
+    public function mergePartitions( $table_name, $names, $start, $less_than ) {
 
-        if ( ! $this->supportsPartitioning() || count( $names ) < 2 ) {
+        return $this->partitions()->mergePartitions( $table_name, $names, $start, $less_than );
+    }
 
-            return false;
-        }
+    /** The value of Db\Partitions::PARTITION_DETAIL_MONTHS. */
+    const PARTITION_DETAIL_MONTHS = \OWA\Core\Db\Partitions::PARTITION_DETAIL_MONTHS;
 
-        if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name ) ) {
+    /**
+     * Delegates to Db\Partitions::yearBlocks().
+     *
+     * @param int    $first_year
+     * @param string $tail_limit  yyyymmdd the last block ends on (exclusive)
+     * @param int    $block       years per block
+     * @return PartitionRanges
+     */
+    public static function yearBlocks( $first_year, $tail_limit, $block ) {
 
-            return false;
-        }
-
-        foreach ( $names as $n ) {
-
-            if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $n ) ) {
-
-                return false;
-            }
-        }
-
-        if ( ! preg_match( '/^\d{8}$/', (string) $start ) || ! preg_match( '/^\d{8}$/', (string) $less_than ) ) {
-
-            return false;
-        }
-
-        $replacement = sprintf( OWA_DTD_PARTITION_LESS_THAN, 'p' . $start, $less_than );
-
-        return (bool) $this->query( sprintf(
-            OWA_SQL_REORGANIZE_PARTITION, $table_name, implode( ',', $names ), $replacement
-        ) );
+        return \OWA\Core\Db\Partitions::yearBlocks( $first_year, $tail_limit, $block );
     }
 
     /**
-     * How old a period must be before it is eligible to be coarsened, in months.
+     * Delegates to Db\Partitions::oldTierBlockYears().
      *
-     * Inside this window partitions keep whatever granularity the table uses, so
-     * recent reporting and recent retention stay precise. Outside it they may be
-     * merged, because old periods are queried rarely and pruned in bulk.
-     *
-     * This is the code-level default. An installation overrides it with
-     * OWA_PARTITION_DETAIL_MONTHS in owa-config.php; the commands read the
-     * setting and pass the result in, so this value applies only to a direct
-     * caller that supplies nothing.
+     * @param int    $first_year  of the first old partition
+     * @param string $tail_limit  where the old tier ends
+     * @param int    $kept        partitions outside the old tier
+     * @param int    $limit
+     * @return int
      */
-    const PARTITION_DETAIL_MONTHS = 36;
+    public static function oldTierBlockYears( $first_year, $tail_limit, $kept, $limit ) {
 
-    /**
-     * Fraction of the server's spare open-file slots this feature may claim,
-     * expressed as a divisor: 2 means half of them.
-     *
-     * The reading is a snapshot of a shared resource -- every other table on the
-     * instance draws on the same cap, and the schema grows -- so taking all of it
-     * would be planning for a server that no longer exists by the time the
-     * partitions are created.
-     */
-    const PARTITION_BUDGET_RESERVE = 2;   // default; OWA_PARTITION_BUDGET_RESERVE
-
-    /**
-     * Fewest partitions a table is allowed regardless of what the budget says.
-     *
-     * A server reporting almost no headroom would otherwise derive a limit that
-     * refuses even a couple of years of monthly partitions, which is worse than
-     * useless -- the feature would be unavailable exactly where retention matters
-     * most.
-     */
-    const PARTITION_MIN_LIMIT = 24;       // default; OWA_PARTITION_MIN_LIMIT
-
-    /**
-     * Ranges for a table that is being partitioned for the first time: coarse
-     * over old history, fine over the detail window and the lead.
-     *
-     * A flat monthly layout over a long-running installation asks for one
-     * partition per month of history -- over three hundred on a twenty-five year
-     * table -- which exceeds any reasonable open-file budget and leaves the
-     * operator no way through, since monthly is already the coarsest granularity
-     * and old data cannot be pruned before partitions exist to prune.
-     *
-     * Building the tiers up front avoids partitioning flat and merging
-     * afterwards, which would mean writing every old row twice.
-     *
-     * Whole calendar years are used for the old tier because a year is the unit
-     * an operator reasons about, and because retention still means something:
-     * history ages out a year at a time. Lumping it all into one partition
-     * instead would leave a table whose first routine retention run discards
-     * decades in a single statement.
-     *
-     * @param string $min_yyyymmdd    oldest data present
-     * @param string $through         upper boundary to reach (exclusive)
-     * @param string $granularity     granularity for the detail window
-     * @param int    $detail_months   how much recent history stays fine
-     * @return array name => less_than, ascending
-     */
-    static function makeTieredPartitionRanges( $min_yyyymmdd, $through, $granularity, $detail_months, $limit = null ) {
-
-        $boundary = date( 'Ymd', strtotime( date( 'Ym' ) . '01 -' . (int) $detail_months . ' months' ) );
-
-        // Nothing old enough to coarsen: this is just the flat layout.
-        if ( (string) $min_yyyymmdd >= $boundary ) {
-
-            return self::makePartitionRanges(
-                $min_yyyymmdd, date( 'Ymd', strtotime( $through . ' -1 day' ) ), $granularity
-            );
-        }
-
-        $ranges = array();
-
-        // Old tier: whole calendar years, except the last, which closes on the
-        // month the detail window opens rather than on a January.
-        //
-        // That boundary has to be the one planPartitionCompaction() uses, or the
-        // two disagree about which periods are old: init would leave the months
-        // between January and the detail window as separate partitions, and the
-        // next rotate would immediately merge them. The table would be rewritten
-        // on every scheduled run, for no change in shape.
-        $first_year = (int) substr( $min_yyyymmdd, 0, 4 );
-        $last_year  = (int) substr( $boundary, 0, 4 );
-
-        // Detail tier first, because its size decides how much room the tail has.
-        $fine = self::makePartitionRanges(
-            $boundary, date( 'Ymd', strtotime( $through . ' -1 day' ) ), $granularity
-        );
-
-        // Widen the tail blocks until the whole layout fits, exactly as
-        // planPartitionCompaction() does. Building 1-year blocks regardless and
-        // leaving the next rotation to coarsen them would mean the first
-        // scheduled run rewrote everything init had just created.
-        $years = max( 1, $last_year - $first_year + ( $boundary > $last_year . '0101' ? 1 : 0 ) );
-        $block = 1;
-
-        if ( $limit !== null ) {
-
-            for ( ; $block < self::PARTITION_MAX_YEARS_PER_BLOCK; $block++ ) {
-
-                if ( count( $fine ) + (int) ceil( $years / $block ) <= $limit ) {
-
-                    break;
-                }
-            }
-        }
-
-        for ( $y = $first_year; ; $y += $block ) {
-
-            $end = ( $y + $block ) . '0101';
-
-            if ( $end >= $boundary ) {
-
-                $end = $boundary;
-            }
-
-            $ranges[ 'p' . $y . '0101' ] = $end;
-
-            if ( $end >= $boundary ) {
-
-                break;
-            }
-        }
-
-        return array_merge( $ranges, $fine );
+        return \OWA\Core\Db\Partitions::oldTierBlockYears( $first_year, $tail_limit, $kept, $limit );
     }
 
     /**
-     * Replace a run of adjacent partitions with a different set of ranges.
-     *
-     * The general form of both merging and splitting: REORGANIZE requires only
-     * that the replacements tile exactly the span they replace, so N partitions
-     * can become one, or one can become N, or five can become three.
-     *
-     * Splitting matters as much as merging. Without it the layout would depend
-     * on the order operations happened in rather than on the current settings --
-     * a table coarsened under a tight budget would stay coarse after the budget
-     * grew, while an identical installation partitioned fresh would not. Same
-     * inputs, different result.
+     * Delegates to Db\Partitions::reshapePartitions().
      *
      * @param string $table_name
-     * @param array  $names   partitions to replace, ascending and adjacent
-     * @param array  $ranges  name => less_than, ascending, tiling the same span
+     * @param list<string> $names   partitions to replace, ascending and adjacent
+     * @param PartitionRanges $ranges  ascending, tiling the same span
      * @return bool
      */
-    function reshapePartitions( $table_name, $names, $ranges ) {
+    public function reshapePartitions( $table_name, $names, $ranges ) {
 
-        if ( ! $this->supportsPartitioning() || ! $names || ! $ranges ) {
+        return $this->partitions()->reshapePartitions( $table_name, $names, $ranges );
+    }
 
-            return false;
-        }
+    /** The value of Db\Partitions::PARTITION_MAX_YEARS_PER_BLOCK. */
+    const PARTITION_MAX_YEARS_PER_BLOCK = \OWA\Core\Db\Partitions::PARTITION_MAX_YEARS_PER_BLOCK;
 
-        if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name ) ) {
+    /**
+     * Delegates to Db\Partitions::planPartitionCompaction().
+     *
+     * @param string      $table_name
+     * @param int         $limit          most partitions this table may have
+     * @param int         $detail_months  periods newer than this are left alone
+     * @param string|null $cutoff         yyyymmdd: the first day retention keeps; null keeps everything
+     * @return array{operations: list<Reshape>, merges: list<Reshape>, projected: int, fits: bool, floor: int, block_years: int}
+     */
+    public function planPartitionCompaction( $table_name, $limit, $detail_months = self::PARTITION_DETAIL_MONTHS, $cutoff = null ) {
 
-            return false;
-        }
-
-        foreach ( $names as $n ) {
-
-            if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $n ) ) {
-
-                return false;
-            }
-        }
-
-        $parts = array();
-
-        foreach ( $ranges as $name => $less_than ) {
-
-            if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $name )
-              || ! preg_match( '/^\d{8}$/', (string) $less_than ) ) {
-
-                return false;
-            }
-
-            $parts[] = sprintf( OWA_DTD_PARTITION_LESS_THAN, $name, $less_than );
-        }
-
-        return (bool) $this->query( sprintf(
-            OWA_SQL_REORGANIZE_PARTITION, $table_name, implode( ',', $names ), implode( ', ', $parts )
-        ) );
+        return $this->partitions()->planPartitionCompaction( $table_name, $limit, $detail_months, $cutoff );
     }
 
     /**
-     * Largest run of calendar years that may be merged into one partition.
+     * Delegates to Db\Partitions::applyReshapes().
      *
-     * A cap, not a target. Without one, a budget that cannot be met would drive
-     * the planner to collapse the entire tail into a single partition -- which
-     * fits nothing better and destroys retention granularity for all of history,
-     * since a partition can only be dropped as a unit. Better to return the best
-     * plan available and report that it does not fit.
+     * @param list<Span>    $spans       the table's, ascending
+     * @param list<Reshape> $operations
+     * @return list<Span>
      */
-    const PARTITION_MAX_YEARS_PER_BLOCK = 5;  // default; OWA_PARTITION_MAX_YEARS_PER_BLOCK
+    public static function applyReshapes( array $spans, array $operations ) {
 
-    /**
-     * Work out the tail layout the current settings imply, and how to get there
-     * from whatever the table looks like now.
-     *
-     * The result is a function of the budget and the detail window ALONE, never
-     * of the order operations happened in. That is deliberate: a table coarsened
-     * under a tight budget must go back to finer blocks when the budget grows,
-     * or an installation's layout would depend on its history rather than its
-     * configuration, and two identical installations could differ permanently.
-     *
-     * So this both merges and splits. Blocks are whole calendar years, widened
-     * only as far as the budget requires and never past
-     * PARTITION_MAX_YEARS_PER_BLOCK -- a cap, because a budget that cannot be
-     * met would otherwise drive everything into one partition, which fits no
-     * better and means all of history ages out in a single drop.
-     *
-     * Nothing is ever deleted. The detail window is never touched.
-     *
-     * @param string $table_name
-     * @param int    $limit          most partitions this table may have
-     * @param int    $detail_months  periods newer than this are left alone
-     * @return array ['operations','projected','fits','floor','block_years']
-     */
-    function planPartitionCompaction( $table_name, $limit, $detail_months = self::PARTITION_DETAIL_MONTHS ) {
-
-        $spans  = $this->getPartitionSpans( $table_name );
-        $result = array(
-            'operations'  => array(),
-            'merges'      => array(),
-            'projected'   => count( $spans ),
-            'fits'        => true,
-            'floor'       => count( $spans ),
-            'block_years' => 1,
-        );
-
-        if ( ! $spans ) {
-
-            return $result;
-        }
-
-        $boundary = date( 'Ymd', strtotime( date( 'Ym' ) . '01 -' . (int) $detail_months . ' months' ) );
-
-        $old = array();
-
-        foreach ( $spans as $span ) {
-
-            if ( (string) $span['less_than'] <= $boundary ) {
-
-                $old[] = $span;
-            }
-        }
-
-        $kept            = count( $spans ) - count( $old );
-        $result['floor'] = $kept + ( $old ? 1 : 0 );
-
-        if ( ! $old ) {
-
-            $result['fits'] = count( $spans ) <= $limit;
-
-            return $result;
-        }
-
-        // The tail runs from the first old partition to wherever the last one
-        // ends -- which is usually mid-year, because the detail window opens on
-        // a month rather than a January. The final block therefore closes on
-        // that boundary rather than on a year end, or the remaining months would
-        // belong to no block and stay unmerged.
-        $tail_start = (int) substr( $old[0]['start'], 0, 4 );
-        $tail_limit = (string) $old[ count( $old ) - 1 ]['less_than'];
-
-        $years = max( 1, (int) ceil(
-            ( strtotime( $tail_limit ) - strtotime( $tail_start . '0101' ) ) / ( 86400 * 365.25 )
-        ) );
-
-        // Smallest block size that fits, capped. One year is the finest the tail
-        // is ever cut to: below that it is the detail window's job.
-        $block = 1;
-
-        for ( ; $block < self::PARTITION_MAX_YEARS_PER_BLOCK; $block++ ) {
-
-            if ( $kept + (int) ceil( $years / $block ) <= $limit ) {
-
-                break;
-            }
-        }
-
-        $result['block_years'] = $block;
-
-        // The layout those settings imply.
-        $target = array();
-
-        for ( $y = $tail_start; ; $y += $block ) {
-
-            $end = ( $y + $block ) . '0101';
-
-            if ( $end >= $tail_limit ) {
-
-                $end = $tail_limit;
-            }
-
-            $target[ 'p' . $y . '0101' ] = $end;
-
-            if ( $end >= $tail_limit ) {
-
-                break;
-            }
-        }
-
-        $result['projected'] = $kept + count( $target );
-        $result['fits']      = $result['projected'] <= $limit;
-
-        // Already in that shape? Then there is nothing to do, however many times
-        // this runs.
-        $current = array();
-
-        foreach ( $old as $span ) {
-
-            $current[ $span['name'] ] = (string) $span['less_than'];
-        }
-
-        if ( $current === array_map( 'strval', $target ) ) {
-
-            return $result;
-        }
-
-        // One reorganisation per target block, over whichever partitions it
-        // covers. That merges where the tail is too fine and splits where it is
-        // too coarse, in the same operation.
-        $names_by_block = array();
-
-        foreach ( $target as $name => $less_than ) {
-
-            $from = substr( $name, 1 );
-
-            $names_by_block[ $name ] = array(
-                'names'     => array(),
-                'start'     => $from,
-                'less_than' => $less_than,
-                'ranges'    => array( $name => $less_than ),
-            );
-        }
-
-        foreach ( $old as $span ) {
-
-            foreach ( $names_by_block as $name => &$block_def ) {
-
-                // A partition belongs to the block its start falls in. A block
-                // that is coarser than the target is claimed by the first target
-                // block it overlaps, and split by the reorganisation.
-                if ( (string) $span['start'] >= $block_def['start']
-                  && (string) $span['start'] < $block_def['less_than'] ) {
-
-                    $block_def['names'][] = $span['name'];
-
-                    if ( (string) $span['less_than'] > $block_def['less_than'] ) {
-
-                        // This partition reaches past the block, so the block and
-                        // everything it spans are reshaped together.
-                        $block_def['less_than'] = (string) $span['less_than'];
-                    }
-
-                    break;
-                }
-            }
-
-            unset( $block_def );
-        }
-
-        foreach ( $names_by_block as $name => $block_def ) {
-
-            if ( ! $block_def['names'] ) {
-
-                continue;
-            }
-
-            // Ranges covering exactly what the named partitions span.
-            $ranges = array();
-
-            for ( $y = (int) substr( $block_def['start'], 0, 4 ); ; $y += $block ) {
-
-                $end = ( $y + $block ) . '0101';
-
-                if ( $end >= $block_def['less_than'] ) {
-
-                    $end = (string) $block_def['less_than'];
-                }
-
-                $ranges[ 'p' . $y . '0101' ] = $end;
-
-                if ( $end >= $block_def['less_than'] ) {
-
-                    break;
-                }
-            }
-
-            if ( ! $ranges ) {
-
-                continue;
-            }
-
-            // No change needed where the shape already matches.
-            $same = ( count( $block_def['names'] ) === count( $ranges ) );
-
-            if ( $same ) {
-
-                $i = 0;
-
-                foreach ( $ranges as $rname => $rless ) {
-
-                    if ( $block_def['names'][ $i ] !== $rname ) {
-
-                        $same = false;
-
-                        break;
-                    }
-
-                    $i++;
-                }
-            }
-
-            if ( $same ) {
-
-                continue;
-            }
-
-            $result['operations'][] = array(
-                'names'  => $block_def['names'],
-                'ranges' => $ranges,
-                'start'  => $block_def['start'],
-                'less_than' => $block_def['less_than'],
-            );
-        }
-
-        // Kept for callers that only care about the coarsening case.
-        $result['merges'] = $result['operations'];
-
-        return $result;
+        return \OWA\Core\Db\Partitions::applyReshapes( $spans, $operations );
     }
 
     /**
-     * Add whatever partitions are missing between the last boundary and a date.
+     * Delegates to Db\Partitions::splitAtCutoff().
      *
-     * The new periods are cut out of the catch-all, which is the only partition
-     * holding anything above the last boundary, and a fresh catch-all is put
-     * back on the end so writes beyond the new range are still accepted. Where
-     * the catch-all is empty -- the normal case when this is run often enough --
-     * the rewrite moves no rows.
-     *
-     * Doing nothing when the range is already covered is what makes this safe
-     * to run on a schedule: the result depends on the date, not on how many
-     * times it has run.
+     * @param list<Span> $old  the old tier's spans, ascending
+     * @param string $cutoff  yyyymmdd
+     * @return array{tail: list<Span>, operations: list<Reshape>, doomed: int, added: int}
+     *         doomed: spans the drop takes; added: partitions the split adds
+     */
+    public static function splitAtCutoff( array $old, $cutoff ) {
+
+        return \OWA\Core\Db\Partitions::splitAtCutoff( $old, $cutoff );
+    }
+
+    /**
+     * Delegates to Db\Partitions::extendPartitions().
      *
      * @param string $table_name
      * @param string $granularity
      * @param string $through      yyyymmdd the partitions must reach
      * @param bool   $dry_run
-     * @return array ['added','planned','top','covered']
+     * @return array{added: list<string>, planned: int, top: string|null, covered: bool}
      */
-    function extendPartitions( $table_name, $granularity, $through, $dry_run = false ) {
+    public function extendPartitions( $table_name, $granularity, $through, $dry_run = false ) {
 
-        $result = array( 'added' => array(), 'planned' => 0, 'top' => null, 'covered' => false );
-
-        $spans     = $this->getPartitionSpans( $table_name );
-        $catch_all = $this->getCatchAllPartition( $table_name );
-
-        if ( ! $spans || ! $catch_all ) {
-
-            return $result;
-        }
-
-        $top = $spans[ count( $spans ) - 1 ]['less_than'];
-
-        $result['top'] = (string) $top;
-
-        if ( (string) $top >= (string) $through ) {
-
-            $result['covered'] = true;
-
-            return $result;
-        }
-
-        $ranges = self::makePartitionRangesForSpan( $top, $through, $granularity );
-
-        if ( ! $ranges ) {
-
-            return $result;
-        }
-
-        $result['planned'] = count( $ranges );
-
-        if ( $dry_run ) {
-
-            $result['added'] = array_keys( $ranges );
-
-            return $result;
-        }
-
-        // The replacements must tile exactly what they replace, and the
-        // catch-all reaches to MAXVALUE, so one has to go back on the end.
-        $parts = array();
-
-        foreach ( $ranges as $name => $less_than ) {
-
-            $parts[] = sprintf( OWA_DTD_PARTITION_LESS_THAN, $name, $less_than );
-        }
-
-        $parts[] = sprintf( OWA_DTD_PARTITION_LESS_THAN, $catch_all, OWA_DTD_PARTITION_MAXVALUE );
-
-        $sql = sprintf(
-            OWA_SQL_REORGANIZE_PARTITION, $table_name, $catch_all, implode( ', ', $parts )
-        );
-
-        if ( $this->query( $sql ) ) {
-
-            $result['added'] = array_keys( $ranges );
-        }
-
-        return $result;
+        return $this->partitions()->extendPartitions( $table_name, $granularity, $through, $dry_run );
     }
 
     /**
-     * Which partitions hold only data older than a cutoff.
-     *
-     * A partition is droppable only when everything in it precedes the cutoff,
-     * so a partition straddling that date is kept: dropping it would remove
-     * data on or after the date, which is more than was asked for. With
-     * partitions being periods rather than days that means the boundary actually
-     * reached is usually earlier than the one requested, so it is reported --
-     * 'effective' is the date before which data no longer exists once these are
-     * dropped.
-     *
-     * The catch-all is never droppable: it has no upper bound, and it holds
-     * current traffic.
-     *
-     * A cutoff later than today is clamped to today. Data up to and including
-     * today is being written right now, so no cutoff may reach it -- a date in
-     * the future is a mistyped year, not a request to discard the current
-     * period. With the cutoff clamped, the partition holding today straddles it
-     * and is kept by the rule above, which leaves exactly the current period in
-     * place. 'requested' reports the original where it differed, so the caller
-     * can say the date was not taken literally.
+     * Delegates to Db\Partitions::extendPartitionsBack().
      *
      * @param string $table_name
-     * @param int    $older_than_yyyymmdd
-     * @return array ['drop' => string[], 'effective' => string|null, 'straddling' => array|null]
+     * @param string $from           yyyymmdd the partitions must reach back to
+     * @param int    $detail_months  how much recent history stays monthly
+     * @param int    $limit          the partition ceiling
+     * @param bool   $dry_run
+     * @return array{added: list<string>, start: string|null, covered: bool}
      */
-    function getDroppablePartitions( $table_name, $older_than_yyyymmdd ) {
+    public function extendPartitionsBack( $table_name, $from, $detail_months = self::PARTITION_DETAIL_MONTHS,
+            $limit = self::PARTITION_COUNT_LIMIT, $dry_run = false ) {
 
-        $drop       = array();
-        $effective  = null;
-        $straddling = null;
-        $cutoff     = (string) $older_than_yyyymmdd;
-        $requested  = null;
-        $today      = date( 'Ymd' );
-
-        if ( $cutoff > $today ) {
-
-            $requested = $cutoff;
-            $cutoff    = $today;
-        }
-
-        foreach ( $this->getPartitionSpans( $table_name ) as $span ) {
-
-            if ( (string) $span['less_than'] <= $cutoff ) {
-
-                $drop[]    = $span['name'];
-                $effective = (string) $span['less_than'];
-
-                continue;
-            }
-
-            // The first partition that reaches past the cutoff. Report it when
-            // it also holds older rows, so the caller can say why the boundary
-            // reached is earlier than the one asked for.
-            if ( $straddling === null && (string) $span['start'] < $cutoff ) {
-
-                $straddling = $span;
-            }
-        }
-
-        return array(
-            'drop'       => $drop,
-            'effective'  => $effective,
-            'straddling' => $straddling,
-            'requested'  => $requested,
-        );
+        return $this->partitions()->extendPartitionsBack( $table_name, $from, $detail_months, $limit, $dry_run );
     }
 
     /**
-     * Change a table's partition granularity.
+     * Delegates to Db\Partitions::backRanges().
      *
-     * Existing partitions and target ranges are walked together and grouped
-     * into the smallest chunks whose boundaries agree, so each REORGANIZE
-     * rewrites only the periods it has to. A partition that already matches the
-     * target exactly is left untouched, which makes re-running this a no-op.
+     * @param string $from
+     * @param string $less_than  the first partition's upper bound
+     * @param int    $others     partitions after the first
+     * @param int    $detail_months
+     * @param int    $limit
+     * @return PartitionRanges
+     */
+    public static function backRanges( $from, $less_than, $others, $detail_months, $limit ) {
+
+        return \OWA\Core\Db\Partitions::backRanges( $from, $less_than, $others, $detail_months, $limit );
+    }
+
+    /**
+     * Delegates to Db\Partitions::getDroppablePartitions().
      *
-     * A range restricts it to part of the table, which is how an installation
-     * ends up coarse for old data and fine for recent without carrying a
-     * partition -- and so a file -- for every period of its whole history. The
-     * range is snapped outwards to the boundaries of the partitions it touches,
-     * since a partition can only be rewritten whole.
+     * @param string $table_name
+     * @param int|string $older_than_yyyymmdd
+     * @return array{drop: list<string>, effective: string|null, straddling: Span|null, requested: string|null}
+     */
+    public function getDroppablePartitions( $table_name, $older_than_yyyymmdd ) {
+
+        return $this->partitions()->getDroppablePartitions( $table_name, $older_than_yyyymmdd );
+    }
+
+    /**
+     * Delegates to Db\Partitions::repartitionTable().
      *
      * @param string      $table_name
      * @param string      $granularity  quarter-month|half-month|monthly
      * @param bool        $dry_run      report the statements without running them
      * @param string|null $from         first day to convert, yyyymmdd
      * @param string|null $to           first day not to convert, yyyymmdd
-     * @return array ['changed' => string[], 'skipped' => int, 'failed' => string[]]
+     * @param array{start: string, less_than: string}|null $skip  to leave untouched
+     * @param list<Span>|null $spans the partitions a dry run plans against instead of the table's
+     * @return array{changed: list<string>, skipped: int, failed: list<string>, planned: int}
      */
-    function repartitionTable( $table_name, $granularity, $dry_run = false, $from = null, $to = null ) {
+    public function repartitionTable( $table_name, $granularity, $dry_run = false, $from = null, $to = null, $skip = null, $spans = null ) {
 
-        $result = array( 'changed' => array(), 'skipped' => 0, 'failed' => array(), 'planned' => 0 );
+        return $this->partitions()->repartitionTable( $table_name, $granularity, $dry_run, $from, $to, $skip, $spans );
+    }
 
-        $spans = $this->getPartitionSpans( $table_name );
+    /**
+     * The partition management this Db delegates to.
+     *
+     * A new one per call: one held here would make a cycle with the Db and
+     * hold off its __destruct().
+     *
+     * @return Db\Partitions
+     */
+    private function partitions() {
 
-        if ( ! $spans ) {
+        return new \OWA\Core\Db\Partitions( $this );
+    }
+
+    /**
+     * Seconds a partition change waits for its table before giving up.
+     *
+     * An ALTER TABLE needs the table's exclusive metadata lock, so it waits for
+     * every statement already running on the table -- a report query, a cube
+     * build's read, a dump. While it waits, every statement that arrives after
+     * it queues behind it, and on owa_event_raw that is every beacon. The
+     * server's own limit (lock_wait_timeout) is a year by default.
+     */
+    const PARTITION_CHANGE_WAIT = 5;
+
+    /** @var bool the last partition change gave up waiting for its table */
+    protected $partition_change_busy = false;
+
+    /**
+     * Whether the last partition change was not made because its table was in use.
+     *
+     * Nothing was changed when this is true -- the statement never got the
+     * lock -- so the caller can try again later.
+     *
+     * @return bool
+     */
+    public function lastPartitionChangeWasBusy() {
+
+        return $this->partition_change_busy;
+    }
+
+    /**
+     * The server's version string, as it reports it; '' when it does not say.
+     *
+     * @return string
+     */
+    public function serverVersion() {
+
+        return '';
+    }
+
+    /**
+     * Whether the server converts a named time zone, which the clock
+     * dimensions (hour, minute, dateHour) need (OWA_SQL_LOCAL_DATETIME). A
+     * driver whose conversion depends on server-side tables overrides this
+     * (MysqlDialect); here there is nothing to check.
+     *
+     * @return bool
+     */
+    public function namedTimeZonesConvert() {
+
+        return true;
+    }
+
+    /**
+     * Run $fn with every SELECT in it limited to $seconds, then restore the
+     * session's own limit.
+     *
+     * For queries any report viewer shapes, whose cost the database cannot
+     * bound by itself: a filter or a wide period can make one run for minutes
+     * on a server that also serves other sites. A driver whose server can cap
+     * a statement's time overrides this (MysqlDialect); here $fn runs
+     * unlimited.
+     *
+     * @param int      $seconds
+     * @param callable $fn
+     * @return mixed   $fn's result
+     */
+    public function withSelectTimeLimit( $seconds, callable $fn ) {
+
+        return $fn();
+    }
+
+    /**
+     * Run a statement that changes a table's partitions, waiting at most
+     * PARTITION_CHANGE_WAIT seconds for the table.
+     *
+     * The connection is shared -- the scheduler runs ingest and the cube build
+     * on it after the rotate -- so its own limit is put back afterwards. A
+     * limit already shorter is left as it is.
+     *
+     * Db\Partitions makes every partition change through this.
+     *
+     * @param string $table_name  for the message
+     * @param string $sql
+     * @return mixed  query()'s result
+     */
+    protected function changePartitions( $table_name, $sql ) {
+
+        $this->partition_change_busy = false;
+
+        $previous = null;
+
+        if ( defined( 'OWA_SQL_GET_LOCK_WAIT' ) && defined( 'OWA_SQL_SET_LOCK_WAIT' ) ) {
+
+            $row = $this->get_row( OWA_SQL_GET_LOCK_WAIT );
+
+            if ( is_array( $row ) && is_numeric( $row['seconds'] )
+              && (int) $row['seconds'] > self::PARTITION_CHANGE_WAIT
+              && $this->query( sprintf( OWA_SQL_SET_LOCK_WAIT, self::PARTITION_CHANGE_WAIT ) ) !== false ) {
+
+                $previous = (int) $row['seconds'];
+            }
+        }
+
+        try {
+
+            $result = $this->query( $sql );
+
+            // 1205, which MySQL and MariaDB both spell this way, for a
+            // metadata lock as for a row lock.
+            if ( $result === false && stripos( $this->last_query_error, 'Lock wait timeout exceeded' ) !== false ) {
+
+                $this->partition_change_busy = true;
+
+                \OWA\Core\CoreAPI::notice( sprintf(
+                    '%s was in use for %d seconds, so its partitions were not changed. The next run tries again.',
+                    $table_name, self::PARTITION_CHANGE_WAIT ) );
+            }
 
             return $result;
-        }
 
-        // Leave coarsened history alone unless a range explicitly asks for it.
-        //
-        // A tail block spans whole years by design, to keep the partition count
-        // within the server's open-file budget. Refining it back to the table's
-        // granularity would undo that -- on a ten-year table, sixty-odd
-        // partitions become nearly three hundred -- and would be the opposite of
-        // what compaction just did. A partition covering at most one calendar
-        // month is a normal period and is fair game; anything wider is a block.
-        if ( $from === null && $to === null ) {
+        } finally {
 
-            $fine = array();
+            if ( $previous !== null ) {
 
-            foreach ( $spans as $span ) {
-
-                $month_after = date( 'Ymd', strtotime( substr( $span['start'], 0, 6 ) . '01 +1 month' ) );
-
-                if ( (string) $span['less_than'] <= $month_after ) {
-
-                    $fine[] = $span;
-                }
-            }
-
-            $spans = array_values( $fine );
-
-            if ( ! $spans ) {
-
-                return $result;
+                $this->query( sprintf( OWA_SQL_SET_LOCK_WAIT, $previous ) );
             }
         }
+    }
 
-        // Keep only the partitions the range touches. A partition is rewritten
-        // whole or not at all, so one that merely overlaps the range is
-        // included and the range effectively widens to its boundaries.
-        if ( $from !== null || $to !== null ) {
+    /**
+     * Add a column without the instant algorithm, rebuilding the table.
+     *
+     * For a table that EXCHANGE PARTITION compares byte for byte. An instantly
+     * added column leaves row-format metadata that a freshly built staging
+     * table cannot have -- staging is always empty, so it has no old rows to
+     * version -- and the swap is then refused with error 1731.
+     *
+     * Online: reads and writes continue during the rebuild.
+     *
+     * @param string $table_name
+     * @param string $column_name
+     * @param string $column_definition
+     * @return bool false where the server will not do it this way
+     */
+    public function addColumnRebuilding( $table_name, $column_name, $column_definition ) {
 
-            $wanted = array();
+        if ( ! defined( 'OWA_SQL_ADD_COLUMN_REBUILD' ) ) {
 
-            foreach ( $spans as $span ) {
-
-                if ( $to !== null && (string) $span['start'] >= (string) $to ) {
-
-                    continue;
-                }
-
-                if ( $from !== null && (string) $span['less_than'] <= (string) $from ) {
-
-                    continue;
-                }
-
-                $wanted[] = $span;
-            }
-
-            $spans = array_values( $wanted );
-
-            if ( ! $spans ) {
-
-                return $result;
-            }
+            return false;
         }
 
-        $span_start = $spans[0]['start'];
-        $span_end   = $spans[ count( $spans ) - 1 ]['less_than'];
+        return (bool) $this->query( sprintf( OWA_SQL_ADD_COLUMN_REBUILD,
+            $table_name, $column_name, $column_definition ) );
+    }
 
-        $target = self::makePartitionRangesForSpan( $span_start, $span_end, $granularity );
+    /**
+     * Add and drop columns in ONE statement, rebuilding rather than instant.
+     *
+     * ONE REBUILD FOR EVERYTHING IT CARRIES, which is why it takes both
+     * directions at once: the rebuild is the cost and the clause count is not,
+     * so applying accumulated changes together is cheaper than applying them as
+     * they arrive.
+     *
+     * INPLACE for the same reason addColumnRebuilding() pins it: the default is
+     * INSTANT, and an instant column leaves row-format metadata that makes
+     * EXCHANGE PARTITION refuse the swap with error 1731 -- on the next build
+     * rather than here, so an unpinned ALTER looks like it worked and breaks
+     * publishing from then on.
+     *
+     * @param string $table_name
+     * @param array<string, string> $add   column name => type definition
+     * @param list<string> $drop  column names
+     * @return bool
+     */
+    public function alterColumnsRebuilding( $table_name, array $add = [], array $drop = [] ) {
 
-        if ( ! $target ) {
+        $clauses = [];
 
-            return $result;
+        foreach ( $add as $column => $definition ) {
+
+            if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $column ) ) {
+
+                return false;
+            }
+
+            $clauses[] = sprintf( 'ADD %s %s', $column, $definition );
         }
 
-        // What the table would end up with: the converted span, plus whatever
-        // partitions the range left alone.
-        $result['planned'] = count( $target ) + ( count( $this->getPartitionSpans( $table_name ) ) - count( $spans ) );
+        foreach ( $drop as $column ) {
 
-        // Cut only where both sequences agree on a boundary. Every such cut
-        // consumes at least one partition from each side, and the span end is
-        // always shared, so this terminates.
-        $existing_bounds = array();
+            if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $column ) ) {
 
-        foreach ( $spans as $s ) {
+                return false;
+            }
 
-            $existing_bounds[ (string) $s['less_than'] ] = true;
+            $clauses[] = sprintf( 'DROP %s', $column );
         }
 
-        $cuts = array();
+        if ( ! $clauses
+          || ! defined( 'OWA_SQL_ALTER_COLUMNS_REBUILD' )
+          || ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name ) ) {
 
-        foreach ( $target as $less_than ) {
-
-            if ( isset( $existing_bounds[ (string) $less_than ] ) ) {
-
-                $cuts[] = (string) $less_than;
-            }
+            return false;
         }
 
-        $i = 0; // index into $spans
-        $j = 0; // index into target, as a list
-        $t_names = array_keys( $target );
+        return (bool) $this->query( sprintf( OWA_SQL_ALTER_COLUMNS_REBUILD,
+            $table_name, implode( ', ', $clauses ) ) );
+    }
 
-        foreach ( $cuts as $cut ) {
+    /**
+     * A table's column names, optionally only those with a prefix.
+     *
+     * A driver that can introspect overrides this.
+     *
+     * @param string $table_name
+     * @param string $prefix
+     * @return string[]
+     */
+    public function listColumns( $table_name, $prefix = '' ) {
 
-            $from = array();
-            $into = array();
+        return [];
+    }
 
-            while ( $i < count( $spans ) && (string) $spans[ $i ]['less_than'] <= $cut ) {
+    /**
+     * Whether a table carries instant-column history.
+     *
+     * A driver that can answer overrides this; the dialect is where the
+     * introspection lives, as it does for partitions. Unknown is null, not
+     * false -- "no history" and "cannot tell" lead to different decisions.
+     *
+     * @param string $table_name
+     * @return bool|null
+     */
+    public function hasInstantColumns( $table_name ) {
 
-                $from[] = $spans[ $i ]['name'];
-                $i++;
-            }
+        return null;
+    }
 
-            while ( $j < count( $t_names ) && (string) $target[ $t_names[ $j ] ] <= $cut ) {
+    /**
+     * Rewrite a table in place, keeping its rows.
+     *
+     * Costs a full rebuild, so it belongs in a deliberate operation. Its one
+     * use is clearing the row-format metadata an instant ADD COLUMN leaves
+     * behind, which EXCHANGE PARTITION refuses against a staging table built by
+     * CREATE TABLE LIKE. REBUILD PARTITION does not clear it.
+     *
+     * @param string $table_name
+     * @return bool
+     */
+    public function rebuildTable( $table_name ) {
 
-                $into[ $t_names[ $j ] ] = $target[ $t_names[ $j ] ];
-                $j++;
-            }
+        if ( ! defined( 'OWA_SQL_REBUILD_TABLE' )
+          || ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name ) ) {
 
-            if ( ! $from || ! $into ) {
-
-                continue;
-            }
-
-            // Already in the target shape: nothing to rewrite.
-            if ( count( $from ) === 1 && count( $into ) === 1 && key( $into ) === $from[0] ) {
-
-                $result['skipped']++;
-                continue;
-            }
-
-            if ( $dry_run ) {
-
-                $result['changed'][] = sprintf( '%s -> %s', implode( ',', $from ), implode( ',', array_keys( $into ) ) );
-                continue;
-            }
-
-            if ( $this->reorganizePartitions( $table_name, $from, $into ) ) {
-
-                $result['changed'][] = sprintf( '%s -> %s', implode( ',', $from ), implode( ',', array_keys( $into ) ) );
-
-            } else {
-
-                $result['failed'][] = implode( ',', $from );
-            }
+            return false;
         }
 
-        return $result;
+        return (bool) $this->query( sprintf( OWA_SQL_REBUILD_TABLE, $table_name ) );
     }
 
     /**
@@ -3328,8 +2478,13 @@ class Db extends \OWA\Core\Base {
      * addIndex() ran unnamed, so MySQL assigned a name each time and repeated
      * calls -- an update re-run, or two updates covering the same table --
      * silently accumulated duplicate copies rather than failing.
+     *
+     * @param  string $table_name
+     * @param  string $column_name  one column, or several comma-separated
+     * @param  string $index_definition
+     * @return QueryResult  false when refused, true when already there
      */
-    function addIndex($table_name, $column_name, $index_definition = '') {
+    public function addIndex($table_name, $column_name, $index_definition = '') {
 
         $cols = $this->normalizeIndexColumns( $column_name );
 
@@ -3355,10 +2510,13 @@ class Db extends \OWA\Core\Base {
     }
 
     /**
-     * Adds index to a column
+     * Drops the index named $column_name
      *
+     * @param  string $table_name
+     * @param  string $column_name
+     * @return QueryResult
      */
-    function dropIndex($table_name, $column_name) {
+    public function dropIndex($table_name, $column_name) {
 
         return $this->query(sprintf(OWA_SQL_DROP_INDEX, $column_name, $table_name));
     }
@@ -3366,8 +2524,10 @@ class Db extends \OWA\Core\Base {
     /**
      * Creates a new table
      *
+     * @param \OWA\Core\Entity $entity
+     * @return mixed
      */
-    function createTable($entity) {
+    public function createTable($entity) {
 
         //create column defs
 
@@ -3380,6 +2540,10 @@ class Db extends \OWA\Core\Base {
 
             $partition_column = $entity->getPartitionColumn();
         }
+
+        // A key over several columns is a table-level clause
+        // (Entity::setCompositePrimaryKey()), declared in place of the inline one.
+        $composite = method_exists( $entity, 'getCompositePrimaryKey' ) ? $entity->getCompositePrimaryKey() : [];
 
         $all_cols = $entity->getColumns();
 
@@ -3396,12 +2560,12 @@ class Db extends \OWA\Core\Base {
         // to arrive glued onto the end of a column's definition, which is
         // legal only here -- and made addColumn() emit a syntax error for
         // every indexed column. See DbColumn::getDefinition().
-        $indexes = array();
+        $indexes = [];
 
         foreach ($all_cols as $k => $v){
 
             // get column definition
-            $columns .= $v.' '.$entity->getColumnDefinition($v, (bool) $partition_column);
+            $columns .= $v.' '.$entity->getColumnDefinition($v, $partition_column || $composite);
 
             if ( $entity->isColumnIndexed( $v ) ) {
 
@@ -3431,17 +2595,109 @@ class Db extends \OWA\Core\Base {
             }
         }
 
+        if ( method_exists( $entity, 'getUniqueIndexes' ) ) {
+
+            foreach ( $entity->getUniqueIndexes() as $index_name => $index_columns ) {
+
+                $indexes[] = sprintf(
+                    'UNIQUE INDEX %s (%s)', $index_name, implode( ', ', $index_columns ) );
+            }
+        }
+
+        if ( $composite ) {
+
+            $columns .= sprintf( ', %s (%s)', OWA_DTD_PRIMARY_KEY, implode( ', ', $composite ) );
+        }
+
         if ( $indexes ) {
 
             $columns .= ', ' . implode( ', ', $indexes );
         }
 
-        // make table options
+        $table_options = $this->tableOptions( $entity->getTableOptions() );
+
+        if ( $partition_column ) {
+
+            $pk = $entity->getPrimaryKeyColumn();
+
+            // Without a declared key, the row's own key with the partition column after it.
+            if ( ! $composite && $pk && $pk !== $partition_column ) {
+
+                $columns .= sprintf( ', %s (%s, %s)', OWA_DTD_PRIMARY_KEY, $pk, $partition_column );
+            }
+
+            /*
+             * Cover the current month and a year ahead, so that the catch-all
+             * stays empty until the lead runs down. The daily rotate-partitions
+             * job tops it up; a table created and never topped up still has a
+             * year before anything reaches the catch-all.
+             *
+             * AN ENTITY MAY ASK FOR A DIFFERENT SHAPE, and the reporting cube
+             * does: the front of its lead has to be daily or every rebuild
+             * rewrites a whole month. Built here rather than left to the first
+             * partition-rotate, because until that runs the table is in the
+             * state the daily part exists to avoid -- and a rotate that is not
+             * scheduled never comes.
+             */
+            $daily = (int) $entity->getDailyLeadMonths();
+
+            $ranges = self::makeLeadRanges( $daily );
+
+            // An entity cannot spend more than the hard ceiling on its own
+            // say-so. Falling back to a lead of one granularity leaves a correct
+            // table that rebuilds a period at a time, which partition-rotate
+            // reports.
+            if ( $daily && count( $ranges ) > self::PARTITION_COUNT_LIMIT ) {
+
+                \OWA\Core\CoreAPI::notice( sprintf(
+                    '%s asked for %d partitions at creation, over the ceiling of %d. '
+                  . 'Created monthly throughout instead.',
+                    $entity->getTableName(), count( $ranges ), self::PARTITION_COUNT_LIMIT ) );
+
+                $ranges = self::makeLeadRanges( 0 );
+            }
+
+            $table_options .= $this->makePartitionClause( $partition_column, $ranges );
+        }
+
+        return $this->query(sprintf(OWA_SQL_CREATE_TABLE, $entity->getTableName(), $columns, $table_options));
+    }
+
+    /**
+     * The collation a table in this character set is declared with, or null
+     * for the server's default. See OWA_DTD_CHARACTER_ENCODING_UTF8_COLLATION.
+     *
+     * @param string $character_encoding
+     * @return string|null
+     */
+    public function tableCollation( $character_encoding ) {
+
+        if ( ! defined( 'OWA_DTD_CHARACTER_ENCODING_UTF8_COLLATION' ) ) {
+
+            return null;
+        }
+
+        return strtolower( (string) $character_encoding ) === 'utf8'
+            ? (string) OWA_DTD_CHARACTER_ENCODING_UTF8_COLLATION
+            : null;
+    }
+
+    /**
+     * The engine, character set, collation and row format a table is created with.
+     *
+     * Every CREATE TABLE goes through this, including the ones that do not
+     * start from an entity: a table that names none of these takes the
+     * database's defaults, which on an existing install can be latin1.
+     *
+     * @param array{table_type?: string, character_encoding?: string, collation?: string, row_format?: string} $options
+     * @return string
+     */
+    public function tableOptions( array $options = [] ) {
+
         $table_options = '';
-        $options = $entity->getTableOptions();
 
         // table type
-        switch ($options['table_type']) {
+        switch ($options['table_type'] ?? null) {
 
             case "disk":
                 $table_type = OWA_DTD_TABLE_TYPE_DISK;
@@ -3466,30 +2722,33 @@ class Db extends \OWA\Core\Base {
 
         $table_options .= sprintf(' ' . OWA_DTD_TABLE_CHARACTER_ENCODING, $options['character_encoding']);
 
-        if ( $partition_column ) {
+        $collation = array_key_exists( 'collation', $options )
+            ? $options['collation']
+            : $this->tableCollation( (string) $options['character_encoding'] );
 
-            $pk = $entity->getPrimaryKeyColumn();
+        if ( $collation && defined( 'OWA_DTD_TABLE_COLLATION' ) ) {
 
-            if ( $pk && $pk !== $partition_column ) {
-
-                $columns .= sprintf( ', %s (%s, %s)', OWA_DTD_PRIMARY_KEY, $pk, $partition_column );
-            }
-
-            // Cover the current month and a year ahead, so that the catch-all
-            // stays empty until the lead runs down. partition-init tops this up
-            // and is meant to run periodically; a table created and never
-            // topped up still has a year before anything reaches the catch-all.
-            $table_options .= $this->makePartitionClause(
-                $partition_column,
-                self::makePartitionRanges(
-                    date( 'Ymd' ),
-                    date( 'Ymd', strtotime( self::partitionLeadBoundary() . ' -1 day' ) ),
-                    'monthly'
-                )
-            );
+            $table_options .= sprintf( ' ' . OWA_DTD_TABLE_COLLATION, $collation );
         }
 
-        return $this->query(sprintf(OWA_SQL_CREATE_TABLE, $entity->getTableName(), $columns, $table_options));
+        /*
+         * Declared rather than inherited. InnoDB's ~8,126-byte on-page row
+         * limit is the one that actually stops a wide table being created, and
+         * how much of a long column can be moved off the page to satisfy it
+         * depends entirely on this: the reporting cube is creatable under
+         * DYNAMIC and refused under COMPACT and REDUNDANT.
+         */
+        if ( defined( 'OWA_DTD_TABLE_ROW_FORMAT' ) ) {
+
+            if ( ! array_key_exists( 'row_format', $options ) ) {
+
+                $options['row_format'] = OWA_DTD_TABLE_ROW_FORMAT_DEFAULT;
+            }
+
+            $table_options .= sprintf( ' ' . OWA_DTD_TABLE_ROW_FORMAT, $options['row_format'] );
+        }
+
+        return $table_options;
     }
 
 
@@ -3497,8 +2756,9 @@ class Db extends \OWA\Core\Base {
     /**
      * Begins a SQL transaction statement
      *
+     * @return QueryResult
      */
-    function beginTransaction() {
+    public function beginTransaction() {
 
         return $this->query(OWA_SQL_BEGIN_TRANSACTION);
     }
@@ -3506,8 +2766,9 @@ class Db extends \OWA\Core\Base {
     /**
      * Ends a SQL transaction statement
      *
+     * @return QueryResult
      */
-    function endTransaction() {
+    public function endTransaction() {
 
         return $this->query(OWA_SQL_END_TRANSACTION);
     }
@@ -3515,62 +2776,66 @@ class Db extends \OWA\Core\Base {
     /**
      * Abandons the open transaction.
      *
-     * The missing third of the pair. Until v2's ingest there was nothing to
-     * roll back -- the only callers of begin/end are the schema-update CLI, and
-     * on the tracking path each create() stood alone -- so a failure part way
-     * through several related writes had no way to undo the ones that had
-     * already landed. One beacon becoming several rows is the first thing here
-     * that needs all of them or none.
+     * v2 ingest writes one beacon as several rows, all of them or none.
+     *
+     * @return QueryResult
      */
-    function rollbackTransaction() {
+    public function rollbackTransaction() {
 
         return $this->query(OWA_SQL_ROLLBACK_TRANSACTION);
     }
 
-    function count($column_name) {
+    /**
+     * @param  string $column_name
+     * @return string
+     */
+    public function count($column_name) {
 
         return sprintf(OWA_SQL_COUNT, $column_name);
     }
 
-    function sum($column_name) {
+    /**
+     * @param  string $column_name
+     * @return string
+     */
+    public function sum($column_name) {
 
         return sprintf(OWA_SQL_SUM, $column_name);
     }
 
-    function distinct($column_name) {
+    /**
+     * @param  string $column_name
+     * @return string
+     */
+    public function distinct($column_name) {
 
         return sprintf(OWA_SQL_DISTINCT, $column_name);
     }
 
-    function division($numerator, $denominator) {
-
-        return sprintf(OWA_SQL_DIVISION, $numerator, $denominator);
-    }
-
-    function round($value) {
-
-        return sprintf(OWA_SQL_ROUND, $value);
-    }
-
-    function average($value) {
-
-        return sprintf(OWA_SQL_AVERAGE, $value);
-    }
-
-    function getAffectedRows() {
+    /**
+     * Rows the last statement changed. The base class cannot tell.
+     *
+     * @return int|string|false
+     */
+    public function getAffectedRows() {
 
         return false;
     }
     
-    function isValidSortDirectionValue( $value ) {
+    /**
+     * @param  string $value
+     * @return bool
+     */
+    public function isValidSortDirectionValue( $value ) {
         
         return in_array( strtolower( $value ), [ strtolower( OWA_SQL_DESCENDING ), strtolower( OWA_SQL_ASCENDING) ] ); 
     }
     
-    function getDefaultSortDirection() {
+    /**
+     * @return string
+     */
+    public function getDefaultSortDirection() {
         
         return OWA_SQL_DESCENDING;
     }
 }
-
-?>

@@ -9,8 +9,8 @@
  * WHY THIS EXISTS
  * ---------------
  * Booting OWA constructs the base.configuration entity (owa_settings::__construct
- * -> owa_coreAPI::entityFactory('base.configuration')). entityFactory() only sets
- * up the storage engine -- the driver file plugins/db/owa_db_<type>.php that
+ * -> \OWA\Core\CoreAPI::entityFactory('base.configuration')). entityFactory() only sets
+ * up the storage engine -- the driver class in Core/Db/ that
  * define()s OWA_DTD_BIGINT / OWA_DTD_BLOB etc. -- when OWA_DB_TYPE is defined
  * (owa_coreAPI.php ~505). OWA_DB_TYPE normally comes from owa-config.php, which is
  * an install-generated file that is never committed. With no config file the
@@ -30,11 +30,15 @@
  * redefine.
  *
  * NOTE: this makes the DB-dependent suites SKIP on CI rather than run. Standing up
- * a real installed schema in CI (mysql service + headless cmd=install) so they
+ * a real installed schema in CI (mysql service + headless cmd=core-install) so they
  * actually execute is tracked as its own install-testing phase.
  */
 
 require_once __DIR__ . '/../vendor/autoload.php';
+
+// The extension phpunit.xml registers: a run may not leave a cube without its Property.
+require_once __DIR__ . '/OrphanCubeCheck.php';
+require_once __DIR__ . '/EarlyExitCheck.php';
 
 if (!defined('OWA_DB_TYPE') && !file_exists(__DIR__ . '/../owa-config.php')) {
     // No install config in this environment; give entityFactory() a storage
@@ -43,13 +47,19 @@ if (!defined('OWA_DB_TYPE') && !file_exists(__DIR__ . '/../owa-config.php')) {
 }
 
 if (!defined('OWA_AUTH_KEY') && !file_exists(__DIR__ . '/../owa-config.php')) {
-    // Same reason, different constant. Cache::makeCacheId() hashes with
-    // OWA_AUTH_KEY, so anything that touches the cache singleton -- Browscap
-    // does, in its constructor -- fatals without it. A developer machine has a
-    // config file supplying one, CI does not, which is exactly the shape of
-    // failure that passes locally and reddens on the runner.
+    // The config file is what defines OWA_AUTH_KEY, half of the key
+    // CoreAPI::getSalt( 'auth' ) gives the session and application-password
+    // HMACs. CI has no config file; without this the HMACs would be keyed with
+    // an empty string there and with a real key on a developer machine.
     //
     // The value is irrelevant: nothing here verifies a signature, and no test
     // may depend on a particular key.
     define('OWA_AUTH_KEY', 'test-suite-not-a-real-key');
 }
+
+/*
+ * Failed sign-ins are not counted or refused (Classes\LoginThrottle): every
+ * test signs in from one address, so a suite's wrong passwords would refuse
+ * its later sign-ins. LoginThrottleTest turns it on for itself.
+ */
+\OWA\Module\Base\Classes\LoginThrottle::$enabled = false;

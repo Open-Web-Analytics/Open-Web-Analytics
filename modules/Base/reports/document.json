@@ -1,10 +1,11 @@
 {
     "title": "Page Detail: ",
+    "description": "Page views and sessions for one page over the period, and the pages viewed before and after it.",
     "titleSuffix": "{pagePath}",
     "params": {
         "pagePath": {}
     },
-    "metrics": "visits,pageViews",
+    "metrics": "sessions,pageViews",
     "widgets": [
         {
             "type": "trend",
@@ -20,19 +21,18 @@
                     "dimension": "pagePath",
                     "fromParam": "pagePath"
                 }
-            ],
-            "headline": "There were {pageViews.formatted} page views for this page."
+            ]
         },
         {
-            "type": "grid",
-            "id": "priorpages",
-            "container": "priorpages",
-            "title": "Prior Pages Viewed",
+            "type": "grid-card",
+            "id": "previousPages",
+            "container": "previous-pages",
+            "title": "Previous Pages",
+            "colspan": 6,
             "query": {
-                "metrics": "visits",
-                "dimensions": "priorPagePath,priorPageTitle",
-                "sort": "visits-",
-                "resultsPerPage": 15
+                "metrics": "pageViews",
+                "dimensions": "previousPagePath",
+                "sort": "pageViews-"
             },
             "constraints": [
                 {
@@ -41,76 +41,47 @@
                 }
             ],
             "link": {
-                "linkColumn": "priorPagePath",
+                "linkColumn": "previousPagePath",
                 "template": {
                     "do": "base.report",
                     "reportId": "document",
                     "pagePath": "%s"
                 },
-                "valueColumns": "priorPagePath"
-            },
-            "colspan": 3
+                "valueColumns": "previousPagePath",
+                "except": [
+                    "(entrance)"
+                ]
+            }
         },
         {
-            "type": "grid",
-            "id": "nextpages",
-            "container": "nextpages",
-            "title": "Next Pages Viewed",
+            "type": "grid-card",
+            "id": "nextPages",
+            "container": "next-pages",
+            "title": "Next Pages",
+            "colspan": 6,
             "query": {
-                "metrics": "visits",
-                "dimensions": "pagePath,pageTitle",
-                "sort": "visits-",
-                "resultsPerPage": 15
+                "metrics": "pageViews",
+                "dimensions": "nextPagePath",
+                "sort": "pageViews-"
             },
             "constraints": [
                 {
-                    "dimension": "priorPagePath",
+                    "dimension": "pagePath",
                     "fromParam": "pagePath"
                 }
             ],
             "link": {
-                "linkColumn": "pagePath",
+                "linkColumn": "nextPagePath",
                 "template": {
                     "do": "base.report",
                     "reportId": "document",
                     "pagePath": "%s"
                 },
-                "valueColumns": "pagePath"
-            },
-            "colspan": 3
-        },
-        {
-            "type": "heatmap-link",
-            "id": "heatmap",
-            "container": "heatmap-link",
-            "title": "More analytics for this Page:",
-            "showTitle": true,
-            "pagePath": "{pagePath}",
-            "colspan": 3
-        },
-        {
-            "type": "report-links",
-            "id": "moreAnalytics",
-            "container": "more-analytics",
-            "links": [
-                {
-                    "reportId": "domstreams",
-                    "label": "Domstreams",
-                    "description": "mouse movement recordings.",
-                    "params": {
-                        "pagePath": "{pagePath}"
-                    }
-                },
-                {
-                    "reportId": "dom-clicks",
-                    "label": "Dom Clicks",
-                    "description": "analysis of dom clicks.",
-                    "params": {
-                        "pagePath": "{pagePath}"
-                    }
-                }
-            ],
-            "colspan": 3
+                "valueColumns": "nextPagePath",
+                "except": [
+                    "(exit)"
+                ]
+            }
         }
     ]
 }

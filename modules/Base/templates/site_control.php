@@ -4,135 +4,101 @@
  * The site control: what is being reported on, and the navigation for changing it.
  *
  * It sits above the left nav because it scopes everything in that nav -- every
- * report below it is a report OF this Profile. The old control was a select in
- * the content column, which put the thing every report depends on beside the
- * reports rather than above them.
+ * report below it is a report OF this Property.
  *
- * Collapsed it answers "where am I": Organization, Property, then the Profile
- * and its tracker id. The id is shown because it is what someone opens this to
- * find -- it is the value that goes in a tag.
+ * It stops at the Property. A report reads the Property's cube, which holds
+ * every Profile beneath it; a report broken out by Profile uses the Profile
+ * dimension. A Profile's own screens are reached from the Property's
+ * Observation Profiles roster in settings.
  *
- * Expanded it is three columns, one per tier, filled left to right. Column 1
- * anticipates several Organizations; there is one today and it is not a list
- * yet, but the column is where it will go.
+ * Expanded it is two columns, one per tier. Column 1 anticipates several
+ * Organizations; there is one today and it is not a list yet, but the column is
+ * where it will go.
  */
-$owa_hierarchy    = $view->site_hierarchy ?: array( 'organization' => array(), 'properties' => array() );
-$owa_current_site = $view->params['siteId'] ?? '';
+$owa_hierarchy = $view->site_hierarchy ?: [ 'organization' => [], 'properties' => [] ];
 
-$owa_current = array( 'property' => '', 'profile' => '', 'site_id' => $owa_current_site );
+/*
+ * The Property in context: the one the screen names, or else the one the
+ * screen's Profile belongs to.
+ */
+$owa_context_property = (string) ( $view->params['propertyId'] ?? '' );
+$owa_context_site     = (string) ( $view->params['siteId'] ?? '' );
 
-foreach ( $owa_hierarchy['properties'] as $owa_p ) {
-    foreach ( $owa_p['profiles'] as $owa_prof ) {
-        if ( $owa_prof['site_id'] === $owa_current_site ) {
-            $owa_current['property'] = $owa_p['name'];
-            $owa_current['profile']  = $owa_prof['name'];
-        }
+$owa_current = [ 'index' => null, 'property' => '', 'domain' => '' ];
+
+foreach ( $owa_hierarchy['properties'] as $owa_i => $owa_p ) {
+
+    $owa_match = $owa_context_property !== ''
+        ? (string) $owa_p['id'] === $owa_context_property
+        : in_array( $owa_context_site, array_column( $owa_p['profiles'], 'site_id' ), true );
+
+    if ( $owa_match && $owa_context_site . $owa_context_property !== '' ) {
+
+        $owa_current = [ 'index' => $owa_i, 'property' => $owa_p['name'], 'domain' => $owa_p['domain'] ];
     }
 }
 ?>
-<div id="owa_siteControl" class="owa_siteControl">
+<div id="owa_siteControl" class="owa_siteControl" data-ui="site-control">
 
-    <div id="owa_siteControlSummary" class="owa_siteControlSummary" role="button" tabindex="0"
+    <div id="owa_siteControlSummary" class="owa_siteControlSummary" role="button" tabindex="0" data-ui="site-control:summary"
          aria-expanded="false" aria-controls="owa_siteControlPanel">
         <div class="owa_siteControlOrg"><?php $view->out( $owa_hierarchy['organization']['name'] ?? '' );?></div>
-        <div class="owa_siteControlProperty"><?php $view->out( $owa_current['property'] );?></div>
-        <div class="owa_siteControlProfile">
-            <?php $view->out( $owa_current['profile'] );?>
-            <span class="owa_siteControlId"><?php $view->out( $owa_current['site_id'] );?></span>
+        <div class="owa_siteControlProperty">
+            <?php $view->out( $owa_current['property'] );?>
+            <?php if ( $owa_current['domain'] ):?>
+            <span class="owa_siteControlDomain"><?php $view->out( $owa_current['domain'] );?></span>
+            <?php endif;?>
         </div>
-        <i class="fa fa-caret-down owa_siteControlCaret" aria-hidden="true"></i>
+        <i class="fas fa-chevron-down owa_siteControlCaret" aria-hidden="true"></i>
     </div>
 
     <div id="owa_siteControlPanel" class="owa_siteControlPanel" hidden>
 
         <div class="owa_siteControlColumn owa_siteControlOrgs">
-            <div class="owa_siteControlColumnHead">Organization</div>
+            <div class="owa_siteControlColumnHead"><?php $view->out( \OWA\Core\CoreAPI::t( 'Organization' ) );?></div>
             <ul>
                 <li class="owa_siteControlItem is-selected">
                     <span class="owa_siteControlItemName"><?php $view->out( $owa_hierarchy['organization']['name'] ?? '' );?></span>
-                    <?php if ( $view->getCurrentUser()->isCapable('edit_settings') ):?>
-                    <a class="owa_siteControlEdit" href="<?php echo $view->makeLink( array( 'do' => 'base.organizationProfile' ) );?>">edit</a>
-                    <?php endif;?>
+                    <?php foreach ( \OWA\Core\Navigation::links( 'nav_site_control', [
+                        [ 'id' => 'edit', 'label' => \OWA\Core\CoreAPI::t( 'edit' ), 'capability' => 'edit_settings',
+                               'href' => $view->makeLink( [ 'do' => 'base.organizationProfile' ] ) ],
+                    ], 'organization', '' ) as $owa_action ):?>
+                    <a class="owa_siteControlEdit" href="<?php $view->safeHref( $owa_action['href'] );?>"><?php $view->out( $owa_action['label'] );?></a>
+                    <?php endforeach;?>
                 </li>
             </ul>
         </div>
 
         <div class="owa_siteControlColumn owa_siteControlProperties">
-            <div class="owa_siteControlColumnHead">Properties<?php if ( $view->getCurrentUser()->isCapable('edit_sites') ):?><a class="owa_siteControlAdd" href="<?php echo $view->makeLink( array( 'do' => 'base.propertyProfile' ) );?>">add new</a><?php endif;?></div>
+            <div class="owa_siteControlColumnHead"><?php $view->out( \OWA\Core\CoreAPI::t( 'Properties' ) );?><?php foreach ( \OWA\Core\Navigation::links( 'nav_site_control', [
+                [ 'id' => 'add', 'label' => \OWA\Core\CoreAPI::t( 'add new' ), 'capability' => 'create_properties',
+                       'href' => $view->makeLink( [ 'do' => 'base.propertyProfile' ] ) ],
+            ], 'properties', '' ) as $owa_action ):?><a class="owa_siteControlAdd" href="<?php $view->safeHref( $owa_action['href'] );?>"><?php $view->out( $owa_action['label'] );?></a><?php endforeach;?></div>
             <ul>
             <?php foreach ( $owa_hierarchy['properties'] as $owa_i => $owa_p ):?>
-                <li class="owa_siteControlItem<?php echo $owa_p['name'] === $owa_current['property'] ? ' is-selected' : '';?>"
-                    data-property-index="<?php echo (int) $owa_i;?>">
-                    <span class="owa_siteControlItemName">
-                        <?php $view->out( $owa_p['name'] );?>
+                <li class="owa_siteControlItem<?php echo $owa_i === $owa_current['index'] ? ' is-selected' : '';?>">
+                    <a class="owa_siteControlSelect" href="<?php echo $view->makeLink( [
+                        'do'         => 'base.report',
+                        'reportId'   => 'dashboard',
+                        'propertyId' => $owa_p['id'],
+                    ], true );?>">
+                        <span class="owa_siteControlItemName"><?php $view->out( $owa_p['name'] );?></span>
                         <?php if ( $owa_p['domain'] ):?>
                         <span class="owa_siteControlDomain"><?php $view->out( $owa_p['domain'] );?></span>
                         <?php endif;?>
-                    </span>
-                    <?php if ( $owa_p['id'] && $view->getCurrentUser()->isCapable('edit_sites') ):?>
-                    <a class="owa_siteControlEdit" href="<?php echo $view->makeLink( array( 'do' => 'base.propertyProfile', 'propertyId' => $owa_p['id'] ) );?>">edit</a>
+                    </a>
+                    <?php if ( $owa_p['id'] ):?>
+                    <?php foreach ( \OWA\Core\Navigation::links( 'nav_site_control', [
+                        [ 'id' => 'edit', 'label' => \OWA\Core\CoreAPI::t( 'edit' ), 'capability' => 'edit_sites',
+                               'href' => $view->makeLink( [ 'do' => 'base.propertyProfile', 'propertyId' => $owa_p['id'] ] ) ],
+                    ], 'property', (string) $owa_p['id'] ) as $owa_action ):?>
+                    <a class="owa_siteControlEdit" href="<?php $view->safeHref( $owa_action['href'] );?>"><?php $view->out( $owa_action['label'] );?></a>
+                    <?php endforeach;?>
                     <?php endif;?>
                 </li>
             <?php endforeach;?>
             </ul>
         </div>
 
-        <div class="owa_siteControlColumn owa_siteControlProfiles">
-            <div class="owa_siteControlColumnHead">Observation Profiles<?php if ( $view->getCurrentUser()->isCapable('edit_sites') ):?><a class="owa_siteControlAdd" href="<?php echo $view->makeLink( array( 'do' => 'base.sitesProfile' ) );?>">add new</a><?php endif;?></div>
-            <?php foreach ( $owa_hierarchy['properties'] as $owa_i => $owa_p ):?>
-            <ul class="owa_siteControlProfileList" data-property-index="<?php echo (int) $owa_i;?>"
-                <?php echo $owa_p['name'] === $owa_current['property'] ? '' : 'hidden';?>>
-                <?php foreach ( $owa_p['profiles'] as $owa_prof ):?>
-                <li class="owa_siteControlItem<?php echo $owa_prof['site_id'] === $owa_current_site ? ' is-selected' : '';?>">
-                    <?php
-                        /*
-                         * NAMES ITS DESTINATION, and that is not decoration.
-                         *
-                         * This was makeLink( array( 'siteId' => ... ) ) with no
-                         * `do`, which produced index.php?siteId=X. That URL
-                         * reaches the default action, and the default action
-                         * reads `site_id` -- the underscored spelling -- not
-                         * `siteId`. So the chosen Profile was dropped on the
-                         * floor and the fallback picked the first site the user
-                         * may see: every Profile in the column led to the same
-                         * one, which is a site switcher that does not switch.
-                         *
-                         * It already LANDED on the dashboard, by falling
-                         * through to the default; saying so explicitly changes
-                         * nothing about where you end up and everything about
-                         * which Profile you end up on.
-                         */
-                    ?>
-                    <a class="owa_siteControlSelect" href="<?php echo $view->makeLink( array(
-                        'do'       => 'base.report',
-                        'reportId' => 'dashboard',
-                        'siteId'   => $owa_prof['site_id'],
-                    ), true );?>">
-                        <span class="owa_siteControlItemName"><?php $view->out( $owa_prof['name'] );?></span>
-                        <span class="owa_siteControlId"><?php $view->out( $owa_prof['site_id'] );?></span>
-                    </a>
-                    <?php
-                        /*
-                         * NO GOAL EVENTS LINK HERE. It used to sit on this row,
-                         * with a comment saying goal events are per Profile.
-                         * They are not -- owa_goal_event is keyed on
-                         * property_id, and the settings nav lists Goal Events
-                         * under the PROPERTY tier beside Property Access.
-                         *
-                         * So this row offered a property-scoped screen from a
-                         * Profile, implying each Profile had its own goals. One
-                         * "edit" is enough: it opens the settings screen, whose
-                         * left-hand nav carries Goal Events at the tier that
-                         * actually owns them.
-                         */
-                    ?>
-                    <?php if ( $view->getCurrentUser()->isCapable('edit_sites') ):?>
-                    <a class="owa_siteControlEdit" href="<?php echo $view->makeLink( array( 'do' => 'base.sitesProfile', 'siteId' => $owa_prof['site_id'], 'edit' => true ) );?>">edit</a>
-                    <?php endif;?>
-                </li>
-                <?php endforeach;?>
-            </ul>
-            <?php endforeach;?>
-        </div>
     </div>
 </div>

@@ -1,42 +1,20 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Database Column Object
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
  
 class DbColumn {
 
-     var $name;
+     /** @var string|null */
+     public $name;
 
-     var $value;
+     /** @var mixed whatever the entity was given, fitted to the column */
+     public $value;
 
-     var $data_type;
+     /** @var string|null an OWA_DTD_* type */
+     public $data_type;
 
      /**
       * Whether an over-long value may be trimmed to fit this column.
@@ -48,36 +26,30 @@ class DbColumn {
       * hashing, hash the full value, or widen the column), and a flag here is
       * how they stay visible instead of being silently trimmed like the rest.
       *
-      * Nothing sets it false yet. owa_document.url is the known candidate: the
-      * document id is derived from the event's full page_url while the column
-      * stores a trimmed copy, so ~15% of rows already hold a url that does not
-      * derive to the id naming them. That divergence predates this flag -- the
-      * database was trimming them regardless -- but it is the case the flag
-      * exists to make addressable.
+      * owa_event_raw.event_type sets it false: the row id is derived from the
+      * whole name, so a trimmed name would be a different event.
       *
       * @var bool
       */
-     var $truncatable = true;
+     public $truncatable = true;
 
      /**
       * May this column store NULL, or is an unset value written as ''?
       *
-      * Defaults to false, which is Entity::writeValue()'s long-standing
-      * behaviour: a text column whose value is NULL is written as '' so that
-      * rows keep the shape the pre-PDO driver gave them. That compatibility
-      * rule is about columns which ALREADY held '', and it must not be changed
-      * for them -- see the PDO null-coercion regression, where flipping ~70
-      * nullable columns the other way had to be reverted.
+      * Defaults to false: Entity::writeValue() writes a text column's NULL as ''
+      * so that rows keep the shape the interpolating driver gave them. That
+      * rule is about columns which ALREADY hold '', and must not change for
+      * them: a two-state fact would report as three.
       *
-      * A column added after that point has no such history, and NULL is the
-      * storage form v2 uses for absence: "(not set)" is a label applied when a
+      * A new column has no such history, and NULL is the storage form v2 uses
+      * for absence: "(not set)" is a label applied when a
       * value is rendered, never a value that is stored. Declaring a new column
       * nullable opts it into that, one column at a time, without touching the
       * ones the rule exists to protect.
       *
       * @var bool
       */
-     var $nullable = false;
+     public $nullable = false;
 
      /**
       * The encoding of the TABLE this column belongs to, when it differs from
@@ -90,25 +62,42 @@ class DbColumn {
       *
       * @var string|null
       */
-     var $character_encoding = null;
+     public $character_encoding = null;
 
-     var $foreign_key;
+     /** @var bool */
+     public $is_primary_key = false;
 
-     var $is_primary_key = false;
+     /** @var bool */
+     public $auto_increment = false;
 
-     var $auto_increment = false;
+     /** @var bool */
+     public $is_unique = false;
 
-     var $is_unique = false;
+     /** @var bool */
+     public $is_not_null = false;
 
-     var $is_not_null = false;
+     /** @var string|null */
+     public $label;
 
-     var $label;
+     /**
+      * What the column holds, in a sentence for an administrator. Documentation
+      * only: no statement reads it. The generated wiki does.
+      *
+      * @var string
+      */
+     public $description = '';
 
-     var $index;
+     /** @var bool|null true once setIndex() asks for one */
+     public $index;
 
-     var $default_value;
+     /** @var int|float|null only a number is written into the definition */
+     public $default_value;
 
-     function __construct($name ='', $data_type = '') {
+     /**
+      * @param string $name
+      * @param string $data_type an OWA_DTD_* type
+      */
+     public function __construct($name ='', $data_type = '') {
 
          if ($name) {
              $this->setName($name);
@@ -120,24 +109,40 @@ class DbColumn {
 
      }
 
-     function get($name) {
+     /**
+      * @param  string $name a property
+      * @return mixed that property, a different type for each
+      */
+     public function get($name) {
 
          return $this->$name;
      }
 
-     function set($name, $value) {
+     /**
+      * @param  string $name  a property
+      * @param  mixed  $value of that property's type
+      * @return void
+      */
+     public function set($name, $value) {
 
          $this->$name = $value;
 
          return;
      }
 
-     function getValue() {
+     /**
+      * @return mixed
+      */
+     public function getValue() {
 
          return $this->value;
      }
 
-     function setValue($value) {
+     /**
+      * @param  mixed $value
+      * @return void
+      */
+     public function setValue($value) {
 
          $this->value = $this->fitToColumn( $value );
 
@@ -147,17 +152,11 @@ class DbColumn {
     /**
      * Cut an over-long string down to what the column can actually hold.
      *
-     * MySQL used to do this silently, and OWA depended on it without saying so.
-     * It is not a rare path: on a live install ~15% of document urls and ~9% of
-     * referer urls sit at exactly the column limit, which is the fingerprint of
-     * a value that arrived longer and got trimmed on the way in.
-     *
-     * Under a permissive sql_mode that trim is a warning nobody reads. Under
-     * STRICT_ALL_TABLES it is an ERROR, and the whole INSERT is refused -- so
-     * the page view is not truncated, it is LOST, and silently, because the
-     * write path does not surface the failure. Healing the value here is what
-     * makes strict mode safe to turn on: the row still lands, holding what it
-     * always held.
+     * Under a permissive sql_mode MySQL trims an over-long value with a warning
+     * nobody reads. Under STRICT_ALL_TABLES it is an ERROR, and the whole INSERT
+     * is refused -- so the page view would not be truncated, it would be LOST,
+     * silently. Long URLs are common. Healing the value here keeps strict mode
+     * safe: the row still lands, holding what a permissive server would store.
      *
      * Measured in CHARACTERS, not bytes, because the column is declared that
      * way -- and cutting a UTF-8 sequence in half would produce a value that
@@ -195,9 +194,8 @@ class DbColumn {
      * OWA declares utf8, which in MySQL is utf8mb3 and holds no character above
      * U+FFFF. An emoji in a page title is therefore unstorable -- and what
      * MySQL does with it is not drop the character, it drops THE REST OF THE
-     * STRING. Measured: a 35-character title containing one emoji stores as 13
-     * characters. Everything from the emoji onward is gone, silently, under the
-     * permissive mode. Under a strict mode the whole row is refused instead.
+     * STRING, silently, under the permissive mode. Under a strict mode the whole
+     * row is refused instead.
      *
      * Dropping the offending character costs one character rather than the
      * remainder, and leaves something storable either way. It is a floor, not a
@@ -263,7 +261,7 @@ class DbColumn {
             return false;
         }
 
-        return in_array( strtolower( $declared ), array( 'utf8', 'utf8mb3' ), true );
+        return in_array( strtolower( $declared ), [ 'utf8', 'utf8mb3' ], true );
     }
 
     /**
@@ -272,7 +270,7 @@ class DbColumn {
      * @param string|null $encoding
      * @return void
      */
-    function setCharacterEncoding( $encoding ) {
+    public function setCharacterEncoding( $encoding ) {
 
         $this->character_encoding = $encoding ? (string) $encoding : null;
     }
@@ -283,7 +281,7 @@ class DbColumn {
      * @param bool $truncatable
      * @return void
      */
-    function setTruncatable( $truncatable ) {
+    public function setTruncatable( $truncatable ) {
 
         $this->truncatable = (bool) $truncatable;
     }
@@ -298,9 +296,42 @@ class DbColumn {
      * @param bool $nullable
      * @return void
      */
-    function setNullable( $nullable = true ) {
+    public function setNullable( $nullable = true ) {
 
         $this->nullable = (bool) $nullable;
+    }
+
+    /**
+     * The values a signed integer column holds, as [ min, max ], or null for a
+     * column of another type.
+     *
+     * Resolved through the OWA_DTD_* constants, as maxLength() is. BIGINT's
+     * range is PHP's integer range.
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    public function integerRange() {
+
+        $declared = [
+            'OWA_DTD_TINYINT'  => [ -128, 127 ],
+            'OWA_DTD_TINYINT2' => [ -128, 127 ],
+            'OWA_DTD_TINYINT4' => [ -128, 127 ],
+            'OWA_DTD_SMALLINT' => [ -32768, 32767 ],
+            'OWA_DTD_INT'      => [ -2147483648, 2147483647 ],
+            'OWA_DTD_BIGINT'   => [ PHP_INT_MIN, PHP_INT_MAX ],
+        ];
+
+        $type = (string) $this->get( 'data_type' );
+
+        foreach ( $declared as $constant => $range ) {
+
+            if ( defined( $constant ) && (string) constant( $constant ) === $type ) {
+
+                return $range;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -313,11 +344,11 @@ class DbColumn {
      *
      * @return int
      */
-    protected function maxLength() {
+    public function maxLength() {
 
-        $lengths = array();
+        $lengths = [];
 
-        $declared = array(
+        $declared = [
             'OWA_DTD_VARCHAR10'   => 10,
             'OWA_DTD_VARCHAR16'   => 16,
             'OWA_DTD_VARCHAR24'   => 24,
@@ -330,7 +361,7 @@ class DbColumn {
             'OWA_DTD_VARCHAR1024' => 1024,
             'OWA_DTD_CHAR2'       => 2,
             'OWA_DTD_CHAR3'       => 3,
-        );
+        ];
 
         foreach ( $declared as $constant => $length ) {
 
@@ -348,24 +379,18 @@ class DbColumn {
      /**
       * THE COLUMN'S OWN DEFINITION, AND NOTHING ELSE.
       *
-      * An index is a TABLE-level clause, not part of a column definition. This
-      * used to append `, INDEX (col)` here, which reads fine inside a CREATE
-      * TABLE's parenthesised list and is a syntax error everywhere else -- so
-      * `ALTER TABLE t ADD col VARCHAR(255), INDEX (col)` was rejected outright
-      * and addColumn() had never once worked for an indexed column.
+      * An index is a TABLE-level clause, not part of a column definition: `, INDEX
+      * (col)` reads fine inside a CREATE TABLE's parenthesised list and is a syntax
+      * error in `ALTER TABLE t ADD col VARCHAR(255), INDEX (col)`.
       *
-      * It went unnoticed because a fresh install CREATEs its tables from the
-      * current entity, indexes and all; only an upgrade adding an indexed
-      * column to an existing table takes this path, and that is what stopped a
-      * live upgrade dead at Update026.
-      *
-      * createTable() asks isIndexed() and writes the table-level clause
-      * itself; Entity::addColumn() adds the index as its own statement.
+      * createTable() asks isIndexed() and writes the table-level clause itself;
+      * Entity::addColumn() adds the index as its own statement.
       *
       * @param bool $omit_primary_key  leave the inline PRIMARY KEY off, for a
       *                                table that declares a composite one
+      * @return string
       */
-     function getDefinition( $omit_primary_key = false ) {
+     public function getDefinition( $omit_primary_key = false ) {
 
          $definition = '';
 
@@ -415,7 +440,6 @@ class DbColumn {
         // of it, so the caller can ask for the inline one to be left off.
         if ($this->get('is_primary_key') == true && ! $omit_primary_key):
             $definition .= ' '.OWA_DTD_PRIMARY_KEY;
-            //$definition .= sprintf(", INDEX (%s)", $this->get('name'));
         endif;
 
          return $definition;
@@ -427,81 +451,108 @@ class DbColumn {
       *
       * The clause itself belongs to whoever is writing the statement, because
       * where it may legally go depends on the statement. See getDefinition().
+      *
+      * @return bool
       */
-     function isIndexed() {
+     public function isIndexed() {
 
          return (bool) $this->get('index');
      }
 
-     function setDataType($type) {
+     /**
+      * @param  string $type an OWA_DTD_* type
+      * @return void
+      */
+     public function setDataType($type) {
 
          $this->data_type = $type;
      }
 
-     function setDefaultValue($value) {
+     /**
+      * @param  int|float $value
+      * @return void
+      */
+     public function setDefaultValue($value) {
 
          $this->default_value = $value;
      }
 
-     function setPrimaryKey() {
+     /**
+      * @return void
+      */
+     public function setPrimaryKey() {
 
          $this->is_primary_key = true;
      }
 
-     function setIndex() {
-
-         $this->index = true;
-     }
-
-     function setNotNull() {
-
-         $this->is_not_null = true;
-     }
-
-    function setUnique() {
+     /**
+      * A UNIQUE constraint on this column alone. A key over several columns is
+      * the entity's: Entity::addUniqueIndex().
+      *
+      * @return void
+      */
+     public function setUnique() {
 
          $this->is_unique = true;
      }
 
-     function setLabel($label) {
+     /**
+      * @return void
+      */
+     public function setIndex() {
+
+         $this->index = true;
+     }
+
+     /**
+      * @return void
+      */
+     public function setNotNull() {
+
+         $this->is_not_null = true;
+     }
+
+     /**
+      * @param  string $label
+      * @return void
+      */
+     public function setLabel($label) {
 
          $this->label = $label;
      }
 
-     function setForeignKey($entity, $column = 'id') {
+     /**
+      * @param  string $description
+      * @return void
+      */
+     public function setDescription( $description ) {
 
-         $this->foreign_key = array($entity, $column);
+         $this->description = (string) $description;
      }
 
-     function getForeignKey() {
-
-         return $this->foreign_key;
-     }
-
-     function isForeignKey() {
-
-         if (!empty($this->foreign_key)) {
-             return true;
-         } else {
-             return false;
-         }
-     }
-
-     function setAutoIncrement() {
+     /**
+      * @return void
+      */
+     public function setAutoIncrement() {
 
          $this->auto_increment = true;
      }
 
-     function setName($name) {
+     /**
+      * @param  string $name
+      * @return void
+      */
+     public function setName($name) {
 
          $this->name = $name;
      }
 
-     function getName() {
+     /**
+      * @return string|null
+      */
+     public function getName() {
 
          return $this->name;
      }
 
  }
-
-?>

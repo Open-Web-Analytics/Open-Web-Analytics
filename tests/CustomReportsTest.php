@@ -29,8 +29,11 @@ final class CustomReportsTest extends TestCase
     private const AUTHOR = 'custom-report-author@example.test';
     private const OTHER  = 'custom-report-other@example.test';
 
+    /** The Property every report here is saved on (CustomReportPropertyTest covers two). */
+    private const PROPERTY = '7781000000000101';
+
     /** @var string[] ids to clean up */
-    private static $created = array();
+    private static $created = [];
 
     protected function setUp(): void
     {
@@ -49,7 +52,36 @@ final class CustomReportsTest extends TestCase
             CustomReports::delete($id);
         }
 
-        self::$created = array();
+        self::$created = [];
+
+        self::deleteFixtureOwnersReports();
+    }
+
+    /**
+     * Every report AUTHOR and OTHER own, not only the ids this run recorded:
+     * a run killed before tearDownAfterClass left its reports behind, and
+     * nothing ever removed them. Run before the class too, for that case.
+     */
+    public static function setUpBeforeClass(): void
+    {
+        if (function_exists('owa_test_db_available') && owa_test_db_available()) {
+            self::deleteFixtureOwnersReports();
+        }
+    }
+
+    private static function deleteFixtureOwnersReports(): void
+    {
+        foreach ([self::AUTHOR, self::OTHER] as $owner) {
+
+            $db = \OWA\Core\CoreAPI::dbSingleton();
+            $db->selectFrom(\OWA\Core\CoreAPI::entityFactory('base.custom_report')->getTableName());
+            $db->selectColumn('id');
+            $db->where('user_id', $owner);
+
+            foreach ((array) $db->getAllRows() as $row) {
+                CustomReports::delete($row['id']);
+            }
+        }
     }
 
     private function requireDb(): void
@@ -62,40 +94,40 @@ final class CustomReportsTest extends TestCase
     /** A definition that is valid, so a test can break exactly one thing about it. */
     private function definition(): array
     {
-        return array(
+        return [
             'title'   => 'A Custom Report',
-            'metrics' => 'visits,uniqueVisitors',
-            'widgets' => array(
-                array(
+            'metrics' => 'sessions,totalUsers',
+            'widgets' => [
+                [
                     'type'        => 'trend',
                     'id'          => 'trend',
                     'container'   => 'trend-chart',
-                    'chartMetric' => 'visits',
-                    'query'       => array('dimensions' => 'date', 'sort' => 'date'),
-                ),
-                array(
+                    'chartMetric' => 'sessions',
+                    'query'       => ['dimensions' => 'date', 'sort' => 'date'],
+                ],
+                [
                     'type'      => 'grid',
                     'id'        => 'pages',
                     'container' => 'pages',
                     'title'     => 'Pages',
-                    'query'     => array(
+                    'query'     => [
                         'metrics'        => 'pageViews',
                         'dimensions'     => 'pagePath',
                         'sort'           => 'pageViews-',
                         'resultsPerPage' => 10,
-                    ),
-                ),
-            ),
-        );
+                    ],
+                ],
+            ],
+        ];
     }
 
     /** Store one and remember it for cleanup. */
-    private function store(array $overrides = array(), string $author = self::AUTHOR): array
+    private function store(array $overrides = [], string $author = self::AUTHOR): array
     {
-        $result = CustomReports::save(array(
+        $result = CustomReports::save([
             'name'       => $overrides['name'] ?? 'A Custom Report',
             'definition' => $overrides['definition'] ?? $this->definition(),
-        ) + $overrides, $author);
+        ] + $overrides, $author, self::PROPERTY);
 
         if (!empty($result['id'])) {
             self::$created[] = $result['id'];
@@ -111,6 +143,95 @@ final class CustomReportsTest extends TestCase
     public function testAWellFormedDefinitionIsAccepted(): void
     {
         $this->assertSame('', CustomReports::validate($this->definition()));
+    }
+
+    /** @return array<string, array{mixed, bool}> */
+    public static function boxWidths(): array
+    {
+        return [
+            'pixels'              => ['150px', true],
+            'a percentage'        => ['20%', true],
+            'a decimal'           => ['12.5em', true],
+            'rem, vw, vh'         => ['10rem', true],
+            'the largest'         => ['2000px', true],
+            'past the bound'      => ['2001px', false],
+            'past 100%'           => ['101%', false],
+            'zero'                => ['0px', false],
+            'no unit'             => ['150', false],
+            'another unit'        => ['3cm', false],
+            'a declaration after' => ['150px;background:url(https://example.com/x)', false],
+            'an expression'       => ['calc(100% - 1px)', false],
+            'a number'            => [150, false],
+            'a trailing newline'  => ["150px\n", false],
+        ];
+    }
+
+    /**
+     * A save refuses a box width that is not one; a stored one is drawn with
+     * the default instead.
+     *
+     * @dataProvider boxWidths
+     */
+    public function testABoxWidthIsABoundedCssLength($width, bool $valid): void
+    {
+        $definition = $this->definition();
+        $definition['widgets'][0]['boxWidth'] = $width;
+
+        $error = CustomReports::widgetError($definition);
+        $drawn = CustomReports::drawable($definition);
+
+        $this->assertSame('', CustomReports::validate($drawn), 'drawn');
+
+        if ($valid) {
+            $this->assertSame('', $error);
+            $this->assertSame($width, $drawn['widgets'][0]['boxWidth']);
+        } else {
+            $this->assertStringContainsString('Widget 1 has a box width that is not a CSS length', $error);
+            $this->assertArrayNotHasKey('boxWidth', $drawn['widgets'][0]);
+        }
+    }
+
+    /** A save refuses an unknown widget key; a stored one is drawn without it. */
+    public function testAnUnknownWidgetKeyIsRefusedOnSaveAndDroppedOnDraw(): void
+    {
+        $definition = $this->definition();
+        $definition['widgets'][1]['minWidth'] = '100px';
+        $definition['widgets'][1]['onclick']  = 'x';
+
+        $this->assertStringStartsWith('Widget 2 has unknown keys: minWidth, onclick.', CustomReports::widgetError($definition));
+
+        $refused = CustomReports::save(['name' => 'Unknown keys', 'definition' => $definition], self::AUTHOR, self::PROPERTY);
+        $this->assertFalse($refused['ok']);
+        $this->assertStringStartsWith('Widget 2 has unknown keys', $refused['error']);
+
+        $drawn = CustomReports::drawable($definition);
+        $this->assertSame($this->definition()['widgets'], $drawn['widgets']);
+        $this->assertSame('', CustomReports::validate($drawn), 'a stored one still draws');
+        $this->assertSame($this->definition(), CustomReports::drawable($this->definition()), 'a clean one is unchanged');
+    }
+
+    /**
+     * The allowed keys are every key the renderer reads of a widget, and every
+     * key a shipped report's widgets use, so a copy of one is accepted.
+     */
+    public function testTheWidgetKeysAreWhatTheRendererAndShippedReportsUse(): void
+    {
+        $root = dirname(__DIR__);
+
+        preg_match_all("/\\$(?:owa_w|widget)\\[ *'([a-zA-Z_]+)' *\\]/",
+            (string) file_get_contents($root . '/modules/Base/templates/report_widgets.php')
+            . (string) file_get_contents($root . '/Core/ReportGrid.php'), $m);
+
+        $used = $m[1];
+
+        foreach (glob($root . '/modules/*/reports/*.json') as $file) {
+            foreach ((array) (json_decode((string) file_get_contents($file), true)['widgets'] ?? []) as $widget) {
+                $used = array_merge($used, array_keys((array) $widget));
+            }
+        }
+
+        $this->assertNotEmpty($used);
+        $this->assertSame([], array_values(array_diff(array_unique($used), CustomReports::WIDGET_KEYS)));
     }
 
     /**
@@ -138,28 +259,28 @@ final class CustomReportsTest extends TestCase
 
     public static function unresolvableNameProvider(): array
     {
-        return array(
-            'unknown dimension' => array(
+        return [
+            'unknown dimension' => [
                 function (array &$d) { $d['widgets'][1]['query']['dimensions'] = 'notADimension'; },
                 'notADimension',
-            ),
-            'unknown metric' => array(
+            ],
+            'unknown metric' => [
                 function (array &$d) { $d['widgets'][1]['query']['metrics'] = 'notAMetric'; },
                 'notAMetric',
-            ),
-            'unknown sort' => array(
+            ],
+            'unknown sort' => [
                 function (array &$d) { $d['widgets'][1]['query']['sort'] = 'notASort-'; },
                 'notASort',
-            ),
-            'unknown name in the report metric set' => array(
-                function (array &$d) { $d['metrics'] = 'visits,notAMetric'; },
+            ],
+            'unknown name in the report metric set' => [
+                function (array &$d) { $d['metrics'] = 'sessions,notAMetric'; },
                 'notAMetric',
-            ),
-            'one bad name among good ones' => array(
+            ],
+            'one bad name among good ones' => [
                 function (array &$d) { $d['widgets'][1]['query']['metrics'] = 'pageViews,notAMetric'; },
                 'notAMetric',
-            ),
-        );
+            ],
+        ];
     }
 
     /**
@@ -189,13 +310,13 @@ final class CustomReportsTest extends TestCase
         foreach (array_keys(CustomReports::WIDGET_TYPES) as $type) {
 
             $definition = $this->definition();
-            $definition['widgets'] = array(array(
+            $definition['widgets'] = [[
                 'type'        => $type,
                 'id'          => 'w',
                 'container'   => 'w',
-                'chartMetric' => 'visits',
-                'query'       => array('metrics' => 'visits', 'dimensions' => 'date'),
-            ));
+                'chartMetric' => 'sessions',
+                'query'       => ['metrics' => 'sessions', 'dimensions' => 'date'],
+            ]];
 
             $this->assertSame('', CustomReports::validate($definition),
                 "$type is offered by the builder and must be accepted");
@@ -219,83 +340,16 @@ final class CustomReportsTest extends TestCase
     // What can be asked for TOGETHER
     // ------------------------------------------------------------------
 
-    /**
-     * A query is answered from ONE fact table.
-     *
-     * Every metric is computed from one or more of them, every dimension is
-     * related to some of them, and a constraint contributes its dimension to
-     * the same reduction. So a combination is only askable if one table serves
-     * all of it -- clicks live in owa_click and visits in owa_session, and no
-     * table has both.
-     *
-     * This was SILENT. The engine detected it ('illegal metric combination')
-     * and reported it through addError(), which is where routine misses go and
-     * which reports swallow -- so an impossible set came back as an empty or
-     * nonsensical report with nothing said. It is a request error now: refused,
-     * and named.
-     */
-    public function testMetricsFromDifferentFactTablesAreRefused(): void
+    /** Every metric is computed from the cube, so any set of them is askable. */
+    public function testAnySetOfMetricsIsAccepted(): void
     {
-        $definition = $this->definition();
-        $definition['widgets'][1]['query']['metrics'] = 'visits,uniqueVisitors,domClicks';
+        foreach (['sessions,totalUsers,goalEvents', 'sessions,totalUsers,pageViews'] as $metrics) {
 
-        $error = CustomReports::validate($definition);
+            $definition = $this->definition();
+            $definition['widgets'][1]['query']['metrics'] = $metrics;
 
-        $this->assertNotSame('', $error, 'clicks and visits cannot be counted together');
-
-        // BOTH SIDES named: which field broke it, and what it clashed with.
-        // Listing everything asked for tells an author nothing to act on.
-        $this->assertStringContainsString('domClicks', $error);
-        $this->assertStringContainsString('visits', $error);
-    }
-
-    /** ...and a combination that IS askable is left alone. */
-    public function testMetricsSharingAFactTableAreAccepted(): void
-    {
-        $definition = $this->definition();
-        $definition['widgets'][1]['query']['metrics'] = 'visits,uniqueVisitors,pageViews';
-
-        $this->assertSame('', CustomReports::validate($definition));
-    }
-
-    /**
-     * A dimension can be as impossible as a metric, for the same reason: the
-     * base entity has to be related to it too.
-     */
-    public function testTheCheckReachesDimensionsAndConstraints(): void
-    {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        // pagePath is on the request but not the session, so it decides which
-        // of the two tables answers -- it does not make the query impossible.
-        $this->assertSame(array('base.request'),
-            $rsm->compatibleEntities(array('visits'), array('pagePath')));
-
-        // ...and a dimension no fact table carries leaves nothing.
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        $this->assertSame(array(),
-            $rsm->compatibleEntities(array('visits'), array('notARealDimension')));
-    }
-
-    /** The offender is the field that emptied the set, not the whole list. */
-    public function testTheClashNamesTheFieldThatCausedIt(): void
-    {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        $clash = $rsm->firstIncompatible(array('visits', 'uniqueVisitors', 'domClicks'));
-
-        $this->assertNotNull($clash);
-        $this->assertSame('domClicks', $clash['name'], 'the LAST one added is what broke it');
-        $this->assertSame('metric', $clash['kind']);
-        $this->assertContains('visits', $clash['with']);
-    }
-
-    public function testACompatibleSetHasNoClash(): void
-    {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        $this->assertNull($rsm->firstIncompatible(array('visits', 'uniqueVisitors')));
+            $this->assertSame('', CustomReports::validate($definition), $metrics);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -303,35 +357,33 @@ final class CustomReportsTest extends TestCase
     // ------------------------------------------------------------------
 
     /**
-     * FOUR, written out rather than taken from the constant.
+     * SIX metrics and FOUR dimensions, written out rather than taken from the constants.
      *
      * A fixture built from the constant under test follows it anywhere it
      * moves, so raising the cap would leave the test passing.
      */
-    public function testAtMostFourMetricsAndFourDimensions(): void
+    public function testAtMostSixMetricsAndFourDimensions(): void
     {
-        $this->assertSame(4, CustomReports::MAX_METRICS);
+        $this->assertSame(6, CustomReports::MAX_METRICS);
         $this->assertSame(4, CustomReports::MAX_DIMENSIONS);
 
         /*
          * The dimension is dropped for the metric-count cases so that only the
-         * COUNT is under test. Left in, a four-metric set including bounceRate
-         * fails for a different and correct reason -- bounceRate is measured on
-         * the session and pagePath lives on the request, so they cannot be
-         * grouped together. That is the compatibility rule doing its job, and
-         * it would make this test look like a limit failure.
+         * COUNT is under test, so every metric in the set has to be one that
+         * exists and shares a table -- otherwise the set fails for a different
+         * and correct reason and says nothing about the limit.
          */
         $definition = $this->definition();
         unset( $definition['widgets'][1]['query']['dimensions'] );
         unset( $definition['widgets'][1]['query']['sort'] );
 
-        $definition['widgets'][1]['query']['metrics'] = 'visits,uniqueVisitors,pageViews,bounceRate';
-        $this->assertSame('', CustomReports::validate($definition), 'four metrics is allowed');
+        $definition['widgets'][1]['query']['metrics'] = 'sessions,totalUsers,pageViews,goalEvents,totalEngagementTime,engagementRate';
+        $this->assertSame('', CustomReports::validate($definition), 'six metrics is allowed');
 
         $definition['widgets'][1]['query']['metrics'] =
-            'visits,uniqueVisitors,pageViews,bounceRate,visitDuration';
-        $this->assertStringContainsString('4 is the most',
-            CustomReports::validate($definition), 'five metrics is refused');
+            'sessions,totalUsers,pageViews,goalEvents,totalEngagementTime,engagementRate,pageViewsPerSession';
+        $this->assertStringContainsString('the most is 6',
+            CustomReports::validate($definition), 'seven metrics is refused');
 
         $definition = $this->definition();
         $definition['widgets'][1]['query']['metrics'] = 'pageViews';
@@ -339,11 +391,100 @@ final class CustomReportsTest extends TestCase
 
         $definition['widgets'][1]['query']['dimensions'] = 'pagePath,browserType,city,country';
         $this->assertSame('', CustomReports::validate($definition), 'four dimensions is allowed');
+    }
+
+    /**
+     * A saved report's settings carry only its filter. The renderer copies
+     * every settings key onto the view, so any other key would be a way to
+     * set what the report page reads for something else.
+     */
+    public function testASavedReportsSettingsCarryOnlyAFilterByKnownNames(): void
+    {
+        $definition = $this->definition();
+
+        $definition['settings'] = ['constraints' => [['dimension' => 'eventName', 'value' => 'click']]];
+        $this->assertSame('', CustomReports::validate($definition), 'a filter as a shipped report writes one');
+
+        $definition['settings'] = ['constraints' => 'sessionMedium==referral'];
+        $this->assertStringContainsString('not give its filters as a list', CustomReports::validate($definition),
+            'a filter as text');
+
+        $definition['settings'] = ['constraints' => [['dimension' => 'noSuchDimension', 'value' => 'x']]];
+        $this->assertStringContainsString('noSuchDimension', CustomReports::validate($definition));
+
+        $definition['settings'] = ['constraints' => [['dimension' => 'pagePath', 'fromParam' => 'pagePath']]];
+        $this->assertStringContainsString('parameter', CustomReports::validate($definition));
+
+        // A widget's filter may name a metric; the report's, applied to every widget, may not.
+        $definition['settings'] = ['constraints' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '5']]];
+        $this->assertSame('The report filter names "pageViews", which is not a dimension.', CustomReports::validate($definition));
+
+        $definition['settings'] = ['title_actions' => [['url' => 'https://example.test/']]];
+        $this->assertStringContainsString('title_actions', CustomReports::validate($definition));
+    }
+
+    /**
+     * EIGHT for a full-width table, written out for the same reason: a list
+     * is the widget whose rows are meant to be near-unique. Latest Visits
+     * groups by seven.
+     */
+    public function testAFullWidthTableMayGroupByEight(): void
+    {
+        $this->assertSame(8, CustomReports::FULL_WIDTH_MAX_DIMENSIONS);
+        $this->assertSame(8, CustomReports::maxDimensionsFor('grid'));
+        $this->assertSame(1, CustomReports::maxDimensionsFor('grid-card'));
+        $this->assertSame(1, CustomReports::maxDimensionsFor('trend'), 'a trend adds one breakdown to its date');
+
+        $definition = $this->definition();
+        $definition['widgets'][1]['query']['metrics'] = 'pageViews';
+        $definition['widgets'][1]['query']['sort']    = 'pageViews-';
 
         $definition['widgets'][1]['query']['dimensions'] =
-            'pagePath,browserType,city,country,medium';
-        $this->assertStringContainsString('4 is the most',
-            CustomReports::validate($definition), 'five dimensions is refused');
+            'pagePath,browserType,city,country,sessionMedium,deviceType,language,screenResolution';
+        $this->assertSame('', CustomReports::validate($definition), 'eight dimensions is allowed');
+
+        $definition['widgets'][1]['query']['dimensions'] .= ',landingPage';
+        $this->assertStringContainsString('the most is 8',
+            CustomReports::validate($definition), 'nine dimensions is refused');
+    }
+
+    /**
+     * Every shipped report that names its own metrics is within the builder's
+     * rules, so a person who opens one in the builder can save it as it is.
+     *
+     * The ones that name none draw the Property's metric sets as tabs, which
+     * the builder does not author; they are listed here so a new one is a
+     * decision, not an accident.
+     */
+    public function testEveryShippedReportThatNamesItsMetricsPassesTheBuildersRules(): void
+    {
+        $metric_sets = ['ads', 'browsers', 'campaigns', 'channels', 'creative-performance', 'devices', 'geolocation', 'keywords', 'languages', 'os', 'referring-sites', 'screen-resolutions',
+            'search-engines', 'sources', 'visitors-loyalty'];
+
+        $checked = [];
+
+        foreach (glob(dirname(__DIR__) . '/modules/Base/reports/*.json') as $file) {
+            $id         = basename($file, '.json');
+            $definition = json_decode((string) file_get_contents($file), true);
+
+            if (isset($definition['params']) || in_array($id, $metric_sets, true)) {
+                continue;
+            }
+
+            $this->assertSame('', CustomReports::validate($definition), "$id is outside the builder's rules");
+            $checked[] = $id;
+        }
+
+        $this->assertContains('dashboard', $checked);
+        $this->assertContains('transactions', $checked);
+        $this->assertContains('latest-visits', $checked);
+        $this->assertContains('traffic', $checked);
+        $this->assertContains('clicks', $checked, 'a report-level filter is within the rules');
+
+        foreach ($metric_sets as $id) {
+            $definition = json_decode((string) file_get_contents(dirname(__DIR__) . "/modules/Base/reports/$id.json"), true);
+            $this->assertArrayNotHasKey('metrics', $definition, "$id names its metrics now: take it off the metric-set list");
+        }
     }
 
     // ------------------------------------------------------------------
@@ -369,12 +510,12 @@ final class CustomReportsTest extends TestCase
         $this->assertArrayHasKey('grid', CustomReports::WIDGET_TYPES);
         $this->assertArrayHasKey('grid-card', CustomReports::WIDGET_TYPES);
 
-        $this->assertSame(array('grid'), CustomReports::FULL_WIDTH_TYPES);
+        $this->assertSame(['grid'], CustomReports::FULL_WIDTH_TYPES);
 
         // A pie is here for the other half of the same rule: it draws one
         // metric and has to be told which, so it cannot inherit a metric set
         // either. See testAPieMustNameItsOwnMetric.
-        $this->assertSame(array('grid-card', 'pie'), CustomReports::SINGLE_FIELD_TYPES);
+        $this->assertSame(['grid-card', 'pie'], CustomReports::SINGLE_FIELD_TYPES);
     }
 
     public function testACardTakesOneMetricAgainstOneDimension(): void
@@ -414,24 +555,24 @@ final class CustomReportsTest extends TestCase
 
     public static function badCardProvider(): array
     {
-        return array(
-            'two metrics' => array(
-                array('metrics' => 'pageViews,uniquePageViews', 'dimensions' => 'pagePath'),
+        return [
+            'two metrics' => [
+                ['metrics' => 'pageViews,pageViews', 'dimensions' => 'pagePath'],
                 '2 metrics',
-            ),
-            'no metric' => array(
-                array('dimensions' => 'pagePath'),
+            ],
+            'no metric' => [
+                ['dimensions' => 'pagePath'],
                 '0 metrics',
-            ),
-            'two dimensions' => array(
-                array('metrics' => 'pageViews', 'dimensions' => 'pagePath,pageTitle'),
+            ],
+            'two dimensions' => [
+                ['metrics' => 'pageViews', 'dimensions' => 'pagePath,pageTitle'],
                 '2 dimensions',
-            ),
-            'no dimension' => array(
-                array('metrics' => 'pageViews'),
+            ],
+            'no dimension' => [
+                ['metrics' => 'pageViews'],
                 '0 dimensions',
-            ),
-        );
+            ],
+        ];
     }
 
     /**
@@ -441,10 +582,10 @@ final class CustomReportsTest extends TestCase
     public function testTheSameQueryIsAcceptedOnAFullWidthGrid(): void
     {
         $definition = $this->definition();
-        $definition['widgets'][1]['query'] = array(
-            'metrics'    => 'pageViews,uniquePageViews',
+        $definition['widgets'][1]['query'] = [
+            'metrics'    => 'pageViews,pageViews',
             'dimensions' => 'pagePath,pageTitle',
-        );
+        ];
 
         $this->assertSame('', CustomReports::validate($definition));
     }
@@ -497,7 +638,7 @@ final class CustomReportsTest extends TestCase
         $definition = $this->definition();
         $definition['widgets'][1]['colspan'] = 6;
 
-        $result = $this->store(array('definition' => $definition));
+        $result = $this->store(['definition' => $definition]);
 
         $this->assertTrue($result['ok'], $result['error']);
 
@@ -514,28 +655,34 @@ final class CustomReportsTest extends TestCase
      * A card's rows lead to the report that details that dimension.
      *
      * DERIVED from what the destination declares, not from a list kept here. A
-     * detail report says it is read under a constraint -- source-detail names
-     * `{dimension: source, fromParam: source}` -- so the report itself already
-     * knows what a link into it has to carry.
+     * detail report says it is read under a constraint -- dom-clicks names
+     * `{dimension: pagePath, fromParam: pagePath}` -- so the report itself
+     * already knows what a link into it has to carry.
+     *
+     * It read source-detail, then campaign-detail, then ad-detail, as each was
+     * removed. The MECHANISM is what is under test, not the report it happens
+     * to name, so it follows the shape rather than dying with one instance.
+     * dom-clicks is now the ONLY shipped report of that shape: if it goes too,
+     * this needs a fixture report of its own rather than a fourth move.
      */
     public function testLinkTargetsComeFromWhatTheDestinationDeclares(): void
     {
         $targets = CustomReports::linkTargetsByDimension();
 
-        $this->assertArrayHasKey('source', $targets);
+        $this->assertArrayHasKey('pagePath', $targets);
 
-        $ids = array_column($targets['source'], 'id');
+        $ids = array_column($targets['pagePath'], 'id');
 
-        $this->assertContains('source-detail', $ids);
+        $this->assertContains('dom-clicks', $ids);
 
-        $target = $targets['source'][array_search('source-detail', $ids, true)];
+        $target = $targets['pagePath'][array_search('dom-clicks', $ids, true)];
 
-        $this->assertSame('source', $target['param'],
+        $this->assertSame('pagePath', $target['param'],
             'the link carries the parameter the destination is read under');
 
         // The name without the value it is about: the title is
-        // "Source Detail: " and the value is per request.
-        $this->assertSame('Source Detail', $target['label']);
+        // "Dom Clicks: " and the value is per request.
+        $this->assertSame('Dom Clicks', $target['label']);
     }
 
     /**
@@ -549,7 +696,7 @@ final class CustomReportsTest extends TestCase
     {
         $targets = CustomReports::linkTargetsByDimension();
 
-        $flat = array();
+        $flat = [];
 
         foreach ($targets as $list) {
             $flat = array_merge($flat, array_column($list, 'id'));
@@ -561,23 +708,36 @@ final class CustomReportsTest extends TestCase
         $this->assertNotContains('dashboard', $flat);
     }
 
-    /**
-     * document.json names three constraints and ONE parameter.
-     *
-     * It constrains pagePath and priorPagePath, both from `pagePath`. Counting
-     * constraints would have excluded it; counting distinct parameters is what
-     * makes it reachable, and the dimension it is offered under is the one
-     * matching the parameter.
-     */
-    public function testAReportConstrainingSeveralDimensionsFromOneValueIsATarget(): void
+    /** document.json takes `pagePath` and is offered from a pagePath column. */
+    public function testThePageDetailReportIsAPagePathTarget(): void
     {
         $targets = CustomReports::linkTargetsByDimension();
 
         $this->assertArrayHasKey('pagePath', $targets);
-
         $this->assertContains('document', array_column($targets['pagePath'], 'id'));
+    }
 
-        $this->assertArrayNotHasKey('priorPagePath', $targets,
+    /**
+     * Several dimensions constrained from ONE parameter: the one named after
+     * the parameter is the one a link comes from.
+     *
+     * No shipped report has this shape, so the definition is synthetic.
+     */
+    public function testSeveralDimensionsFromOneValuePreferTheParametersName(): void
+    {
+        $m = new ReflectionMethod(CustomReports::class, 'constrainedDimension');
+
+        $definition = [
+            'params'  => ['pagePath' => []],
+            'widgets' => [
+                ['type' => 'grid', 'constraints' => [
+                    ['dimension' => 'pageReferrer', 'fromParam' => 'pagePath']]],
+                ['type' => 'trend', 'constraints' => [
+                    ['dimension' => 'pagePath', 'fromParam' => 'pagePath']]],
+            ],
+        ];
+
+        $this->assertSame('pagePath', $m->invoke(null, $definition, 'pagePath'),
             'the link comes from the column the destination is named after');
     }
 
@@ -594,7 +754,7 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
         $definition['widgets'][1]['type']  = 'grid-card';
-        $definition['widgets'][1]['query'] = array('metrics' => 'pageViews', 'dimensions' => 'pagePath');
+        $definition['widgets'][1]['query'] = ['metrics' => 'pageViews', 'dimensions' => 'pagePath'];
         $definition['widgets'][1]['link']  = $link;
 
         $this->assertStringContainsString($says, CustomReports::validate($definition));
@@ -602,46 +762,61 @@ final class CustomReportsTest extends TestCase
 
     public static function badLinkProvider(): array
     {
-        $good = array('do' => 'base.report', 'reportId' => 'document', 'pagePath' => '%s');
+        $good = ['do' => 'base.report', 'reportId' => 'document', 'pagePath' => '%s'];
 
-        return array(
-            'another action' => array(
-                array('linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
-                      'template' => array('do' => 'base.optionsGeneral', 'reportId' => 'document', 'pagePath' => '%s')),
+        return [
+            'another action' => [
+                ['linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
+                      'template' => ['do' => 'base.optionsGeneral', 'reportId' => 'document', 'pagePath' => '%s']],
                 'something other than a report',
-            ),
-            'a report that is not registered' => array(
-                array('linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
-                      'template' => array('do' => 'base.report', 'reportId' => 'no-such-report', 'pagePath' => '%s')),
+            ],
+            'a report that is not registered' => [
+                ['linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
+                      'template' => ['do' => 'base.report', 'reportId' => 'no-such-report', 'pagePath' => '%s']],
                 'not registered',
-            ),
-            'a column the widget does not show' => array(
-                array('linkColumn' => 'browserType', 'valueColumns' => 'pagePath', 'template' => $good),
-                'not a column it shows',
-            ),
-            'extra parameters' => array(
-                array('linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
-                      'template' => $good + array('siteId' => 'somebody-elses-site')),
-                'carrying 2 parameters',
-            ),
-            'a literal value rather than the row' => array(
-                array('linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
-                      'template' => array('do' => 'base.report', 'reportId' => 'document', 'pagePath' => '/admin')),
-                'filled from the row',
-            ),
-        );
+            ],
+            'a column the widget does not show' => [
+                ['linkColumn' => 'browserType', 'valueColumns' => 'pagePath', 'template' => $good],
+                'which it does not show',
+            ],
+            'extra parameters' => [
+                ['linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
+                      'template' => $good + ['siteId' => 'somebody-elses-site']],
+                'with 2 parameters',
+            ],
+            'a literal value rather than the row' => [
+                ['linkColumn' => 'pagePath', 'valueColumns' => 'pagePath',
+                      'template' => ['do' => 'base.report', 'reportId' => 'document', 'pagePath' => '/admin']],
+                'it must be %s',
+            ],
+            'except as one value rather than a list' => [
+                ['linkColumn' => 'pagePath', 'valueColumns' => 'pagePath', 'template' => $good,
+                      'except' => '(exit)'],
+                'except is not a list',
+            ],
+            'except holding something other than text' => [
+                ['linkColumn' => 'pagePath', 'valueColumns' => 'pagePath', 'template' => $good,
+                      'except' => ['(exit)', ['nested']]],
+                'except is not a list',
+            ],
+        ];
     }
 
     public function testAWellFormedLinkIsAccepted(): void
     {
         $definition = $this->definition();
         $definition['widgets'][1]['type']  = 'grid-card';
-        $definition['widgets'][1]['query'] = array('metrics' => 'pageViews', 'dimensions' => 'pagePath');
-        $definition['widgets'][1]['link']  = array(
+        $definition['widgets'][1]['query'] = ['metrics' => 'pageViews', 'dimensions' => 'pagePath'];
+        $definition['widgets'][1]['link']  = [
             'linkColumn'   => 'pagePath',
             'valueColumns' => 'pagePath',
-            'template'     => array('do' => 'base.report', 'reportId' => 'document', 'pagePath' => '%s'),
-        );
+            'template'     => ['do' => 'base.report', 'reportId' => 'document', 'pagePath' => '%s'],
+        ];
+
+        $this->assertSame('', CustomReports::validate($definition));
+
+        // ...and with values it does not link.
+        $definition['widgets'][1]['link']['except'] = ['(exit)', '(entrance)'];
 
         $this->assertSame('', CustomReports::validate($definition));
     }
@@ -664,11 +839,17 @@ final class CustomReportsTest extends TestCase
     {
         $targets = CustomReports::moreTargetsByDimension();
 
+        // Pages groups by the path, every query string of it counted as it, so
+        // that is the card it is the full report of -- a card of paths and
+        // query strings counts each variant as its own row.
         $this->assertArrayHasKey('pagePath', $targets);
 
         $ids = array_column($targets['pagePath'], 'id');
 
         $this->assertContains('pages', $ids, 'the full report about a page path is Pages');
+
+        $this->assertNotContains('pages', array_column($targets['pagePathPlusQuery'] ?? [], 'id'),
+            'Pages is not the full report of a card of paths and query strings');
 
         // Reads a pagePath, so it belongs to the ROW link, not this one.
         $this->assertNotContains('document', $ids);
@@ -690,26 +871,26 @@ final class CustomReportsTest extends TestCase
     public function testTheDerivationReproducesTheShippedFullReportLinks(): void
     {
         $targets = CustomReports::moreTargetsByDimension();
-        $missed  = array();
+        $missed  = [];
 
-        foreach (glob(OWA_DIR . 'modules/*/reports/*.json') as $file) {
+        foreach (glob(\OWA\Core\Env::root() . '/modules/*/reports/*.json') as $file) {
 
             $definition = json_decode((string) file_get_contents($file), true);
 
-            foreach ((array) ($definition['widgets'] ?? array()) as $widget) {
+            foreach ((array) ($definition['widgets'] ?? []) as $widget) {
 
                 if (empty($widget['more']['reportId'])) {
                     continue;
                 }
 
-                $offered = array();
+                $offered = [];
 
-                foreach (explode(',', (string) (($widget['query'] ?? array())['dimensions'] ?? '')) as $dimension) {
+                foreach (explode(',', (string) (($widget['query'] ?? [])['dimensions'] ?? '')) as $dimension) {
 
                     $dimension = trim($dimension);
 
                     $offered = array_merge($offered,
-                        array_column($targets[$dimension] ?? array(), 'id'));
+                        array_column($targets[$dimension] ?? [], 'id'));
                 }
 
                 if (!in_array($widget['more']['reportId'], $offered, true)) {
@@ -720,7 +901,7 @@ final class CustomReportsTest extends TestCase
             }
         }
 
-        $this->assertSame(array(), $missed,
+        $this->assertSame([], $missed,
             "The builder would not offer these links, which shipped reports already make:\n  "
             . implode("\n  ", $missed));
     }
@@ -739,14 +920,14 @@ final class CustomReportsTest extends TestCase
     public function testTheShippedInRowLinksPointAtReportsThatExist(): void
     {
         $registry = (array) \OWA\Core\CoreAPI::getReportRegistry();
-        $dangling = array();
+        $dangling = [];
         $checked  = 0;
 
-        foreach (glob(OWA_DIR . 'modules/*/reports/*.json') as $file) {
+        foreach (glob(\OWA\Core\Env::root() . '/modules/*/reports/*.json') as $file) {
 
             $definition = json_decode((string) file_get_contents($file), true);
 
-            foreach ((array) ($definition['widgets'] ?? array()) as $widget) {
+            foreach ((array) ($definition['widgets'] ?? []) as $widget) {
 
                 $destination = $widget['link']['template']['reportId'] ?? '';
 
@@ -769,7 +950,7 @@ final class CustomReportsTest extends TestCase
         $this->assertGreaterThan(0, $checked,
             'no in-row links found in the shipped definitions');
 
-        $this->assertSame(array(), $dangling,
+        $this->assertSame([], $dangling,
             "These row links point at reports that are not registered:\n  "
             . implode("\n  ", $dangling));
     }
@@ -777,10 +958,11 @@ final class CustomReportsTest extends TestCase
     public function testAFullReportLinkIsStoredAndItsDestinationChecked(): void
     {
         $definition = $this->definition();
-        $definition['widgets'][1]['more'] = array(
+        $definition['widgets'][1]['query']['dimensions'] = 'pagePath';
+        $definition['widgets'][1]['more'] = [
             'reportId' => 'pages',
             'label'    => 'View Full Report »',
-        );
+        ];
 
         $this->assertSame('', CustomReports::validate($definition));
 
@@ -799,51 +981,41 @@ final class CustomReportsTest extends TestCase
     public function testAFullReportLinkToADetailReportIsRefused(): void
     {
         $definition = $this->definition();
-        $definition['widgets'][1]['more'] = array( 'reportId' => 'source-detail' );
+        $definition['widgets'][1]['more'] = [ 'reportId' => 'dom-clicks' ];
 
         $error = CustomReports::validate($definition);
 
-        $this->assertStringContainsString('source', $error);
+        $this->assertStringContainsString('pagePath', $error);
         $this->assertStringContainsString('Link the rows instead', $error);
     }
 
     public function testAFullReportLinkCannotCarryAnythingElse(): void
     {
         $definition = $this->definition();
-        $definition['widgets'][1]['more'] = array(
+        $definition['widgets'][1]['more'] = [
             'reportId' => 'pages',
             'do'       => 'base.optionsGeneral',
-        );
+        ];
 
         $this->assertStringContainsString('unknown key', CustomReports::validate($definition));
     }
 
     // ------------------------------------------------------------------
-    // Constraints, clause by clause
+    // Constraints, part by part
     // ------------------------------------------------------------------
 
     /**
-     * A constraint resolves through the registry, like every other name.
+     * A filter is stored as parts, and each part resolves through the
+     * registry, like every other name.
      *
-     * It was the ONE thing in a definition that did not. Metrics, dimensions,
-     * sorts, chart metrics and link targets were all checked at save time and a
-     * constraint was not, and it failed two different ways depending on whether
-     * the engine could parse the clause at all.
-     *
-     * A clause it CAN parse but not resolve is refused by ResultSetManager at
-     * QUERY time -- the right answer at the wrong moment, told to every reader
-     * who opens the report rather than to the author who can fix it.
-     *
-     * A clause it cannot parse is worse: parseConstraintsString() finds no
-     * operator, contributes nothing, and the widget runs completely unfiltered
-     * with no error raised anywhere. A widget meant to show organic search
-     * shows the site total and nothing says so. Those are the last three cases
-     * below, and they are the reason this validation exists rather than being
-     * left to the query layer.
+     * A part that names nothing, or has no value, is refused by
+     * ResultSetManager at QUERY time -- the right answer at the wrong moment,
+     * told to every reader who opens the report rather than to the author who
+     * can fix it. Text is refused whole: a definition stores parts.
      *
      * @dataProvider badConstraintProvider
      */
-    public function testAMalformedConstraintIsRefused(string $constraint, string $expected): void
+    public function testAMalformedConstraintIsRefused($constraint, string $expected): void
     {
         $definition = $this->definition();
 
@@ -852,41 +1024,56 @@ final class CustomReportsTest extends TestCase
         $error = CustomReports::validate($definition);
 
         $this->assertNotSame('', $error,
-            sprintf('"%s" must be refused at save time', $constraint));
-        $this->assertStringContainsString('widget 2', $error,
+            sprintf('%s must be refused at save time', json_encode($constraint)));
+        $this->assertStringContainsString('Widget 2', $error,
             'the message has to say which widget');
         $this->assertStringContainsString($expected, $error);
     }
 
     public static function badConstraintProvider(): array
     {
-        return array(
+        return [
+            'text' => [
+                'sessionMedium==organic-search', 'does not give its filters as a list'],
+
+            'an object, not a list' => [
+                ['dimension' => 'sessionMedium', 'value' => 'x'], 'does not give its filters as a list'],
+
+            'a part that is not an object' => [
+                ['sessionMedium==x'], 'filter 1, which is not an object'],
+
             // Parseable, but the name resolves to nothing. Refused at query
             // time already; refused here so the author hears it first.
-            'unknown name' => array(
-                'notADimension==direct', 'not a dimension or a metric'),
+            'unknown name' => [
+                [['dimension' => 'notADimension', 'value' => 'direct']], 'not a dimension or a metric'],
 
-            'unknown name beside a good one' => array(
-                'medium==organic-search,notADimension==x', 'notADimension'),
+            'unknown name beside a good one' => [
+                [['dimension' => 'sessionMedium', 'value' => 'organic-search'],
+                 ['dimension' => 'notADimension', 'value' => 'x']], 'notADimension'],
 
-            // Parseable, but no value. "A missing value is not a request for
-            // everything" -- ResultSetManager's own words.
-            'no value' => array(
-                'medium==', 'gives no value'),
+            'no dimension' => [
+                [['value' => 'x']], 'constrains on ""'],
 
-            /*
-             * NOT PARSEABLE AT ALL. Each of these contributes no constraint and
-             * raises no error, so the widget silently answers unfiltered.
-             */
-            'no operator' => array(
-                'medium', 'names no operator'),
+            // "A missing value is not a request for everything" --
+            // ResultSetManager's own words.
+            'no value' => [
+                [['dimension' => 'sessionMedium']], 'gives no value'],
 
-            'operator but no name' => array(
-                '==direct', 'names nothing to constrain on'),
+            'an empty value' => [
+                [['dimension' => 'sessionMedium', 'value' => ' ']], 'gives no value'],
 
-            'an operator that does not exist' => array(
-                'medium~~x', 'names no operator'),
-        );
+            'an operator that does not exist' => [
+                [['dimension' => 'sessionMedium', 'operator' => '~~', 'value' => 'x']], 'unknown operator'],
+
+            'an empty test given a value' => [
+                [['dimension' => 'sessionMedium', 'operator' => 'notEmpty', 'value' => 'x']], 'takes no value'],
+
+            'a parameter' => [
+                [['dimension' => 'pagePath', 'fromParam' => 'pagePath']], 'reads a parameter'],
+
+            'an unknown key' => [
+                [['dimension' => 'sessionMedium', 'value' => 'x', 'match' => 'all']], 'unknown keys: match'],
+        ];
     }
 
     /**
@@ -900,34 +1087,39 @@ final class CustomReportsTest extends TestCase
      *
      * @dataProvider goodConstraintProvider
      */
-    public function testALegitimateConstraintIsAccepted(string $constraint): void
+    public function testALegitimateConstraintIsAccepted(array $constraint): void
     {
         $definition = $this->definition();
 
         $definition['widgets'][1]['constraints'] = $constraint;
 
         $this->assertSame('', CustomReports::validate($definition),
-            sprintf('"%s" is a constraint the engine can run', $constraint));
+            sprintf('%s is a constraint the engine can run', json_encode($constraint)));
     }
 
     public static function goodConstraintProvider(): array
     {
-        return array(
-            'equality'                 => array('medium==organic-search'),
-            'a metric'                 => array('pageViews>5'),
-            'contains, not in the UI'  => array('medium=@news'),
-            'gte, not in the UI'       => array('pageViews>=5'),
-            'two of them'              => array('medium==organic-search,browserType=@Chrome'),
-            'a trailing comma'         => array('medium==organic-search,'),
-        );
+        return [
+            'equality'                 => [[['dimension' => 'sessionMedium', 'value' => 'organic-search']]],
+            'equality, said'           => [[['dimension' => 'sessionMedium', 'operator' => '==', 'value' => 'organic-search']]],
+            'a metric'                 => [[['dimension' => 'pageViews', 'operator' => '>', 'value' => '5']]],
+            'a number'                 => [[['dimension' => 'pageViews', 'operator' => '>', 'value' => 5]]],
+            'contains, not in the UI'  => [[['dimension' => 'sessionMedium', 'operator' => '=@', 'value' => 'news']]],
+            'has a value'              => [[['dimension' => 'sessionMedium', 'operator' => 'notEmpty']]],
+            'is not set'               => [[['dimension' => 'sessionMedium', 'operator' => 'empty']]],
+            'a comma in a value'       => [[['dimension' => 'pageTitle', 'value' => 'a,b']]],
+            'two of them'              => [[['dimension' => 'sessionMedium', 'value' => 'organic-search'],
+                                            ['dimension' => 'browserType', 'operator' => '=@', 'value' => 'Chrome']]],
+            'none'                     => [[]],
+        ];
     }
 
     /**
      * The operator list comes from the ENGINE, not from a copy.
      *
-     * ResultSetManager is what actually parses these strings. A list of our own
-     * would drift, and the symptom of drift is precisely the bug this checks
-     * for: a clause accepted here and then dropped there.
+     * ResultSetManager is what runs these. A list of our own would drift, and
+     * the symptom of drift is precisely the bug this checks for: a part
+     * accepted here and then refused there.
      */
     public function testTheOperatorsCheckedAreTheOnesTheEngineParses(): void
     {
@@ -937,7 +1129,8 @@ final class CustomReportsTest extends TestCase
 
             $definition = $this->definition();
 
-            $definition['widgets'][1]['constraints'] = 'medium' . $operator . 'organic-search';
+            $definition['widgets'][1]['constraints'] = [
+                ['dimension' => 'sessionMedium', 'operator' => $operator, 'value' => 'organic-search']];
 
             $this->assertSame('', CustomReports::validate($definition),
                 sprintf('the engine parses "%s", so validation must accept it', $operator));
@@ -949,18 +1142,13 @@ final class CustomReportsTest extends TestCase
     // ------------------------------------------------------------------
 
     /**
-     * A widget that names no metrics is refused, because there is no longer
-     * anything for it to inherit.
+     * A widget that names no metrics is refused when there is nothing for it
+     * to inherit: it would draw an empty panel, and an empty panel is not
+     * something an author can have meant.
      *
-     * The builder used to ask for a report metric set beside the report's name,
-     * and a widget that named none fell back to it. That is gone: a widget
-     * declares what it measures or it draws an empty panel, and an empty panel
-     * is not something an author can have meant.
-     *
-     * Asserted on a GRID, deliberately. A card, a pie and a trend card were
-     * always refused for this by rules of their own; the grid is the type that
-     * used to be legal with an empty list, so it is the one that shows the new
-     * rule is doing something.
+     * Asserted on a GRID, deliberately. A card, a pie and a trend card are
+     * refused for this by rules of their own; the grid is the type that shows
+     * this rule doing something.
      */
     public function testAWidgetThatNamesNoMetricsIsRefused(): void
     {
@@ -968,12 +1156,12 @@ final class CustomReportsTest extends TestCase
 
         unset($definition['metrics']);
 
-        $definition['widgets'][0]['query']['metrics'] = 'visits';
+        $definition['widgets'][0]['query']['metrics'] = 'sessions';
         $definition['widgets'][1]['query']['metrics'] = '';
 
         $says = CustomReports::validate($definition);
 
-        $this->assertStringContainsString('widget 2', $says,
+        $this->assertStringContainsString('Widget 2', $says,
             'the message has to say WHICH widget, or the author cannot find it');
         $this->assertStringContainsString('names no metrics', $says);
 
@@ -990,7 +1178,7 @@ final class CustomReportsTest extends TestCase
 
         unset($definition['metrics']);
 
-        $definition['widgets'][0]['query']['metrics'] = 'visits';
+        $definition['widgets'][0]['query']['metrics'] = 'sessions';
 
         unset($definition['widgets'][1]['query']['metrics']);
 
@@ -999,14 +1187,13 @@ final class CustomReportsTest extends TestCase
     }
 
     /**
-     * ...UNLESS the report carries a metric set, which is the case this rule
-     * deliberately does not break.
+     * ...UNLESS the report carries a metric set.
      *
      * validate() runs when a report is RENDERED as well as when it is saved, so
-     * a rule applied unconditionally would take down every report built while
-     * the builder still offered a set -- and leave the author no way to fix it,
-     * because the field they would have to fill no longer exists. The fallback
-     * therefore stays legal exactly where there is something to fall back to.
+     * a rule applied unconditionally would take down every report that carries a
+     * set -- and leave the author no way to fix it, because the builder offers no
+     * field for one. The fallback therefore stays legal exactly where there is
+     * something to fall back to.
      *
      * The fixture definition is that shape already: a report metric set, and a
      * trend that names nothing of its own.
@@ -1015,7 +1202,7 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
 
-        $this->assertSame('visits,uniqueVisitors', $definition['metrics'],
+        $this->assertSame('sessions,totalUsers', $definition['metrics'],
             'the fixture has to carry a set for this test to be about anything');
         $this->assertArrayNotHasKey('metrics', $definition['widgets'][0]['query'],
             '...and a widget that names none of its own');
@@ -1050,15 +1237,15 @@ final class CustomReportsTest extends TestCase
         $this->assertContains('pie', CustomReports::SINGLE_FIELD_TYPES);
 
         $definition = $this->definition();
-        $definition['metrics'] = 'visits,uniqueVisitors';
-        $definition['widgets'][1] = array(
+        $definition['metrics'] = 'sessions,totalUsers';
+        $definition['widgets'][1] = [
             'type' => 'pie', 'id' => 'p', 'container' => 'p',
-            'query' => array('dimensions' => 'medium'),
-        );
+            'query' => ['dimensions' => 'sessionMedium'],
+        ];
 
         $this->assertStringContainsString('0 metrics', CustomReports::validate($definition));
 
-        $definition['widgets'][1]['query']['metrics'] = 'visits';
+        $definition['widgets'][1]['query']['metrics'] = 'sessions';
 
         $this->assertSame('', CustomReports::validate($definition));
     }
@@ -1086,18 +1273,18 @@ final class CustomReportsTest extends TestCase
         $this->assertContains('trend-card', CustomReports::OWN_METRIC_TYPES);
 
         $definition = $this->definition();
-        $definition['metrics'] = 'visits,uniqueVisitors';
-        $definition['widgets'][1] = array(
+        $definition['metrics'] = 'sessions,totalUsers';
+        $definition['widgets'][1] = [
             'type' => 'trend-card', 'id' => 'c', 'container' => 'c',
-            'query' => array('dimensions' => 'date'),
-        );
+            'query' => ['dimensions' => 'date'],
+        ];
 
         $says = CustomReports::validate($definition);
 
         $this->assertStringContainsString('Trend card', $says);
-        $this->assertStringContainsString('does not take the report metric set', $says);
+        $this->assertStringContainsString('names its own metrics', $says);
 
-        $definition['widgets'][1]['query']['metrics'] = 'visits';
+        $definition['widgets'][1]['query']['metrics'] = 'sessions';
 
         $this->assertSame('', CustomReports::validate($definition));
     }
@@ -1114,11 +1301,11 @@ final class CustomReportsTest extends TestCase
         $this->assertNotContains('trend-card', CustomReports::SINGLE_METRIC_TYPES);
 
         $definition = $this->definition();
-        $definition['widgets'][1] = array(
+        $definition['widgets'][1] = [
             'type' => 'trend-card', 'id' => 'c', 'container' => 'c',
-            'chartMetric' => 'visits',
-            'query' => array('metrics' => 'visits,uniqueVisitors', 'dimensions' => 'date'),
-        );
+            'chartMetric' => 'sessions',
+            'query' => ['metrics' => 'sessions,totalUsers', 'dimensions' => 'date'],
+        ];
 
         $this->assertSame('', CustomReports::validate($definition));
     }
@@ -1137,14 +1324,16 @@ final class CustomReportsTest extends TestCase
         $this->assertSame(1, CustomReports::FIXED_DIMENSION_EXTRA['trend']);
 
         $definition = $this->definition();
-        $definition['widgets'][1] = array(
+        $definition['widgets'][1] = [
             'type' => 'trend-card', 'id' => 'c', 'container' => 'c',
-            'chartMetric' => 'visits',
-            'query' => array('metrics' => 'visits', 'dimensions' => 'date,medium'),
-        );
+            'chartMetric' => 'sessions',
+            'query' => ['metrics' => 'sessions', 'dimensions' => 'date,sessionMedium'],
+        ];
 
-        $this->assertStringContainsString('Trend card',
-            CustomReports::validate($definition));
+        $error = CustomReports::validate($definition);
+
+        $this->assertStringContainsString('Trend card', $error);
+        $this->assertStringContainsString('no other dimension', $error);
 
         // ...and the same query IS accepted on a full-width trend, so the
         // refusal is about the type rather than about the dimension.
@@ -1154,16 +1343,53 @@ final class CustomReportsTest extends TestCase
     }
 
     /**
+     * A trend cannot be broken out by ANY time dimension, by its registered name.
+     *
+     * Every one of them: dayOfWeek, dayOfYear, weekOfYear, yearMonth, hour,
+     * minute and dateHour included, in the case they are registered in.
+     */
+    public function testATrendCannotBeBrokenOutByAnyTimeDimension(): void
+    {
+        $time = CustomReports::timeDimensions();
+
+        foreach (['date', 'year', 'month', 'yearMonth', 'day', 'dayOfWeek',
+                'dayOfYear', 'weekOfYear', 'hour', 'minute', 'dateHour'] as $name) {
+
+            $this->assertContains($name, $time);
+            $this->assertTrue(CustomReports::isDimension($name), "$name is not a registered dimension");
+        }
+
+        $this->assertNotContains('sessionMedium', $time);
+
+        foreach ($time as $name) {
+
+            if ($name === 'date') {
+                continue;
+            }
+
+            $definition = $this->definition();
+            $definition['widgets'][1] = [
+                'type' => 'trend', 'id' => 'c', 'container' => 'c',
+                'chartMetric' => 'sessions',
+                'query' => ['metrics' => 'sessions', 'dimensions' => 'date,' . $name],
+            ];
+
+            $this->assertStringContainsString('time is already its axis',
+                CustomReports::validate($definition), "a trend broken out by $name was accepted");
+        }
+    }
+
+    /**
      * The chart-metric question is asked on exactly the types that plot one.
      *
-     * The builder used to carry its own copy of this list in JavaScript, which
-     * is the copy that does not get updated when a type is added -- and the
-     * symptom is a chart with no line rather than an error anybody notices.
+     * The builder is handed this list rather than keeping a copy in JavaScript,
+     * which would not be updated when a type is added -- and the symptom would be
+     * a chart with no line rather than an error anybody notices.
      */
     public function testTheChartTypesAreOfferedAChartMetric(): void
     {
         $this->assertSame(
-            array('trend', 'trend-card', 'pie'),
+            ['trend', 'trend-card', 'pie'],
             CustomReports::CHART_TYPES);
 
         foreach (CustomReports::CHART_TYPES as $type) {
@@ -1176,39 +1402,24 @@ final class CustomReportsTest extends TestCase
      * Everything the builder's controller sets reaches its template.
      *
      * The builder's body is a template with its OWN scope, so a value the
-     * controller set and View\CustomReportEdit does not name is simply absent
-     * -- and View::get() answers FALSE for an absent key rather than null or an
-     * error. So a forgotten line here does not fail: `(array) false` is
+     * controller set and CustomReportEdit::SCREEN_VARS does not name is simply
+     * absent -- and View::get() answers FALSE for an absent key rather than
+     * null or an error. So a forgotten name does not fail: `(array) false` is
      * `array(false)`, the JavaScript gets `[false]`, and an indexOf against it
      * quietly says no.
      *
-     * That is not hypothetical. Adding CHART_TYPES and OWN_METRIC_TYPES to the
-     * controller without adding them here left the builder deciding that NO
-     * type draws a chart -- so the chart-metric field would have disappeared
-     * from a trend and a pie, with nothing anywhere saying why.
-     *
-     * Read from the source rather than by rendering, because the failure is a
-     * MISSING line and the only place a missing line exists is the file.
+     * Run on the refused-save path, which sets every name, and, with a
+     * database, on a report that is not found.
      */
-    public function testTheBuilderViewForwardsEverythingItsControllerSets(): void
+    public function testTheBuilderForwardsEverythingItsControllerSets(): void
     {
-        $controller = file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/CustomReportEdit.php' );
-        $view = file_get_contents(
-            OWA_DIR . 'modules/Base/View/CustomReportEdit.php' );
+        // A refused save hands its reason over in-process (refusedWith()).
+        $paths = [ [ 'refusedWith' => 'Refused.', 'customReportName' => 'Typed' ] ];
 
-        /*
-         * SINGLE-quoted, and it matters. In a double-quoted PHP string
-         * `$this->set` interpolates away to nothing, and the pattern would then
-         * match something else entirely -- confidently.
-         */
-        preg_match_all( '~\$this->set\(\s*.([a-z_0-9]+).~', $controller, $set );
-        preg_match_all( '~\$this->body->set\(\s*.([a-z_0-9]+).~', $view, $forwarded );
+        if ( owa_test_db_available() ) {
 
-        // The check has to be capable of failing: both sides must have found
-        // something to compare.
-        $this->assertGreaterThan( 15, count( $set[1] ) );
-        $this->assertGreaterThan( 15, count( $forwarded[1] ) );
+            $paths[] = [ 'customReportId' => '999999999999' ];
+        }
 
         /*
          * Two are deliberately not forwarded, and neither is read by the body:
@@ -1220,37 +1431,37 @@ final class CustomReportsTest extends TestCase
          *   title -- the PAGE title, read by the outer report view rather than
          *   by the body.
          */
-        $exempt = array( 'custom_report', 'title' );
+        $exempt = [ 'custom_report', 'title' ];
 
-        $missing = array_values( array_diff(
-            array_unique( $set[1] ), array_unique( $forwarded[1] ), $exempt ) );
+        foreach ( $paths as $params ) {
 
-        $this->assertSame( array(), $missing,
-            'the builder controller sets these and the view does not forward them, so the '
-          . 'template reads false for each: ' . implode( ', ', $missing ) );
-    }
+            $refusal = $params['refusedWith'] ?? null;
+            unset( $params['refusedWith'] );
 
-    /**
-     * The builder is handed the same answer the engine would give.
-     *
-     * It narrows its pickers with these maps, so if they disagreed with
-     * ResultSetManager the builder would offer combinations the save then
-     * refuses -- which is the failure this whole check exists to remove.
-     */
-    public function testTheBuilderIsGivenTheCompatibilityMaps(): void
-    {
-        $metrics = \OWA\Module\Base\Controller\CustomReportEdit::metricEntities();
+            $controller = new \OWA\Module\Base\Controller\CustomReportEdit( $params );
 
-        $this->assertNotEmpty($metrics);
-        $this->assertContains('base.click', $metrics['domClicks']);
-        $this->assertNotContains('base.click', $metrics['visits']);
+            if ( $refusal !== null ) {
 
-        $dimensions = \OWA\Module\Base\Controller\CustomReportEdit::dimensionEntities();
+                $controller->refusedWith( $refusal );
+            }
 
-        $this->assertNotEmpty($dimensions);
-        $this->assertContains('base.request', $dimensions['pagePath']);
-        $this->assertNotContains('base.session', $dimensions['pagePath'],
-            'pagePath is not on the session, which is why it narrows the choice of table');
+            $before = array_keys( (array) $controller->data );
+
+            $controller->action();
+
+            $set = array_values( array_diff( array_keys( (array) $controller->data ), $before ) );
+
+            // The check has to be capable of failing: there must be something to compare.
+            $this->assertGreaterThan( 15, count( $set ) );
+            $this->assertContains( 'custom_report_error', $set );
+
+            $missing = array_values( array_diff(
+                $set, \OWA\Module\Base\Controller\CustomReportEdit::SCREEN_VARS, $exempt ) );
+
+            $this->assertSame( [], $missing,
+                'the builder controller sets these and does not hand them to its template, so the '
+              . 'template reads false for each: ' . implode( ', ', $missing ) );
+        }
     }
 
     public function testAtMostTenWidgets(): void
@@ -1272,7 +1483,7 @@ final class CustomReportsTest extends TestCase
     public function testAReportNeedsAtLeastOneWidget(): void
     {
         $definition = $this->definition();
-        $definition['widgets'] = array();
+        $definition['widgets'] = [];
 
         $this->assertNotSame('', CustomReports::validate($definition));
     }
@@ -1295,10 +1506,19 @@ final class CustomReportsTest extends TestCase
         $this->assertStringContainsString('subview', $error);
     }
 
+    /** Who may open a saved report is mayView()'s answer, not its definition's. */
+    public function testASavedReportCannotDeclareACapability(): void
+    {
+        $definition = $this->definition();
+        $definition['capability'] = 'install_schema';
+
+        $this->assertStringContainsString('capability', CustomReports::validate($definition));
+    }
+
     public function testAnUnknownTopLevelKeyIsRefused(): void
     {
         $definition = $this->definition();
-        $definition['setings'] = array('foo' => 'bar');
+        $definition['setings'] = ['foo' => 'bar'];
 
         $this->assertStringContainsString('setings', CustomReports::validate($definition));
     }
@@ -1311,7 +1531,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Round Trip'));
+        $saved = $this->store(['name' => 'Round Trip']);
 
         $this->assertTrue($saved['ok'], $saved['error']);
 
@@ -1341,7 +1561,7 @@ final class CustomReportsTest extends TestCase
         $definition = $this->definition();
         $definition['title'] = 'something else entirely';
 
-        $saved  = $this->store(array('name' => 'The Real Name', 'definition' => $definition));
+        $saved  = $this->store(['name' => 'The Real Name', 'definition' => $definition]);
         $loaded = CustomReports::load($saved['id']);
 
         $this->assertSame('The Real Name', $loaded['definition']['title']);
@@ -1355,7 +1575,7 @@ final class CustomReportsTest extends TestCase
         $definition['widgets'][1]['query']['dimensions'] = 'notADimension';
 
         $before = count(CustomReports::roster('', true));
-        $saved  = $this->store(array('name' => 'Should Not Store', 'definition' => $definition));
+        $saved  = $this->store(['name' => 'Should Not Store', 'definition' => $definition]);
 
         $this->assertFalse($saved['ok']);
         $this->assertStringContainsString('notADimension', $saved['error']);
@@ -1367,20 +1587,20 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => '   '));
+        $saved = $this->store(['name' => '   ']);
 
         $this->assertFalse($saved['ok']);
-        $this->assertStringContainsString('name', $saved['error']);
+        $this->assertSame('Name is required.', $saved['error']);
     }
 
     public function testDefinitionsMayArriveAsJsonText(): void
     {
         $this->requireDb();
 
-        $saved = $this->store(array(
+        $saved = $this->store([
             'name'       => 'From JSON',
             'definition' => json_encode($this->definition()),
-        ));
+        ]);
 
         $this->assertTrue($saved['ok'], $saved['error']);
         $this->assertCount(2, CustomReports::load($saved['id'])['definition']['widgets']);
@@ -1390,7 +1610,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Broken', 'definition' => '{not json'));
+        $saved = $this->store(['name' => 'Broken', 'definition' => '{not json']);
 
         $this->assertFalse($saved['ok']);
         $this->assertStringContainsString('JSON', $saved['error']);
@@ -1401,13 +1621,13 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Originally Mine'));
+        $saved = $this->store(['name' => 'Originally Mine']);
 
-        $edited = CustomReports::save(array(
+        $edited = CustomReports::save([
             'id'         => $saved['id'],
             'name'       => 'Edited By An Admin',
             'definition' => $this->definition(),
-        ), 'an-admin@example.test');
+        ], 'an-admin@example.test', self::PROPERTY);
 
         $this->assertTrue($edited['ok'], $edited['error']);
         $this->assertSame($saved['id'], $edited['id'], 'an edit is not a new report');
@@ -1427,8 +1647,8 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $mine   = $this->store(array('name' => 'Mine'), self::AUTHOR);
-        $theirs = $this->store(array('name' => 'Theirs'), self::OTHER);
+        $mine   = $this->store(['name' => 'Mine'], self::AUTHOR);
+        $theirs = $this->store(['name' => 'Theirs'], self::OTHER);
 
         $ids = array_column(CustomReports::roster(self::AUTHOR), 'id');
 
@@ -1441,8 +1661,8 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $mine   = $this->store(array('name' => 'Mine For Admin'), self::AUTHOR);
-        $theirs = $this->store(array('name' => 'Theirs For Admin'), self::OTHER);
+        $mine   = $this->store(['name' => 'Mine For Admin'], self::AUTHOR);
+        $theirs = $this->store(['name' => 'Theirs For Admin'], self::OTHER);
 
         $ids = array_column(CustomReports::roster(self::AUTHOR, true), 'id');
 
@@ -1453,16 +1673,15 @@ final class CustomReportsTest extends TestCase
     // ------------------------------------------------------------------
     // Sharing: whose LIST a report appears on
     //
-    // Sharing is about being found, not about being allowed. A custom report
-    // opened by its URL already renders for anyone with view_reports, so these
-    // tests are all about the roster and none of them is an access test.
+    // The roster lists what a reader may open (CustomReports::mayView()); who
+    // may open a report is tested in CustomReportPropertyTest.
     // ------------------------------------------------------------------
 
     public function testAReportIsNotSharedUnlessAsked(): void
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Private By Default'));
+        $saved = $this->store(['name' => 'Private By Default']);
         $row   = CustomReports::load($saved['id']);
 
         $this->assertEmpty($row['is_shared'],
@@ -1473,7 +1692,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $shared = $this->store(array('name' => 'Shared With All', 'is_shared' => true), self::OTHER);
+        $shared = $this->store(['name' => 'Shared With All', 'is_shared' => true], self::OTHER);
 
         $ids = array_column(CustomReports::roster(self::AUTHOR), 'id');
 
@@ -1485,7 +1704,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $private = $this->store(array('name' => 'Still Private', 'is_shared' => false), self::OTHER);
+        $private = $this->store(['name' => 'Still Private', 'is_shared' => false], self::OTHER);
 
         $ids = array_column(CustomReports::roster(self::AUTHOR), 'id');
 
@@ -1500,7 +1719,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $legacy = $this->store(array('name' => 'Predates The Column'), self::OTHER);
+        $legacy = $this->store(['name' => 'Predates The Column'], self::OTHER);
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->query(sprintf(
@@ -1521,13 +1740,13 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Shared Then Renamed', 'is_shared' => true));
+        $saved = $this->store(['name' => 'Shared Then Renamed', 'is_shared' => true]);
 
-        CustomReports::save(array(
+        CustomReports::save([
             'id'         => $saved['id'],
             'name'       => 'Renamed, Still Shared',
             'definition' => $this->definition(),
-        ), self::AUTHOR);
+        ], self::AUTHOR, self::PROPERTY);
 
         $row = CustomReports::load($saved['id']);
 
@@ -1540,7 +1759,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $shared = $this->store(array('name' => 'Marked Shared', 'is_shared' => true), self::OTHER);
+        $shared = $this->store(['name' => 'Marked Shared', 'is_shared' => true], self::OTHER);
 
         $row = null;
 
@@ -1562,8 +1781,8 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $mine   = $this->store(array('name' => 'My Own'));
-        $shared = $this->store(array('name' => 'Theirs But Shared', 'is_shared' => true), self::OTHER);
+        $mine   = $this->store(['name' => 'My Own']);
+        $shared = $this->store(['name' => 'Theirs But Shared', 'is_shared' => true], self::OTHER);
 
         $ids = array_column(
             CustomReports::roster(self::AUTHOR, false, '', null, null, null, true), 'id');
@@ -1584,8 +1803,8 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $mine   = $this->store(array('name' => 'Admin Own'));
-        $theirs = $this->store(array('name' => 'Admin Sees Theirs'), self::OTHER);
+        $mine   = $this->store(['name' => 'Admin Own']);
+        $theirs = $this->store(['name' => 'Admin Sees Theirs'], self::OTHER);
 
         $all = array_column(
             CustomReports::roster(self::AUTHOR, true, '', null, null, null, false), 'id');
@@ -1607,7 +1826,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Starred By One'), self::OTHER);
+        $saved = $this->store(['name' => 'Starred By One'], self::OTHER);
 
         Favorites::toggle($saved['id'], self::AUTHOR);
 
@@ -1620,7 +1839,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Toggled'));
+        $saved = $this->store(['name' => 'Toggled']);
 
         $this->assertTrue(Favorites::toggle($saved['id'], self::AUTHOR));
         $this->assertTrue(Favorites::isFavorite($saved['id'], self::AUTHOR));
@@ -1635,8 +1854,8 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $plain   = $this->store(array('name' => 'AAA Sorts First Alphabetically'));
-        $starred = $this->store(array('name' => 'ZZZ Sorts Last Alphabetically'));
+        $plain   = $this->store(['name' => 'AAA Sorts First Alphabetically']);
+        $starred = $this->store(['name' => 'ZZZ Sorts Last Alphabetically']);
 
         Favorites::toggle($starred['id'], self::AUTHOR);
 
@@ -1656,7 +1875,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $starred = $this->store(array('name' => 'Carries Its Star'));
+        $starred = $this->store(['name' => 'Carries Its Star']);
         Favorites::toggle($starred['id'], self::AUTHOR);
 
         foreach (CustomReports::roster(self::AUTHOR) as $row) {
@@ -1673,8 +1892,8 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $starred = $this->store(array('name' => 'Kept'));
-        $plain   = $this->store(array('name' => 'Filtered Out'));
+        $starred = $this->store(['name' => 'Kept']);
+        $plain   = $this->store(['name' => 'Filtered Out']);
 
         Favorites::toggle($starred['id'], self::AUTHOR);
 
@@ -1686,6 +1905,120 @@ final class CustomReportsTest extends TestCase
     }
 
     /**
+     * Favorites are narrowed before the LIMIT, so one that the sort puts past
+     * the limit is still listed.
+     */
+    public function testAFavoritePastTheLimitIsStillListed(): void
+    {
+        $this->requireDb();
+
+        $this->store(['name' => 'AAA Unstarred, First By Name']);
+        $starred = $this->store(['name' => 'ZZZ Starred, Last By Name']);
+
+        // A reader with no other stars, who may see every report.
+        Favorites::toggle($starred['id'], 'limit-reader@example.test');
+
+        $ids = array_column(
+            CustomReports::roster('limit-reader@example.test', true, 'name', false, 1, null, false, true), 'id');
+
+        $this->assertSame([$starred['id']], $ids);
+    }
+
+    public function testNoFavoritesListsNothing(): void
+    {
+        $this->requireDb();
+
+        $this->store(['name' => 'Never Starred']);
+
+        $this->assertSame([],
+            CustomReports::roster('starred-nothing@example.test', true, '', null, null, null, false, true));
+    }
+
+    /** The nav's Favorites group: the reader's favorites only, by name. */
+    public function testTheNavFavoritesAreTheReadersStarsByName(): void
+    {
+        $this->requireDb();
+
+        $b     = $this->store(['name' => 'Nav Favorite B']);
+        $a     = $this->store(['name' => 'Nav Favorite A']);
+        $plain = $this->store(['name' => 'Nav Not A Favorite']);
+
+        Favorites::toggle($b['id'], self::AUTHOR);
+        Favorites::toggle($a['id'], self::AUTHOR);
+
+        $ids = array_column(CustomReports::favorites(self::AUTHOR, false, self::PROPERTY), 'id');
+
+        $this->assertNotContains($plain['id'], $ids);
+        $this->assertLessThan(array_search($b['id'], $ids, true), array_search($a['id'], $ids, true));
+    }
+
+    public function testTheRosterSortsByType(): void
+    {
+        $this->assertSame('report_type', CustomReports::ROSTER_SORTS['type']);
+    }
+
+    /** The Type column: a report, or the visualization's own kind. */
+    public function testEachRowIsAReportOrItsVisualizationsKind(): void
+    {
+        $kind = [\OWA\Module\Base\Controller\CustomReports::class, 'kindOf'];
+
+        $this->assertSame('report', $kind(['report_type' => null]));
+        $this->assertSame('report', $kind(['report_type' => 'report']));
+        $this->assertSame('funnel', $kind(['report_type' => 'visualization', 'visualization_type' => 'funnel']));
+        // A kind this install no longer has reads as the first one it does.
+        $this->assertSame('funnel', $kind(['report_type' => 'visualization', 'visualization_type' => 'gone']));
+    }
+
+    /**
+     * A new widget is added at a width the editor offers -- a third, a half,
+     * two thirds or the full row -- and only a type that may be narrowed has
+     * one.
+     */
+    public function testANewWidgetIsAddedAtAWidthTheEditorOffers(): void
+    {
+        foreach ( CustomReports::NEW_WIDGET_COLSPANS as $type => $span ) {
+
+            $this->assertArrayHasKey( $type, CustomReports::WIDGET_TYPES );
+            $this->assertNotContains( $type, CustomReports::FULL_WIDTH_TYPES );
+            $this->assertContains( $span, [ 4, 6, 8, 12 ], "$type is added at $span" );
+        }
+    }
+
+    /**
+     * The editor names a metric by its label. A metric's registry entry is a
+     * list of definitions, one per entity, and the label was looked for on
+     * the list itself -- so every metric was offered as its API name.
+     */
+    public function testTheEditorOffersMetricsByTheirLabels(): void
+    {
+        $labels = array_column(
+            \OWA\Module\Base\Controller\CustomReportEdit::metricChoices(), 'label', 'name' );
+
+        $this->assertSame( 'Page Views', $labels['pageViews'] ?? null );
+
+        $named = array_filter( $labels, static function ( $label, $name ) {
+            return $label === $name;
+        }, ARRAY_FILTER_USE_BOTH );
+
+        $this->assertSame( [], $named, 'metrics offered by their API name' );
+    }
+
+    /**
+     * + New offers a report first, then each visualization, each opening its builder.
+     */
+    public function testNewOffersAReportThenEachVisualization(): void
+    {
+        $kinds = \OWA\Module\Base\Controller\CustomReports::newKinds();
+
+        $this->assertSame(['report', 'funnel'], array_keys($kinds));
+        $this->assertSame(['do' => 'base.customReportEdit'], $kinds['report']['params']);
+        $this->assertSame(['do' => 'base.visualizationEdit', 'visualizationType' => 'funnel'],
+            $kinds['funnel']['params']);
+        $this->assertSame('Funnel', $kinds['funnel']['label']);
+        $this->assertNotSame('', $kinds['funnel']['hint']);
+    }
+
+    /**
      * A reader may star somebody else's shared report, and it reaches their
      * list -- which is the case the two features have to work together in.
      */
@@ -1694,7 +2027,7 @@ final class CustomReportsTest extends TestCase
         $this->requireDb();
 
         $shared = $this->store(
-            array('name' => 'Theirs, Shared, Starred', 'is_shared' => true), self::OTHER);
+            ['name' => 'Theirs, Shared, Starred', 'is_shared' => true], self::OTHER);
 
         Favorites::toggle($shared['id'], self::AUTHOR);
 
@@ -1709,7 +2042,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Deleted With Stars'));
+        $saved = $this->store(['name' => 'Deleted With Stars']);
         Favorites::toggle($saved['id'], self::AUTHOR);
         $this->assertTrue(Favorites::isFavorite($saved['id'], self::AUTHOR));
 
@@ -1724,7 +2057,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Named And Attributed'));
+        $saved = $this->store(['name' => 'Named And Attributed']);
 
         $row = null;
 
@@ -1746,19 +2079,19 @@ final class CustomReportsTest extends TestCase
      */
     public function testWhoMayEdit(string $user, bool $seesAll, bool $expected): void
     {
-        $report = array('id' => '1', 'user_id' => self::AUTHOR);
+        $report = ['id' => '1', 'user_id' => self::AUTHOR];
 
         $this->assertSame($expected, CustomReports::mayEdit($report, $user, $seesAll));
     }
 
     public static function editPermissionProvider(): array
     {
-        return array(
-            'the creator'        => array(self::AUTHOR, false, true),
-            'somebody else'      => array(self::OTHER,  false, false),
-            'an admin'           => array(self::OTHER,  true,  true),
-            'nobody at all'      => array('',           false, false),
-        );
+        return [
+            'the creator'        => [self::AUTHOR, false, true],
+            'somebody else'      => [self::OTHER,  false, false],
+            'an admin'           => [self::OTHER,  true,  true],
+            'nobody at all'      => ['',           false, false],
+        ];
     }
 
     public function testAMissingReportIsNotEditableByAnyone(): void
@@ -1787,21 +2120,21 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Renders'));
+        $saved = $this->store(['name' => 'Renders']);
 
-        $data = (array) (new \OWA\Module\Base\Controller\Report(array(
+        $data = (array) (new \OWA\Module\Base\Controller\Report([
             'reportId' => 'custom-' . $saved['id'],
             'period'   => 'last_thirty_days',
-        )))->doAction();
+        ]))->doAction();
 
         $this->assertNotEmpty($data['subview'] ?? '', 'the report did not render');
 
-        foreach (array('sites', 'currentSiteId', 'period', 'dom_id') as $key) {
+        foreach (['sites', 'currentPropertyId', 'currentSiteId', 'period', 'dom_id'] as $key) {
             $this->assertArrayHasKey($key, $data,
                 "a custom report must come with $key like every other report");
         }
 
-        foreach (array('siteId', 'period', 'startDate', 'endDate') as $key) {
+        foreach (['propertyId', 'period', 'startDate', 'endDate'] as $key) {
             $this->assertArrayHasKey($key, $data['params'],
                 "params.$key is what carries the selection into the report's own links");
         }
@@ -1812,13 +2145,13 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Shareable'));
+        $saved = $this->store(['name' => 'Shareable']);
 
         $render = function () use ($saved) {
-            return (array) (new \OWA\Module\Base\Controller\Report(array(
+            return (array) (new \OWA\Module\Base\Controller\Report([
                 'reportId' => 'custom-' . $saved['id'],
                 'period'   => 'last_thirty_days',
-            )))->doAction();
+            ]))->doAction();
         };
 
         $first  = $render();
@@ -1840,7 +2173,7 @@ final class CustomReportsTest extends TestCase
     {
         $this->requireDb();
 
-        $saved = $this->store(array('name' => 'Goes Stale'));
+        $saved = $this->store(['name' => 'Goes Stale']);
 
         // Corrupt the stored row directly, which is the situation being modelled.
         $entity = \OWA\Core\CoreAPI::entityFactory('base.custom_report');
@@ -1852,23 +2185,65 @@ final class CustomReportsTest extends TestCase
         $entity->set('definition', json_encode($definition));
         $entity->update();
 
-        $data = (array) (new \OWA\Module\Base\Controller\Report(array(
+        $data = (array) (new \OWA\Module\Base\Controller\Report([
             'reportId' => 'custom-' . $saved['id'],
             'period'   => 'last_thirty_days',
-        )))->doAction();
+        ]))->doAction();
 
         $this->assertEmpty($data['subview'] ?? '',
             'a report that no longer validates must not render');
+    }
+
+    /**
+     * And the reader is told WHY, not "could not be found": the page is there,
+     * one name in it is not.
+     */
+    public function testAReportThatCannotBeDrawnSaysWhy(): void
+    {
+        $this->requireDb();
+
+        $saved = $this->store(['name' => 'Goes Stale']);
+
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.custom_report');
+        $entity->load($saved['id']);
+
+        $definition = $this->definition();
+        $definition['widgets'][1]['query']['dimensions'] = 'aDimensionThatNoLongerExists';
+
+        $entity->set('definition', json_encode($definition));
+        $entity->update();
+
+        ob_start();
+        $returned = (new \OWA\Module\Base\Controller\Report([
+            'reportId' => 'custom-' . $saved['id'],
+            'period'   => 'last_thirty_days',
+        ]))->doAction();
+        $page = ob_get_clean() . (is_string($returned) ? $returned : '');
+
+        $this->assertStringContainsString("This saved report cannot be drawn", $page);
+        $this->assertStringContainsString('aDimensionThatNoLongerExists', $page);
+        $this->assertStringNotContainsString('could not be found', $page);
+
+        // ...and the list says so before anyone opens it.
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+        $user->setRole('admin');
+        $user->setAuthStatus(true);
+
+        $list = (array) (new \OWA\Module\Base\Controller\CustomReports(['propertyId' => self::PROPERTY]))->doAction();
+        $row = array_values(array_filter((array) ($list['custom_reports'] ?? []),
+            fn ($r) => (string) $r['id'] === (string) $saved['id']))[0] ?? [];
+
+        $this->assertStringContainsString('aDimensionThatNoLongerExists', (string) ($row['invalid'] ?? ''));
     }
 
     public function testAnUnknownCustomIdIsNotFound(): void
     {
         $this->requireDb();
 
-        $data = (array) (new \OWA\Module\Base\Controller\Report(array(
+        $data = (array) (new \OWA\Module\Base\Controller\Report([
             'reportId' => 'custom-9100000000000000998',
             'period'   => 'last_thirty_days',
-        )))->doAction();
+        ]))->doAction();
 
         $this->assertEmpty($data['subview'] ?? '');
     }
@@ -1900,7 +2275,7 @@ final class CustomReportsTest extends TestCase
         $this->asRole('viewer');
 
         $refused = (array) (new \OWA\Module\Base\Controller\CustomReportEdit(
-            array('do' => 'base.customReportEdit')))->doAction();
+            ['do' => 'base.customReportEdit']))->doAction();
 
         $this->assertArrayNotHasKey('subview', $refused,
             'a role without edit_reports reached the builder');
@@ -1910,7 +2285,7 @@ final class CustomReportsTest extends TestCase
         $this->asRole('admin');
 
         $allowed = (array) (new \OWA\Module\Base\Controller\CustomReportEdit(
-            array('do' => 'base.customReportEdit')))->doAction();
+            ['do' => 'base.customReportEdit']))->doAction();
 
         $this->assertSame('base.customReportEdit', $allowed['subview'] ?? null);
     }
@@ -1918,41 +2293,36 @@ final class CustomReportsTest extends TestCase
     /**
      * Each screen asks for the capability that matches what it IS.
      *
-     * The roster asks for view_site_list -- the capability that means "any
-     * signed-in user". Not view_reports, which looks like the obvious choice
-     * and is wrong: view_reports sits in capabilitiesThatRequireSiteAccess, so
-     * it is only ever satisfied against a particular site, and the roster has
-     * no site. Requiring it refused every non-admin with "No access to any
-     * site", which the e2e suite caught and no unit test could.
+     * The roster asks for view_reports, held on the Property it lists, as
+     * every report screen does (CustomReportsRosterAccessTest drives it).
      *
-     * ASSERTED AS THE DECLARED CAPABILITY rather than by driving each screen,
-     * for the same reason: passing view_reports needs a user with a real grant
-     * on a real site, and a test user given only a ROLE has no grants. The
-     * behavioural tests -- an analyst opening a report an admin built, and an
-     * analyst being refused the builder -- live in the e2e suite, where the
-     * fixture users are real.
+     * ASSERTED AS THE DECLARED CAPABILITY rather than by driving each screen:
+     * passing view_reports needs a user with a grant on a site, and a test
+     * user given only a ROLE has no grants. The behavioural tests -- an
+     * analyst opening a report an admin built, and an analyst being refused
+     * the builder -- live in the e2e suite, where the fixture users are real.
      *
      * @dataProvider declaredCapabilityProvider
      */
     public function testEachScreenAsksForTheRightCapability(string $class, string $expected): void
     {
-        $controller = new $class(array());
+        $controller = new $class([]);
 
         $this->assertSame($expected, $controller->getRequiredCapability());
     }
 
     public static function declaredCapabilityProvider(): array
     {
-        return array(
-            'the roster is for any signed-in user' => array(
-                '\OWA\Module\Base\Controller\CustomReports', 'view_site_list'),
-            'building is for authors' => array(
-                '\OWA\Module\Base\Controller\CustomReportEdit', 'edit_reports'),
-            'saving is for authors' => array(
-                '\OWA\Module\Base\Controller\CustomReportSave', 'edit_reports'),
-            'deleting is for authors' => array(
-                '\OWA\Module\Base\Controller\CustomReportDelete', 'edit_reports'),
-        );
+        return [
+            'the roster is for readers of reports' => [
+                '\OWA\Module\Base\Controller\CustomReports', 'view_reports'],
+            'building is for authors' => [
+                '\OWA\Module\Base\Controller\CustomReportEdit', 'edit_reports'],
+            'saving is for authors' => [
+                '\OWA\Module\Base\Controller\CustomReportSave', 'edit_reports'],
+            'deleting is for authors' => [
+                '\OWA\Module\Base\Controller\CustomReportDelete', 'edit_reports'],
+        ];
     }
 
     /**
@@ -1967,12 +2337,12 @@ final class CustomReportsTest extends TestCase
      */
     public function testViewingACustomReportAddsNoCapabilityOfItsOwn(): void
     {
-        $dispatcher = new \OWA\Module\Base\Controller\Report(array());
+        $dispatcher = new \OWA\Module\Base\Controller\Report([]);
 
         $this->assertEmpty($dispatcher->getRequiredCapability(),
             'the report dispatcher must delegate authorisation, not add to it');
 
-        $configured = new \OWA\Core\ConfiguredReport(array());
+        $configured = new \OWA\Core\ConfiguredReport([]);
 
         $this->assertSame('view_reports', $configured->getRequiredCapability(),
             'a custom report is authorised as a report, not as an edit');
@@ -1985,12 +2355,12 @@ final class CustomReportsTest extends TestCase
 
         $this->asRole('everyone', false);
 
-        foreach (array(
+        foreach ([
             '\OWA\Module\Base\Controller\CustomReports'    => 'base.customReports',
             '\OWA\Module\Base\Controller\CustomReportEdit' => 'base.customReportEdit',
-        ) as $class => $action) {
+        ] as $class => $action) {
 
-            $refused = (array) (new $class(array('do' => $action)))->doAction();
+            $refused = (array) (new $class(['do' => $action]))->doAction();
 
             $this->assertArrayNotHasKey('subview', $refused,
                 "$action was reachable unauthenticated");

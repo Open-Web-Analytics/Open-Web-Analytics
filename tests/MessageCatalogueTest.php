@@ -2,22 +2,17 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/bootstrap_owa.php';
+
 /**
  * Every status code in the catalogue means one thing.
  *
  * WHAT THIS EXISTS FOR
  *
  * conf/messages.php is one big array literal, and a repeated key in an array
- * literal is not an error in PHP -- the later one silently wins. Three codes
- * were declared twice:
- *
- *   2504  'Entity %s Schema Created.'  shadowed by  'Goal Saved.'
- *   3208  'That site does not exist.'  shadowed by  'Please remove the http://'
- *   3310  'E-mail Address is required.' shadowed by 'Password is required.'
- *
- * So three messages were unreachable, and any controller setting one of those
- * codes for the shadowed reason showed the other message instead. That is how
- * saving a custom report came to report "Goal Saved.": it borrowed 2504.
+ * literal is not an error in PHP -- the later one silently wins. A shadowed
+ * message is unreachable, and a controller setting its code shows the other
+ * message instead.
  *
  * Reading the file cannot find this -- by the time PHP has parsed it, the
  * duplicate is gone and the array simply has one entry. So this counts the
@@ -32,7 +27,7 @@ final class MessageCatalogueTest extends TestCase
     {
         $source = (string) file_get_contents(self::PATH);
 
-        $counts = array();
+        $counts = [];
 
         // Top-level entries only: `    NNNN => [`, at the indentation the file
         // uses for its own keys.
@@ -56,7 +51,7 @@ final class MessageCatalogueTest extends TestCase
      */
     private function catalogue(): array
     {
-        $_owa_messages = array();
+        $_owa_messages = [];
 
         require self::PATH;
 
@@ -79,7 +74,7 @@ final class MessageCatalogueTest extends TestCase
      */
     public function testNoStatusCodeIsDeclaredTwice(): void
     {
-        $duplicates = array();
+        $duplicates = [];
 
         foreach ($this->declaredCounts() as $code => $count) {
 
@@ -88,7 +83,7 @@ final class MessageCatalogueTest extends TestCase
             }
         }
 
-        $this->assertSame(array(), $duplicates,
+        $this->assertSame([], $duplicates,
             "These status codes are declared more than once in conf/messages.php.\n"
             . "PHP keeps the LAST one silently, so every earlier message is\n"
             . "unreachable and anything setting the code shows the wrong text:\n  "
@@ -117,7 +112,7 @@ final class MessageCatalogueTest extends TestCase
     {
         $messages = $this->catalogue();
 
-        $bad = array();
+        $bad = [];
 
         foreach ($messages as $code => $message) {
 
@@ -126,8 +121,29 @@ final class MessageCatalogueTest extends TestCase
             }
         }
 
-        $this->assertSame(array(), $bad,
+        $this->assertSame([], $bad,
             'these codes have no message text: ' . implode(', ', $bad));
+    }
+
+    /**
+     * A message is text: msgs.php escapes it, so markup in one is shown as
+     * its tags.
+     */
+    public function testNoMessageCarriesMarkup(): void
+    {
+        $bad = [];
+
+        foreach ($this->catalogue() as $code => $message) {
+
+            foreach ((array) $message as $part => $text) {
+
+                if (preg_match('/<[a-zA-Z\/!]/', (string) $text)) {
+                    $bad[] = "$code $part";
+                }
+            }
+        }
+
+        $this->assertSame([], $bad, 'markup in: ' . implode(', ', $bad));
     }
 
     /**
@@ -140,7 +156,7 @@ final class MessageCatalogueTest extends TestCase
     public function testEveryCodeAControllerSetsIsDefined(): void
     {
         $messages = $this->catalogue();
-        $missing  = array();
+        $missing  = [];
 
         foreach (glob(__DIR__ . '/../modules/*/Controller/*.php') as $file) {
 
@@ -160,7 +176,7 @@ final class MessageCatalogueTest extends TestCase
             }
         }
 
-        $this->assertSame(array(), $missing,
+        $this->assertSame([], $missing,
             "These controllers set a status code the catalogue does not define, so the\n"
             . "screen reports an error and then shows no message:\n  "
             . implode("\n  ", $missing));
@@ -169,13 +185,10 @@ final class MessageCatalogueTest extends TestCase
     /**
      * The form screens report a FORM error, not the CLI-updates message.
      *
-     * SitesAdd has set 3311 since 2009; 3311 became "these updates must be
-     * applied using the command line interface" in 2010, when that commit took
-     * a code three form screens were already using. It stayed latent because
      * Controller::doAction() sets validation_errors before calling
-     * errorAction(), and msgs.php shows error_msg only when there are none --
-     * so the wrong text was suppressed on the ordinary path and would have
-     * appeared the moment that branch changed.
+     * errorAction(), and msgs.php shows error_msg only when there are none, so a
+     * wrong code is suppressed on the ordinary path and would appear the moment
+     * that branch changed.
      *
      * Pinned by MEANING rather than by number: the message these screens show
      * has to be about the form, and must not be the updates one.
@@ -184,16 +197,21 @@ final class MessageCatalogueTest extends TestCase
     {
         $messages = $this->catalogue();
 
-        foreach (array('SitesAdd', 'SitesEditSettings', 'UsersEdit') as $name) {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('errorAction() resolves the current site');
+        }
 
-            $source = (string) file_get_contents(
-                __DIR__ . '/../modules/Base/Controller/' . $name . '.php');
+        foreach (['SitesAdd', 'SitesEditSettings', 'UsersEdit'] as $name) {
 
-            $this->assertTrue(
-                (bool) preg_match("/set\(\s*'error_code'\s*,\s*(\d+)/", $source, $m),
-                "$name sets no error code at all");
+            $class      = '\\OWA\\Module\\Base\\Controller\\' . $name;
+            $controller = new $class([]);
+            $controller->errorAction();
 
-            $message = $messages[(int) $m[1]]['message'] ?? '';
+            $code = $controller->data['error_code'] ?? null;
+
+            $this->assertNotNull($code, "$name sets no error code in errorAction()");
+
+            $message = $messages[(int) $code]['message'] ?? '';
 
             $this->assertStringNotContainsStringIgnoringCase('command line', $message,
                 "$name reports the CLI-updates message on a form error");
@@ -214,7 +232,7 @@ final class MessageCatalogueTest extends TestCase
     {
         $messages = $this->catalogue();
 
-        foreach (array(2510 => 'created', 2511 => 'saved', 2512 => 'deleted') as $code => $word) {
+        foreach ([2510 => 'created', 2511 => 'saved', 2512 => 'deleted'] as $code => $word) {
 
             $this->assertArrayHasKey($code, $messages, "status code $code is not defined");
 

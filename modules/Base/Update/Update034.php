@@ -5,11 +5,7 @@ namespace OWA\Module\Base\Update;
 /**
  * Create v2's two tables: owa_event_raw and owa_visitor_acquisition.
  *
- * Both are empty and nothing writes to them until a site turns on
- * v2_raw_collection, so this update adds storage and changes no behaviour. It
- * is the first schema change of the v2 work and deliberately the whole of it:
- * the denormalised table and the pass are a later phase, and neither is
- * specified well enough yet to be created and then altered.
+ * Both are empty when this runs, so it adds storage and changes no behaviour.
  *
  * createTable() emits CREATE TABLE IF NOT EXISTS and builds the statement from
  * the entity, so up() is idempotent and converges with a fresh install, which
@@ -24,15 +20,18 @@ namespace OWA\Module\Base\Update;
  * owa_event_raw is created ALREADY PARTITIONED, on the current month plus a
  * year's lead, because Db::createTable() reads the entity's partition column.
  * That is the one thing worth doing here rather than later: partitioning a
- * table after it holds rows rewrites every one of them, and partition-init is
- * explicitly a conversion command for installations that predate partitioning.
- * A table created inside the lead never needs converting.
+ * table after it holds rows rewrites every one of them.
+ *
+ * FIRST, 32-BIT IDS ARE RE-KEYED (Classes\Migration\WideIds). This is the
+ * first update a 1.14 installation runs, and every later one derives ids --
+ * settings, goal events, visualizations -- so the installation stops deriving
+ * 32-bit ids here, before any of them do, and the kept rows still holding one
+ * are moved to 64-bit. It does not depend on the administrator having run
+ * rederive-dimension-ids on 1.14.
  */
 class Update034 extends \OWA\Core\Update {
 
-    var $schema_version = 34;
-
-    var $is_cli_mode_required = false;
+    public $schema_version = 34;
 
     /**
      * The entities this update creates, in creation order.
@@ -41,10 +40,19 @@ class Update034 extends \OWA\Core\Update {
      */
     private function tables() {
 
-        return array( 'base.event_raw', 'base.visitor_acquisition' );
+        return [ 'base.event_raw', 'base.visitor_acquisition' ];
     }
 
-    function up( $force = false ) {
+    /**
+     * @param  bool $force
+     * @return bool
+     */
+    public function up( $force = false ) {
+
+        if ( ! self::widenIds() ) {
+
+            return false;
+        }
 
         foreach ( $this->tables() as $name ) {
 
@@ -62,6 +70,36 @@ class Update034 extends \OWA\Core\Update {
     }
 
     /**
+     * Stop deriving 32-bit ids, remembering that the installation did, and
+     * re-key the rows still holding one. Also run by Base\Module::update() for
+     * an installation at 34 from a 1.x build whose Update034 did not do it.
+     * Repeated, it finds nothing to do.
+     *
+     * @return bool
+     */
+    public static function widenIds() {
+
+        if ( \OWA\Core\CoreAPI::getSetting( 'base', 'use_32bit_hash' ) ) {
+
+            \OWA\Core\CoreAPI::persistSetting( 'base', 'use_32bit_hash_before_v2', true );
+        }
+
+        // Cleared first: from here on every derivation, in this update and the
+        // ones after it, is 64-bit.
+        \OWA\Core\CoreAPI::persistSetting( 'base', 'use_32bit_hash', false );
+
+        $ids = new \OWA\Module\Base\Classes\Migration\WideIds();
+        $ok  = $ids->widen();
+
+        foreach ( $ids->report as $line ) {
+
+            \OWA\Core\CoreAPI::notice( $line );
+        }
+
+        return $ok;
+    }
+
+    /**
      * Drop both tables.
      *
      * A rollback of this update is a rollback of the release that introduced
@@ -75,7 +113,7 @@ class Update034 extends \OWA\Core\Update {
      * Reverse order of creation, which costs nothing here (there are no foreign
      * keys between them) and stays correct if one is ever added.
      */
-    function down() {
+    public function down() {
 
         foreach ( array_reverse( $this->tables() ) as $name ) {
 
@@ -89,8 +127,25 @@ class Update034 extends \OWA\Core\Update {
             }
         }
 
+        // An installation that arrived deriving 32-bit ids goes back to them.
+        if ( \OWA\Core\CoreAPI::getSetting( 'base', 'use_32bit_hash_before_v2' ) ) {
+
+            \OWA\Core\CoreAPI::persistSetting( 'base', 'use_32bit_hash_before_v2', false );
+
+            // Before narrowing, so a settings row it writes is narrowed with the rest.
+            \OWA\Core\CoreAPI::persistSetting( 'base', 'use_32bit_hash', true );
+
+            $ids = new \OWA\Module\Base\Classes\Migration\WideIds();
+            $ok  = $ids->narrow();
+
+            foreach ( $ids->report as $line ) {
+
+                $this->e->notice( $line );
+            }
+
+            return $ok;
+        }
+
         return true;
     }
 }
-
-?>

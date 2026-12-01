@@ -1,34 +1,12 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
- * Goal Funnel Report Controller
+ * Funnel Report Controller
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.4.0
+ *
+ * @phpstan-import-type Report from \OWA\Module\Base\Classes\CustomReports as SavedReport
+ * @phpstan-import-type Compiled from \OWA\Module\Base\Classes\EventPredicate
  */
 
 class VisualizationFunnel extends \OWA\Core\ReportController {
@@ -43,10 +21,13 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      */
     const SCOPE_PARAM = 'funnelScope';
 
+    /** Draws cube data, so it is not drawn for a Property with no cube yet. */
+    protected $reads_reporting_data = true;
+
     /**
      * The segment -- which people the funnel is drawn for -- is not the
-     * funnel's own idea. It lives in ReportSegment, which the domstreams report
-     * uses too, so a constraint means the same thing in both: it picks the
+     * funnel's own idea. It lives in ReportSegment, which any report may use,
+     * so a constraint means the same thing wherever it is: it picks the
      * PEOPLE, and their whole activity is then counted.
      *
      * @var \OWA\Module\Base\Classes\ReportSegment|null
@@ -54,10 +35,58 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
     private $segment = null;
 
     /** Subject columns, keyed by the scope that selects them. */
-    const SCOPES = array(
+    const SCOPES = [
         'visitor' => 'visitor_id',
         'session' => 'session_id',
-    );
+    ];
+
+    /**
+     * The cube's alias in the funnel query.
+     *
+     * One place, because a step predicate is compiled elsewhere -- by
+     * Classes\EventPredicate -- and is handed the alias rather than assuming
+     * it. The two disagreeing is exactly the kind of
+     * thing that produces a query that runs and answers about the wrong table.
+     */
+    const ALIAS = 'e';
+
+    /**
+     * The funnel's own filter, from its definition, as text. It applies to
+     * every step, under whatever filter the reader adds on the URL.
+     *
+     * @var string
+     */
+    private $savedConstraints = '';
+
+    /**
+     * Drawn on its own Property when the request names none, as the report
+     * dispatcher does (CustomReports::requestProperty()): this action can be
+     * reached by name as well as through it.
+     */
+    public function __construct( $params ) {
+
+        parent::__construct( $params );
+
+        $propertyId = \OWA\Module\Base\Classes\CustomReports::requestProperty(
+            $this->visualizationId(), $this->getParam( 'propertyId' ), $this->getCurrentSiteId() );
+
+        if ( $propertyId !== '' ) {
+
+            $this->setParam( 'propertyId', $propertyId );
+        }
+    }
+
+    /**
+     * The visualization being drawn: the stored one this report names, if it
+     * is of the Property being reported on and the user may view it.
+     *
+     * @return SavedReport|null
+     */
+    protected function visualization() {
+
+        return \OWA\Module\Base\Classes\CustomReports::viewableOf(
+            $this->visualizationId(), (string) $this->getParam( 'propertyId' ) );
+    }
 
     /**
      * The row this is drawing, from the reportId on the request.
@@ -76,30 +105,33 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
             ? substr( $reportId, strlen( $prefix ) ) : '';
     }
 
-    function action() {
+    public function action() {
 
         /*
-         * The steps come from the VISUALIZATION's own definition.
-         *
-         * They used to come from a goal's funnel config, which made a report
-         * depend on admin configuration and tied goal_N_start -- an ingest-time
-         * stamp -- to a reporting artefact. A goal event says what starts it
-         * directly now, so this is free to be what it always was: an analysis
-         * of a path, defined where it is looked at.
+         * The steps come from the VISUALIZATION's own definition: a funnel is an
+         * analysis of a path, defined where it is looked at.
          */
-        $visualization = \OWA\Module\Base\Classes\CustomReports::load( $this->visualizationId() );
+        $visualization = $this->visualization();
 
         if ( ! $visualization ) {
 
-            $this->set( 'funnel', array() );
+            $this->set( 'funnel', [] );
             $this->setSubview( 'base.visualizationFunnel' );
-            $this->setTitle( 'Funnel' );
+            $this->setTitle( \OWA\Core\CoreAPI::t( 'Funnel' ) );
 
             return;
         }
 
         $definition = (array) $visualization['definition'];
-        $funnel     = isset( $definition['steps'] ) ? (array) $definition['steps'] : array();
+        $funnel     = isset( $definition['steps'] ) ? (array) $definition['steps'] : [];
+
+        // Before anything builds the segment, which reads it.
+        $saved = $definition['constraints'] ?? [];
+
+        $this->savedConstraints = is_array( $saved )
+            ? \OWA\Module\Base\Classes\ConstraintParts::toText( $saved )
+            : trim( (string) $saved );
+        $this->set( 'funnel_saved_constraints', $saved );
 
         $scope = $this->scope();
 
@@ -117,21 +149,14 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
         $this->set( 'funnel_constraints',       (string) $this->getParam( 'constraints' ) );
         // What the counts are counting, so the template does not have to say
         // "visitors" when it is counting visits.
-        $this->set( 'funnel_scope_label', $scope === 'session' ? 'visits' : 'visitors' );
+        $this->set( 'funnel_scope_label', $scope === 'session' ? 'sessions' : 'users' );
         $this->set( 'funnel_scope_other', $scope === 'visitor' ? 'session' : 'visitor' );
 
         if ( $funnel ) {
 
             /*
-             * The goal's own destination is the last step. Keyed `path` like
-             * every other element: the counting below reads $step['path'], and
-             * the stored steps carry that key since the rename. Built with
-             * 'url' it was the one element the loop could not read.
-             */
-            /*
-             * The steps ARE the path. The old report appended the goal's
-             * destination as a final step because its steps described the route
-             * TO a goal; a visualization's last step is the destination.
+             * The steps ARE the path: a visualization's last step is the
+             * destination.
              */
             $steps = array_values( $funnel );
 
@@ -147,7 +172,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
                  * the gap would be a real-looking number computed against the
                  * wrong denominator.
                  */
-                $this->set( 'funnel', array() );
+                $this->set( 'funnel', [] );
                 $this->setSubview( 'base.visualizationFunnel' );
                 $this->setTitle( (string) $visualization['name'] );
                 $this->set( 'visualization_id', $this->visualizationId() );
@@ -164,8 +189,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
                 $steps[ $i ]['visitors'] = $reached;
 
                 // The template renders by step_number. A stored step carries
-                // one; the appended goal destination is given one above. This
-                // is the backstop, so a funnel saved before the field existed
+                // one. This is the backstop, so a funnel saved before the field existed
                 // still draws in order rather than as a row of blanks.
                 if ( empty( $steps[ $i ]['step_number'] ) ) {
 
@@ -173,35 +197,20 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
                 }
 
                 /*
-                 * A GOAL EVENT STEP HAS NO PATH, and both the table and the
-                 * template read one. VisualizationSave stores a step as ONE of
-                 * two shapes -- {path} or {goal_event_id} -- deliberately, so
-                 * that a step cannot carry a stale path beside the goal event
-                 * it actually counts. Reading ['path'] unconditionally was
-                 * therefore an undefined-key warning on every render of a
-                 * funnel that ends in a goal, which is the shape the builder
-                 * encourages.
-                 *
-                 * Filled with what the step is measured against, so the column
-                 * keeps meaning the same thing: a path for a path step, and the
-                 * goal event's name for a goal step. Empty only when the goal
-                 * has since been deleted -- and stepPredicate() has already
-                 * refused to draw the funnel in that case.
+                 * What the step matches, in words, for the chart and the
+                 * table: its page for a page step, else its event and
+                 * conditions (FunnelStep::summary()).
                  */
-                if ( ! isset( $steps[ $i ]['path'] ) ) {
-
-                    $steps[ $i ]['path'] = $this->goalEventLabel( $step );
-                }
+                $steps[ $i ]['summary'] = \OWA\Module\Base\Classes\FunnelStep::summary(
+                    $step, $this->customColumns() );
 
                 /*
                  * Drop-off against the step before, which is what a funnel
                  * shows. The first step is the entry population, so it is 100%
                  * of itself by definition.
                  *
-                 * No backfill guard any more: a step can no longer out-count
-                 * the one before it, because reaching step N now REQUIRES
-                 * having reached N-1. The old code needed that guard precisely
-                 * because its steps were independent counts.
+                 * No backfill guard: a step cannot out-count the one before
+                 * it, because reaching step N REQUIRES having reached N-1.
                  */
                 if ( $previous === null ) {
 
@@ -221,27 +230,22 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
             }
 
             $entered = isset( $counted[0] ) ? (int) $counted[0] : 0;
-            $goal_step = end( $steps );
+            $last    = end( $steps );
 
             /*
-             * Against the population that ENTERED the funnel, not against a
-             * separate query.
-             *
-             * The denominator used to be its own request constrained on every
-             * required step at once -- `pagePath==a,pagePath==b,...`. Those are
-             * ANDed on a single fact row, and a row has one path, so it could
-             * never match; worse, constraints are keyed by column, so all but
-             * the last were silently discarded and the denominator quietly
-             * became "whoever hit the last required step".
+             * The Completion Rate: of those who entered, the share who reached
+             * the last step. Against the population that ENTERED the funnel,
+             * not against a separate query: constraints on every step at once
+             * would be ANDed on a single fact row, which has one path.
              */
-            $goal_conversion_rate = $entered > 0
-                ? round( $goal_step['visitors'] / $entered, 4 ) * 100 . '%'
+            $completion_rate = $entered > 0
+                ? round( $last['visitors'] / $entered, 4 ) * 100 . '%'
                 : '0%';
 
             $this->set( 'total_visitors', $entered );
             $this->set( 'funnel_table', $this->stepsAsResultSet(
-                $steps, $entered, $scope === 'session' ? 'visits' : 'visitors' ) );
-            $this->set( 'goal_conversion_rate', $goal_conversion_rate );
+                $steps, $entered, $scope === 'session' ? 'sessions' : 'users' ) );
+            $this->set( 'completion_rate', $completion_rate );
             $this->set( 'funnel', $steps );
         }
 
@@ -264,14 +268,14 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      * set's own URL -- there is no such URL here, because these rows came from
      * one ordered query this report ran itself.
      *
-     * @param array $steps
+     * @param list<array<string, mixed>> $steps
      * @param int $entered the population that entered the funnel
      * @param string $label what the counts count
-     * @return array
+     * @return array<string, mixed> in the shape a PaginatedResultSet takes
      */
     private function stepsAsResultSet( array $steps, $entered, $label ) {
 
-        $rows = array();
+        $rows = [];
 
         foreach ( $steps as $i => $step ) {
 
@@ -281,40 +285,49 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
             $dropped   = $prior === null ? null : $prior - $count;
             $of_entry  = $entered > 0 ? round( ( $count / $entered ) * 100, 1 ) . '%' : '0%';
 
-            $rows[] = array(
+            $rows[] = [
                 'step'      => self::cell( 'dimension', 'step', 'Step', $step['step_number'] ),
                 'name'      => self::cell( 'dimension', 'name', 'Name', $step['name'] ),
-                'page'      => self::cell( 'dimension', 'page', 'Page', $step['path'] ),
+                'matches'   => self::cell( 'dimension', 'matches', \OWA\Core\CoreAPI::t( 'Matches' ), $step['summary'] ),
                 'reached'   => self::cell( 'metric', 'reached', ucfirst( $label ), $count, 'integer' ),
                 'continued' => self::cell( 'metric', 'continued', 'Continued',
                                    $i > 0 ? $step['visitor_percentage'] : '' ),
                 'dropped'   => self::cell( 'metric', 'dropped', 'Dropped',
                                    $dropped === null ? '' : $dropped, 'integer' ),
                 'ofEntry'   => self::cell( 'metric', 'ofEntry', 'Of entry', $of_entry ),
-            );
+            ];
         }
 
-        return array(
+        return [
             'resultsRows'     => $rows,
             'resultsReturned' => count( $rows ),
             'resultsTotal'    => count( $rows ),
             // The grid skips a redraw when the guid is unchanged, so it has to
             // differ whenever the numbers do.
             'guid'            => md5( json_encode( $rows ) ),
-        );
+        ];
     }
 
-    /** One result-set cell, in the shape the grid reads. */
+    /**
+     * One result-set cell, in the shape the grid reads.
+     *
+     * @param  string $type     dimension or metric
+     * @param  string $name
+     * @param  string $label
+     * @param  mixed  $value
+     * @param  string $dataType
+     * @return array<string, mixed>
+     */
     private static function cell( $type, $name, $label, $value, $dataType = 'string' ) {
 
-        return array(
+        return [
             'result_type'     => $type,
             'name'            => $name,
             'label'           => $label,
             'value'           => $value,
             'formatted_value' => (string) $value,
             'data_type'       => $dataType,
-        );
+        ];
     }
 
     /**
@@ -333,107 +346,83 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
     }
 
     /**
-     * How many subjects reached each step, IN ORDER.
+     * One predicate per step.
      *
-     * ONE query, not one per step. Per subject it takes the first time they hit
-     * each step, then counts those whose times run in order -- which is GA's
-     * "indirectly followed by": intervening pages are allowed, going backwards
-     * is not.
+     * A step is an event and conditions on it (Classes\FunnelStep), compiled
+     * by Classes\EventPredicate over the cube. A page step is a page_view with
+     * a page_path condition, whose value is canonicalised the way the row's
+     * was: the predicate is handed the install's directory index pages.
      *
-     * What this replaces counted each step independently
-     * (`visitors where pagePath == step`), so it was not a funnel at all: a
-     * visitor who landed straight on the last page and never saw the first
-     * counted in the last step, and steps could out-count the ones before them.
+     * A step of any other shape is refused by name. Update079 made every saved
+     * path and goal event step an event step, except one whose goal event
+     * definition was gone or could match nothing, which it left for this to
+     * refuse rather than guess at.
      *
-     * @param array  $steps ordered, each with a `path`
-     * @param string $scope visitor|session
-     * @return array step index => count
+     * @param  array<string, mixed> $step
+     * @param  int    $number  its position, from 1, for the message
+     * @param  string $alias   the cube's alias in the funnel query
+     * @return Compiled|null null if refused
      */
-    /**
-     * One predicate per step, whatever the step is made of.
-     *
-     * A step is a CONDITION. A path step is the condition "this page"; a goal
-     * event step is the condition somebody already named and saved. Compiling
-     * both to the same shape is what makes them interchangeable in the walk
-     * below -- the counting never learns which kind it is looking at.
-     *
-     * @param  array  $step
-     * @param  string $alias  the document table's alias in the funnel query
-     * @return array|null     array( 'sql', 'params' ), or null if refused
-     */
-    /**
-     * What a goal-event step is measured against, for display.
-     *
-     * The goal's own name -- it is what the author chose to call the thing
-     * being counted, and it is what the funnel's own step name defaults to.
-     *
-     * @param  array $step
-     * @return string
-     */
-    private function goalEventLabel( array $step ) {
+    private function stepPredicate( array $step, $number, $alias = self::ALIAS ) {
 
-        $id = (string) ( $step['goal_event_id'] ?? '' );
+        $event = (string) ( $step['event'] ?? '' );
 
-        if ( $id === '' ) {
-
-            return '';
-        }
-
-        $goalEvent = \OWA\Core\CoreAPI::entityFactory( 'base.goal_event' );
-        $goalEvent->load( $id );
-
-        return $goalEvent->wasPersisted() ? (string) $goalEvent->get( 'name' ) : '';
-    }
-
-    private function stepPredicate( array $step, $alias = 'd' ) {
-
-        $goalEventId = (string) ( $step['goal_event_id'] ?? '' );
-
-        if ( $goalEventId === '' ) {
-
-            return array(
-                'sql'    => $alias . '.uri = ?',
-                'params' => array( (string) ( $step['path'] ?? '' ) ),
-            );
-        }
-
-        $goalEvent = \OWA\Core\CoreAPI::entityFactory( 'base.goal_event' );
-        $goalEvent->load( $goalEventId );
-
-        if ( ! $goalEvent->wasPersisted() ) {
+        if ( ( $step['kind'] ?? '' ) !== \OWA\Module\Base\Classes\FunnelStep::KIND_EVENT || $event === '' ) {
 
             /*
-             * Named, not drawn as an empty stage.
-             *
-             * A goal event can be deleted while a funnel still points at it,
-             * and a stage that silently reports zero is indistinguishable from
-             * a stage nobody reached -- which is the number somebody would then
-             * go and investigate.
+             * Named, not drawn as an empty stage: a stage that silently reports
+             * zero is indistinguishable from a stage nobody reached.
              */
-            $this->set( 'funnel_step_error', sprintf(
-                'A step of this funnel names a goal event that no longer exists. '
-                . 'Edit the funnel and choose another, or remove the step.' ) );
+            $this->set( 'funnel_step_error', sprintf( \OWA\Core\CoreAPI::t(
+                'Step %s of this funnel has no event to match. Edit the funnel and choose one.' ), $number ) );
 
             return null;
         }
 
-        $predicate = new \OWA\Module\Base\Classes\GoalEventPredicate;
+        $predicate = new \OWA\Module\Base\Classes\EventPredicate(
+            \OWA\Module\Base\Classes\TrackingEventHelpers::directoryIndexPages(),
+            $this->customColumns() );
 
-        $compiled = $predicate->compile( $goalEvent, $alias );
+        $compiled = $predicate->compile( $event, \OWA\Module\Base\Classes\FunnelStep::matchOf( $step ),
+            \OWA\Module\Base\Classes\FunnelStep::conditionsOf( $step, false ), $alias );
 
         if ( $compiled === null ) {
 
-            $this->set( 'funnel_step_error', sprintf(
-                'The goal event "%s" tests %s, which a funnel cannot count against. '
-                . 'A funnel step can test the page: its URL, its title or its type. '
-                . 'The funnel is not drawn rather than drawn with that condition ignored, '
-                . 'which would report a larger number than the goal event means.',
-                (string) $goalEvent->get( 'name' ), $predicate->getError() ) );
+            /*
+             * Not drawn with that condition ignored, which would report a
+             * larger number than the step means.
+             */
+            $this->set( 'funnel_step_error', $predicate->getProblem() !== ''
+                ? sprintf( \OWA\Core\CoreAPI::t(
+                    'Step %s: the regular expression on %s was refused: %s Edit the funnel and change it.' ),
+                    $number, $predicate->getError(), $predicate->getProblem() )
+                : sprintf( \OWA\Core\CoreAPI::t(
+                    'Step %s tests %s, which a funnel step cannot test. Edit the funnel and choose another property.' ),
+                    $number, $predicate->getError() ) );
 
             return null;
         }
 
         return $compiled;
+    }
+
+    /** @var array<string, string>|null the Property's applied custom dimensions, column => label */
+    private $customColumns = null;
+
+    /**
+     * The custom dimensions a step of this Property's funnel may test.
+     *
+     * @return array<string, string> column => label
+     */
+    private function customColumns() {
+
+        if ( $this->customColumns === null ) {
+
+            $this->customColumns = \OWA\Module\Base\Classes\EventPredicate::customColumnsFor(
+                (string) $this->getParam( 'propertyId' ) );
+        }
+
+        return $this->customColumns;
     }
 
     /**
@@ -442,7 +431,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      * THE MATH
      *
      * A CLOSED funnel with INDIRECTLY-followed steps, counted per subject --
-     * GA's defaults, and the only ones OWA offers. Closed: everybody enters at
+     * the only ones OWA offers. Closed: everybody enters at
      * step 1, so somebody who lands on step 2 first is not in the funnel at
      * all. Indirect: other things may happen in between, the next step only has
      * to come later. Per subject: a subject enters once in the period, and it
@@ -454,55 +443,87 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      * hands them back per subject in time order. The sequencing -- which is a
      * state machine, one cursor per subject -- happens here.
      *
-     * That looks like the wrong side of the line, so it was moved into SQL and
-     * measured. Three formulations, against scratch tables carrying
-     * owa_request's real schema and indexes, with a realistic drop-off
-     * (100% -> 33% -> 10%) over a three-step funnel at 262,144 rows:
+     * Window functions, a temporary table per step and nested derived tables
+     * all give the same counts about three times slower: each reads the fact
+     * table once per STEP, and this reads it once.
      *
-     *     this, streamed                1.11s     4MB
-     *     window functions              3.01s
-     *     temporary table per step      3.06s
-     *     nested derived tables         3.87s
+     * MEMORY. get_result_iterator() hands the rows over one at a time, where
+     * get_results() would build one PHP array per row before the walk read any
+     * of them.
      *
-     * All four agree on the counts; the last three are between 2.7x and 3.5x
-     * slower. The reason is the same for each: every one of them reads the
-     * request table once per STEP, and this reads it once. Narrowing does not
-     * rescue them -- the version that genuinely shrinks its input at each level
-     * (temporary tables, inner-joined) is still three times slower -- and
-     * neither does the composite index those joins want, which made the derived
-     * chain worse rather than better.
-     *
-     * MEMORY WAS THE REAL PROBLEM, AND IT WAS NOT THE QUERY'S FAULT
-     *
-     * The cost that prompted all of that was get_results() building one PHP
-     * assoc array per row before the walk read any of them -- 46MB per 100,000
-     * rows. get_result_iterator() hands them over one at a time instead, which
-     * takes the same 262,144-row funnel from 30MB to 4MB and costs nothing in
-     * time. The scan was never the problem; the copy of it was.
-     *
-     * @param  array  $steps
+     * @param  list<array<string, mixed>> $steps
      * @param  string $scope
-     * @return array|null  a count per step, or null when a step was refused
+     * @return array<int, int>|null  a count per step, or null when a step was refused
      */
     private function countFunnel( array $steps, $scope ) {
 
         if ( ! $steps ) {
 
-            return array();
+            return [];
         }
 
         $db      = \OWA\Core\CoreAPI::dbSingleton();
         $subject = self::SCOPES[ $scope ];
+        $alias   = self::ALIAS;
 
         $zeroes = array_fill( 0, count( $steps ), 0 );
 
-        $params = array();
-        $select = array();
-        $any    = array();
+        /*
+         * THE CUBE, not the request facts.
+         *
+         * A cube row is one event -- the build is an INSERT ... SELECT off raw
+         * with no GROUP BY -- carrying every raw column under its own name plus
+         * the derived ones. So it has the subject, the time and the id this walk
+         * orders by, and a step can name the CLASSIFIED readings (source, medium,
+         * new_vs_returning) and not only what a URL claimed.
+         *
+         * The funnel was already half here: the segment below picks its subjects
+         * through the ordinary reporting stack, which resolves to this same
+         * table. The walk read owa_request joined to owa_document, which v2
+         * ingest does not write at all -- so the segment chose people and the
+         * walk then found none of their events.
+         *
+         * One cube per Property, and the funnel is of the Property. A report
+         * that resolved no Property has no cube to read, which is a funnel
+         * that cannot be counted rather than an empty one.
+         */
+        $property = (string) $this->getParam( 'propertyId' );
+
+        if ( ! $property ) {
+
+            $this->set( 'funnel_step_error',
+                \OWA\Core\CoreAPI::t( 'There is no Property to count the funnel against.' ) );
+
+            return null;
+        }
+
+        /*
+         * The table has to EXIST, not merely be nameable. tableFor() composes a
+         * name from the Property id whether or not anything has ever built it, so
+         * a Property that has never had a build would otherwise reach MySQL as
+         * "Table 'owa_event_7' doesn't exist" -- an error about the schema for
+         * what is really "there is nothing to count yet".
+         */
+        $cubes = \OWA\Module\Base\Classes\Cube\Cubes::existing();
+
+        if ( ! isset( $cubes[ (string) $property ] ) ) {
+
+            $this->set( 'funnel_step_error', \OWA\Core\CoreAPI::t(
+                'This Property\'s cube has not been built yet, so there is nothing to '
+                . 'count the funnel against. Run a build and reload.' ) );
+
+            return null;
+        }
+
+        $table = $cubes[ (string) $property ];
+
+        $params = [];
+        $select = [];
+        $any    = [];
 
         foreach ( $steps as $i => $step ) {
 
-            $predicate = $this->stepPredicate( $step );
+            $predicate = $this->stepPredicate( $step, $i + 1, $alias );
 
             if ( $predicate === null ) {
 
@@ -531,16 +552,16 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
          */
         $params = array_merge( $params, $params );
 
-        $where    = array( '( ' . implode( ' OR ', $any ) . ' )', 'r.site_id = ?' );
-        $params[] = (string) $this->getParam( 'siteId' );
+        // The cube is the Property's, so every row in it is in the funnel's scope.
+        $where = [ '( ' . implode( ' OR ', $any ) . ' )' ];
 
         $bounds = $this->dateBounds();
 
         if ( $bounds ) {
 
-            // Closed at both ends: the fact tables are RANGE-partitioned on
-            // yyyymmdd, and an open bound reads every partition from there on.
-            $where[]  = 'r.yyyymmdd BETWEEN ? AND ?';
+            // Closed at both ends: the cube is RANGE-partitioned on yyyymmdd,
+            // and an open bound reads every partition from there on.
+            $where[]  = $alias . '.yyyymmdd BETWEEN ? AND ?';
             $params[] = $bounds['start'];
             $params[] = $bounds['end'];
         }
@@ -554,15 +575,15 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
          * refused the same way when a name does not exist.
          *
          * Deliberately not folded into the WHERE below. Constraining the funnel
-         * query itself would filter the ROWS -- `medium==organic-search` would
+         * query itself would filter the ROWS -- `medium==organic` would
          * drop every step the subject reached on some other medium and the
          * funnel would collapse for reasons that have nothing to do with the
-         * funnel. GA's segments pick the users and then count all of their
-         * events; this does the same.
+         * funnel. So the segment picks the users and then counts all of their
+         * events.
          */
         $segment = $this->segmentSubjects( $scope );
 
-        if ( $segment === array() ) {
+        if ( $segment === [] ) {
 
             // A segment that matches nobody is a funnel nobody entered, not an
             // unsegmented funnel.
@@ -571,7 +592,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
 
         if ( is_array( $segment ) ) {
 
-            $where[] = 'r.' . $subject . ' IN ('
+            $where[] = $alias . '.' . $subject . ' IN ('
                      . implode( ',', array_fill( 0, count( $segment ), '?' ) ) . ')';
 
             foreach ( $segment as $id ) {
@@ -587,15 +608,49 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
          * order two events in the same second could arrive either way round and
          * the same funnel could report different numbers on consecutive loads.
          * The id makes the order stable. It cannot make it MEANINGFUL -- ids
-         * are the tracker's random GUID -- which is what groupsAtSameTime()
-         * below exists to handle.
+         * are the tracker's random GUID -- which is what resolveTied() below
+         * exists to handle.
          */
-        $sql = 'SELECT r.' . $subject . ' AS subj, r.timestamp AS ts, r.id AS rid, '
+        $e = $alias;
+
+        /*
+         * A SESSION IS (visitor_id, session_id). session_id alone is not
+         * unique -- it embeds its creation second, so two visitors starting
+         * together can share one (Entity\EventRaw) -- and keyed on it alone
+         * their events merge into one subject.
+         *
+         * DEVICE ORDER FIRST, as the cube build orders a session: event_seq,
+         * then ts, then id (Cube\Builder). ts is stamped on arrival, so a late
+         * beacon would otherwise sort after what happened after it. A
+         * visitor's sessions are taken in the order they began.
+         *
+         * THE TIE KEY handed to walk() as `ts`: events are only simultaneous
+         * when nothing orders them. One with a device position is its own
+         * moment; without one, the second it arrived in is.
+         */
+        if ( $scope === 'session' ) {
+
+            // COALESCE: CONCAT() of a NULL is NULL, and every session without
+            // a visitor id would otherwise be one subject.
+            $subj  = 'CONCAT(COALESCE(' . $e . '.visitor_id, \'\'), \':\', ' . $e . '.session_id)';
+            $order = $e . '.visitor_id, ' . $e . '.session_id';
+
+        } else {
+
+            $subj  = $e . '.visitor_id';
+            $order = $e . '.visitor_id, MIN(' . $e . '.ts) OVER (PARTITION BY ' . $e . '.visitor_id, '
+                   . $e . '.session_id), ' . $e . '.session_id';
+        }
+
+        $tie = 'CASE WHEN ' . $e . '.event_seq IS NULL THEN CAST(' . $e . '.ts AS CHAR)'
+             . ' ELSE CONCAT(' . $e . '.session_id, \':\', ' . $e . '.event_seq) END';
+
+        $sql = 'SELECT ' . $subj . ' AS subj, ' . $tie . ' AS ts, ' . $e . '.id AS rid, '
              . implode( ', ', $select )
-             . ' FROM owa_request r'
-             . ' INNER ' . OWA_SQL_JOIN . ' owa_document d ON d.id = r.document_id'
+             . ' FROM ' . $table . ' ' . $e
              . ' WHERE ' . implode( ' AND ', $where )
-             . ' ORDER BY r.' . $subject . ', r.timestamp, r.id';
+             . ' ORDER BY ' . $order . ', COALESCE(' . $e . '.event_seq, 0), '
+             . $e . '.ts, ' . $e . '.id';
 
         /*
          * get_result_iterator(), NOT get_results().
@@ -606,7 +661,21 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
          * them over one at a time; the walk never holds more than one second's
          * worth.
          */
-        return self::walk( $db->get_result_iterator( $sql, $params ), count( $steps ) );
+        // Walked inside the limit: the rows stream while the statement runs.
+        $refused = $db->queryErrorCount();
+        $counted = $db->withSelectTimeLimit( \OWA\Module\Base\Classes\ResultSetManager::QUERY_SECONDS,
+            static fn () => self::walk( $db->get_result_iterator( $sql, $params ), count( $steps ) ) );
+
+        // Refused or stopped at the limit, the walk saw part of the rows: no counts rather than low ones.
+        if ( $db->queryErrorCount() !== $refused ) {
+
+            $this->set( 'funnel_step_error', \OWA\Core\CoreAPI::t(
+                'The database could not count this funnel in time. Try a shorter period or fewer conditions.' ) );
+
+            return null;
+        }
+
+        return $counted;
     }
 
     /**
@@ -629,16 +698,16 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      * TAKES AN ITERABLE, not an array, so the caller can stream. Everything
      * below holds at most one second's worth of one subject's events.
      *
-     * @param  iterable $rows   subject-grouped, time-ordered, with an s{N} flag per step
+     * @param  iterable<array<string, mixed>> $rows   subject-grouped, time-ordered, with an s{N} flag per step
      * @param  int      $count  how many steps
-     * @return array
+     * @return array<int, int> a count per step
      */
     public static function walk( $rows, $count ) {
 
         $counts  = array_fill( 0, $count, 0 );
         $current = null;
         $stage   = 0;
-        $tied    = array();
+        $tied    = [];
 
         /*
          * The tally happens when the SUBJECT CHANGES, not per row, which is why
@@ -651,7 +720,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
             if ( $current !== $row['subj'] ) {
 
                 $stage = self::resolveTied( $tied, $stage, $count );
-                $tied  = array();
+                $tied  = [];
 
                 for ( $i = 0; $i < $stage; $i++ ) {
 
@@ -688,7 +757,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
             if ( $tied && $tied[0]['ts'] !== $row['ts'] ) {
 
                 $stage = self::resolveTied( $tied, $stage, $count );
-                $tied  = array();
+                $tied  = [];
             }
 
             $tied[] = $row;
@@ -713,14 +782,14 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      * "does this event advance the stage" test, so the common path costs a
      * single comparison.
      *
-     * @param  array $tied
+     * @param  array<mixed> $tied
      * @param  int   $stage
      * @param  int   $count
      * @return int   the stage after this group
      */
     private static function resolveTied( array $tied, $stage, $count ) {
 
-        $used = array();
+        $used = [];
 
         while ( $stage < $count ) {
 
@@ -752,11 +821,11 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
     /**
      * What the filter control may constrain on.
      *
-     * Delegated, because the funnel's segment is the same segment the
-     * domstreams report uses and a picker that offered different choices in the
-     * two places would be lying about one of them.
+     * Delegated, because the funnel's segment is the same ReportSegment other
+     * reports use, and a picker that offered different choices in two places
+     * would be lying about one of them.
      *
-     * @return array {dimensions, metrics} in the shape the picker reads
+     * @return array{dimensions: array<mixed>, metrics: array<mixed>} in the shape the picker reads
      */
     private function filterOptions() {
 
@@ -771,7 +840,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      * where to say so, and neither should have to know the other.
      *
      * @param string $scope visitor|session
-     * @return array|null  ids, or null for "no segment asked for"
+     * @return list<mixed>|null  ids, or null for "no segment asked for"
      */
     private function segmentSubjects( $scope ) {
 
@@ -787,17 +856,39 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
         return $ids;
     }
 
-    /** The segment, built once from the request. */
+    /**
+     * The segment, built once from the request.
+     *
+     * @return \OWA\Module\Base\Classes\ReportSegment
+     */
     private function segment() {
 
         if ( ! $this->segment ) {
 
+            $period    = $this->getParam( 'period' );
+            $startDate = $this->getParam( 'startDate' );
+            $endDate   = $this->getParam( 'endDate' );
+
+            /*
+             * No period on the URL is the report's default period, which is
+             * what the header says the numbers are for -- pre() resolved it.
+             * Passed through as nothing, a filtered funnel queried with no
+             * period at all and failed (a saved funnel opens with none), and an
+             * unfiltered one counted all time under a header naming a week.
+             */
+            if ( ! $period && ! ( $startDate && $endDate ) && $this->getPeriod() ) {
+
+                $period = $this->getPeriod()->get();
+            }
+
             $this->segment = new \OWA\Module\Base\Classes\ReportSegment(
-                $this->getParam( 'siteId' ),
-                $this->getParam( 'period' ),
-                $this->getParam( 'startDate' ),
-                $this->getParam( 'endDate' ),
-                (string) $this->getParam( 'constraints' )
+                $this->getParam( 'propertyId' ),
+                $period,
+                $startDate,
+                $endDate,
+                // The funnel's own filter AND the reader's: both narrow it.
+                implode( ',', array_filter( [
+                    $this->savedConstraints, trim( (string) $this->getParam( 'constraints' ) ) ], static fn ( $constraints ) => $constraints !== '' ) )
             );
         }
 
@@ -808,15 +899,10 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
      * The reporting period as yyyymmdd bounds. Same resolution the segment
      * uses, so the two halves of the query cannot disagree about the period.
      *
-     * @return array|null
+     * @return array{start: int|string, end: int|string}|null
      */
     private function dateBounds() {
 
         return $this->segment()->bounds();
     }
 }
-
-
-
-
-?>

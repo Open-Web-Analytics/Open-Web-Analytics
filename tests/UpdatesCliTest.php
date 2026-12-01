@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/CliControllerTestCase.php';
+require_once __DIR__ . '/CapturesLog.php';
 
 /**
  * Probe update. Extends the real Core\Update so the guard logic under test is
@@ -38,15 +39,58 @@ final class UpdateGuardProbe extends \OWA\Core\Update
     }
 }
 
+/** Runs of cmd=core-update-schema's bare apply-everything path, counted by the test's subclass. */
+final class UpdatesCliPendingCount
+{
+    public static int $runs = 0;
+}
+
+/** A module, applying the updates it is handed through Core\Module::update(). */
+final class UpdatesCliProbeModule extends \OWA\Core\Module
+{
+    /** @param list<callable> $steps one per update, run as it applies */
+    public static function with(string $name, array $steps): self
+    {
+        $m = (new ReflectionClass(self::class))->newInstanceWithoutConstructor();
+        $m->name = $name;
+
+        foreach ($steps as $i => $step) {
+            $m->updates[$i + 1] = new UpdatesCliStepProbe($step);
+        }
+
+        return $m;
+    }
+}
+
+/** An update that runs a callable and succeeds. */
+final class UpdatesCliStepProbe
+{
+    public $awaiting = '';
+
+    /** @var callable */
+    private $step;
+
+    public function __construct(callable $step)
+    {
+        $this->step = $step;
+    }
+
+    public function apply()
+    {
+        ($this->step)();
+
+        return true;
+    }
+}
+
 /**
- * The CLI update path: `php cli.php cmd=update [listpending|apply=|rollback=]`
+ * The CLI update path: `php cli.php cmd=core-update-schema [listpending|apply=|rollback=]`
  *
- * This path matters more than it looks. base.updatesApply (web) is gated on the
- * edit_modules capability, so if a future update ever breaks authentication
- * itself -- new code querying a column an old schema lacks -- the web route
- * cannot complete. The CLI is the documented escape hatch, and updates
- * 005/006/007/010 already REQUIRE it via isCliModeRequired(). If the CLI
- * command stops being wired up, an operator in that state has no way out.
+ * base.updatesApply (web) has no capability check, so a signed-out admin can
+ * apply updates from the browser. Updates that cannot run over the web --
+ * 005/006/007/010 say so through isCliModeRequired() -- run only from here,
+ * so if this command stops being wired up an install that needs one cannot
+ * be upgraded.
  *
  * The sequencing guards in Core\Update are tested through a probe subclass:
  * a guard that fails open would otherwise run real migrations against whatever
@@ -54,6 +98,8 @@ final class UpdateGuardProbe extends \OWA\Core\Update
  */
 final class UpdatesCliTest extends CliControllerTestCase
 {
+    use CapturesLog;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -62,7 +108,7 @@ final class UpdatesCliTest extends CliControllerTestCase
 
     private function currentSchemaVersion(): int
     {
-        return (int) owa_coreAPI::getSetting('base', 'schema_version');
+        return (int) \OWA\Core\CoreAPI::getSetting('base', 'schema_version');
     }
 
     private function makeProbe(int $schemaVersion): UpdateGuardProbe
@@ -81,8 +127,8 @@ final class UpdatesCliTest extends CliControllerTestCase
     public function testUpdateCommandIsRegistered(): void
     {
         $this->assertSame(
-            'base.updatesApplyCli',
-            $this->commandClass('update'),
+            'base.coreUpdateSchemaCli',
+            $this->commandClass('core-update-schema'),
             'The `update` CLI command is the only way to apply updates when the '
             . 'web path is unavailable. It must stay registered.'
         );
@@ -90,74 +136,389 @@ final class UpdatesCliTest extends CliControllerTestCase
 
     public function testCliUpdateControllerIsGatedToCliOnly(): void
     {
-        $src = file_get_contents(
-            dirname(__DIR__) . '/modules/Base/Controller/UpdatesApplyCli.php'
-        );
-
         // Its protection is the SAPI gate in Core\Controller\Cli::__construct
-        // (which exits unless request_mode === 'cli'), NOT a capability. If it
+        // (which exits unless request_type === 'cli'), NOT a capability. If it
         // ever stops extending that base it becomes web-reachable with no gate
         // at all.
-        $this->assertMatchesRegularExpression(
-            '/class\s+UpdatesApplyCli\s+extends\s+\\\\OWA\\\\Core\\\\Controller\\\\Cli/',
-            $src,
-            'UpdatesApplyCli must extend Core\\Controller\\Cli -- that base is '
+        $this->assertTrue(
+            is_subclass_of(\OWA\Module\Base\Controller\CoreUpdateSchemaCli::class, \OWA\Core\Controller\Cli::class),
+            'CoreUpdateSchemaCli must extend Core\\Controller\\Cli -- that base is '
             . 'what confines it to the command line.'
         );
     }
 
-    public function testRollbackIsReachableFromTheCli(): void
+    /**
+     * cmd=core-update-schema rollback=<module>.<sequence>, run on the probe, and what it
+     * logged.
+     *
+     * @return array{0: \OWA\Module\Base\Controller\CoreUpdateSchemaCli, 1: string}
+     */
+    private function rollBack(UpdateGuardProbe $probe): array
     {
-        $src = file_get_contents(
-            dirname(__DIR__) . '/modules/Base/Controller/UpdatesApplyCli.php'
-        );
-
-        $this->assertStringContainsString(
-            "getParam('rollback')",
-            $src,
-            'The CLI must keep exposing rollback (`cmd=update rollback=base.UpdateNNN`); '
-            . 'it is the only rollback interface OWA has.'
-        );
+        return $this->runCli(['rollback' => 'base.' . $probe->schema_version], $probe);
     }
 
     /**
-     * `rollback=base.17` has to reach the same class as `rollback=base.Update017`.
+     * cmd=core-update-schema with $params, and what it logged. apply= and rollback= reach
+     * $probe; the bare command counts its runs in UpdatesCliPendingCount
+     * instead of applying the install's pending updates. Built without the
+     * constructor's OWA_UPDATING define, which a second construction in one
+     * process would repeat.
+     *
+     * @param array<string, mixed> $params
+     * @return array{0: \OWA\Module\Base\Controller\CoreUpdateSchemaCli, 1: string}
+     */
+    private function runCli(array $params, UpdateGuardProbe $probe): array
+    {
+        $cli = new class($params, $probe)
+            extends \OWA\Module\Base\Controller\CoreUpdateSchemaCli {
+            private $probe;
+
+            public function __construct($params, $probe)
+            {
+                $this->probe = $probe;
+                \OWA\Core\Controller\Cli::__construct($params);
+            }
+
+            protected function namedUpdate($update, $arg)
+            {
+                return $this->probe;
+            }
+
+            protected function applyPending()
+            {
+                UpdatesCliPendingCount::$runs++;
+
+                return null;
+            }
+        };
+
+        $log = $this->logDuring(static function () use ($cli) {
+            $cli->action();
+        });
+
+        return [$cli, $log];
+    }
+
+    /**
+     * The arguments, and the probe's sequence relative to the schema: rollback=
+     * one ahead runs down() and leaves schema_version alone; apply= --force at
+     * the current sequence runs up() and writes back the same schema_version.
+     *
+     * @return array<string, array{0: array<string, mixed>, 1: int}>
+     */
+    public static function changingRuns(): array
+    {
+        return [
+            'cmd=core-update-schema'           => [[], 1],
+            'cmd=core-update-schema apply='    => [['apply' => 'base.next', 'force' => true], 0],
+            'cmd=core-update-schema rollback=' => [['rollback' => 'base.next'], 1],
+        ];
+    }
+
+    private function heldLease(): \OWA\Module\Base\Classes\JobLease
+    {
+        $held = new \OWA\Module\Base\Classes\JobLease(\OWA\Module\Base\Controller\UpdatesApply::LOCK);
+        $this->assertTrue($held->acquire(60), 'the test could not take the lease first');
+
+        return $held;
+    }
+
+    /** Whether the lease is free, left free. */
+    private function leaseIsFree(): bool
+    {
+        $probe = new \OWA\Module\Base\Classes\JobLease(\OWA\Module\Base\Controller\UpdatesApply::LOCK);
+
+        if (! $probe->acquire(60)) {
+            return false;
+        }
+
+        $probe->release();
+
+        return true;
+    }
+
+    /**
+     * While base.updatesApply's lease is held, by a web request or another
+     * cmd=core-update-schema, a run that would change the schema applies nothing and exits 1.
+     *
+     * @dataProvider changingRuns
+     * @param array<string, mixed> $params
+     * @param int                  $ahead
+     */
+    public function testARunThatChangesTheSchemaRefusesWhileTheLeaseIsHeld(array $params, int $ahead): void
+    {
+        UpdatesCliPendingCount::$runs = 0;
+        $held = $this->heldLease();
+
+        try {
+            list($cli, $log) = $this->runCli($params, $this->makeProbe($this->currentSchemaVersion() + $ahead));
+        } finally {
+            $held->release();
+        }
+
+        $this->assertFalse(UpdateGuardProbe::$upCalled, 'apply= ran while the lease was held');
+        $this->assertFalse(UpdateGuardProbe::$downCalled, 'rollback= ran while the lease was held');
+        $this->assertSame(0, UpdatesCliPendingCount::$runs, 'cmd=core-update-schema applied updates while the lease was held');
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_FAILED, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertStringContainsString('Updates are already being applied by another run.', $log);
+        $this->assertStringContainsString('job=updates-apply', $log);
+    }
+
+    /**
+     * Once it finishes, the next run, web or CLI, can take the lease.
+     *
+     * @dataProvider changingRuns
+     * @param array<string, mixed> $params
+     * @param int                  $ahead
+     */
+    public function testARunThatChangesTheSchemaReleasesTheLease(array $params, int $ahead): void
+    {
+        UpdatesCliPendingCount::$runs = 0;
+        $this->assertTrue($this->leaseIsFree(), 'the lease was held before the test');
+
+        $current = $this->currentSchemaVersion();
+
+        list($cli) = $this->runCli($params, $this->makeProbe($current + $ahead));
+
+        $this->assertSame($current, $this->currentSchemaVersion());
+        $this->assertTrue(
+            UpdateGuardProbe::$upCalled || UpdateGuardProbe::$downCalled || UpdatesCliPendingCount::$runs === 1,
+            'the run did not reach the update'
+        );
+        $this->assertTrue($this->leaseIsFree(), 'cmd=core-update-schema kept the lease after it finished');
+    }
+
+    /** A run that fails part way lets go too. */
+    public function testAFailedRollbackReleasesTheLease(): void
+    {
+        UpdateGuardProbe::$downShouldFail = true;
+
+        list($cli) = $this->rollBack($this->makeProbe($this->currentSchemaVersion() + 1));
+
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertTrue($this->leaseIsFree(), 'a failed rollback kept the lease');
+    }
+
+    /** listpending changes nothing, so a held lease does not stop it. */
+    public function testListPendingRunsWhileTheLeaseIsHeld(): void
+    {
+        $held = $this->heldLease();
+
+        try {
+            list($cli, $log) = $this->runCli(['listpending' => true], $this->makeProbe($this->currentSchemaVersion() + 1));
+        } finally {
+            $held->release();
+        }
+
+        $this->assertSame('ok', $cli->getCliOutcome()['outcome']);
+        $this->assertStringNotContainsString('already being applied', $log);
+    }
+
+    /**
+     * The bare cmd=core-update-schema over $modules, name => module, in place of the
+     * install's pending updates, and what it logged.
+     *
+     * @param array<string, object> $modules
+     * @return array{0: \OWA\Module\Base\Controller\CoreUpdateSchemaCli, 1: string}
+     */
+    private function runPending(array $modules): array
+    {
+        $s       = \OWA\Core\CoreAPI::serviceSingleton();
+        $pending = $s->modules_needing_updates;
+
+        $cli = new class([]) extends \OWA\Module\Base\Controller\CoreUpdateSchemaCli {
+            public function __construct($params)
+            {
+                \OWA\Core\Controller\Cli::__construct($params);
+            }
+        };
+
+        try {
+            $s->modules_needing_updates = array_keys($modules);
+
+            foreach ($modules as $name => $module) {
+                $s->modules[$name] = $module;
+            }
+
+            $log = $this->logDuring(static function () use ($cli) {
+                $cli->action();
+            });
+        } finally {
+            $s->modules_needing_updates = $pending;
+
+            foreach (array_keys($modules) as $name) {
+                unset($s->modules[$name]);
+            }
+        }
+
+        return [$cli, $log];
+    }
+
+    /** The lease's row, as the database holds it. */
+    private static function leaseRow(): array
+    {
+        return (array) \OWA\Core\CoreAPI::dbSingleton()->getJobLock(\OWA\Module\Base\Controller\UpdatesApply::LOCK);
+    }
+
+    /**
+     * A run of several updates renews the lease after each update and between
+     * modules. Each update brings the expiry down to a minute away, standing in
+     * for the time it took; the next update finds it an hour away again.
+     */
+    public function testARunOfSeveralUpdatesRenewsTheLease(): void
+    {
+        $seen = [];
+
+        $step = static function () use (&$seen) {
+            $row    = self::leaseRow();
+            $seen[] = (int) $row['expires_at'] - time();
+
+            \OWA\Core\CoreAPI::dbSingleton()->refreshJobLock(
+                \OWA\Module\Base\Controller\UpdatesApply::LOCK, $row['owner'], time() + 60);
+        };
+
+        list($cli) = $this->runPending([
+            'owatestupdates_a' => UpdatesCliProbeModule::with('owatestupdates_a', [$step, $step]),
+            'owatestupdates_b' => UpdatesCliProbeModule::with('owatestupdates_b', [$step]),
+        ]);
+
+        $this->assertSame('ok', $cli->getCliOutcome()['outcome'], $cli->getCliOutcome()['message']);
+        $this->assertCount(3, $seen);
+
+        foreach ($seen as $i => $left) {
+            $this->assertGreaterThan(
+                3000,
+                $left,
+                sprintf('update %d found the lease %ds from expiry: not renewed', $i + 1, $left)
+            );
+        }
+
+        $this->assertTrue($this->leaseIsFree(), 'cmd=core-update-schema kept the lease after it finished');
+    }
+
+    /**
+     * When another run has taken the lease, cmd=core-update-schema stops before the next
+     * update, fails, and leaves the other run's lease alone.
+     */
+    public function testARunStopsWhenAnotherRunHasTakenTheLease(): void
+    {
+        $ran   = 0;
+        $thief = new \OWA\Module\Base\Classes\JobLease(\OWA\Module\Base\Controller\UpdatesApply::LOCK);
+
+        $steal = static function () use (&$ran, $thief) {
+            $ran++;
+            $row = self::leaseRow();
+            \OWA\Core\CoreAPI::dbSingleton()->releaseJobLock(\OWA\Module\Base\Controller\UpdatesApply::LOCK, $row['owner']);
+            $thief->acquire(60);
+        };
+        $count = static function () use (&$ran) {
+            $ran++;
+        };
+
+        try {
+            list($cli, $log) = $this->runPending([
+                'owatestupdates_a' => UpdatesCliProbeModule::with('owatestupdates_a', [$steal, $count]),
+                'owatestupdates_b' => UpdatesCliProbeModule::with('owatestupdates_b', [$count]),
+            ]);
+
+            $this->assertSame($thief->getOwner(), self::leaseRow()['owner'] ?? null, 'the other run lost its lease');
+        } finally {
+            $thief->release();
+        }
+
+        $this->assertSame(1, $ran, 'an update ran after the lease was taken');
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_FAILED, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertStringContainsString('another run has taken over the updates lock', $log);
+    }
+
+    /**
+     * Between modules too: a module without the hook (not a Core\Module) that
+     * loses the lease stops the run before the next module.
+     */
+    public function testARunChecksTheLeaseBetweenModules(): void
+    {
+        $thief = new \OWA\Module\Base\Classes\JobLease(\OWA\Module\Base\Controller\UpdatesApply::LOCK);
+        $next  = UpdatesCliProbeModule::with('owatestupdates_b', [static function () {
+            throw new \LogicException('the next module ran after the lease was taken');
+        }]);
+
+        $stealing = new class($thief) {
+            public $update_awaiting = '';
+
+            private $thief;
+
+            public function __construct($thief)
+            {
+                $this->thief = $thief;
+            }
+
+            public function update()
+            {
+                $row = (array) \OWA\Core\CoreAPI::dbSingleton()->getJobLock(\OWA\Module\Base\Controller\UpdatesApply::LOCK);
+                \OWA\Core\CoreAPI::dbSingleton()->releaseJobLock(\OWA\Module\Base\Controller\UpdatesApply::LOCK, $row['owner']);
+                $this->thief->acquire(60);
+
+                return true;
+            }
+        };
+
+        try {
+            list($cli, $log) = $this->runPending(['owatestupdates_a' => $stealing, 'owatestupdates_b' => $next]);
+        } finally {
+            $thief->release();
+        }
+
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertStringContainsString('another run has taken over the updates lock', $log);
+    }
+
+    /** The only rollback interface OWA has: `cmd=core-update-schema rollback=base.UpdateNNN`. */
+    public function testRollbackIsReachableFromTheCli(): void
+    {
+        list($cli, $log) = $this->rollBack($this->makeProbe($this->currentSchemaVersion() + 1));
+
+        $this->assertTrue(UpdateGuardProbe::$downCalled, 'rollback= did not reach the update');
+        $this->assertSame('ok', $cli->getCliOutcome()['outcome']);
+        $this->assertStringContainsString('Rollback completed.', $log);
+    }
+
+    /**
+     * `rollback=base.34` has to reach the same class as `rollback=base.Update034`.
      *
      * The CLI's apply= and rollback= arguments are written by a human, who
-     * writes the sequence number the update is known by. Module::getUpdates()
-     * instead passes the PSR-4 class basename it read off disk. Only the second
-     * form resolved, so every targeted apply and rollback fell through to the
-     * legacy branch and died looking for owa_base_17_update.php -- a filename
-     * that stopped existing when the modules moved to PSR-4.
-     *
-     * Nothing caught it because the bare `cmd=update` path does not go through
-     * here: it applies the updates the module enumerated, already named the way
-     * this used to require.
+     * writes the sequence number the update is known by; Module::getUpdates()
+     * passes the PSR-4 class basename it read off disk. Both forms resolve. The
+     * bare `cmd=core-update-schema` path does not go through here, so it cannot catch a form
+     * that fails.
      */
     public function testAnUpdateResolvesByBareSequenceAsWellAsByClassName(): void
     {
-        $bySequence = \OWA\Core\CoreAPI::updateFactory('base', '17');
-        $byClass    = \OWA\Core\CoreAPI::updateFactory('base', 'Update017');
+        $bySequence = \OWA\Core\CoreAPI::updateFactory('base', '34');
+        $byClass    = \OWA\Core\CoreAPI::updateFactory('base', 'Update034');
 
         $this->assertSame(
             get_class($byClass),
             get_class($bySequence),
-            'cmd=update rollback=base.17 must load the update, not a legacy filename'
+            'cmd=core-update-schema rollback=base.34 must load the update, not a legacy filename'
         );
 
-        $this->assertSame(17, (int) $bySequence->schema_version);
+        $this->assertSame(34, (int) $bySequence->schema_version);
     }
 
     /**
      * The zero-padding is the part that is easy to get wrong: the classes are
-     * UpdateNNN, so a single-digit sequence has to grow leading zeroes.
+     * UpdateNNN, so a single-digit sequence has to grow leading zeroes. Base
+     * starts at 34, so Domstream's second update stands in.
      */
     public function testASingleDigitSequenceResolvesToItsPaddedClass(): void
     {
-        $u = \OWA\Core\CoreAPI::updateFactory('base', '3');
+        $u = \OWA\Core\CoreAPI::updateFactory('domstream', '2');
 
-        $this->assertSame('OWA\\Module\\Base\\Update\\Update003', get_class($u));
-        $this->assertSame(3, (int) $u->schema_version);
+        $this->assertSame('OWA\\Module\\Domstream\\Update\\Update002', get_class($u));
+        $this->assertSame(2, (int) $u->schema_version);
     }
 
     // -----------------------------------------------------------------
@@ -210,7 +571,7 @@ final class UpdatesCliTest extends CliControllerTestCase
 
         // Restore: apply() persists schema_version on success. Value is
         // unchanged here (we forced the CURRENT version), but be explicit.
-        owa_coreAPI::setSetting('base', 'schema_version', $current);
+        \OWA\Core\CoreAPI::setSetting('base', 'schema_version', $current);
         $this->assertSame($current, $this->currentSchemaVersion());
     }
 
@@ -240,9 +601,8 @@ final class UpdatesCliTest extends CliControllerTestCase
     }
 
     /**
-     * rollback() must report refusal, not success. It previously returned true
-     * unconditionally, so UpdatesApplyCli printed "Rollback completed." even
-     * when nothing had run.
+     * rollback() must report refusal, not success, so CoreUpdateSchemaCli does not
+     * print "Rollback completed." when nothing ran.
      */
     public function testRollbackReturnsFalseWhenItRefuses(): void
     {
@@ -312,20 +672,14 @@ final class UpdatesCliTest extends CliControllerTestCase
      */
     public function testCliReportsAFailedRollbackHonestly(): void
     {
-        $src = file_get_contents(
-            dirname(__DIR__) . '/modules/Base/Controller/UpdatesApplyCli.php'
-        );
+        UpdateGuardProbe::$downShouldFail = true;
 
-        $this->assertMatchesRegularExpression(
-            '/\$ret\s*=\s*\$u->rollback\(\)\s*;/',
-            $src,
-            'UpdatesApplyCli::rollback() must capture the return value.'
-        );
-        $this->assertStringContainsString(
-            'did NOT complete',
-            $src,
-            'UpdatesApplyCli must tell the operator when a rollback did not '
-            . 'complete instead of always printing "Rollback completed."'
-        );
+        list($cli, $log) = $this->rollBack($this->makeProbe($this->currentSchemaVersion() + 1));
+
+        $this->assertTrue(UpdateGuardProbe::$downCalled);
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_FAILED, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertStringContainsString('Rollback did NOT complete', $log);
+        $this->assertStringNotContainsString('Rollback completed.', $log);
     }
 }

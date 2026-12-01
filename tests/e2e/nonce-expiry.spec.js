@@ -4,10 +4,8 @@
  *
  * A nonce carries a time window and the user_id it was minted for, so it lapses
  * for perfectly valid sessions -- a form left open too long, or one rendered
- * before signing in as somebody else. Both conditions used to reach the
- * not-authenticated handler, so the user was shown the login form despite having
- * a working session, re-entered credentials that were never the problem, and had
- * no way to tell what had actually happened.
+ * before signing in as somebody else. Showing the login form for either would
+ * send the user to re-enter credentials that were never the problem.
  *
  * Driven through the real form rather than a hand-built URL. The capability
  * check runs BEFORE the nonce check, so a direct GET is refused for lacking
@@ -26,8 +24,10 @@ async function submitWithStaleNonce(page) {
     await page.goto('?owa_do=base.optionsGeneral', { waitUntil: 'networkidle' });
 
     // createNonceFormField() emits <input type="hidden" name="<ns>nonce">, and
-    // ns defaults to 'owa_'.
-    const nonce = page.locator('input[name="nonce"]');
+    // ns defaults to 'owa_'. The page has a second form, Reset, with its own
+    // nonce; this is the one in the form that saves the options.
+    const submit = page.locator('button[name="action"][value="base.optionsUpdate"]');
+    const nonce = page.locator('form').filter({ has: submit }).locator('input[name="nonce"]');
     await expect(nonce, 'the options form should carry a nonce').toHaveCount(1);
 
     // Exactly what an expired or wrong-user nonce looks like to the server.
@@ -37,7 +37,7 @@ async function submitWithStaleNonce(page) {
     // the nonce is a separate hidden field, which is what was just invalidated.
     await Promise.all([
         page.waitForNavigation({ waitUntil: 'networkidle' }),
-        page.locator('button[name="action"][value="base.optionsUpdate"]').click(),
+        submit.click(),
     ]);
 }
 
@@ -59,12 +59,37 @@ test.describe('a stale nonce on an authenticated session', () => {
             .toMatch(/(no longer valid|expired)/);
 
         expect(body, 'it must not suggest the password was wrong')
-            .not.toMatch(/user name or password did not match/);
+            .not.toMatch(/user name or password is incorrect/);
 
         // The capability page is a different refusal; matching it would mean the
         // request never reached the nonce check.
         expect(body, 'this should be the nonce refusal, not the capability one')
-            .not.toMatch(/lacks the necessary privileges/);
+            .not.toMatch(/does not have access to this page/);
+    });
+
+    /**
+     * Once, and inside the banner. The message reached the banner as a string,
+     * which drew an empty red box and echoed the text again, unstyled, below
+     * it -- and the page loaded none of the admin styles, so the header's
+     * icons were blank.
+     */
+    test('shows the reason once, in the error banner, on a styled page', async ({ page }) => {
+        await submitWithStaleNonce(page);
+
+        // Not the scheduler's warning, which a scratch install without cron also shows.
+        const banner = page.locator('.error:not(.owa-scheduler-nag)');
+
+        await expect(banner).toHaveCount(1);
+        await expect(banner).toContainText('This form is no longer valid');
+        await expect(banner).toContainText('Start again from the previous screen');
+        expect(await page.getByText('This form is no longer valid').count(), 'said once').toBe(1);
+
+        await expect(page.locator('link[href*="font-awesome"]')).toHaveCount(1);
+        await expect(page.locator('link[href*="owa.reporting-css-combined"]')).toHaveCount(1);
+
+        if (process.env.OWA_E2E_SCREENSHOT) {
+            await page.screenshot({ path: process.env.OWA_E2E_SCREENSHOT });
+        }
     });
 
     /**
@@ -75,9 +100,12 @@ test.describe('a stale nonce on an authenticated session', () => {
     test('offers the way back to the screen the form came from', async ({ page }) => {
         await submitWithStaleNonce(page);
 
-        const back = page.locator('a[href*="base.optionsGeneral"]');
+        // By its text: the header's Settings link also goes to base.optionsGeneral,
+        // and matching that passed with no way back on the page at all.
+        const back = page.getByRole('link', { name: 'Return to the previous screen' });
 
         await expect(back, 'the originating screen should be linked').toHaveCount(1);
+        await expect(back).toHaveAttribute('href', /base\.optionsGeneral/);
 
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
@@ -85,7 +113,9 @@ test.describe('a stale nonce on an authenticated session', () => {
         ]);
 
         // Back on a working form, with a nonce minted for this session.
-        await expect(page.locator('input[name="nonce"]')).toHaveCount(1);
+        await expect(page.locator('form').filter({
+            has: page.locator('button[name="action"][value="base.optionsUpdate"]'),
+        }).locator('input[name="nonce"]')).toHaveCount(1);
         expect(await onLoginForm(page), 'and still signed in').toBe(0);
     });
 

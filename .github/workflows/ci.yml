@@ -1,8 +1,15 @@
 name: CI
 on:
+  # A push reads the workflow of the branch pushed, so v1, the 1.x maintenance
+  # branch, names itself in its own copy.
   push:
     branches: [ master ]
   pull_request:
+
+# CI reads the repository and writes nothing to it, so the token every step can
+# reach, composer's and npm's install scripts included, can do no more.
+permissions:
+  contents: read
 
 # One run per branch. Pushing again while a run is in flight cancels the older
 # one, which is almost always what you want while iterating on a pull request --
@@ -26,13 +33,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.3', '8.4']
+        php: ['8.2', '8.3', '8.4', '8.5']
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
           extensions: mbstring, intl, json
@@ -44,23 +51,57 @@ jobs:
       - name: Lint (php -l)
         run: composer run-script lint
 
-      - name: Static analysis (PHPStan — Core/)
+      # Level 6 over the whole tree, templates included; no baseline.
+      - name: Static analysis (PHPStan)
         run: composer run-script phpstan
 
-      # Whole-tree class resolution. This existed as a composer script but was
-      # never wired into CI, so a dropped alias or a rename that de-synced a file
-      # from its class could only be caught by someone running it locally.
-      - name: Static analysis (PHPStan — whole tree)
-        run: composer run-script phpstan:migration
+      # .php-cs-fixer.dist.php: spaces, [], no closing tag, a newline at the
+      # end. Fails on any file it would change. Formatting does not vary with
+      # the PHP version, so one leg runs it.
+      - name: Coding style (PHP-CS-Fixer)
+        if: matrix.php == '8.2'
+        run: composer run-script cs
 
-      # Templates: catches a template reading a view var nothing sets. Neither
-      # gate above can see it -- the first covers 8 Core/ files, the second runs
-      # at level 0, which does not report undefined variables.
-      - name: Static analysis (PHPStan — templates)
-        run: composer run-script phpstan:templates
+      # php-cgi prints a response's headers, which the CLI SAPI keeps none of.
+      # The tests of what OWA writes in a header run under it
+      # (tests/RunsUnderPhpCgi.php, LogEndpointTest) and skip without it.
+      - name: Install php-cgi
+        run: |
+          if [ ! -x "/usr/bin/php-cgi${{ matrix.php }}" ]; then
+            sudo apt-get install -y --no-install-recommends "php${{ matrix.php }}-cgi"
+          fi
+          sudo update-alternatives --set php-cgi "/usr/bin/php-cgi${{ matrix.php }}"
+          php-cgi -v | head -1
+          php-cgi -v | grep -q "^PHP ${{ matrix.php }}\."
+
+      # release.php is assembled before OWA boots, in a checkout with no
+      # owa-config.php and no database -- this one -- so a change that breaks
+      # it fails here and not in the Release Packager.
+      - name: cmd=version-info runs without OWA booted
+        run: |
+          test ! -e owa-config.php
+          php cli.php cmd=version-info --file=release.php
+          test -z "$(php release.php)"
+          php -r '$s = file_get_contents("release.php"); $d = json_decode(substr($s, strlen("<?php exit; ?>\n")), true); exit(str_starts_with($s, "<?php exit; ?>\n") && isset($d["format"], $d["upgrades_from"], $d["requirements"], $d["modules"]["base"], $d["updates"]) ? 0 : 1);'
 
       - name: Unit tests (PHPUnit)
         run: composer run-script test
+
+      # The release check against the real listing, through the update host:
+      # tags, the tarball asset's name and digest, and a download that matches
+      # it. Once, not per PHP version: runners share GitHub's rate limit behind it.
+      - name: Release listing (network)
+        if: matrix.php == '8.2'
+        env:
+          OWA_TEST_NETWORK: '1'
+          GITHUB_TOKEN: ${{ github.token }}
+        run: vendor/bin/phpunit tests/ReleaseListingNetworkTest.php
+
+      # Shows the php-cgi tests ran: a skip for want of php-cgi fails the job.
+      - name: The header tests ran under php-cgi
+        run: |
+          vendor/bin/phpunit --no-progress --display-skipped $(grep -lE 'php-cgi|RunsUnderPhpCgi' tests/*Test.php) | tee php-cgi-tests.log
+          if grep -q 'php-cgi is not installed' php-cgi-tests.log; then exit 1; fi
 
   js:
     name: Tracker JS tests (Jest)
@@ -69,12 +110,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -89,7 +130,7 @@ jobs:
         run: npm test
 
   isolation:
-    name: Test isolation sweep (each file alone, ${{ matrix.db_driver }})
+    name: Test isolation sweep (each file alone, ${{ matrix.db_label }})
     runs-on: ubuntu-latest
     # Observed between 1m38s and 3m23s.
     timeout-minutes: 20
@@ -100,7 +141,7 @@ jobs:
     # This job is deterministic where randomised ordering is not.
     #
     # It is also where both database drivers are proven. PDO is the default
-    # wherever pdo_mysql is present, but mysqli remains supported until v2, and
+    # wherever pdo_mysql is present, but mysqli is still supported, and
     # an installation without pdo_mysql falls back to it -- so a suite that only
     # ever ran on one of them would let the other rot silently while still being
     # what some installations use. 'mysql' selects PDO, 'mysqli' names the
@@ -109,19 +150,46 @@ jobs:
     #
     # It needs a real database: two of the registries that have caused this are
     # only read by DB-backed cases, which skip without one.
+    #
+    # And where MariaDB is proven: OWA 2.0 runs on MySQL 8.0.21+ or MariaDB
+    # 10.11+ (Classes\DatabaseRequirement), so the database-backed suite runs
+    # on the oldest and the newest long-term release of each. PDO is what a
+    # MariaDB installation would use. The oldest servers run the oldest PHP;
+    # MySQL 8.4 runs PHP 8.4.
     strategy:
       fail-fast: false
       matrix:
-        db_driver: ['mysql', 'mysqli']
+        include:
+          - db_driver: mysql
+            db_image: mysql:8.0
+            db_label: mysql
+            php: '8.2'
+          - db_driver: mysqli
+            db_image: mysql:8.0
+            db_label: mysqli
+            php: '8.2'
+          - db_driver: mysql
+            db_image: mariadb:10.11
+            db_label: MariaDB 10.11
+            php: '8.2'
+          - db_driver: mysql
+            db_image: mysql:8.4
+            db_label: 'MySQL 8.4, PHP 8.4'
+            php: '8.4'
+          - db_driver: mysql
+            db_image: mariadb:11.8
+            db_label: MariaDB 11.8
+            php: '8.2'
     services:
       mysql:
-        image: mysql:8.0
+        image: ${{ matrix.db_image }}
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 || mariadb-admin ping -h 127.0.0.1"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
@@ -134,17 +202,29 @@ jobs:
       OWA_E2E_DB_TYPE: ${{ matrix.db_driver }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.2'
+          php-version: ${{ matrix.php }}
           extensions: mbstring, intl, json, mysqli, pdo_mysql, gd
           tools: composer:v2
 
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
+
+      # php-cgi prints a response's headers, which the CLI SAPI keeps none of.
+      # The tests of what OWA writes in a header run under it
+      # (tests/RunsUnderPhpCgi.php, LogEndpointTest) and skip without it.
+      - name: Install php-cgi
+        run: |
+          if [ ! -x "/usr/bin/php-cgi${{ matrix.php }}" ]; then
+            sudo apt-get install -y --no-install-recommends "php${{ matrix.php }}-cgi"
+          fi
+          sudo update-alternatives --set php-cgi "/usr/bin/php-cgi${{ matrix.php }}"
+          php-cgi -v | head -1
+          php-cgi -v | grep -q "^PHP ${{ matrix.php }}\."
 
       # Reuses the self-hosted e2e harness: it writes a scratch owa-config.php
       # and runs the real CLI installer. No web server and no Playwright -- the
@@ -183,9 +263,28 @@ jobs:
         run: php tests/e2e/selfhost_harness.php down
 
   upgrade:
-    name: Schema upgrade cycle (rewind, then upgrade)
+    name: Schema upgrade cycle (rewind, then upgrade${{ matrix.db_suffix }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # On MariaDB too: the updates' DDL -- partitions, column adds, indexes -- is
+    # where the two servers are most likely to differ. The oldest and the
+    # newest long-term release of each; MySQL 8.4 runs PHP 8.4.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db_image: mysql:8.0
+            db_suffix: ''
+            php: '8.2'
+          - db_image: mariadb:10.11
+            db_suffix: ', MariaDB 10.11'
+            php: '8.2'
+          - db_image: mysql:8.4
+            db_suffix: ', MySQL 8.4, PHP 8.4'
+            php: '8.4'
+          - db_image: mariadb:11.8
+            db_suffix: ', MariaDB 11.8'
+            php: '8.2'
     # THE ONLY JOB IN WHICH THE UPDATES ACTUALLY RUN.
     #
     # Every other environment -- this workflow's unit job, the isolation sweep,
@@ -199,18 +298,21 @@ jobs:
     # same bug: a value that means two things, only distinguishable against a
     # database that already has a history. This job makes one -- it installs,
     # rewinds the schema through the rollbacks, and upgrades it forward again
-    # with the real `cli.php cmd=update`.
+    # with the real `cli.php cmd=core-update-schema`. A second pass rewinds
+    # again, creates the missing tables as cmd=core-install does, upgrades,
+    # and compares every table's definition and rows with the first pass.
     #
     # See tests/tools/upgrade_cycle.php for what is asserted and why.
     services:
       mysql:
-        image: mysql:8.0
+        image: ${{ matrix.db_image }}
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 || mariadb-admin ping -h 127.0.0.1"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
@@ -225,12 +327,12 @@ jobs:
       OWA_E2E_DB_TYPE: mysql
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.2'
+          php-version: ${{ matrix.php }}
           extensions: mbstring, intl, json, mysqli, pdo_mysql, gd
           tools: composer:v2
 
@@ -253,7 +355,8 @@ jobs:
             echo "## Schema upgrade cycle"
             echo
             if [ "${{ steps.cycle.outcome }}" = "success" ]; then
-              echo "The schema rewinds and rebuilds to something identical."
+              echo "The schema rewinds and rebuilds to something identical, with or"
+              echo "without the missing tables created first."
             else
               echo "**The upgrade path is broken.** An install upgrading from an older"
               echo "schema would hit this; a fresh install would not, which is why"
@@ -265,9 +368,97 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  e2e:
-    name: E2E (self-hosted, php -S + MySQL)
+  core-update:
+    name: Automatic updates, end to end
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Real release packages built from this commit by the Release Packager's
+    # own script, a real install of the first, and the next served from a
+    # GitHub-shaped listing over HTTPS on 127.0.0.1 with a CA made for the
+    # run. core-update and schedule-run do the rest, as an installation's
+    # cron entry would. See tests/tools/self_update_e2e.php.
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: owa-e2e-root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -powa-e2e-root"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      OWA_E2E_DB_HOST: 127.0.0.1
+      OWA_E2E_DB_PORT: '3306'
+      OWA_E2E_DB_USER: root
+      # A password, as nearly every installation has: an empty one is refused
+      # by the release check's preflight though boot accepts it.
+      OWA_E2E_DB_PASSWORD: owa-e2e-root
+      OWA_E2E_DB_NAME: owa_self_update_scratch
+      OWA_E2E_DB_TYPE: mysql
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        # The release tags and their commits, for the run from the last release.
+        with:
+          fetch-depth: 0
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.2'
+          extensions: mbstring, intl, json, mysqli, pdo_mysql, gd, posix
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Download, install and recover
+        run: php tests/tools/self_update_e2e.php
+
+      # The installed release built from the newest 2.x release tag, so the
+      # installer that hands over to this commit is a released one. Skipped,
+      # saying so, until there is a 2.x tag.
+      - name: Install from the last release
+        env:
+          OWA_E2E_FROM_REF: release
+        run: php tests/tools/self_update_e2e.php
+
+  e2e:
+    name: E2E (self-hosted, php -S + ${{ matrix.db_name }})
+    runs-on: ubuntu-latest
+    # On MariaDB too: the install, the tracker's writes and every report read,
+    # end to end, on the other server OWA 2.0 supports. The oldest and the
+    # newest long-term release of each; MySQL 8.4 runs PHP 8.4.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db_image: mysql:8.0
+            db_name: MySQL
+            php: '8.2'
+          - db_image: mariadb:10.11
+            db_name: MariaDB 10.11
+            php: '8.2'
+          - db_image: mysql:8.4
+            db_name: 'MySQL 8.4, PHP 8.4'
+            php: '8.4'
+          - db_image: mariadb:11.8
+            db_name: MariaDB 11.8
+            php: '8.2'
     # THE ONE THAT ACTUALLY HANGS. Observed between 4m27s and 10m25s when
     # healthy, and three times today it stopped dead inside "Install Playwright
     # Chromium + OS deps" -- a browser download plus apt, neither of ours -- and
@@ -280,13 +471,14 @@ jobs:
     # OWA_E2E_DB_* env below.
     services:
       mysql:
-        image: mysql:8.0
+        image: ${{ matrix.db_image }}
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 || mariadb-admin ping -h 127.0.0.1"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
@@ -301,12 +493,12 @@ jobs:
       OWA_E2E_DB_NAME: owa_e2e_selfhost
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.2'
+          php-version: ${{ matrix.php }}
           extensions: mbstring, intl, json, mysqli, gd
           tools: composer:v2
 
@@ -314,9 +506,9 @@ jobs:
         run: composer install --no-interaction --no-progress --prefer-dist
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install npm dependencies
@@ -345,7 +537,7 @@ jobs:
       # scratch DB on the service, self-served by php -S. This certifies the exact
       # install_manager::installSchema()/createAdminUser()/createDefaultSite() code
       # that the self-hosted step below relies on to provision its own install (the
-      # web wizard's installBase and the CLI installCli both delegate to it), so a
+      # web wizard's installBase and cmd=core-install both delegate to it), so a
       # green install run proves that provisioning is sound.
       - name: Run install-flow e2e suite (php -S)
         env:
@@ -362,7 +554,7 @@ jobs:
 
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report
           path: playwright-report/

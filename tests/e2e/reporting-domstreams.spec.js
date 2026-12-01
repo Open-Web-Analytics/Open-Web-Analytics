@@ -1,20 +1,12 @@
 // @ts-check
 /**
- * The domstreams report: a recording is a recording, not a row.
+ * The recordings report (Domstream module): a recording is a recording, not a
+ * chunk.
  *
- * WHAT THIS EXISTS FOR
- *
- * The tracker flushes its event queue on a timer, so one DOM recording is
- * stored as however many rows it took to hold it, all sharing a
- * domstream_guid, and each carrying the CUMULATIVE elapsed seconds at the
- * moment it was flushed. The list groups them back together.
- *
- * The previous query grouped and then selected `duration` as a BARE column.
- * sql_mode is '' on every connection, so ONLY_FULL_GROUP_BY is off and MySQL
- * answered with an arbitrary row's value instead of refusing -- a twenty-minute
- * recording could report as the ninety seconds its first chunk covered. The
- * fixture's first recording is three chunks of 12, 95 and 40 seconds precisely
- * so every wrong answer is a different number from the right one.
+ * The recorder flushes on a timer, so one recording is stored as however many
+ * chunks it took, all sharing a recording_id. The list groups them back
+ * together; the fixture's first recording is three chunks whose wrong
+ * aggregates are each a different number from the right one.
  *
  * WHAT IS ASSERTED
  *
@@ -24,23 +16,27 @@
  */
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login } = require('./fixtures');
+const {
+    filterForm, pillButton, openFilterForm, fillFilter, offeredDimensions, reloadedBy,
+} = require('./filter-pills');
 
 const DS = FIXTURE.domstreams;
 
-/** The report, optionally with a segment applied. */
-async function openDomstreams(page, constraints) {
+/** The report, optionally with a segment applied and more on the URL. */
+async function openDomstreams(page, constraints, extra = '') {
     await page.goto(
         `?owa_do=base.report&owa_reportId=domstreams`
         + `&owa_siteId=${FIXTURE.siteId}`
         + `&owa_period=last_thirty_days`
-        + (constraints ? `&owa_constraints=${encodeURIComponent(constraints)}` : ''),
+        + (constraints ? `&owa_constraints=${encodeURIComponent(constraints)}` : '')
+        + extra,
         { waitUntil: 'networkidle' }
     );
 }
 
 /** The grid's data rows, once it has drawn. */
 function rows(page) {
-    return page.locator('#domstreams-grid tr.jqgrow');
+    return page.locator('#domstreams-grid tr.owa_gridRow');
 }
 
 /**
@@ -58,6 +54,11 @@ function rowFor(page, path) {
     return rows(page).filter({ has: page.locator('td').filter({ hasText: exact }) });
 }
 
+/** One of a row's cells, by column name. */
+function cell(row, name) {
+    return row.locator(`td[data-column="${name}"]`);
+}
+
 test.describe('reporting: domstreams', () => {
 
     test.beforeEach(async ({ page }) => {
@@ -66,73 +67,85 @@ test.describe('reporting: domstreams', () => {
 
     test('lists one row per recording, not one per stored chunk', async ({ page }) => {
         await openDomstreams(page);
-        await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
-        // Four rows are stored: three chunks of one recording and one of the
-        // other. Two recordings is the whole point of grouping.
+        // Four chunks are stored: three of one recording and one of the other.
         await expect(rows(page)).toHaveCount(DS.recordings);
     });
 
-    test('a multi-chunk recording reports its whole duration', async ({ page }) => {
+    test('a multi-chunk recording reports its whole length', async ({ page }) => {
         await openDomstreams(page);
-        await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
         const row = rowFor(page, DS.a.page);
 
         await expect(row).toHaveCount(1);
+        await expect(cell(row, 'length')).toHaveText(DS.a.lengthLabel);
 
-        // 0:01:35 -- the largest chunk. Its neighbours would be 0:00:12 (first
-        // written) and 0:02:27 (summed), so this cannot pass by accident.
-        await expect(row).toContainText(DS.a.durationLabel);
-        await expect(row).not.toContainText('0:00:12');
-        await expect(row).not.toContainText('0:02:27');
+        for (const wrong of DS.a.wrongLengthLabels) {
+            await expect(row).not.toContainText(wrong);
+        }
     });
 
-    test('a recording reports how many chunks and how much was recorded', async ({ page }) => {
+    test('a recording sums its chunks\' events, clicks and key presses', async ({ page }) => {
         await openDomstreams(page);
-        await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
-        const cells = rowFor(page, DS.a.page).locator('td');
+        const row = rowFor(page, DS.a.page);
 
-        await expect(cells.filter({ hasText: new RegExp(`^${DS.a.segments}$`) })).toHaveCount(1);
-        await expect(rowFor(page, DS.a.page)).toContainText(DS.a.sizeLabel);
+        await expect(cell(row, 'samples')).toHaveText(String(DS.a.events));
+        await expect(cell(row, 'clicks')).toHaveText(String(DS.a.clicks));
+        await expect(cell(row, 'keypresses')).toHaveText(String(DS.a.keypresses));
     });
 
     test('a single-chunk recording is listed too', async ({ page }) => {
         await openDomstreams(page);
-        await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
-        await expect(rowFor(page, DS.b.page)).toContainText(DS.b.durationLabel);
+        const row = rowFor(page, DS.b.page);
+
+        await expect(cell(row, 'length')).toHaveText(DS.b.lengthLabel);
+        await expect(cell(row, 'samples')).toHaveText(String(DS.b.events));
     });
 
     /**
-     * The player opens the RECORDED page with its parameters on the fragment.
-     * That is how the overlay reaches the tracker running on that page.
+     * Play goes to the player launcher on OWA's own origin, which mints the
+     * player's token when Play is chosen and redirects to the RECORDED page
+     * with the player's parameters on the fragment. That is how the overlay
+     * reaches the tracker running on that page.
      */
-    test('each recording has a play link pointing at the recorded page', async ({ page }) => {
+    test('each recording has a play link that opens the recorded page', async ({ page }) => {
         await openDomstreams(page);
-        await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
-        const play = rowFor(page, DS.a.page).locator('a.play');
+        const play = rowFor(page, DS.a.page).locator('a.owa_overlayLink');
 
         await expect(play).toHaveCount(1);
+        await expect(play).toHaveText('Play');
 
         const href = await play.getAttribute('href');
 
-        expect(href).toContain(FIXTURE.siteDomain + DS.a.page);
-        expect(href).toContain('#owa_overlay.');
+        expect(href).toContain('domstream.playerLauncher');
+        expect(href).not.toContain('overlayToken');
+
+        const launched = await page.request.get(href, { maxRedirects: 0 });
+        const location = launched.headers()['location'] || '';
+
+        expect(launched.status()).toBe(302);
+        expect(location).toContain(FIXTURE.siteDomain + DS.a.page);
+        expect(location).toContain('#owa_overlay.');
 
         // The window is sized to the viewport the recording was made in,
         // because the replay positions events against that geometry.
-        await expect(play).toHaveAttribute('data-width', /^[0-9]+$/);
-        await expect(play).toHaveAttribute('data-height', /^[0-9]+$/);
+        await expect(play).toHaveAttribute('data-width', /^[1-9][0-9]*$/);
+        await expect(play).toHaveAttribute('data-height', /^[1-9][0-9]*$/);
     });
 
     test.describe('the segment filter', () => {
 
         test('narrows the list to the visits it selects', async ({ page }) => {
-            await openDomstreams(page, `medium==${DS.a.medium}`);
-            await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+            await openDomstreams(page, `sessionMedium==${DS.a.medium}`);
+            await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
             await expect(rows(page)).toHaveCount(1);
             await expect(rowFor(page, DS.a.page)).toHaveCount(1);
@@ -144,8 +157,8 @@ test.describe('reporting: domstreams', () => {
          * filter that always returned the first row would pass the test above.
          */
         test('a different segment selects a different recording', async ({ page }) => {
-            await openDomstreams(page, `medium==${DS.b.medium}`);
-            await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+            await openDomstreams(page, `sessionMedium==${DS.b.medium}`);
+            await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
             await expect(rows(page)).toHaveCount(1);
             await expect(rowFor(page, DS.b.page)).toHaveCount(1);
@@ -163,31 +176,68 @@ test.describe('reporting: domstreams', () => {
         });
 
         /**
-         * The picker offers what the reporting stack offers, MINUS site and
-         * time: the report is already scoped to one site, and a date in the
-         * segment picks everyone active that day and then lists their
-         * recordings across the whole period.
+         * The pills offer what the reporting stack offers, MINUS time: a date
+         * in the segment picks everyone active that day and then lists their
+         * recordings across the whole period. The Profile is offered, because
+         * the list is of the Property.
          */
-        test('offers no site or time dimensions', async ({ page }) => {
+        test('offers the Profile but no time dimensions', async ({ page }) => {
             await openDomstreams(page);
-            await page.waitForSelector('#domstreamFilter', { timeout: 20_000 });
 
-            /*
-             * The options live in the filter DIALOG, not in #domstreamFilter:
-             * the builder is a jQuery-UI dialog now, and jQuery UI lifts it to
-             * `.owa`. It keeps an id naming the element it filters -- see
-             * builder_id in owa.resultSetExplorer.js -- which is how one filter
-             * is told from another now that they are all siblings.
-             */
-            const names = await page.locator('#owa_filterBuilder-domstreamFilter option')
-                .evaluateAll((opts) => opts.map((o) => o.getAttribute('value')));
+            const { names, groups } = await offeredDimensions(page);
 
-            for (const excluded of ['siteId', 'siteDomain', 'siteName', 'date', 'day', 'month', 'year']) {
+            for (const excluded of ['date', 'day', 'month', 'year']) {
                 expect(names).not.toContain(excluded);
             }
 
-            // ...and it is not passing because the picker is empty.
-            expect(names).toContain('medium');
+            expect(groups).not.toContain('time');
+            expect(names).toContain('siteId');
+
+            // ...and it is not passing because the list is empty.
+            expect(names).toContain('sessionMedium');
+        });
+
+        /**
+         * A filter added in the pills reloads the list with it as the segment,
+         * from its first page; its X takes it off again.
+         */
+        test('a filter added with the pills narrows the list, and its X removes it', async ({ page }) => {
+            // A page past the last: the new filter starts the list again.
+            await openDomstreams(page, '', '&page=2');
+            await expect(rows(page)).toHaveCount(0);
+
+            await openFilterForm(page);
+            await fillFilter(page, { dimension: 'sessionMedium', condition: 'is', value: DS.a.medium });
+
+            const added = await reloadedBy(page,
+                () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
+
+            expect(added.get('owa_constraints')).toBe(`sessionMedium==${DS.a.medium}`);
+            expect(added.has('page')).toBe(false);
+
+            await expect(rows(page)).toHaveCount(1);
+            await expect(rowFor(page, DS.a.page)).toHaveCount(1);
+
+            const removed = await reloadedBy(page,
+                () => pillButton(page, 'Remove', `Medium is ${DS.a.medium}`).click());
+
+            expect(removed.get('owa_constraints')).toBe('');
+            await expect(rows(page)).toHaveCount(DS.recordings);
+        });
+
+        /** A pill from the URL is changed in place, and the list follows it. */
+        test('a pill changed in place selects the other recording', async ({ page }) => {
+            await openDomstreams(page, `sessionMedium==${DS.a.medium}`);
+
+            await pillButton(page, 'Change', `Medium is ${DS.a.medium}`).click();
+            await fillFilter(page, { condition: 'is not' });
+
+            const changed = await reloadedBy(page,
+                () => filterForm(page).getByRole('button', { name: 'Update filter' }).click());
+
+            expect(changed.get('owa_constraints')).toBe(`sessionMedium!=${DS.a.medium}`);
+            await expect(rowFor(page, DS.a.page)).toHaveCount(0);
+            await expect(rowFor(page, DS.b.page)).toHaveCount(1);
         });
     });
 
@@ -199,8 +249,9 @@ test.describe('reporting: domstreams', () => {
      */
     test('the grid offers no explorer controls of its own', async ({ page }) => {
         await openDomstreams(page);
-        await page.waitForSelector('#domstreams-grid tr.jqgrow', { timeout: 20_000 });
+        await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
-        await expect(page.locator('#domstreams-grid .explorerTopControls')).toHaveCount(0);
+        await expect(page.locator('#domstreams-grid .owa_gridFilterButton')).toHaveCount(0);
+        await expect(page.locator('#domstreams-grid .owa_gridDimButton')).toHaveCount(0);
     });
 });

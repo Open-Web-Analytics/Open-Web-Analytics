@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/CapturesLog.php';
 
 use PHPUnit\Framework\TestCase;
 
@@ -9,27 +10,26 @@ use PHPUnit\Framework\TestCase;
  *
  * THE STATE THIS EXISTS TO PREVENT. A module has two things: its tables, and a
  * recorded schema_version. install() creates both; activate() sets is_active and
- * nothing else. The admin UI's "Activate" control has always called install(),
- * but `cmd=activate` called activate() -- so the same word did different things
- * depending on where it was typed, and the CLI one left a module switched on
- * with no tables and no version. Nothing reported it, because
- * Module::getSchemaVersion() defaults an absent version to 1 and every module
- * currently requires 1, so the module read as current. demo's maxmind_geoip has
- * been in exactly that state.
+ * nothing else. The admin UI's "Activate" control and `cmd=activate` both call
+ * install(), so a module is never switched on with no tables and no version --
+ * a state nothing would report, because Module::getSchemaVersion() defaults an
+ * absent version to 1 and every module currently requires 1.
  *
- * WHY RE-RUNNING install() USED TO BE DESTRUCTIVE. createTable() is
- * CREATE TABLE IF NOT EXISTS, so a re-run leaves existing tables untouched --
- * but install() then wrote the REQUIRED schema version anyway. update() selects
- * work with `$seq > $current_schema_version`, so every update between the real
- * version and the required one was skipped, permanently, and isSchemaCurrent()
- * answered true afterwards. Reachable from the UI: deactivate a module, upgrade
- * OWA, activate it again.
+ * WHY RE-RUNNING install() MUST NOT WRITE THE REQUIRED VERSION BLINDLY.
+ * createTable() is CREATE TABLE IF NOT EXISTS, so a re-run leaves existing
+ * tables untouched. update() selects work with `$seq > $current_schema_version`,
+ * so recording the REQUIRED version over existing tables would skip every
+ * update between the real version and the required one, permanently, and
+ * isSchemaCurrent() would answer true. Reachable from the UI: deactivate a
+ * module, upgrade OWA, activate it again.
  *
- * So install() now records the version only when that is provably right, and
+ * So install() records the version only when that is provably right, and
  * these tests pin each branch of that decision.
  */
 final class ModuleActivateInstallTest extends TestCase
 {
+    use CapturesLog;
+
     /** @var mixed */
     private $saved;
     private bool $had = false;
@@ -64,10 +64,10 @@ final class ModuleActivateInstallTest extends TestCase
      */
     public function testActivatingRepairsAMissingSchemaVersion(): void
     {
-        // Reproduce demo: activated but never installed -- is_active present,
-        // schema_version absent. Writing false is how a key is removed from the
-        // settings blob, so this produces a genuinely absent key rather than a
-        // zero, which is the state the repair has to recognise.
+        // Activated but never installed: is_active present, schema_version absent.
+        // Writing false is how a key is removed from the settings blob, so this
+        // produces a genuinely absent key rather than a zero, which is the state the
+        // repair has to recognise.
         \OWA\Core\CoreAPI::persistSetting('maxmind_geoip', 'schema_version', false);
         \OWA\Core\CoreAPI::configSingleton()->save();
 
@@ -153,9 +153,10 @@ final class ModuleActivateInstallTest extends TestCase
      * base is the only module with entities AND a required version above 1, so
      * it is the only place the operands differ: its tables already exist, so a
      * missing version might mean 27 updates are pending rather than none.
-     * Guessing "current" there is precisely the migration-skip this change
-     * exists to stop, so install() must refuse and leave the version unset --
-     * getSchemaVersion() then reads 1 and cmd=update replays properly.
+     * Guessing "current" there is precisely the migration skip, and replaying
+     * every update from 1 over tables of unknown shape is no better, so the
+     * state is unknown: install() and update() refuse, naming
+     * cmd=core-install --force, and nothing is changed.
      */
     public function testAMissingVersionIsNotRepairedWhenUpdatesCouldBePending(): void
     {
@@ -172,13 +173,21 @@ final class ModuleActivateInstallTest extends TestCase
             $this->assertEmpty(\OWA\Core\CoreAPI::getSetting('base', 'schema_version'),
                 'precondition: no version recorded');
 
-            \OWA\Core\CoreAPI::installModule('base');
+            $this->assertFalse(\OWA\Core\CoreAPI::installModule('base', $problem));
+            $this->assertSame(\OWA\Core\Module::unknownStateMessage('base'), $problem);
 
             $this->assertEmpty(
                 \OWA\Core\CoreAPI::getSetting('base', 'schema_version'),
                 'install() must NOT assume a module with existing tables is current: '
                 . 'recording the required version here would skip every pending update'
             );
+
+            $base = \OWA\Core\CoreAPI::serviceSingleton()->getModule('base');
+            $this->assertTrue($base->hasUnknownSchemaState());
+            $this->assertSame(0, $base->getSchemaVersion(), 'not read as 1, which would replay every update');
+            $this->assertFalse($base->update(), 'no update runs');
+            $this->assertSame(\OWA\Core\Module::unknownStateMessage('base'), $base->update_problem);
+            $this->assertEmpty(\OWA\Core\CoreAPI::getSetting('base', 'schema_version'), 'and none was recorded');
 
         } finally {
             \OWA\Core\CoreAPI::persistSetting('base', 'schema_version', $real);
@@ -214,35 +223,49 @@ final class ModuleActivateInstallTest extends TestCase
     }
 
     /**
-     * The two CLI commands must agree with the admin UI, which has always
-     * installed. Asserted against the source: the difference between
-     * installModule() and activateModule() is one identifier, and it is the
-     * whole defect.
+     * Run a module command on maxmind_geoip with no recorded version, as one
+     * activated but never installed, and put its is_active back afterwards.
+     *
+     * @return array{0: \OWA\Core\Controller\Cli, 1: string} the command, and what it logged
+     */
+    private function runOnAnUninstalledModule(\OWA\Core\Controller\Cli $cli): array
+    {
+        $active = \OWA\Core\CoreAPI::getSetting('maxmind_geoip', 'is_active');
+
+        \OWA\Core\CoreAPI::persistSetting('maxmind_geoip', 'schema_version', false);
+        \OWA\Core\CoreAPI::configSingleton()->save();
+
+        $this->assertEmpty(\OWA\Core\CoreAPI::getSetting('maxmind_geoip', 'schema_version'),
+            'precondition: no version recorded');
+
+        try {
+            $log = $this->logDuring(static function () use ($cli) {
+                $cli->action();
+            });
+        } finally {
+            \OWA\Core\CoreAPI::persistSetting('maxmind_geoip', 'is_active', $active);
+            \OWA\Core\CoreAPI::configSingleton()->save();
+        }
+
+        return [$cli, $log];
+    }
+
+    /**
+     * cmd=activate installs, as the admin UI does: the module ends with a
+     * recorded version, which Module::activate() alone never writes.
      */
     public function testTheActivateCommandInstalls(): void
     {
-        $src = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/ModuleActivateCli.php');
+        list($cli) = $this->runOnAnUninstalledModule(new class(['module' => 'maxmind_geoip'])
+            extends \OWA\Module\Base\Controller\ModuleActivateCli {
+            public function __construct($params)
+            {
+                \OWA\Core\AdminController::__construct($params);
+            }
+        });
 
-        $this->assertStringContainsString('CoreAPI::installModule(', $src,
+        $this->assertSame('ok', $cli->getCliOutcome()['outcome']);
+        $this->assertSame(1, (int) \OWA\Core\CoreAPI::getSetting('maxmind_geoip', 'schema_version'),
             'cmd=activate must install, matching the admin UI');
-
-        $this->assertStringNotContainsString('CoreAPI::activateModule(', $src,
-            'cmd=activate must not set is_active alone -- that leaves a module with no tables');
-    }
-
-    public function testTheInstallModuleCommandIsDeprecatedButStillWorks(): void
-    {
-        $src = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/ModuleInstallCli.php');
-
-        $this->assertMatchesRegularExpression('/deprecated/i', $src,
-            'cmd=install-module must announce its deprecation');
-
-        $this->assertStringContainsString('cmd=activate', $src,
-            'the deprecation notice must name the command that replaces it');
-
-        $this->assertStringContainsString('CoreAPI::installModule(', $src,
-            'it must keep working for the scripts that call it');
     }
 }

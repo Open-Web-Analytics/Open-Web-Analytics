@@ -7,12 +7,10 @@ require_once __DIR__ . '/bootstrap_owa.php';
 /**
  * Deleting a user takes their site access with them.
  *
- * deleteUser() removed the owa_user row and nothing else, so the grants in
- * owa_site_user were left keyed on a user that no longer existed. Nothing reads
- * them in that direction -- every screen lists users and looks their grants up
- * -- so they accumulated invisibly, and Property Access Management could not
- * clear them either: it submits a delta of the users it RENDERED, and a deleted
- * user is never rendered, so the row survived every save forever.
+ * Nothing reads grants in that direction -- every screen lists users and looks
+ * their grants up -- and Property Access Management submits a delta of the
+ * users it RENDERED, so a grant left keyed on a deleted user would never be
+ * cleared.
  *
  * Not quite inert, either. User ids are auto-increment rather than derived from
  * the username, so re-creating a deleted username does not inherit its access
@@ -87,13 +85,13 @@ final class DeletedUserGrantsTest extends TestCase
     {
         $um = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'userManager' );
 
-        $created = $um->createNewUser( array(
+        $created = $um->createNewUser( [
             'user_id'       => $this->userId,
             'role'          => 'viewer',
             'password'      => 'probe-' . uniqid( '', true ),
             'email_address' => $this->userId . '@example.test',
             'real_name'     => 'Grant Probe',
-        ) );
+        ] );
 
         $this->assertNotFalse( $created, 'could not create the probe user' );
 
@@ -176,10 +174,26 @@ final class DeletedUserGrantsTest extends TestCase
      */
     public function testTheAssignedUsersCacheIsCleared(): void
     {
-        $src = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Classes/UserManager.php' );
+        $rowId = $this->makeGrantedUser();
 
-        $this->assertStringContainsString( 'forgetAssignedUsers()', $src,
+        $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+        $site->load( $this->siteId );
+
+        $assigned = function () use ( $site ): array {
+
+            return array_map( static function ( $user ) {
+
+                return (string) $user->get( 'id' );
+            }, $site->getAssignedUsers() );
+        };
+
+        // Read once, so the site's list is cached for the rest of the request.
+        \OWA\Module\Base\Entity\Site::forgetAssignedUsers();
+        $this->assertContains( $rowId, $assigned() );
+
+        \OWA\Core\CoreAPI::supportClassFactory( 'base', 'userManager' )->deleteUser( $this->userId );
+
+        $this->assertNotContains( $rowId, $assigned(),
             'A deleted user can still appear in a site\'s assigned-users list for the '
             . 'rest of the request.' );
     }

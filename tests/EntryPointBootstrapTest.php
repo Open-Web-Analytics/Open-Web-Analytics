@@ -9,16 +9,16 @@ use PHPUnit\Framework\TestCase;
  * directory it happens to be invoked from.
  *
  * WHY IT MATTERS
- * The entry points open with require_once('owa_env.php'), and PHP resolves a
- * relative include against include_path FIRST -- which begins with '.', the
+ * An entry point that opened with require_once('owa_env.php') would have PHP
+ * resolve that relative include against include_path FIRST -- which begins with '.', the
  * current working directory. On a machine with more than one OWA installation
  * that is a live hazard: running
  *
  *     php /var/www/installA/cli.php cmd=...
  *
- * while sitting in installB's directory loads installB's owa_env.php, so
- * OWA_PATH points at installB and the command silently operates on the WRONG
- * installation -- wrong database, wrong config, no error. The failure is
+ * while sitting in installB's directory loads installB's owa_env.php and its
+ * autoloader, so installB's classes -- and Core\Env::root() -- answer, and the
+ * command silently operates on the WRONG installation -- wrong database, wrong config, no error. The failure is
  * invisible because the command runs perfectly; it just runs somewhere else.
  *
  * Anchoring the include to __DIR__ removes the ambiguity: an entry point always
@@ -26,42 +26,14 @@ use PHPUnit\Framework\TestCase;
  */
 final class EntryPointBootstrapTest extends TestCase
 {
-    /** Every PHP entry point in the OWA root that bootstraps the environment. */
+    /** Every PHP entry point that bootstraps the environment. */
     private const ENTRY_POINTS = [
-        'cli.php', 'index.php', 'install.php', 'log.php', 'owa.php', 'queue.php',
+        'cli.php', 'index.php', 'install.php', 'log.php', 'owa.php', 'api/index.php', 'Core/Caller.php',
     ];
 
     private function root(): string
     {
         return dirname(__DIR__);
-    }
-
-    /**
-     * The static half: no entry point may reach for owa_env.php by a bare
-     * relative name, whether or not a decoy is around to prove it today.
-     *
-     * @dataProvider entryPoints
-     */
-    public function testTheBootstrapIncludeIsAnchoredToTheScriptDirectory(string $file): void
-    {
-        $path = $this->root() . '/' . $file;
-
-        $this->assertFileExists($path);
-
-        $src = (string) file_get_contents($path);
-
-        $this->assertMatchesRegularExpression(
-            '/(require|include)(_once)?\s*\(\s*__DIR__\s*\.\s*[\'"]\/owa_env\.php[\'"]\s*\)/',
-            $src,
-            $file . ' must include owa_env.php relative to __DIR__.'
-        );
-
-        $this->assertDoesNotMatchRegularExpression(
-            '/(require|include)(_once)?\s*\(\s*[\'"]owa_env\.php[\'"]\s*\)/',
-            $src,
-            $file . ' includes owa_env.php by a bare relative name, so the current working '
-            . 'directory decides which installation boots.'
-        );
     }
 
     /** @return array<int, array<int, string>> */
@@ -71,33 +43,42 @@ final class EntryPointBootstrapTest extends TestCase
     }
 
     /**
-     * The behavioural half, and the one that actually proves it: stand a DECOY
-     * owa_env.php in the working directory and confirm cli.php ignores it.
+     * Stand a DECOY owa_env.php and owa.php in the working directory, run the
+     * entry point there, and list the files it loaded: its own installation's
+     * owa_env.php is among them and the decoys are not.
      *
-     * Before the fix this test's decoy wins, because '.' precedes the script's
-     * own directory in include_path. A source assertion alone could be satisfied
-     * by a change that still resolves the wrong file.
+     * Resolved through include_path a decoy would win, because '.' precedes
+     * the script's own directory there. The database connect is disabled, so
+     * the run needs no database and writes nothing.
+     *
+     * @dataProvider entryPoints
      */
-    public function testAnEntryPointIgnoresAnOwaEnvInTheWorkingDirectory(): void
+    public function testAnEntryPointIgnoresAnOwaEnvInTheWorkingDirectory(string $file): void
     {
-        if (!owa_test_db_available()) {
-            $this->markTestSkipped('OWA database not reachable; the entry point cannot complete its boot.');
-        }
-
         $dir = sys_get_temp_dir() . '/owa_decoy_' . getmypid() . '_' . bin2hex(random_bytes(4));
 
         $this->assertTrue(mkdir($dir, 0700, true), 'could not create the decoy directory');
 
-        try {
-            // If this file is ever loaded, it announces itself and stops the
-            // process before OWA can mask the mistake.
-            file_put_contents($dir . '/owa_env.php', "<?php\nfwrite(STDOUT, 'DECOY_ENV_WAS_LOADED');\nexit(9);\n");
+        $loaded  = $dir . '/loaded.txt';
+        $prepend = $dir . '/prepend.php';
 
-            $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        try {
+            // If either is ever loaded, it announces itself and stops the
+            // process before OWA can mask the mistake.
+            foreach (['owa_env.php', 'owa.php'] as $decoy) {
+                file_put_contents($dir . '/' . $decoy, "<?php\nfwrite(STDOUT, 'DECOY_ENV_WAS_LOADED');\nexit(9);\n");
+            }
+
+            // Shutdown functions run after exit() too, so the list is written however the script ends.
+            file_put_contents($prepend, "<?php\nregister_shutdown_function(static function () {\n"
+                . '    file_put_contents(' . var_export($loaded, true) . ", implode(\"\\n\", get_included_files()));\n});\n");
 
             $proc = proc_open(
-                escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->root() . '/cli.php'),
-                $descriptors,
+                escapeshellarg(PHP_BINARY)
+                    . ' -d ' . escapeshellarg('auto_prepend_file=' . $prepend)
+                    . ' -d ' . escapeshellarg('disable_functions=mysqli_real_connect,mysqli_connect')
+                    . ' ' . escapeshellarg($this->root() . '/' . $file),
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
                 $pipes,
                 $dir                       // <-- the working directory under test
             );
@@ -111,15 +92,25 @@ final class EntryPointBootstrapTest extends TestCase
             $status = proc_close($proc);
 
             $this->assertStringNotContainsString('DECOY_ENV_WAS_LOADED', $stdout,
-                'cli.php loaded owa_env.php from the working directory instead of its own -- '
+                $file . ' loaded a bootstrap file from the working directory instead of its own -- '
                 . 'on a multi-install machine that boots the wrong installation.');
 
             $this->assertNotSame(9, $status,
-                'cli.php exited through the decoy, so the working directory decided which '
+                $file . ' exited through a decoy, so the working directory decided which '
                 . 'environment was loaded.');
 
+            $files = file_exists($loaded) ? explode("\n", (string) file_get_contents($loaded)) : [];
+
+            $this->assertContains(realpath($this->root() . '/owa_env.php'), $files,
+                $file . ' did not load its own installation\'s owa_env.php');
+
+            $this->assertSame([], array_values(array_filter($files,
+                static fn ($f) => strpos($f, $dir . '/owa') === 0)), $file . ' loaded a decoy');
+
         } finally {
-            @unlink($dir . '/owa_env.php');
+            foreach (['owa_env.php', 'owa.php', 'loaded.txt', 'prepend.php'] as $f) {
+                @unlink($dir . '/' . $f);
+            }
             @rmdir($dir);
         }
     }

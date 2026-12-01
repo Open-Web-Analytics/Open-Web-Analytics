@@ -6,22 +6,13 @@ const { execSync } = require('child_process');
  * Build-integrity characterization of the reporting bundle
  * (modules/Base/dist/owa.reporting-combined-min.js).
  *
- * The reporting bundle is a REAL webpack module graph (formerly a flat
- * WebpackConcatPlugin concatenation), mirroring the tracker entry:
+ * The reporting bundle is a webpack module graph, mirroring the tracker entry:
  *   - reporting-entry.js is the entry point; it side-effect-imports the vendor
  *     plugins in load-bearing order, then the seven OWA files.
- *   - The seven OWA files are kept as PLAIN (sloppy-mode) scripts, NOT ESM: they
- *     are legacy code full of implicit globals (undeclared `for (x in ...)` loop
- *     vars, bare `y = ...` assigns) that throw under the strict mode ESM forces.
- *     So OWA is shared via a browser global exactly as the old concat did: owa.js
- *     publishes `window.OWA`, and the six augmenters read the bare `OWA` global.
- *     Adding an import/export to any of these files would flip it to strict and
- *     break it -- this test guards that they stay non-ESM.
  *   - OWA's own files import jQuery explicitly; the legacy vendor plugins that read a
  *     free `jQuery`/`$` at eval time get it from window, published by the entry's first
  *     import (vendor-jquery-global.js) before any vendor runs. There is no ProvidePlugin.
- *   - The bundle is emitted under the SAME filename as the old concat, and is a
- *     single self-contained file (splitChunks excludes it) so the report
+ *   - The bundle is a single self-contained file (splitChunks excludes it) so the report
  *     templates keep loading exactly one script.
  *
  * These tests pin that contract: the source graph is present, the OWA files are real
@@ -34,7 +25,7 @@ describe('reporting bundle build integrity', () => {
     const repoRoot = path.resolve(__dirname, '../../..');
     const configPath = path.join(repoRoot, 'webpack.config.js');
     const manifestPath = path.join(repoRoot, 'modules/Base/build.manifest.json');
-    const srcDir = path.join(repoRoot, 'modules/Base/src/reporting/v1');
+    const srcDir = path.join(repoRoot, 'modules/Base/src/reporting');
     const entryPath = path.join(srcDir, 'reporting-entry.js');
     const bundlePath = path.join(repoRoot, 'public/base/dist/owa.reporting-combined-min.js');
 
@@ -43,11 +34,11 @@ describe('reporting bundle build integrity', () => {
     const reportingPkg = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
         .packages.find((p) => p.name === 'owa.reporting-combined-min.js');
 
-    // The seven hand-written OWA reporting modules. owa.js defines the namespace;
+    // The seven hand-written OWA reporting modules. owa.format.js defines the namespace;
     // the rest augment it. Order here is the ESM import order in reporting-entry.js.
     const OWA_MODULES = [
-        'owa.js', 'owa.report.js', 'owa.resultSetExplorer.js', 'owa.sparkline.js',
-        'owa.areachart.js', 'owa.piechart.js', 'owa.kpibox.js',
+        'owa.format.js', 'owa.report.js', 'owa.resultSetExplorer.js', 'owa.sparkline.js',
+        'owa.areachart.js', 'owa.sharechart.js', 'owa.kpibox.js',
     ];
 
     test('the reporting entry point exists', () => {
@@ -61,23 +52,23 @@ describe('reporting bundle build integrity', () => {
 
     test('the OWA files are real ES modules sharing OWA via import/export', () => {
         // The reporting files are now proper ES modules (Phase 4 renovation), replacing
-        // the earlier sloppy-mode-shared-via-window.OWA scheme. owa.js defines the
+        // the earlier sloppy-mode-shared-via-window.OWA scheme. owa.format.js defines the
         // namespace and `export { OWA }`; the six augmenters `import { OWA } from
-        // './owa.js'` and mutate the same object. Every file imports jQuery explicitly
-        // (was webpack.ProvidePlugin). owa.js STILL publishes window.OWA because the
+        // './owa.format.js'` and mutate the same object. Every file imports jQuery explicitly
+        // (was webpack.ProvidePlugin). owa.format.js STILL publishes window.OWA because the
         // report templates' inline <script> blocks (~166 refs) read the browser global
         // -- that's a template concern, separate from the module-internal sharing.
-        const owaJs = fs.readFileSync(path.join(srcDir, 'owa.js'), 'utf8');
-        expect(owaJs).toMatch(/export\s*\{\s*OWA\s*\}/); // owa.js exports the namespace
+        const owaJs = fs.readFileSync(path.join(srcDir, 'owa.format.js'), 'utf8');
+        expect(owaJs).toMatch(/export\s*\{\s*OWA\s*\}/); // owa.format.js exports the namespace
         expect(owaJs).toMatch(/window\.OWA\s*=\s*OWA/);  // and keeps the template global
 
-        // Every file imports jQuery; every AUGMENTER also imports OWA from owa.js.
+        // Every file imports jQuery; every AUGMENTER also imports OWA from owa.format.js.
         const missingJquery = [];
         const missingOwaImport = [];
         for (const f of OWA_MODULES) {
             const code = fs.readFileSync(path.join(srcDir, f), 'utf8');
             if (!/^\s*import \* as jQuery from 'jquery'/m.test(code)) missingJquery.push(f);
-            if (f !== 'owa.js' && !/^\s*import\s*\{\s*OWA\s*\}\s*from\s*'\.\/owa\.js'/m.test(code)) {
+            if (f !== 'owa.format.js' && !/^\s*import\s*\{\s*OWA\s*\}\s*from\s*'\.\/owa\.format\.js'/m.test(code)) {
                 missingOwaImport.push(f);
             }
         }
@@ -86,8 +77,8 @@ describe('reporting bundle build integrity', () => {
     });
 
     test('reporting-entry imports the vendor plugins in load-bearing order', () => {
-        // Order matters: jquery-migrate before the plugins; flot core -> time ->
-        // resize -> pie, with time.js before the OWA area chart (xaxis.mode:"time");
+        // Order matters: flot core -> time,
+        // with time.js before the OWA area chart (xaxis.mode:"time");
         // and the OWA namespace modules last. Assert the relative sequence.
         //
         // Match only the `import ...` lines, not the whole file: the header docblock
@@ -96,16 +87,9 @@ describe('reporting bundle build integrity', () => {
         const entry = fs.readFileSync(entryPath, 'utf8')
             .split('\n').filter((l) => /^\s*import\b/.test(l)).join('\n');
         const orderedTokens = [
-            'jquery-migrate',
-            'jquery-ui-dist/jquery-ui.js',
-            'chosen-js/chosen.jquery.js',
-            'jquery-sparkline',
             "'jquery.flot'",                    // flot core
             'jquery.flot/jquery.flot.time.js',
-            'jquery.flot/jquery.flot.pie.js',
-            'free-jqgrid/dist/jquery.jqgrid.min.js',
-            'jQote2/jquery.jqote2.min.js',
-            './owa.js',
+            './owa.format.js',
             './owa.report.js',
             './owa.kpibox.js',
         ];
@@ -119,6 +103,59 @@ describe('reporting bundle build integrity', () => {
         // time.js must precede areachart (the whole reason it is imported at all).
         expect(entry.indexOf('jquery.flot.time.js'))
             .toBeLessThan(entry.indexOf('./owa.areachart.js'));
+    });
+
+    // A share chart is ranked bars (owa.sharechart.js); nothing draws a pie.
+    test('flot\'s pie plugin is not imported', () => {
+        const entry = fs.readFileSync(entryPath, 'utf8')
+            .split('\n').filter((l) => /^\s*import\b/.test(l)).join('\n');
+
+        expect(entry).not.toContain('jquery.flot.pie');
+        expect(fs.existsSync(path.join(srcDir, 'owa.piechart.js'))).toBe(false);
+    });
+
+    // Every picker is OWA.fieldChooser or a plain <select>: chosen is gone, and its CSS with it.
+    test('chosen is not imported, called, styled or a dependency', () => {
+        const entry = fs.readFileSync(entryPath, 'utf8')
+            .split('\n').filter((l) => /^\s*import\b/.test(l)).join('\n');
+
+        expect(entry).not.toContain('chosen');
+
+        const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+        expect(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })).not.toContain('chosen-js');
+
+        const cssDir = path.join(repoRoot, 'modules/Base/css');
+        expect(fs.existsSync(path.join(cssDir, 'chosen.css'))).toBe(false);
+
+        const offenders = [
+            ...fs.readdirSync(srcDir).filter((f) => f.endsWith('.js')).map((f) => path.join(srcDir, f)),
+            ...fs.readdirSync(cssDir).filter((f) => f.endsWith('.css')).map((f) => path.join(cssDir, f)),
+        ].filter((f) => /\.chosen\s*\(|\.chosen-[a-z]/.test(fs.readFileSync(f, 'utf8')))
+            .map((f) => path.relative(repoRoot, f));
+        expect(offenders).toEqual([]);
+    });
+
+    // Dialogs are the browser's <dialog> (owa.dialog.js) and tabs are OWA.tabs.
+    test('jQuery UI is not imported, nor any of its widgets called', () => {
+        const entry = fs.readFileSync(entryPath, 'utf8')
+            .split('\n').filter((l) => /^\s*import\b/.test(l)).join('\n');
+
+        expect(entry).not.toContain('jquery-ui');
+
+        const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+        expect(Object.keys(pkg.dependencies)).not.toContain('jquery-ui-dist');
+
+        // A widget called on a jQuery object, `$( el ).dialog( ... )`; OWA's
+        // own are OWA.dialog() and OWA.tabs().
+        const calls = /(?<!\bOWA)\.(dialog|tabs|draggable|resizable|sortable|datepicker|autocomplete|checkboxradio|controlgroup|selectmenu|tooltip|menu|button|spinner|slider|accordion)\s*\(/;
+        const templatesDir = path.join(repoRoot, 'modules/Base/templates');
+        const files = [
+            ...fs.readdirSync(srcDir).filter((f) => f.endsWith('.js')).map((f) => path.join(srcDir, f)),
+            ...fs.readdirSync(templatesDir).filter((f) => f.endsWith('.php')).map((f) => path.join(templatesDir, f)),
+        ];
+        const offenders = files.filter((f) => calls.test(fs.readFileSync(f, 'utf8')))
+            .map((f) => path.relative(repoRoot, f));
+        expect(offenders).toEqual([]);
     });
 
     test('flot\'s resize plugin is not imported, and stays that way', () => {
@@ -153,7 +190,7 @@ describe('reporting bundle build integrity', () => {
         // build.manifest.json (discovered by webpack.config.js), not inline in the
         // config. The reporting bundle is a single self-contained file (no vendor
         // split); jQuery is published on window by the entry itself, so there is no
-        // provideJquery flag (ProvidePlugin was retired in Phase 4).
+        // provideJquery flag (there is no ProvidePlugin).
         expect(reportingPkg).toBeDefined();
         expect(reportingPkg.type).toBe('js');
         expect(reportingPkg.entry).toMatch(/reporting-entry\.js$/);
@@ -168,9 +205,9 @@ describe('reporting bundle build integrity', () => {
         const cfg = fs.readFileSync(configPath, 'utf8');
         // Packages are discovered from per-module build manifests.
         expect(cfg).toMatch(/build\.manifest\.json/);
-        // ProvidePlugin was retired in Phase 4 -- the reporting entry publishes jQuery
-        // on window itself (vendor-jquery-global.js), so the config no longer constructs
-        // one (nor requires webpack for it) and both JS products share one factory.
+        // No ProvidePlugin: the reporting entry publishes jQuery on window itself
+        // (vendor-jquery-global.js), so the config constructs none (nor requires
+        // webpack for it) and both JS products share one factory.
         // (Match the construction/require, not any mention -- the comments name it.)
         expect(cfg).not.toMatch(/new\s+webpack\.ProvidePlugin/);
         expect(cfg).not.toMatch(/require\(['"]webpack['"]\)/);
@@ -227,7 +264,7 @@ describe('reporting bundle build integrity', () => {
         test('the bundle is self-contained (vendors inlined, not split out)', () => {
             if (bundle === null) return;
             // The report templates load ONLY owa.reporting-combined-min.js, so the
-            // vendor code (jQuery, jQuery-UI, flot, jqGrid, ...) must be INLINED in
+            // vendor code (jQuery, flot, ...) must be INLINED in
             // this one file rather than split into a sibling chunk. (The tracker's
             // owa.vendors split is scoped away from this bundle via a separate
             // compiler config in webpack.config.js.)
@@ -237,12 +274,12 @@ describe('reporting bundle build integrity', () => {
             // <script>, not a runtime import(), so `__webpack_require__.e` never
             // appears and there is no literal 'owa.vendors' reference to grep. The
             // observable difference is that the vendor code either lives IN this
-            // file or it doesn't. A split collapses this bundle from ~900KB to ~70KB
-            // and moves every vendor fingerprint out into the sibling chunk -- so a
-            // size floor no split can clear, plus the vendor tokens being present
-            // right here, is what actually catches the regression.
-            expect(bundle.length).toBeGreaterThan(500 * 1024);
-            for (const token of ['"3.6.0"', 'jQuery UI - v1.13.3', 'flot-base']) {
+            // file or it doesn't. A split collapses this bundle to a fraction of its
+            // size and moves every vendor fingerprint out into the sibling chunk -- so
+            // a size floor no split can clear, plus the vendor tokens being present
+            // right here, is what catches it.
+            expect(bundle.length).toBeGreaterThan(300 * 1024);
+            for (const token of ['"3.6.0"', 'flot-base']) {
                 expect(bundle.includes(token)).toBe(true);
             }
 
@@ -259,17 +296,15 @@ describe('reporting bundle build integrity', () => {
         /**
          * The vendor-version invariants, pinned against the module-graph output.
          * Terser strips the `jQuery v<n>`
-         * banner comment, so match the version token embedded in code instead; the
-         * jQuery-UI license banner and Flot's `flot-base` class survive minification
-         * and fingerprint the pinned plugin versions. The authoritative jQuery
+         * banner comment, so match the version token embedded in code instead;
+         * Flot's `flot-base` class survives minification and fingerprints its
+         * pinned version. The authoritative jQuery
          * runtime-version check lives in BundleLoad.test.js (reads jq.fn.jquery).
          */
         test('reporting bundle embeds the pinned vendor versions', () => {
             if (bundle === null) return;
             // jQuery core 3.6.0 (post-split-brain baseline): `var C="3.6.0"`.
             expect(bundle.includes('"3.6.0"')).toBe(true);
-            // jQuery-UI 1.13.3 (license banner is preserved by terser).
-            expect(bundle.includes('jQuery UI - v1.13.3')).toBe(true);
             // Flot 0.8.3 renamed its canvas class base -> flot-base.
             expect(bundle.includes('flot-base')).toBe(true);
         });

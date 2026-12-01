@@ -1,60 +1,34 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
-
 define('OWA_EHS_EVENT_HANDLED', 2);
 define('OWA_EHS_EVENT_FAILED', 3);
 
 /**
  * Event Dispatch
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 class EventDispatch {
 
     /**
      * Stores listeners
      *
+     * @var array<int, callable> observer id => listener
      */
-    var $listeners = array();
+    public $listeners = [];
 
     /**
      * Stores listener IDs by event type
      *
+     * @var array<string, list<int>> dispatch name => observer ids
      */
-    var $listenersByEventType = array();
+    public $listenersByEventType = [];
 
     /**
-     * Stores listener IDs by event type
+     * Stores listener IDs by filter type
      *
+     * @var array<string, array<int, list<int>>> filter name => priority => observer ids
      */
-    var $listenersByFilterType = array();
-
-    var $queues    = array();
+    public $listenersByFilterType = [];
 
 
     /**
@@ -66,33 +40,35 @@ class EventDispatch {
      */
     public static function &get_instance() {
 
-        static $ed;
-
-        if ( ! $ed ) {
-            $ed = new \OWA\Module\Base\Classes\EventDispatch();
+        if ( ! self::$instance ) {
+            self::$instance = new \OWA\Module\Base\Classes\EventDispatch();
         }
 
-        return $ed;
+        return self::$instance;
+    }
+
+    /** @var \OWA\Module\Base\Classes\EventDispatch|null get_instance() */
+    private static $instance = null;
+
+    /**
+     * Drop the instance get_instance() answers, and with it every attached
+     * listener. CoreAPI::forgetSingletons() calls this, with the service whose
+     * modules attach them.
+     *
+     * @return void
+     */
+    public static function forgetInstance() {
+
+        self::$instance = null;
     }
 
     /**
      * Constructor
      *
      */
-    function __construct() {
+    public function __construct() {
 
     }
-
-    /**
-     * Attach
-     *
-     * Attaches observers by event type.
-     * Takes a valid user defined callback function for use by PHP's call_user_func_array
-     *
-     * @param     $event_name    string
-     * @param    $observer    mixed can be a function name or function array
-     * @return bool
-     */
 
     /**
      * The next observer id.
@@ -123,42 +99,76 @@ class EventDispatch {
      *
      * A counter is unique by construction, which is all an id has ever needed
      * to be here -- these never leave the process.
+     *
+     * @var int
      */
     private $next_observer_id = 0;
 
-    function attach($event_name, $observer) {
+    /**
+     * Attach
+     *
+     * Attaches observers by event type.
+     * Takes a valid user defined callback function for use by PHP's call_user_func_array
+     *
+     * @param string|string[] $event_name
+     * @param callable     $observer a function name, or [object or class name, method]
+     * @param string|null  $key  names a registration that is made once: a
+     *                           second attach() with the same key and event
+     *                           is skipped. See Core\Module::registerEventHandler().
+     * @return true
+     */
+    public function attach($event_name, $observer, $key = null) {
 
-        $id = ++$this->next_observer_id;
-        // Register event names for this handler
-        if(is_array($event_name)) {
+        $names = [];
 
-            foreach ($event_name as $k => $name) {
+        foreach ( (array) $event_name as $name ) {
 
-                $this->listenersByEventType[$name][] = $id;
+            if ( $key !== null && isset( $this->attached_keys[ $name ][ $key ] ) ) {
+
+                continue;
             }
 
-        } else {
+            $names[] = $name;
+        }
 
-            $this->listenersByEventType[$event_name][] = $id;
+        if ( ! $names ) {
+
+            return true;
+        }
+
+        $id = ++$this->next_observer_id;
+
+        foreach ( $names as $name ) {
+
+            $this->listenersByEventType[$name][] = $id;
+
+            if ( $key !== null ) {
+
+                $this->attached_keys[ $name ][ $key ] = $id;
+            }
         }
 
         $this->listeners[$id] = $observer;
-               
+
         return true;
     }
-    
+
+    /** @var array<string,array<string,int>> event => registration key => observer id */
+    private $attached_keys = [];
+
     /**
      * Attach
      *
      * Attaches observers by filter type.
      * Takes a valid user defined callback function for use by PHP's call_user_func_array
      *
-     * @param     $filter_name    string
-     * @param    $observer    mixed can be a function name or function array
-     * @return bool
+     * @param string   $filter_name
+     * @param callable $observer a function name, or [object or class name, method]
+     * @param int      $priority lower runs first
+     * @return void
      */
 
-    function attachFilter($filter_name, $observer, $priority = 10) {
+    public function attachFilter($filter_name, $observer, $priority = 10) {
 
         // Do not attach the same observer to a filter twice. filter() chains
         // each listener's output into the next listener's input, so a duplicate
@@ -189,14 +199,22 @@ class EventDispatch {
     }
 
     /**
-     * Notify
+     * NAMESPACE SUBSCRIPTION. A listener may register for `foo.*` and hear every
+     * event dispatched under `foo.`.
      *
-     * Notifies all handlers of events in order that they were registered
+     * WHY THIS EXISTS. The NAME a tracker sets is data -- it is stored in
+     * owa_event_raw.event_type and is the eventName dimension -- and the key this
+     * dispatcher routes on is plumbing shared with OWA's internal events. A site
+     * can send an event with any legal name (trackCustomEvent), so a handler
+     * that must see every tracking event cannot list them.
      *
-     * @param     $event_type    string
-     * @param    $event    array
-     * @return bool
+     * Tracking events are dispatched under `tracking.` -- logEvent() sets
+     * the key on the event as it arrives (Event::setDispatchName) -- so "every
+     * tracking event" is `tracking.*` and this mechanism knows nothing about
+     * tracking, only about prefixes.
      */
+    const NAMESPACE_WILDCARD = '.*';
+
     /**
      * The name of whatever a listener will run.
      *
@@ -212,7 +230,12 @@ class EventDispatch {
 
         if ( ! is_array( $listener ) ) {
 
-            return is_string( $listener ) ? $listener : '(closure)';
+            if ( is_string( $listener ) ) {
+
+                return $listener;
+            }
+
+            return is_object( $listener ) && ! $listener instanceof \Closure ? get_class( $listener ) : '(closure)';
         }
 
         $target = $listener[0] ?? '';
@@ -220,52 +243,103 @@ class EventDispatch {
         return is_object( $target ) ? get_class( $target ) : (string) $target;
     }
 
-    function notify($event) {
+    /**
+     * Every listener id for a dispatch name: the exact registrations, then each
+     * namespace the name falls under.
+     *
+     * Walks the dotted segments from the outside in, so `tracking.acme.signup`
+     * is heard by `tracking.*` and by `tracking.acme.*`. De-duplicated, so a handler
+     * registered both by name and by namespace runs once.
+     *
+     * @param  string $dispatch_name
+     * @return list<int>  observer ids, in registration order
+     */
+    public function listenersFor( $dispatch_name ) {
 
-        $responses = array();
+        $dispatch_name = (string) $dispatch_name;
+
+        $ids = (array) ( $this->listenersByEventType[ $dispatch_name ] ?? [] );
+
+        $segments = explode( '.', $dispatch_name );
+
+        // Drop the last segment: a name is not its own namespace.
+        array_pop( $segments );
+
+        $prefix = '';
+
+        foreach ( $segments as $segment ) {
+
+            $prefix .= $segment;
+
+            $ids = array_merge( $ids, (array) (
+                $this->listenersByEventType[ $prefix . self::NAMESPACE_WILDCARD ] ?? [] ) );
+
+            $prefix .= '.';
+        }
+
+        return array_values( array_unique( $ids ) );
+    }
+
+    /**
+     * Notify
+     *
+     * Notifies all handlers of events in order that they were registered
+     *
+     * @param  Event $event
+     * @return int OWA_EHS_EVENT_FAILED when a handler answered it, else OWA_EHS_EVENT_HANDLED
+     */
+    public function notify($event) {
+
+        $responses = [];
         \OWA\Core\CoreAPI::debug("Notifying listeners of ".$event->getEventType());
-        //print_r($this->listenersByEventType[$event_type] );
-        //print $event->getEventType();
-        if (array_key_exists($event->getEventType(), $this->listenersByEventType)) {
-            $list = $this->listenersByEventType[$event->getEventType()];
-            //print_r($list);
-            if (!empty($list)) {
-                foreach ($this->listenersByEventType[$event->getEventType()] as $k => $observer_id) {
+        /*
+         * The listeners for this dispatch name, plus any registered for a
+         * namespace it falls under. A custom event's name belongs to the site, so
+         * nothing can have registered for it by name; `tracking.*` is how a
+         * handler says it wants them all.
+         */
+        $list = $this->listenersFor( $event->getDispatchName() );
 
-                    /*
-                     * A listener is a callable, and the object half of one may
-                     * be a class NAME as well as an instance -- filter() has
-                     * always allowed both and says so. notify() did not: it
-                     * called get_class() on it unconditionally, which is a
-                     * TypeError the moment any handler is registered
-                     * statically, and takes the whole event dispatch down with
-                     * it rather than that one handler.
-                     *
-                     * Surfaced as tests/DimensionIngestionTest failing in the
-                     * isolation sweep, intermittently, because whether such a
-                     * handler is registered depends on which modules and
-                     * settings the run happens to have.
-                     */
-                    $listener = $this->listeners[ $observer_id ];
+        if ( $list ) {
+            foreach ($list as $k => $observer_id) {
 
-                    $class = self::listenerName( $listener );
+                /*
+                 * A listener is a callable, and the object half of one may
+                 * be a class NAME as well as an instance -- filter() has
+                 * always allowed both and says so. notify() did not: it
+                 * called get_class() on it unconditionally, which is a
+                 * TypeError the moment any handler is registered
+                 * statically, and takes the whole event dispatch down with
+                 * it rather than that one handler.
+                 *
+                 * Surfaced as tests/DimensionIngestionTest failing in the
+                 * isolation sweep, intermittently, because whether such a
+                 * handler is registered depends on which modules and
+                 * settings the run happens to have.
+                 */
+                $listener = $this->listeners[ $observer_id ];
 
-                    $responses[ $class ] = call_user_func_array( $listener, array( $event ) );
+                $class = self::listenerName( $listener );
 
-                    \OWA\Core\CoreAPI::debug( sprintf( "%s event handled by %s.",
-                        $event->getEventType(), $class ) );
-                }
+                $responses[ $class ] = call_user_func_array( $listener, [ $event ] );
+
+                \OWA\Core\CoreAPI::debug( sprintf( "%s event handled by %s.",
+                    $event->getEventType(), $class ) );
             }
         } else {
             \OWA\Core\CoreAPI::debug("no listeners registered for this event type.");
         }
 
-        \OWA\Core\CoreAPI::debug('EHS: Responses - '.print_r($responses, true));
+        \OWA\Core\CoreAPI::debug( 'EHS: Responses - ' . json_encode( $responses ) );
 
         if ( in_array( OWA_EHS_EVENT_FAILED, $responses, true ) ) {
             \OWA\Core\CoreAPI::debug("EHS: Event was not handled successfully by some handlers.");
-            $q = $this->getEventQueue( 'processing' );
-            $q->sendMessage( $event );
+            /*
+             * Marked, not re-queued. Whoever raised the event
+             * decides what a failure means: a tracking event goes back to the
+             * tracker-ingest intake to be retried (Classes\TrackerIngest).
+             */
+            $event->setStatusAsFailed();
             return OWA_EHS_EVENT_FAILED;
         } else {
             $event->setStatusAsHandled();
@@ -276,31 +350,15 @@ class EventDispatch {
     }
 
     /**
-     * Notify Untill
-     *
-     * Notifies all handlers of events in order that they were registered
-     * Stops notifying after first handler returns true
-     *
-     * @param     $event_type    string
-     * @param    $event    array
-     * @return bool
-     */
-
-    function notifyUntill() {
-        \OWA\Core\CoreAPI::debug("Notifying Until listener for $event_type answers");
-    }
-
-    /**
      * Filter
      *
      * Filters event by handlers in order that they were registered
      *
-     * @param     $filter_name    string
-     * @param    $value    array
-     * @return $new_value    mixed
+     * @param string $filter_name
+     * @param mixed  $value
+     * @return mixed $new_value
      */
-    function filter($filter_name, $value = '') {
-        \OWA\Core\CoreAPI::debug("Filtering $filter_name");
+    public function filter($filter_name, $value = '') {
 
         if (array_key_exists($filter_name, $this->listenersByFilterType)) {
             // sort the filter list by priority
@@ -320,18 +378,21 @@ class EventDispatch {
                         $method = $this->listeners[$observer_id][1];
                         $filter_method = $class . '::' . $method;
                     } else {
-                        $filter_method = $this->listeners[$observer_id];
+                        $filter_method = self::listenerName( $this->listeners[$observer_id] );
                     }
 
 
 
-                    \OWA\Core\CoreAPI::debug(sprintf("Filter: %s. Value passed: %s", $filter_method, print_r($value, true)));
+                    /*
+                     * One line naming the filter and the callback, and never the
+                     * value. The value is often a whole registry map, and
+                     * print_r() of it ran on every install at every log level:
+                     * the string is built before debug() can discard it.
+                     */
+                    \OWA\Core\CoreAPI::debug(sprintf("Filter %s: %s", $filter_name, $filter_method));
                     $value = call_user_func_array($this->listeners[$observer_id], array_slice($args,1));
-                    \OWA\Core\CoreAPI::debug(sprintf("Filter: %s. Value returned: %s", $filter_method, print_r($value, true)));
                     // set filterred value as value in args for next filter
                     $args[1] = $value;
-                    // debug whats going on
-                    \OWA\Core\CoreAPI::debug(sprintf("%s filtered by %s.", $filter_name, $filter_method));
                 }
             }
         }
@@ -345,50 +406,38 @@ class EventDispatch {
      * Notifies handlers of tracking events
      * Provides switch for async notification
      *
-     * @param    $event_params    array
-     * @param     $event_type    string
+     * @param  Event|array<string, mixed>|null $event_params an event, or the properties of one
+     * @param  string $event_type used with properties
+     * @return void
      * @depricated
      */
-    function log($event_params, $event_type = '') {
-        //owa_coreAPI::debug("Notifying listeners of tracking event type: $event_type");
+    public function log($event_params, $event_type = '') {
 
         if (!is_a($event_params, \OWA\Module\Base\Classes\Event::class)) {
-            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+            $event = new \OWA\Module\Base\Classes\Event();
             $event->setProperties($event_params);
             $event->setEventType($event_type);
         } else {
             $event = $event_params;
         }
 
-        $this->asyncNotify($event);
+        $this->notify($event);
 
     }
 
     /**
-     * Async Notify
-     *
-     * Adds event to async notiication queue for notification by another process.
-     *
-     * @param    $event    array
-     * @return bool
-     * @depricated
+     * @return Event
      */
-    function asyncNotify( $event ) {
+    public function eventFactory() {
 
-        return $this->notify( $event );
+        return new \OWA\Module\Base\Classes\Event();
     }
 
-    function getEventQueue( $name ) {
-
-        return \OWA\Core\CoreAPI::getEventQueue( $name );
-    }
-
-    function eventFactory() {
-
-        return \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
-    }
-
-    function makeEvent($type = '') {
+    /**
+     * @param  string $type
+     * @return Event
+     */
+    public function makeEvent($type = '') {
 
         $event = $this->eventFactory();
 
@@ -399,5 +448,3 @@ class EventDispatch {
         return $event;
     }
 }
-
-?>

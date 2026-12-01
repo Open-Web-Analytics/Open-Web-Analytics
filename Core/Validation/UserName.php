@@ -1,52 +1,46 @@
 <?php
 namespace OWA\Core\Validation;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * User Name Validation
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
  
  class UserName extends \OWA\Core\Validation\Validation {
 
-     function validate() {
+     /**
+      * @return void
+      */
+     public function validate() {
 
          $error = $this->getErrorMsg();
 
          if (empty($error)) {
-             $this->setErrorMessage('The user name contains illegal characters.');
+             $this->setErrorMessage( \OWA\Core\CoreAPI::t( 'The user name contains characters that are not allowed.' ) );
          }
 
          $u = $this->getValues();
+
+         // None given is for 'required' to answer.
+         if ( $u === null ) {
+
+             return;
+         }
+
+         if ( ! is_scalar( $u ) ) {
+
+             $this->hasError();
+
+             return;
+         }
+
+         $u = (string) $u;
 
          $illegals = \OWA\Core\CoreAPI::getSetting('base', 'user_id_illegal_chars');
 
          foreach ( $illegals as $k => $char ) {
 
-             if ( strpos( $u, $char ) ) {
+             // !== false: a character in the first position is at offset 0.
+             if ( strpos( $u, (string) $char ) !== false ) {
 
                  $this->hasError();
                  break;
@@ -54,5 +48,3 @@ namespace OWA\Core\Validation;
          }
      }
  }
- 
-?>

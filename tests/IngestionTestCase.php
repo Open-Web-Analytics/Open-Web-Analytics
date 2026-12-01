@@ -9,7 +9,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * harness).
  *
  * Each subclass fires one synthetic tracker event through the real ingestion
- * pipeline exactly as log.php does — owa_coreAPI::logEvent() ->
+ * pipeline exactly as log.php does — \OWA\Core\CoreAPI::logEvent() ->
  * base.processRequest controller -> owa_eventDispatch -> the registered
  * handler -> entity ->create() — and then asserts the resulting fact/dimension
  * row. This locks the "event in -> correct row out" contract for each event
@@ -41,6 +41,9 @@ abstract class IngestionTestCase extends TestCase
     /** @var bool whether setServerUserAgent() overrode the server UA this test */
     private $serverUaOverridden = false;
 
+    /** @var array<string, array{0:string,1:string}> site and visitor of every event fired */
+    private $fired = [];
+
     protected function setUp(): void
     {
         if (!owa_test_db_available()) {
@@ -53,7 +56,7 @@ abstract class IngestionTestCase extends TestCase
         // Remove every row this test created, regardless of assertion outcome.
         foreach ($this->cleanup as [$entity, $pk, $col]) {
             try {
-                $e = owa_coreAPI::entityFactory($entity);
+                $e = \OWA\Core\CoreAPI::entityFactory($entity);
                 $e->delete($pk, $col);
             } catch (\Throwable $ex) {
                 // best-effort cleanup
@@ -61,12 +64,29 @@ abstract class IngestionTestCase extends TestCase
         }
         $this->cleanup = [];
 
+        /*
+         * And every raw and acquisition row of a visitor this test fired an
+         * event for. trackForCleanup() takes only the rows a test read back,
+         * and an event fired just to set something up -- a purchase before
+         * its refund -- was never read back, so its rows stayed.
+         */
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach ($this->fired as [$site, $visitor]) {
+            try {
+                $db->query('DELETE FROM owa_event_raw WHERE site_id = ? AND visitor_id = ?', [$site, $visitor]);
+                $db->query('DELETE FROM owa_visitor_acquisition WHERE site_id = ? AND visitor_id = ?', [$site, $visitor]);
+            } catch (\Throwable $ex) {
+                // best-effort cleanup
+            }
+        }
+        $this->fired = [];
+
         // Restore any server-side UA override so it can't leak into the next
-        // test (the browscap object is memoized on the service singleton for
-        // the whole process — see setServerUserAgent).
+        // test (the service memoises its parses — see setServerUserAgent).
         if ($this->serverUaOverridden) {
-            owa_coreAPI::requestContainerSingleton()->server['HTTP_USER_AGENT'] = $this->savedServerUa;
-            owa_coreAPI::serviceSingleton()->setBrowscap(null);
+            \OWA\Core\CoreAPI::requestContainerSingleton()->server['HTTP_USER_AGENT'] = $this->savedServerUa;
+            \OWA\Core\CoreAPI::serviceSingleton()->setBrowscap(null);
             $this->serverUaOverridden = false;
             $this->savedServerUa      = null;
         }
@@ -94,17 +114,15 @@ abstract class IngestionTestCase extends TestCase
             return;
         }
 
-        $site = owa_coreAPI::entityFactory('base.site');
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
         $site->load($site->generateId($site_id));
 
         if (!$site->wasPersisted()) {
 
-            // Pin the identifier rather than relying on how one is generated.
-            // site_id used to be md5( domain ), so hashing the domain happened
-            // to reproduce it; identifiers are now minted, so the fixture says
-            // which one it wants. The value itself is an arbitrary constant
-            // these tests share -- nothing derives it any more.
-            $sm = owa_coreAPI::supportClassFactory('base', 'siteManager');
+            // Pin the identifier rather than relying on how one is generated:
+            // identifiers are minted, so the fixture says which one it wants. The value
+            // itself is an arbitrary constant these tests share.
+            $sm = \OWA\Core\CoreAPI::supportClassFactory('base', 'siteManager');
             $sm->createNewSite('owa-test-site', 'OWA ingestion test site', '', '', $site_id);
         }
 
@@ -112,7 +130,7 @@ abstract class IngestionTestCase extends TestCase
 
         // The gate memoises its answers, and it may have been asked about this
         // site before it existed.
-        owa_coreAPI::forgetRegisteredSites();
+        \OWA\Core\CoreAPI::forgetRegisteredSites();
     }
 
     /**
@@ -124,63 +142,47 @@ abstract class IngestionTestCase extends TestCase
     }
 
     /**
-     * Override OWA's authoritative server-assigned event time.
+     * Set the SERVER-SIDE user agent: the request container's HTTP_USER_AGENT
+     * server param.
      *
-     * OWA does not trust the client-supplied `timestamp`: the environmental
-     * `timestampDefault` filter always overwrites it with the request
-     * container's receive time (set once per process). Tests that need to
-     * order events in time (e.g. a session update, which only fires when a
-     * later request's time exceeds the session's last_req) must move this
-     * server clock forward between beacons — the client `timestamp` alone has
-     * no effect on what gets persisted.
-     */
-    protected function setServerTime(int $timestamp): void
-    {
-        owa_coreAPI::requestContainerSingleton()->timestamp = $timestamp;
-    }
-
-    /**
-     * Drive the SERVER-SIDE user-agent the ingestion pipeline sees.
+     * The `os`, `browser_type` and the other user-agent properties are parsed
+     * from the EVENT's HTTP_USER_AGENT. resolveOs and the rest fall back to this
+     * server param only when the event's is empty, and fireEvent() fills the
+     * event's from $_SERVER when the props name none. So this matters only to an
+     * event fired with an empty HTTP_USER_AGENT; to drive the os, pass
+     * HTTP_USER_AGENT in the props.
      *
-     * The `os` (and `ua_family`, robot, etc.) property is derived by browscap
-     * (the ua-parser library) from the user-agent — but resolveOs reads that UA
-     * from the request container's HTTP_USER_AGENT *server param*, NOT from the
-     * event's HTTP_USER_AGENT property, and the parsed browscap object is
-     * memoized on the service singleton for the whole process. So a test that
-     * wants a realistic os to resolve must set the server param here (which also
-     * clears the memoized browscap so the next lookup re-parses). tearDown
-     * restores the original UA and resets browscap so this can't bleed into
-     * another test in the same process.
+     * The service memoises one parse per agent; this clears that memo (and any
+     * injected parser), and tearDown restores the original server param and
+     * clears it again.
      */
     protected function setServerUserAgent(string $ua): void
     {
-        $rc = owa_coreAPI::requestContainerSingleton();
+        $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
         if (!$this->serverUaOverridden) {
             $this->savedServerUa      = $rc->server['HTTP_USER_AGENT'] ?? null;
             $this->serverUaOverridden = true;
         }
         $rc->server['HTTP_USER_AGENT'] = $ua;
         // Drop the memoized browscap so the next getBrowscap() re-parses this UA.
-        owa_coreAPI::serviceSingleton()->setBrowscap(null);
+        \OWA\Core\CoreAPI::serviceSingleton()->setBrowscap(null);
     }
 
     /**
      * A per-run unique GUID in the SAME format the tracker emits.
      *
-     * This must be numeric: the tracker's Util.generateRandomGuid() builds
-     * "<unix time><6-digit rand><3-digit rand>" (a ~19-digit number) and the
-     * entity id / session_id columns are BIGINT. A non-numeric GUID is silently
-     * cast to 0 by MySQL — every row lands at id=0, PKs collide, and load/delete
-     * match the wrong row. Mirroring the real format keeps the test honest and
-     * gives each row a distinct PK. Uniqueness (time + 9 random digits) makes the
-     * handler idempotency guard a no-op and lets cleanup target exactly this row.
+     * This must be numeric: the tracker's Util.generateRandomGuid() gives 62
+     * random bits as a 19-digit number, and the entity id / session_id columns
+     * are BIGINT. A non-numeric GUID is silently cast to 0 by MySQL — every row
+     * lands at id=0, PKs collide, and load/delete match the wrong row.
+     * Mirroring the real format keeps the test honest and gives each row a
+     * distinct PK, so the handler idempotency guard is a no-op and cleanup
+     * targets exactly this row.
      */
     protected function uniqueGuid(): string
     {
-        $time   = (string) time();
-        $rand   = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $client = str_pad((string) random_int(0, 999), 3, '0', STR_PAD_LEFT);
-        return $time . $rand . $client;
+        // [2^62, 2^63): bit 62 set, as the tracker's.
+        return (string) random_int(4611686018427387904, PHP_INT_MAX);
     }
 
     /**
@@ -202,21 +204,26 @@ abstract class IngestionTestCase extends TestCase
      */
     protected function fireEvent(string $event_type, array $props)
     {
-        // Anonymous, non-robotic request so logEvent does not drop the event.
+        // Anonymous, non-robotic request, so the event is neither dropped at the
+        // edge nor blocked as spam at ingest.
         if (!isset($props['HTTP_USER_AGENT'])) {
             $props['HTTP_USER_AGENT'] = $_SERVER['HTTP_USER_AGENT'];
         }
 
         // logEvent refuses an event naming a site this installation does not
-        // have, exactly as the beacon endpoint now does in production. These
-        // tests had been relying on that check not existing: they fire events
-        // for md5('owa-test-site'), which no installation has ever registered.
-        // Registering it makes the fixture match what a real tracked site is.
+        // have, as the beacon endpoint does. These tests fire events for
+        // md5('owa-test-site'), so the fixture registers it, as a real tracked site
+        // is.
         if (!empty($props['site_id'])) {
             $this->ensureSiteRegistered((string) $props['site_id']);
         }
 
-        $event = owa_coreAPI::supportClassFactory('base', 'event');
+        if (!empty($props['site_id']) && !empty($props['visitor_id'])) {
+            $key = $props['site_id'] . ':' . $props['visitor_id'];
+            $this->fired[$key] = [(string) $props['site_id'], (string) $props['visitor_id']];
+        }
+
+        $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
         $event->setEventType($event_type);
         $event->setProperties($props);
 
@@ -226,7 +233,7 @@ abstract class IngestionTestCase extends TestCase
         // referrer) for content-based dimension lookups/cleanup.
         $this->lastEvent = $event;
 
-        return owa_coreAPI::logEvent($event_type, $event);
+        return \OWA\Core\CoreAPI::logEvent($event_type, $event);
     }
 
     /**
@@ -251,7 +258,34 @@ abstract class IngestionTestCase extends TestCase
             $json = file_get_contents(__DIR__ . '/fixtures/beacon_contracts.json');
             $data = json_decode($json, true);
             unset($data['_comment']);
-            self::$contracts = $data;
+
+            /*
+             * EVERY VERSION, flattened. The registry is keyed by beacon format
+             * version, and ingest sees all of them -- a browser caches a
+             * tracker, so an older generation keeps arriving long after the
+             * current one ships. A handler fed a field that only an older wire
+             * carried is still being fed something real.
+             *
+             * The versions cannot collide: each names its event types in its
+             * own vocabulary, so v1's base.page_request and v2's page_view are
+             * separate keys.
+             */
+            $flattened = [];
+
+            foreach ($data as $version => $contracts) {
+
+                foreach ((array) $contracts as $event_type => $fields) {
+
+                    if ($event_type === '_comment') {
+                        continue;
+                    }
+
+                    $flattened[$event_type] = array_values(array_unique(array_merge(
+                        $flattened[$event_type] ?? [], (array) $fields)));
+                }
+            }
+
+            self::$contracts = $flattened;
         }
         return self::$contracts;
     }
@@ -291,7 +325,7 @@ abstract class IngestionTestCase extends TestCase
      */
     protected function assertRowPersisted(string $entity, string $pk, string $col = 'id')
     {
-        $row = owa_coreAPI::entityFactory($entity);
+        $row = \OWA\Core\CoreAPI::entityFactory($entity);
         $row->load($pk, $col);
         $this->assertTrue(
             $row->wasPersisted(),
@@ -300,22 +334,15 @@ abstract class IngestionTestCase extends TestCase
         return $row;
     }
     /**
-     * A landing URL carrying campaign tags, built from the configured `ns`.
+     * A landing URL carrying campaign tags, prefixed with CoreAPI::NS.
      *
-     * The tracker no longer sends tagged_* -- it carries the landing URL and
-     * the server parses it -- so an ingestion test that fired tagged_* would be
-     * exercising a wire shape the tracker has stopped producing. The beacon
-     * contract guard in IngestionTestCase is what catches that, and it caught
-     * exactly this.
-     *
-     * The old shape is still accepted and still tested, in
-     * LandingUrlCampaignParseTest, which asserts a sent tagged_* beats the
-     * parse -- that is the compatibility path for cached trackers, and it does
-     * not belong in a contract-checked ingestion test.
+     * The tracker carries the landing URL and the server parses it, so an
+     * ingestion test fires the URL rather than tagged_*: the beacon contract guard
+     * in IngestionTestCase refuses a wire shape the tracker does not produce.
      */
     protected function landingUrlWithTags(string $path, array $tags): string
     {
-        $ns    = (string) owa_coreAPI::getSetting('base', 'ns');
+        $ns    = \OWA\Core\CoreAPI::NS;
         $query = [];
 
         foreach ($tags as $suffix => $value) {

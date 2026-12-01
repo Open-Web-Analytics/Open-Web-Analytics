@@ -2,19 +2,21 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PropertyFixtures.php';
+
 /**
  * Shared base for the documented CLI command tests
  * (commands registered in modules/base/module.php:537-552, invoked via
  * `php cli.php cmd=<name> arg=val ...`).
  *
  * These drive the same controller lifecycle cli.php does -- boot owa in the
- * 'admin_cli' instance role, set request_mode to 'cli', resolve the command
+ * 'cli' request type, resolve the command
  * name to its controller class through the service registry, then run the
  * controller's doAction(). No shell process is spawned; we call the controller
  * directly, exactly as the REST tests (RestControllerTestCase) do.
  *
  * Auth model: the CLI is role-based, not api-key based. cli.php calls
- * $owa->setCurrentUser('admin', 'cli-user'); we mirror that with
+ * $owa->setCurrentUser('admin'); we mirror that with
  * authenticateAs($role) so capability gates (owa_controller::doAction ->
  * checkCapabilityAndAuthenticateUser) can be exercised for under-privileged
  * roles.
@@ -49,11 +51,11 @@ abstract class CliControllerTestCase extends TestCase
             // the individual command files do not require it themselves.
 
             $GLOBALS['owa_test_cli_instance'] = new owa([
-                'instance_role' => 'admin_cli',
+                'request_type' => 'cli',
             ]);
         }
 
-        owa_coreAPI::setSetting('base', 'request_mode', 'cli');
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'cli');
     }
 
     protected function setUp(): void
@@ -67,13 +69,16 @@ abstract class CliControllerTestCase extends TestCase
         // it as a side effect, which means any case that reads the map without
         // calling that helper passes or fails depending on whether an EARLIER
         // case in the process happened to. Warm it once, for every subclass.
-        owa_coreAPI::serviceSingleton()->loadCliCommands();
+        \OWA\Core\CoreAPI::serviceSingleton()->loadCliCommands();
 
         $this->tok = substr(md5(uniqid('owacli', true)), 0, 12);
         // Start every test as an authenticated admin, matching cli.php's
-        // setCurrentUser('admin', ...). Individual tests drop privileges when
+        // setCurrentUser('admin'). Individual tests drop privileges when
         // exercising a capability gate.
         $this->authenticateAs('admin');
+
+        // The exit code is static, set by the first failure in the process.
+        \OWA\Core\Controller\Cli::$exit_code = 0;
     }
 
     protected function tearDown(): void
@@ -81,7 +86,13 @@ abstract class CliControllerTestCase extends TestCase
         // Delete in LIFO order so relations go before the rows they reference.
         foreach (array_reverse($this->cleanup) as $row) {
             try {
-                owa_coreAPI::entityFactory($row['entity'])->delete($row['value'], $row['col']);
+                // A Property goes with its Profiles and its cube.
+                if ($row['entity'] === 'base.property' && $row['col'] === 'id') {
+                    owa_test_remove_property($row['value']);
+                    continue;
+                }
+
+                \OWA\Core\CoreAPI::entityFactory($row['entity'])->delete($row['value'], $row['col']);
             } catch (\Throwable $ex) {
                 // best-effort
             }
@@ -99,7 +110,7 @@ abstract class CliControllerTestCase extends TestCase
      */
     protected function authenticateAs(string $role): void
     {
-        $cu = owa_coreAPI::getCurrentUser();
+        $cu = \OWA\Core\CoreAPI::getCurrentUser();
         $cu->setRole($role);
         $cu->setAuthStatus(true);
     }
@@ -117,7 +128,7 @@ abstract class CliControllerTestCase extends TestCase
     {
         $user_id  = $role . '-' . $label . '-' . $this->tok . '@owatest.example.com';
         $password = $password ?? ('pw' . $this->tok);
-        $u = owa_coreAPI::entityFactory('base.user');
+        $u = \OWA\Core\CoreAPI::entityFactory('base.user');
         $u->createNewUser($user_id, $role, $password, $user_id, 'OWA CLI Test ' . $role);
         $u->load($user_id, 'user_id');
         $this->assertNotEmpty($u->get('id'), "Failed to create {$role} user fixture.");
@@ -152,7 +163,7 @@ abstract class CliControllerTestCase extends TestCase
      */
     protected function commandClass(string $cmd): ?string
     {
-        $s = owa_coreAPI::serviceSingleton();
+        $s = \OWA\Core\CoreAPI::serviceSingleton();
         $s->loadCliCommands();
         $module_class = $s->getCliCommandClass($cmd); // e.g. 'base.flushCacheCli'
         return $module_class ?: null;
@@ -172,14 +183,12 @@ abstract class CliControllerTestCase extends TestCase
      */
     protected function runCommand(string $class, string $controllerFile, array $params): array
     {
-        // Controllers autoload by name (compat bridge + Composer PSR-4); only fall
-        // back to an explicit require if the class is somehow not yet defined. The
-        // legacy module-relative path no longer exists post-PSR-4, so this require
-        // must stay guarded.
+        // Controllers autoload by name (compat bridge + Composer PSR-4); the require
+        // is only a fallback for a class not yet defined, so it stays guarded.
         if (!class_exists($class)) {
             $path = ($controllerFile[0] === '/')
                 ? $controllerFile
-                : OWA_BASE_MODULE_DIR . $controllerFile;
+                : \OWA\Core\Env::modulesDir() . 'Base/' . $controllerFile;
             require_once($path);
         }
 
@@ -211,7 +220,7 @@ abstract class CliControllerTestCase extends TestCase
     private function dbAvailable(): bool
     {
         try {
-            $db = owa_coreAPI::dbSingleton();
+            $db = \OWA\Core\CoreAPI::dbSingleton();
             $row = $db->get_row('SELECT 1 AS ok');
             return is_array($row) && isset($row['ok']) && $row['ok'] == 1;
         } catch (\Throwable $e) {

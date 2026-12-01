@@ -1,0 +1,92 @@
+<?php
+namespace OWA\Module\Base\Classes\Cube;
+
+/**
+ * medium, and acq_medium: the tag if there was one, else the medium of an
+ * untagged visit.
+ *
+ *   no referrer                           (none)
+ *   an AI assistant (conf/aiassistants)   ai-agent
+ *   a search engine (conf/searchengines)  organic
+ *   any other site, social and webmail    referral
+ *
+ * A MEDIUM, NOT A CHANNEL. Social, paid and the rest are the channel's to say
+ * (ChannelStep), from the source and the medium together; a Facebook visit is
+ * medium `referral` and channel Organic Social, so the column does not mix what
+ * a site tagged with what OWA decided.
+ *
+ * THE CLASSIFICATION IS IN THE CUBE, NOT AT INGEST, and that is the whole
+ * reason this step exists rather than a column. The lists grow and get
+ * corrected, and here a correction plus a rebuild fixes every affected row.
+ */
+class MediumStep extends Step {
+
+    /** @var string */
+    private $tag;
+
+    /** @var string */
+    private $host;
+
+    /** @var string */
+    private $join;
+
+    /** @var string|null */
+    private $absent;
+
+    /**
+     * @param string      $column
+     * @param string      $tag
+     * @param string      $host
+     * @param string      $join
+     * @param string|null $absent
+     */
+    public function __construct( $column, $tag, $host, $join, $absent = null ) {
+
+        parent::__construct( $column );
+
+        $this->tag    = (string) $tag;
+        $this->host   = (string) $host;
+        $this->join   = (string) $join;
+        $this->absent = $absent;
+    }
+
+    public function requires() {
+
+        return [ $this->join ];
+    }
+
+    public function execute( Context $context ) {
+
+        $resolved = sprintf( 'COALESCE(NULLIF(TRIM(LOWER(%s)), \'\'), %s)',
+            $this->tag, $this->untagged( $context ) );
+
+        if ( $this->absent === null ) {
+
+            return $resolved;
+        }
+
+        return sprintf( 'CASE WHEN %s THEN %s ELSE %s END',
+            $this->absent, $context->literal( \OWA\Module\Base\Classes\V2Event::UNRESOLVED ), $resolved );
+    }
+
+    /**
+     * The medium of an untagged visit, from its referring host alone.
+     *
+     * CampaignStep mirrors it for an untagged visit's campaign, so the two
+     * are one expression and cannot disagree.
+     *
+     * @return string SQL
+     */
+    public function untagged( Context $context ) {
+
+        $host = sprintf( 'LOWER(%s)', $this->host );
+
+        // The host's one list, by its longest matching entry (SiteLists):
+        // gemini.google.com is an assistant and mail.google.com webmail,
+        // although both match the search list's `google`.
+        return sprintf( "CASE WHEN %1\$s IS NULL OR %1\$s = '' THEN '(none)'"
+          . " ELSE CASE %2\$s WHEN 'ai' THEN 'ai-agent' WHEN 'search' THEN 'organic' ELSE 'referral' END END",
+            $this->host,
+            SiteLists::lookup( $host, $context ) );
+    }
+}

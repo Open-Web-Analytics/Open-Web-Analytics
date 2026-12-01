@@ -15,22 +15,48 @@ namespace OWA\Module\Base\Controller;
  * that whatever computes it does not read. Building the other kind is the way
  * to get the other kind.
  *
- * Only the funnel exists today, which is why the kind is named at all: a single
- * hardcoded one would not need naming, and the map means the second costs a row
- * in VISUALIZATION_TYPES rather than a dispatcher change.
+ * The kinds are a map, VISUALIZATION_TYPES, so another costs a row there
+ * rather than a dispatcher change.
+ *
+ * @phpstan-import-type DimensionEntry from \OWA\Module\Base\Classes\DimensionRegistry
  */
 class VisualizationEdit extends \OWA\Core\ReportController {
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         parent::__construct( $params );
         $this->setRequiredCapability( 'edit_reports' );
+
+        /*
+         * Edited on its own Property: the one the request names, else the
+         * visualization's (CustomReports::requestProperty()), set before pre()
+         * resolves one.
+         */
+        $propertyId = \OWA\Module\Base\Classes\CustomReports::requestProperty(
+            (string) $this->getParam( 'visualizationId' ), $this->getParam( 'propertyId' ), $this->getCurrentSiteId() );
+
+        if ( $propertyId !== '' ) {
+
+            $this->setParam( 'propertyId', $propertyId );
+        }
     }
 
-    function action() {
+    public function action() {
 
         $id     = (string) $this->getParam( 'visualizationId' );
-        $report = $id ? \OWA\Module\Base\Classes\CustomReports::load( $id ) : null;
+        $report = $id ? \OWA\Module\Base\Classes\CustomReports::loadOf( $id, (string) $this->getParam( 'propertyId' ) ) : null;
+
+        /*
+         * One that is not on this Property, of another or gone, is refused
+         * back to the roster as one that does not exist.
+         */
+        if ( $id && ! $report ) {
+
+            $this->setStatusCode( 2514 );
+            $this->setRedirectAction( 'base.customReports' );
+
+            return;
+        }
 
         if ( $report ) {
 
@@ -48,16 +74,16 @@ class VisualizationEdit extends \OWA\Core\ReportController {
 
             if ( ! $may ) {
 
-                $this->setStatusCode( 2513 );
-                $this->setRedirectAction( 'base.visualizations' );
+                $this->setStatusCode( 2515 );
+                $this->setRedirectAction( 'base.customReports' );
 
                 return;
             }
         }
 
-        $definition = $report ? (array) $report['definition'] : array();
+        $definition = $report ? (array) $report['definition'] : [];
 
-        $stored = isset( $definition['steps'] ) ? (array) $definition['steps'] : array();
+        $stored = isset( $definition['steps'] ) ? (array) $definition['steps'] : [];
 
         /*
          * A refused save redirects back here carrying what was typed, so the
@@ -79,61 +105,188 @@ class VisualizationEdit extends \OWA\Core\ReportController {
 
         $this->set( 'visualizationId', $id );
         $this->set( 'visualization', $this->getParam( 'name' ) !== null
-            ? array(
+            ? [
                 'id'                 => $id,
                 'name'               => $this->getParam( 'name' ),
                 'visualization_type' => $type,
                 // Carried back on a refused save, like the name is. The stored
                 // row already has it on the other branch.
                 'is_shared'          => $this->getParam( 'isShared' ) ? 1 : 0,
-              )
+              ]
             : (array) $report );
-        $this->set( 'steps', $submitted ?: $stored );
         $this->set( 'visualizationType', $type );
         $this->set( 'visualizationTypeLabel',
-            \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPES[ $type ] ?? $type );
+            \OWA\Core\Strings::translate( \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPES[ $type ] ?? $type ) );
         $this->set( 'visualizationTypeHint',
-            \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPE_HINTS[ $type ] ?? '' );
+            \OWA\Core\Strings::translate( \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPE_HINTS[ $type ] ?? '' ) );
         $this->set( 'visualizationTypeIcon',
             \OWA\Module\Base\Classes\CustomReports::VISUALIZATION_TYPE_ICONS[ $type ] ?? '' );
 
-        /*
-         * The goal events a step may name.
-         *
-         * The SAME list the Goal Events screen shows, from the same method, so
-         * a funnel cannot offer one the admin screen does not have. They are
-         * the Property's, and this screen is reached with a Profile on the
-         * request -- listFor() resolves the one to the other.
-         *
-         * Inactive ones are offered too, and labelled. A funnel counts from the
-         * facts rather than from stored conversions, so an inactive goal event
-         * still has a meaningful answer: it is a condition, and the condition
-         * held or it did not.
-         */
-        $siteId = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
+        $propertyId = (string) $this->getParam( 'propertyId' );
 
         /*
-         * The site, so the FORM can carry it.
+         * The Property, so the FORM can carry it.
          *
          * makeLink() does not add state unless it is asked to, so a form action
-         * built from it posts to a URL with no siteId on it -- and the save
-         * then redirects to the funnel without one. Everything drew: the right
-         * stages, the right names, and `r.site_id = ''` behind them, so every
-         * stage reported zero visitors and looked like a site nobody had used.
+         * built from it posts to a URL with no scope on it -- and the save then
+         * redirects to the funnel without one, and every stage would count
+         * against `r.site_id = ''`: zero visitors.
          *
          * A hidden field rather than makeLink(..., true), because that is what
          * the custom report builder does and one pattern is easier to keep
          * right than two.
          */
-        $this->set( 'siteId', $siteId );
+        $this->set( 'propertyId', $propertyId );
 
-        $this->set( 'goalEvents', \OWA\Module\Base\Controller\GoalEvents::listFor( $siteId ) );
+        /*
+         * What a step can match: the events and the vocabulary the goal event
+         * definition form offers (GoalEventDefinitionEdit) -- OWA's events a
+         * definition may be triggered by, this Property's own, and each
+         * event's properties -- and beside every event's properties the
+         * Property's custom dimensions, which a funnel can test because it
+         * counts over the cube that carries them.
+         */
+        $customDimensions = \OWA\Module\Base\Classes\DimensionRegistry::forProperty( $propertyId )->custom();
+
+        $this->set( 'eventNames', \OWA\Module\Base\Classes\TrackingEventHelpers::goalTriggerEventNames() );
+        $this->set( 'customEventNames', GoalEventDefinitionEdit::customEventNames( $propertyId ) );
+        $this->set( 'conditionVocabulary', self::vocabulary( $customDimensions ) );
+        $this->set( 'steps', self::formSteps( $submitted ?: $stored, $customDimensions ) );
+        // The row Add a step copies.
+        $this->set( 'blankStep', self::formSteps( [ [] ], $customDimensions )[0] );
 
         /*
          * The step cap, read from the controller that enforces it so the form
          * cannot offer a step the save then refuses.
          */
         $this->set( 'maxSteps', \OWA\Module\Base\Controller\VisualizationSave::MAX_STEPS );
+
+        /*
+         * The funnel's filter, as the JSON of its parts: as posted when a save
+         * was refused, else as stored. What it may filter on is what a
+         * widget's filter may.
+         */
+        $this->set( 'constraints', $this->getParam( 'name' ) !== null
+            ? (string) $this->getParam( 'constraints' )
+            : (string) json_encode( $definition['constraints'] ?? [] ) );
+        $this->set( 'dimensionChoices', CustomReportEdit::dimensionChoices( $propertyId ) );
+    }
+
+    /**
+     * Every event's condition properties, for the builder's pickers, with the
+     * Property's custom dimensions added to each list.
+     *
+     * @param  list<DimensionEntry> $customDimensions  DimensionRegistry::custom()
+     * @return array<string, list<array<string, mixed>>> event => list of { name, label, description, carried, group, group_label }
+     */
+    public static function vocabulary( array $customDimensions ) {
+
+        $vocabulary = GoalEventDefinitionEdit::vocabulary();
+
+        foreach ( $vocabulary as $event => $properties ) {
+
+            $vocabulary[ $event ] = array_merge( $properties, self::customProperties( $customDimensions ) );
+        }
+
+        return $vocabulary;
+    }
+
+    /**
+     * The custom dimensions as picker entries.
+     *
+     * @param  list<DimensionEntry> $customDimensions
+     * @return list<array{name: string, label: string, description: string, carried: bool, group: string, group_label: string}>
+     */
+    private static function customProperties( array $customDimensions ) {
+
+        $out = [];
+
+        foreach ( $customDimensions as $dimension ) {
+
+            $out[] = [ 'name' => (string) $dimension['column'], 'label' => (string) $dimension['label'],
+                'description' => (string) $dimension['description'], 'carried' => true,
+                'group' => 'custom', 'group_label' => \OWA\Module\Base\Classes\FieldGroups::label( 'custom' ) ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The steps as the form draws them: the event as picked, all or any, the
+     * conditions, and the properties each condition's picker offers.
+     *
+     * A new funnel's one step, and any stored step that is not an event step,
+     * draw as the default: a page_view with an empty page_path condition, the
+     * common case, ready to type a path into.
+     *
+     * A stored step on a site's own event is picked by name; a refused save
+     * carries "another event of yours" as picked, with the name typed beside it.
+     *
+     * @param  array<mixed> $steps  stored, or carried back by a refused save
+     * @param  list<DimensionEntry> $customDimensions  DimensionRegistry::custom()
+     * @return list<array<string, mixed>> list of { name, picked, custom_event, match, conditions, properties }
+     */
+    public static function formSteps( array $steps, array $customDimensions ) {
+
+        $default = \OWA\Module\Base\Classes\FunnelStep::DEFAULT_EVENT;
+        $custom  = \OWA\Module\Base\Entity\GoalEventDefinition::TRIGGER_CUSTOM;
+        $columns = array_column( $customDimensions, 'label', 'column' );
+        $out     = [];
+
+        foreach ( $steps ?: [ [] ] as $step ) {
+
+            $step = (array) $step;
+
+            $isEvent = ( $step['kind'] ?? '' ) === \OWA\Module\Base\Classes\FunnelStep::KIND_EVENT;
+            $picked  = $isEvent ? (string) ( $step['event'] ?? '' ) : $default;
+
+            $conditions = [];
+
+            foreach ( $isEvent ? (array) ( $step['conditions'] ?? [] ) : [] as $condition ) {
+
+                if ( is_array( $condition ) ) {
+
+                    $conditions[] = [
+                        'property' => (string) ( $condition['property'] ?? '' ),
+                        'operator' => (string) ( $condition['operator'] ?? '' ),
+                        'value'    => (string) ( $condition['value'] ?? '' ),
+                    ];
+                }
+            }
+
+            if ( ! $conditions ) {
+
+                $conditions[] = [ 'property' => $picked === $default
+                    ? \OWA\Module\Base\Classes\FunnelStep::DEFAULT_PROPERTY : '',
+                    'operator' => \OWA\Module\Base\Entity\GoalEventDefinition::MATCH_EXACT, 'value' => '' ];
+            }
+
+            $typed = $picked === $custom ? (string) ( $step['custom_event'] ?? '' ) : '';
+            $event = $picked === $custom ? ( $typed !== '' ? $typed : $custom ) : $picked;
+
+            // A custom dimension is not one of the event's properties, so it is not passed as "in use".
+            $inUse = [];
+
+            foreach ( $conditions as $condition ) {
+
+                if ( ! isset( $columns[ $condition['property'] ] ) ) {
+
+                    $inUse[] = [ 'condition_property' => $condition['property'] ];
+                }
+            }
+
+            $out[] = [
+                'name'         => $isEvent ? (string) ( $step['name'] ?? '' ) : '',
+                'picked'       => $picked,
+                'custom_event' => $typed,
+                'match'        => \OWA\Module\Base\Classes\FunnelStep::matchOf( $step ),
+                'conditions'   => $conditions,
+                'properties'   => array_merge( GoalEventDefinitionEdit::conditionProperties( $event, $inUse ),
+                    self::customProperties( $customDimensions ) ),
+            ];
+        }
+
+        return $out;
     }
 
     /**
@@ -148,7 +301,7 @@ class VisualizationEdit extends \OWA\Core\ReportController {
      * which controller computes the result -- an unknown name is not an error
      * worth a page for, it is simply not a kind, so it falls back to the first.
      *
-     * @param  array|null $report
+     * @param  array<string, mixed>|null $report
      * @return string
      */
     private function resolveType( $report ) {
@@ -175,7 +328,7 @@ class VisualizationEdit extends \OWA\Core\ReportController {
     /**
      * The per-field messages from a refused save.
      *
-     * @return array
+     * @return array<mixed>
      */
     private function submittedErrors() {
 
@@ -183,18 +336,18 @@ class VisualizationEdit extends \OWA\Core\ReportController {
 
         if ( $encoded === '' ) {
 
-            return array();
+            return [];
         }
 
         $errors = json_decode( $encoded, true );
 
-        return is_array( $errors ) ? $errors : array();
+        return is_array( $errors ) ? $errors : [];
     }
 
     /**
      * The steps as submitted, when arriving here after a refused save.
      *
-     * @return array
+     * @return array<mixed>
      */
     private function submittedSteps() {
 
@@ -206,22 +359,30 @@ class VisualizationEdit extends \OWA\Core\ReportController {
 
         if ( $encoded === '' ) {
 
-            return array();
+            return [];
         }
 
         $steps = json_decode( $encoded, true );
 
-        return is_array( $steps ) ? $steps : array();
+        return is_array( $steps ) ? $steps : [];
     }
 
-    function success() {
+    public function success() {
 
-        $this->setSubview( 'base.visualizationEdit' );
+        $this->setSubview( 'base.visualizationEdit', [
+            'template' => 'visualization_edit.php',
+            'vars'     => [ 'visualization', 'visualizationId', 'steps', 'visualizationType',
+                            'visualizationTypeLabel', 'visualizationTypeHint', 'visualizationTypeIcon',
+                            'eventNames', 'customEventNames', 'conditionVocabulary', 'blankStep', 'maxSteps',
+                            'propertyId', 'constraints', 'dimensionChoices' ] ] );
         $this->setView( 'base.report' );
-        $this->set( 'title', $this->get( 'visualizationId' ) ? 'Visualization' : 'New Visualization' );
+        $this->set( 'title', $this->get( 'visualizationId' ) ? \OWA\Core\CoreAPI::t( 'Funnel' ) : \OWA\Core\CoreAPI::t( 'New funnel' ) );
 
         /* A form is not a report of a time range. */
         $this->hideTimeControls();
         $this->hideSitesFilter();
+
+        // The name field, Shared and Save are the screen's header.
+        $this->hideReportHead();
     }
 }

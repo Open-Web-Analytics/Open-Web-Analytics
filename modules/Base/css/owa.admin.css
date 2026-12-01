@@ -31,27 +31,9 @@
 
 .owa table.management td{
     background-color: #ffffff;
-    font-size: 14px;
+    font-size: 0.875rem;
     padding: 15px;
     border:0px;
-}
-.owa .genericHorizontalList {}
-.owa .genericHorizontalList ul {list-style: none; padding: 0; margin: 0;float:left;padding-top:0px;}
-.owa .genericHorizontalList li {text-decoration: none; float:left; margin: 0px; padding:0px 5px 0px 5px;}
-.owa .genericHorizontalList li a {
-
-    height:;
-    line-height:;
-    float: left;
-    width: ;
-    display: block;
-    text-decoration: none;
-    text-align: center;
-}
-
-.owa .genericHorizontalList li a:hover {
-
-    border-bottom: 2px solid orange;
 }
 
 /* ---------------------------------------------------------------------------
@@ -88,7 +70,7 @@
     border-radius: 20px;
     background: #e4e6eb;
     color: #050505;
-    font-size: 13px;
+    font-size: 0.8125rem;
     cursor: pointer;
 }
 
@@ -104,7 +86,7 @@
 }
 
 .owa .owa_userMenuCaret {
-    font-size: 10px;
+    font-size: 0.625rem;
     opacity: 0.7;
 }
 
@@ -138,7 +120,7 @@
     padding: 0;
     cursor: pointer;
     color: #050505;
-    font-size: 16px;
+    font-size: 1rem;
     line-height: 40px;
     text-align: center;
 }
@@ -181,7 +163,7 @@
     display: block;
     padding: 10px 16px;
     color: #050505;
-    font-size: 14px;
+    font-size: 0.875rem;
     text-decoration: none;
     white-space: nowrap;
 }
@@ -199,7 +181,7 @@
     border-radius: 20px;
     background: #e4e6eb;
     color: #050505;
-    font-size: 13px;
+    font-size: 0.8125rem;
     line-height: 40px;
     text-decoration: none;
 }
@@ -209,7 +191,7 @@
 }
 
 .owa a.login {
-    font-size: 12px;
+    font-size: 0.75rem;
     text-decoration: none;
 }
 /* ---------------------------------------------------------------------------
@@ -268,7 +250,7 @@
     padding: 0;
     cursor: pointer;
     color: #050505;
-    font-size: 16px;
+    font-size: 1rem;
     line-height: 40px;
     text-align: center;
 }
@@ -295,7 +277,7 @@
     border-radius: 9px;
     background: #e41e3f;
     color: #fff;
-    font-size: 10px;
+    font-size: 0.625rem;
     font-weight: 700;
     line-height: 18px;
     text-align: center;
@@ -335,7 +317,7 @@
     background: #fff;
     border-radius: 8px 8px 0 0;
     color: #050505;
-    font-size: 18px;
+    font-size: 1.125rem;
     font-weight: 700;
 }
 
@@ -401,7 +383,19 @@
     border-radius: 50%;
     background: #e7f3ff;
     color: #0866ff;
-    font-size: 15px;
+    font-size: 0.9375rem;
+}
+
+/* A notice's severity: amber for warning and security, red for critical. */
+.owa .owa_notificationIcon.is-warning,
+.owa .owa_notificationIcon.is-security {
+    background: #fff4e0;
+    color: #a15c00;
+}
+
+.owa .owa_notificationIcon.is-critical {
+    background: #fde8e8;
+    color: #b3261e;
 }
 
 .owa .owa_notificationIcon i {
@@ -416,7 +410,7 @@
 
 .owa .owa_notificationTitle {
     color: #050505;
-    font-size: 14px;
+    font-size: 0.875rem;
     /* Read is the resting state: normal weight. Bolding is what marks the
        ones still waiting to be looked at. */
     font-weight: 400;
@@ -445,14 +439,14 @@
     overflow: hidden;
     margin-top: 1px;
     color: #65676b;
-    font-size: 13px;
+    font-size: 0.8125rem;
     line-height: 1.3;
 }
 
 .owa .owa_notificationWhen {
     margin-top: 1px;
     color: #0866ff;
-    font-size: 12px;
+    font-size: 0.75rem;
     font-weight: 600;
 }
 
@@ -469,7 +463,7 @@
     border-radius: 50%;
     background: transparent;
     color: #65676b;
-    font-size: 16px;
+    font-size: 1rem;
     line-height: 24px;
     text-align: center;
     cursor: pointer;
@@ -477,7 +471,8 @@
 }
 
 .owa .owa_notification:hover .owa_notificationDismiss,
-.owa .owa_notificationDismiss:focus {
+.owa .owa_notificationDismiss:focus,
+.owa .owa_notificationDismiss:focus-visible {
     opacity: 1;
 }
 
@@ -486,13 +481,41 @@
     color: #050505;
 }
 
+/* No hover to reveal it (a touch screen, or a phone's width): always shown,
+   a 44px target at the row's top right, and the unread dot moves to the foot
+   of the row from under it. */
+@media (hover: none), (pointer: coarse), (max-width: 600px) {
+
+    .owa .owa_notification {
+        padding-right: 48px;
+    }
+
+    .owa .owa_notificationDismiss {
+        top: 2px;
+        right: 2px;
+        width: 44px;
+        height: 44px;
+        line-height: 44px;
+        opacity: 1;
+    }
+
+    .owa .owa_notification.is-unread::after,
+    .owa .owa_notification.is-unread:hover::after {
+        display: block;
+        top: auto;
+        bottom: 16px;
+        right: 19px;
+        margin-top: 0;
+    }
+}
+
 .owa .owa_notificationItems .info_text {
     padding: 8px 10px 16px;
     color: #65676b;
 }
 
 /*
- * The three password boxes are one control, not three settings, so they are
+ * The two new-password boxes are one control, not two settings, so they are
  * spaced as a group rather than inheriting the gap between settings -- which
  * they had none of, leaving them stacked edge to edge.
  */
@@ -501,4 +524,357 @@
     flex-direction: column;
     gap: 8px;
     align-items: flex-start;
+}
+
+/*
+ * A code block with a copy button (Template::codeBlock(), owa.copy.js).
+ *
+ * The code scrolls sideways inside its box and never wraps, so what is copied
+ * is exactly what is shown. width:0 with min-width:100% fills the container
+ * while adding nothing to its minimum width: the admin screens sit in a table,
+ * and a table cell otherwise grows to the longest line of code.
+ */
+.owa-codeBlock {
+    width: 0;
+    min-width: 100%;
+    box-sizing: border-box;
+    margin: 10px 0 16px;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    background: #f6f8fa;
+    overflow: hidden;
+}
+
+.owa-codeBlock__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px 4px 12px;
+    border-bottom: 1px solid #d0d7de;
+    background: #eef1f4;
+    font-size: var(--owa-text-xs, 0.6875rem);
+    color: #57606a;
+}
+
+.owa-codeBlock__language {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.owa-codeBlock__copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: #57606a;
+    font: inherit;
+    cursor: pointer;
+}
+
+.owa-codeBlock__copy:hover,
+.owa-codeBlock__copy:focus-visible {
+    border-color: #d0d7de;
+    background: #ffffff;
+    color: #1f2328;
+}
+
+/* Wide enough for "Copied", so the button does not change size when it says so. */
+.owa-codeBlock__copyLabel {
+    min-width: 3.4em;
+    text-align: left;
+}
+
+.owa-codeBlock__copy[data-owa-copy-state="copied"] {
+    color: #1a7f37;
+}
+
+.owa-codeBlock__code {
+    margin: 0;
+    padding: 12px;
+    overflow-x: auto;
+    white-space: pre;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: #1f2328;
+    background: transparent;
+}
+
+/*
+ * The Tracking Tag screen (base.sitesInvocation): status, then the tag, then
+ * the settings built into it.
+ */
+.owa-tagScreen {
+    max-width: 860px;
+    min-width: 0;
+}
+
+.owa-tagScreen code {
+    overflow-wrap: anywhere;
+}
+
+.owa-tagScreen__section {
+    margin: 0 0 32px;
+}
+
+.owa-tagScreen__section > h2 {
+    margin: 0 0 6px;
+    font-size: var(--owa-text-xl, 1.125rem);
+}
+
+.owa-tagScreen__lede {
+    margin: 0 0 12px;
+    color: #444444;
+    line-height: 1.5;
+}
+
+.owa-tagScreen details {
+    margin: 8px 0 0;
+}
+
+.owa-tagScreen__classic {
+    margin-top: 24px;
+    padding: 10px 14px;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+}
+
+.owa-tagScreen__classic[open] > summary {
+    margin-bottom: 8px;
+}
+
+.owa-tagScreen summary {
+    cursor: pointer;
+    font-weight: bold;
+}
+
+.owa-tagStatus {
+    margin: 0;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.owa-tagStatus__row {
+    display: grid;
+    grid-template-columns: 9.5em minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 14px;
+    border-top: 1px solid #e6e9ec;
+    border-left: 4px solid #d0d7de;
+}
+
+.owa-tagStatus__row:first-child {
+    border-top: 0;
+}
+
+.owa-tagStatus__row--ok      { border-left-color: #2da44e; }
+.owa-tagStatus__row--pending { border-left-color: #d4a72c; }
+.owa-tagStatus__row--problem { border-left-color: #cf222e; }
+
+.owa-tagStatus dt {
+    margin: 0;
+    font-weight: bold;
+}
+
+.owa-tagStatus dd {
+    margin: 0;
+    min-width: 0;
+    line-height: 1.5;
+}
+
+.owa-tagStatus__detail {
+    display: block;
+    color: #57606a;
+    font-size: var(--owa-text-sm, 0.75rem);
+}
+
+@media (max-width: 600px) {
+
+    .owa-tagStatus__row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+}
+
+/* What the saved settings have the tracker record (TrackerBundle::trackedEvents()). */
+.owa-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 4px;
+    padding: 0;
+    list-style: none;
+}
+
+.owa-pill {
+    padding: 3px 10px;
+    border: 1px solid #b6e3c4;
+    border-radius: 999px;
+    background: #e9f7ee;
+    color: #1a5e30;
+    font-size: var(--owa-text-sm, 0.75rem);
+    white-space: nowrap;
+}
+
+/*
+ * A group of settings, closed until opened (SettingsForm::scopedFieldSet()
+ * with $collapsible): its name and what it is for are the heading, so a person
+ * after one setting opens one group.
+ */
+.owa-settingsGroup {
+    margin: 0 0 8px;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+}
+
+.owa-settingsGroup > summary {
+    display: grid;
+    grid-template-columns: 1em minmax(0, 1fr);
+    column-gap: 8px;
+    padding: 10px 14px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.owa-settingsGroup > summary::-webkit-details-marker,
+.owa-tagScreen__classic > summary::-webkit-details-marker {
+    display: none;
+}
+
+.owa-tagScreen__classic > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    list-style: none;
+}
+
+/* Drawn, not a glyph: the arrow characters are missing from some fonts. */
+.owa-settingsGroup > summary::before,
+.owa-tagScreen__classic > summary::before {
+    content: "";
+    grid-row: 1 / span 2;
+    width: 6px;
+    height: 6px;
+    margin: 6px 0 0 2px;
+    border-right: 2px solid #57606a;
+    border-bottom: 2px solid #57606a;
+    transform: rotate(-45deg);
+    transition: transform 0.15s;
+}
+
+.owa-settingsGroup[open] > summary::before,
+.owa-tagScreen__classic[open] > summary::before {
+    transform: rotate(45deg);
+}
+
+.owa-tagScreen__classic > summary::before {
+    margin-top: 0;
+}
+
+.owa-settingsGroup[open] > summary {
+    border-bottom: 1px solid #e6e9ec;
+}
+
+.owa-settingsGroup__title {
+    font-weight: bold;
+}
+
+.owa-settingsGroup__description {
+    grid-column: 2;
+    font-weight: normal;
+    color: #57606a;
+    font-size: var(--owa-text-sm, 0.75rem);
+}
+
+/* As specific as the hierarchy panel's own fieldset rule (owa.report.css), which loads later. */
+.owa_hierarchyContent #panel .owa-settingsGroup > fieldset,
+.owa-settingsGroup > fieldset {
+    margin: 0;
+    padding: 4px 14px 10px 36px;
+    border: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * The top bar on a phone
+ *
+ * At full size the logo, the links and the account controls each take a 55px
+ * line, and on a phone they wrapped into two rows that used a sixth of the
+ * screen. A shorter bar, a smaller logo, and the account shown by its icon
+ * rather than the whole address keep it to one row. The address is in the
+ * menu's label for a screen reader, and the menu still opens on the icon.
+ * ------------------------------------------------------------------------- */
+.owa .owa_userMenuIcon { display: none; }
+
+@media (max-width: 900px) {
+
+    .owa #owa_header { padding: 4px 8px; line-height: 44px; }
+
+    .owa #owa_header .owa_logo { padding-right: 10px; }
+
+    .owa #owa_header .owa_logo img { height: 36px; width: auto; vertical-align: middle; }
+
+    .owa .owa_navigation, .owa .owa_headerRule { height: 44px; }
+
+    .owa .owa_navigation ul { gap: 0; }
+
+    .owa .owa_navigation li a { padding: 0 8px; font-size: 0.9375rem; }
+
+    .owa .owa_userMenu, .owa .owa_helpMenu, .owa .owa_notificationBell { height: 44px; }
+
+    .owa .owa_userMenu { margin-right: 4px; }
+
+    .owa .owa_helpMenu, .owa .owa_notificationBell { margin-right: 6px; }
+
+    .owa .owa_userMenuToggle { padding: 0 8px; gap: 4px; }
+
+    .owa #owa_header .owa_logo { padding-right: 4px; }
+
+    .owa .owa_navigation li a { padding: 0 6px; }
+
+    .owa .owa_userMenuName { display: none; }
+
+    .owa .owa_userMenuIcon { display: inline-block; font-size: 1.375rem; }
+}
+
+
+/* A phone. The bar is one row: the menu button, then help, the bell and the
+ * account, each a 44px target. */
+@media (max-width: 600px) {
+
+    .owa #owa_header { padding: 4px 4px; }
+
+    .owa #owa_header .owa_logo img { height: 28px; }
+
+    .owa .owa_navigation li a { padding: 0 5px; font-size: 0.875rem; }
+
+    .owa .owa_helpMenu { margin-right: 4px; }
+
+    .owa .owa_notificationBell { margin-right: 12px; }
+
+    .owa .owa_notificationBadge { right: -10px; }
+
+    .owa .owa_userMenuToggle { padding: 0 4px; }
+
+    .owa .owa_userMenuCaret { display: none; }
+}
+
+/* A finger's target: the header's buttons 44px square on a phone or a touch screen. */
+@media (max-width: 600px), (pointer: coarse) {
+
+    .owa .owa_helpMenuToggle,
+    .owa .owa_notificationToggle { width: 44px; height: 44px; line-height: 44px; }
+
+    .owa .owa_userMenuToggle { min-width: 44px; height: 44px; justify-content: center; }
+}
+
+/* With reduced motion, a settings group's arrow turns at once. */
+@media (prefers-reduced-motion: reduce) {
+    .owa-settingsGroup > summary::before,
+    .owa-tagScreen__classic > summary::before {
+        transition: none;
+    }
 }

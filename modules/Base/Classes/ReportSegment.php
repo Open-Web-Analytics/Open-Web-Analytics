@@ -1,22 +1,6 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
-
 /**
  * A segment: WHICH people a report is drawn for.
  *
@@ -26,12 +10,12 @@ namespace OWA\Module\Base\Classes;
  * report is then drawn over everything those subjects did. It is deliberately
  * not a filter on the report's own rows, and the difference is not academic.
  *
- * Constraining a funnel's own rows with `medium==organic-search` would drop
+ * Constraining a funnel's own rows with `medium==organic` would drop
  * every step a subject reached on some other medium, and the funnel would
  * collapse for reasons that have nothing to do with the funnel. Constraining a
- * domstream list the same way would hide recordings made by exactly the people
- * the segment asked for. GA's segments pick the users and then show all of
- * their activity; this does the same.
+ * list of a visitor's activity the same way would hide exactly the activity of
+ * the people the segment asked for. So a segment picks the users and then shows all of
+ * their activity.
  *
  * WHY IT RUNS THROUGH ResultSetManager
  *
@@ -44,8 +28,6 @@ namespace OWA\Module\Base\Classes;
  * It also means a segment accepts exactly the constraints every other report
  * does: validated against the registry, resolved through the same joins, and
  * refused the same way when a name does not exist.
- *
- * @since owa 1.8.0
  */
 class ReportSegment {
 
@@ -61,9 +43,8 @@ class ReportSegment {
     /**
      * Dimension groups the picker does not offer.
      *
-     * `site`: the report is already scoped to one site, and the site filter in
-     * the report chrome is where that is chosen. Offering siteId here is either
-     * redundant or a way to ask for a contradiction.
+     * `site` IS offered: a report is of a Property, so "the people seen on this
+     * Profile" is a segment worth asking for.
      *
      * `time`: the reporting period already bounds the report, and a date inside
      * the SEGMENT means something almost nobody intends -- the segment selects
@@ -71,39 +52,59 @@ class ReportSegment {
      * their activity across the whole period. It reads like "the report for
      * that day" and is not.
      */
-    const EXCLUDED_GROUPS = array( 'site', 'time' );
+    const EXCLUDED_GROUPS = [ 'time' ];
 
     /** The dimension that names each kind of subject. */
-    const SUBJECT_DIMENSIONS = array(
-        'visitor' => 'visitorId',
+    const SUBJECT_DIMENSIONS = [
+        'visitor' => 'clientId',
         'session' => 'sessionId',
-    );
+    ];
 
-    private $siteId;
+    /** @var string */
+    private $propertyId;
+    /** @var string|null a period name */
     private $period;
+    /** @var string|null yyyymmdd */
     private $startDate;
+    /** @var string|null yyyymmdd */
     private $endDate;
+    /** @var string */
     private $constraints;
 
-    /** Why the segment selected nobody, when that was a refusal rather than a result. */
+    /** @var string|null Why the segment selected nobody, when that was a refusal rather than a result. */
     private $error = null;
 
-    public function __construct( $siteId, $period, $startDate, $endDate, $constraints = '' ) {
+    /**
+     * @param string      $propertyId  the Property the report is of
+     * @param string|null $period      a period name
+     * @param string|null $startDate   yyyymmdd
+     * @param string|null $endDate     yyyymmdd
+     * @param string      $constraints the constraint string, as it travels on the URL
+     */
+    public function __construct( $propertyId, $period, $startDate, $endDate, $constraints = '' ) {
 
-        $this->siteId      = $siteId;
+        $this->propertyId  = (string) $propertyId;
         $this->period      = $period;
         $this->startDate   = $startDate;
         $this->endDate     = $endDate;
         $this->constraints = (string) $constraints;
     }
 
-    /** Whether the reader has actually asked for a segment. */
+    /**
+     * Whether the reader has actually asked for a segment.
+     *
+     * @return bool
+     */
     public function isApplied() {
 
         return $this->constraints !== '';
     }
 
-    /** The constraint string, as it travels on the URL. */
+    /**
+     * The constraint string, as it travels on the URL.
+     *
+     * @return string
+     */
     public function getConstraints() {
 
         return $this->constraints;
@@ -128,57 +129,38 @@ class ReportSegment {
      * The authority is the reporting stack, not a list written out here: a list
      * of our own would offer names the segment then refuses.
      *
-     * Taken from an AGGREGATE-ONLY query -- asking for a metric with no
-     * dimensions still comes back carrying the full related-dimension and
-     * related-metric lists, and costs one aggregate rather than a group-by over
-     * every visitor in the period.
+     * The query layer's own lists (ResultSetManager::relatedDimensions(),
+     * relatedMetrics()), from the registry for this Property: no query.
      *
-     * @return array {dimensions, metrics} in the shape the picker reads
+     * @return array{dimensions: array<mixed>, metrics: array<mixed>} in the shape the picker reads
      */
     public function options() {
 
-        $empty = array( 'dimensions' => array(), 'metrics' => array() );
-
-        /*
-         * No period, no query. A report normally always has one, but its
-         * controller is also constructed directly -- by the registry contract
-         * test, and by anything checking a route -- and a picker is decoration:
-         * it must never be the reason a report cannot render.
-         */
-        if ( ! $this->period && ! ( $this->startDate && $this->endDate ) ) {
-
-            return $empty;
-        }
-
         $rsm = new ResultSetManager;
-
-        $rsm->metrics = $rsm->metricsStringToArray( 'visits' );
-        $rsm->setSiteId( $this->siteId );
-        $rsm->setTimePeriod( $this->period, $this->startDate, $this->endDate );
-        $rsm->setLimit( 1 );
+        $rsm->setPropertyId( $this->propertyId );
 
         try {
 
-            $rs = $rsm->getResults();
+            $dimensions = $rsm->relatedDimensions();
+            $metrics    = $rsm->relatedMetrics();
 
         } catch ( \Throwable $e ) {
 
+            // A picker is decoration: it must never be the reason a report cannot render.
             \OWA\Core\CoreAPI::notice( 'Could not build segment filter options: ' . $e->getMessage() );
 
-            return $empty;
+            return [ 'dimensions' => [], 'metrics' => [] ];
         }
-
-        $dimensions = (array) ( $rs->relatedDimensions ?? array() );
 
         foreach ( self::EXCLUDED_GROUPS as $group ) {
 
             unset( $dimensions[ $group ] );
         }
 
-        return array(
+        return [
             'dimensions' => $dimensions,
-            'metrics'    => (array) ( $rs->relatedMetrics ?? array() ),
-        );
+            'metrics'    => $metrics,
+        ];
     }
 
     /**
@@ -197,7 +179,7 @@ class ReportSegment {
      * than an error.
      *
      * @param string $scope visitor|session
-     * @return array|null
+     * @return list<mixed>|null
      */
     public function subjects( $scope ) {
 
@@ -214,12 +196,14 @@ class ReportSegment {
 
         $rsm = new ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( 'visits' );
+        $rsm->metrics = $rsm->metricsStringToArray( 'sessions' );
         $rsm->setDimensions( $rsm->dimensionsStringToArray( $dimension ) );
-        $rsm->setSiteId( $this->siteId );
+        $rsm->setPropertyId( $this->propertyId );
         $rsm->setTimePeriod( $this->period, $this->startDate, $this->endDate );
         $rsm->setConstraints( $rsm->constraintsStringToArray( $this->constraints ) );
-        $rsm->setLimit( self::LIMIT + 1 );
+        // One more than the cap, and no more: a page's limit reads ten pages
+        // ahead (ResultSetManager), 100,010 subjects into PHP to tell 10,001.
+        $rsm->setRowWindow( 0, self::LIMIT + 1 );
 
         $results = $rsm->getResults();
 
@@ -229,12 +213,12 @@ class ReportSegment {
 
             $this->error = implode( ' ', $results->request_errors );
 
-            return array();
+            return [];
         }
 
-        $ids = array();
+        $ids = [];
 
-        foreach ( (array) ( $results->resultsRows ?? array() ) as $row ) {
+        foreach ( (array) $results->resultsRows as $row ) {
 
             if ( isset( $row[ $dimension ]['value'] ) ) {
 
@@ -245,12 +229,15 @@ class ReportSegment {
         if ( count( $ids ) > self::LIMIT ) {
 
             $this->error = sprintf(
-                'This segment selects more than %s %ss. Narrow it -- a report drawn from '
-                . 'part of them would look complete and cover a fraction of the people in it.',
-                number_format( self::LIMIT ), $scope
+                $scope === 'session'
+                    ? \OWA\Core\CoreAPI::t( 'This segment selects more than %s sessions. Narrow it -- a report drawn from '
+                        . 'part of them would look complete and cover a fraction of the people in it.' )
+                    : \OWA\Core\CoreAPI::t( 'This segment selects more than %s visitors. Narrow it -- a report drawn from '
+                        . 'part of them would look complete and cover a fraction of the people in it.' ),
+                number_format( self::LIMIT )
             );
 
-            return array();
+            return [];
         }
 
         return $ids;
@@ -263,18 +250,18 @@ class ReportSegment {
      * so a report and one beside it cannot disagree about what "last thirty
      * days" means.
      *
-     * @return array|null
+     * @return array{start: int|string, end: int|string}|null
      */
     public function bounds() {
 
-        $timePeriod = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'timePeriod' );
+        $timePeriod = new \OWA\Module\Base\Classes\TimePeriod();
 
         if ( $this->startDate && $this->endDate ) {
 
-            $timePeriod->set( 'date_range', array(
+            $timePeriod->set( 'date_range', [
                 'startDate' => $this->startDate,
                 'endDate'   => $this->endDate,
-            ) );
+            ] );
 
         } elseif ( $this->period ) {
 
@@ -288,6 +275,6 @@ class ReportSegment {
         $start = $timePeriod->startDate->get( 'yyyymmdd' );
         $end   = $timePeriod->endDate->get( 'yyyymmdd' );
 
-        return ( $start && $end ) ? array( 'start' => $start, 'end' => $end ) : null;
+        return ( $start && $end ) ? [ 'start' => $start, 'end' => $end ] : null;
     }
 }

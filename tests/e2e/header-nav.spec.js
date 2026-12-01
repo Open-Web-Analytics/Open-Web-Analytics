@@ -9,12 +9,10 @@
  * to assistive technology are all runtime behaviour -- the markup alone says
  * none of it.
  *
- * And the spacing. The links used to be fixed-width boxes whatever their text,
- * so the gaps between the words were all different; that is a measurement, not
- * a class name.
+ * And the spacing, which is a measurement, not a class name.
  */
 const { test, expect } = require('@playwright/test');
-const { FIXTURE, loginAs } = require('./fixtures');
+const { FIXTURE, loginAs, adminLogin } = require('./fixtures');
 
 const toggle = '#owa_userMenuToggle';
 const panel  = '#owa_userMenuPanel';
@@ -28,10 +26,7 @@ test.describe('the top bar', () => {
     });
 
     /**
-     * The greeting is gone.
-     *
-     * "Hi, <name> !" spent the widest part of the bar saying hello. The name is
-     * the control now, so there is nothing left to greet with.
+     * No greeting: the name is the control.
      */
     test('there is no greeting, and the name is a control', async ({ page }) => {
         await expect(page.locator('#owa_header')).not.toContainText('Hi,');
@@ -105,37 +100,51 @@ test.describe('the top bar', () => {
     });
 
     /**
-     * WHAT THE BAR OFFERS.
-     *
-     * "Reporting" is Analytics. Documentation and Report a Bug are no longer
-     * here: both leave the application for GitHub, so they moved into the help
-     * menu rather than spending half the bar navigating away from it.
+     * WHAT THE BAR OFFERS: no sections. The report sections and Settings are
+     * the rail (nav_shell.php); Documentation, Report a Bug and Donate leave
+     * the application, so they are in the help menu.
      */
-    test('the bar offers Analytics, Settings and Donate', async ({ page }) => {
-        expect(await page.locator('.owa_navigation li a').allInnerTexts())
-            .toEqual(['Analytics', 'Settings', 'Donate']);
+    test('the bar has no section links', async ({ page }) => {
+        await expect(page.locator('#owa_header .owa_navigation')).toHaveCount(0);
+        await expect(page.locator('#owa_header').getByRole('link', { name: 'Settings' })).toHaveCount(0);
+        await expect(page.locator('.owa_rail').getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+    });
 
-        // Analytics still goes where Reporting went: base.reportingHome, which
-        // resolves to the dashboard, so the landing page is what to assert.
-        await page.locator('.owa_navigation li a', { hasText: 'Analytics' }).click();
-        await page.waitForLoadState('networkidle');
+    /**
+     * The icons are drawn in Font Awesome, from the woff2 files the build ships.
+     *
+     * A face whose file is missing still leaves the icon's font-family set; only
+     * the browser knows the file failed. The regular face (far) is loaded by
+     * hand because the bar draws only solid icons.
+     */
+    test('the icons are drawn in Font Awesome, and both faces load', async ({ page }) => {
+        const icon = page.getByRole('button', { name: 'Help' }).locator('i');
 
-        expect(page.url()).toContain('reportId=dashboard');
-        await expect(page.locator('.owa_reportTitle')).toContainText('Dashboard');
+        await expect(icon).toBeVisible();
+        expect(await icon.evaluate((el) => getComputedStyle(el).fontFamily))
+            .toContain('Font Awesome 5 Free');
+
+        const faces = await page.evaluate(async () => {
+            await document.fonts.ready;
+            for (const weight of ['400', '900']) {
+                await document.fonts.load(`${weight} 16px "Font Awesome 5 Free"`).catch(() => null);
+            }
+            return [...document.fonts]
+                .filter((f) => f.family.replace(/"/g, '') === 'Font Awesome 5 Free')
+                .map((f) => `${f.weight} ${f.status}`)
+                .sort();
+        });
+
+        expect(faces).toEqual(['400 loaded', '900 loaded']);
     });
 
     /**
      * EVERYTHING SITS ON THE LOGO'S CENTRE LINE.
      *
-     * Every item in this header is floated, and a float takes its own height
-     * and sits at the top of the content box -- so the logo (55px), the links
-     * (36px) and the round buttons (40px) each started at the same top edge and
-     * ended in three different places, none of them centred on any other.
-     *
-     * Measured, because that is what the defect was: a class name cannot say
-     * whether two boxes share a centre line.
+     * Measured, because a class name cannot say whether two boxes share a
+     * centre line.
      */
-    test('the logo, the links and the buttons share one centre line', async ({ page }) => {
+    test('the logo and the buttons share one centre line', async ({ page }) => {
         const middles = await page.evaluate(() => {
             const mid = (selector) => {
                 const el = document.querySelector(selector);
@@ -151,7 +160,6 @@ test.describe('the top bar', () => {
 
             return {
                 logo: mid('.owa_logo'),
-                link: mid('.owa_navigation li a'),
                 help: mid('.owa_helpMenu'),
                 account: mid('.owa_userMenu'),
                 bell: mid('.owa_notificationBell'),
@@ -184,7 +192,7 @@ test.describe('the top bar', () => {
         await expect(page.locator('#owa_helpMenuPanel')).toBeVisible();
 
         expect(await page.locator('#owa_helpMenuPanel a').allInnerTexts())
-            .toEqual(['Documentation', 'Report a Bug', 'GitHub']);
+            .toEqual(['Documentation', 'Report a Bug', 'GitHub', 'Donate']);
 
         // They leave the application, so they open away from it.
         for (const link of await page.locator('#owa_helpMenuPanel a').all()) {
@@ -333,8 +341,7 @@ test.describe('the top bar', () => {
          *
          * Documentation is the thing an anonymous reader is most likely to
          * want, and every destination in this menu is a public GitHub URL, so
-         * none of it depends on having a session. It used to sit inside the
-         * signed-in branch and vanish with the rest of the account chrome.
+         * none of it depends on having a session.
          */
         test('help is still offered, and still opens', async ({ page }) => {
             await page.goto(`?owa_do=base.error&owa_siteId=${FIXTURE.siteId}`,
@@ -346,7 +353,7 @@ test.describe('the top bar', () => {
 
             await expect(page.locator('#owa_helpMenuPanel')).toBeVisible();
             expect(await page.locator('#owa_helpMenuPanel a').allInnerTexts())
-                .toEqual(['Documentation', 'Report a Bug', 'GitHub']);
+                .toEqual(['Documentation', 'Report a Bug', 'GitHub', 'Donate']);
         });
 
         /*
@@ -359,48 +366,135 @@ test.describe('the top bar', () => {
          */
     });
 
-    /**
-     * THE LINKS ARE SPACED BY ONE RULE.
-     *
-     * Every link was a 9em box whatever its text, so "Donate" sat marooned in
-     * the middle of a wide one while "Documentation" filled its own -- the gaps
-     * between the words were all different widths. Sized by their text with one
-     * padding value, the gaps are equal and the widths are not.
-     */
-    test('the nav links are evenly spaced and sized by their text', async ({ page }) => {
-        const geometry = await page.evaluate(() => {
-            const links = [...document.querySelectorAll('.owa_navigation li a')];
-            const gaps  = [];
+    /** The Property chooser is in the bar, right of the logo and left of the controls. */
+    test('the Property chooser sits between the logo and the controls', async ({ page }) => {
+        const x = await page.evaluate(() => ({
+            logo: document.querySelector('.owa_logo').getBoundingClientRect().right,
+            chooser: document.querySelector('#owa_header #owa_siteControl')?.getBoundingClientRect(),
+            nav: document.querySelector('.owa_helpMenu').getBoundingClientRect().left,
+            inRail: !!document.querySelector('.owa_railSiteControl #owa_siteControl'),
+        }));
 
-            for (let i = 1; i < links.length; i++) {
-                gaps.push(Math.round(links[i].getBoundingClientRect().left -
-                                     links[i - 1].getBoundingClientRect().right));
-            }
+        expect(x.chooser, 'no chooser in the header').toBeTruthy();
+        expect(x.inRail).toBe(false);
+        expect(x.chooser.left).toBeGreaterThanOrEqual(x.logo);
+        expect(x.chooser.right).toBeLessThanOrEqual(x.nav + 1);
+    });
+
+    /** A thin rule directly right of the logo, three quarters of the bar's height. */
+    test('a separator stands right of the logo', async ({ page }) => {
+        const rule = await page.evaluate(() => {
+            const el   = document.querySelector('.owa_headerRule');
+            const css  = getComputedStyle(el, '::before');
+            const box  = el.getBoundingClientRect();
+            const logo = document.querySelector('.owa_logo').getBoundingClientRect();
+            const next = document.querySelector('#owa_header #owa_siteControl').getBoundingClientRect();
 
             return {
-                count: links.length,
-                gaps,
-                widths: links.map((l) => Math.round(l.getBoundingClientRect().width)),
+                width: parseFloat(css.width),
+                ratio: parseFloat(css.height) / box.height,
+                between: logo.right <= box.left + 1 && box.right <= next.left,
             };
         });
 
-        expect(geometry.count).toBeGreaterThan(2);
+        expect(rule.width).toBe(1);
+        expect(rule.ratio).toBeCloseTo(0.75, 2);
+        expect(rule.between).toBe(true);
+    });
+});
 
-        // One gap, repeated.
-        expect(new Set(geometry.gaps).size).toBe(1);
+/**
+ * The footer: "Open Web Analytics version <n>", right-aligned, in place of the
+ * two "Web Analytics powered by Open Web Analytics" links. The version only for
+ * a signed-in user; this footer also draws on screens a visitor can reach.
+ */
+test.describe('the footer', () => {
 
-        // ...and the boxes are NOT all one width, which is what says they are
-        // sized by their text rather than by a fixed em value.
-        expect(new Set(geometry.widths).size).toBeGreaterThan(1);
+    const footerText = async (page) => (await page.locator('.owa_footer').innerText()).trim();
+
+    test('names the product and its version, right-aligned', async ({ page }) => {
+        await adminLogin(page);
+        await page.goto(`?owa_do=base.reportingHome&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
+
+        const footer = page.locator('.owa_footer');
+
+        expect(await footerText(page)).toMatch(/^Open Web Analytics version \S+$/);
+        await expect(footer.locator('a')).toHaveCount(0);
+        await expect(footer).toHaveCSS('text-align', 'right');
     });
 
     /**
-     * The last item used to be an unclosed <LI>, which nested the rest of the
-     * bar inside it.
+     * On a page with the left navigation, the footer is at the foot of the
+     * content column, so the navigation's cell runs to the end of the page and
+     * the navigation is not pushed up under the header at the end of a scroll.
      */
-    test('every nav item is closed', async ({ page }) => {
-        const nested = await page.locator('.owa_navigation li li').count();
+    for (const [name, url] of [
+        ['a report', `?owa_do=base.report&owa_reportId=pages&owa_siteId=${FIXTURE.siteId}&owa_period=last_thirty_days`],
+        ['a settings screen', `?owa_do=base.myProfile&owa_siteId=${FIXTURE.siteId}`],
+    ]) {
+        test(`is in the content column on ${name}, not under the navigation`, async ({ page }) => {
+            await adminLogin(page);
+            await page.goto(url, { waitUntil: 'networkidle' });
 
-        expect(nested).toBe(0);
+            const footer = page.locator('.owa_footer');
+            await expect(footer).toHaveCount(1);
+
+            const where = await footer.evaluate((el) => ({
+                inNavCell: !!el.closest('.owa_reportLeftNavColumn'),
+                inTable: !!el.closest('td'),
+                left: el.getBoundingClientRect().left,
+                rail: document.querySelector('#owa_reportNavRail').getBoundingClientRect().right,
+            }));
+            expect(where.inTable).toBe(true);
+            expect(where.inNavCell).toBe(false);
+            expect(where.left).toBeGreaterThanOrEqual(where.rail - 1);
+        });
+    }
+
+    test('is below the page on a screen without the navigation', async ({ page }) => {
+        await adminLogin(page);
+        await page.goto(`?owa_do=base.error&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
+
+        await expect(page.locator('.owa_footer')).toHaveCount(1);
+        expect(await page.locator('.owa_footer').evaluate((el) => !!el.closest('td'))).toBe(false);
+    });
+
+    test.describe('signed out', () => {
+
+        test.use({ storageState: { cookies: [], origins: [] } });
+
+        test('names the product without its version', async ({ page }) => {
+            await page.goto(`?owa_do=base.error&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
+
+            expect(await footerText(page)).toBe('Open Web Analytics');
+        });
+    });
+});
+
+/**
+ * A page's messages sit above its content column, not across the page.
+ *
+ * Above the whole page they pushed the left navigation down by their own height,
+ * so a save moved the menu someone was about to use.
+ */
+test.describe('messages and the left navigation', () => {
+
+    test('a status message after a save is in the content column, and the nav starts at the top', async ({ page }) => {
+        await adminLogin(page);
+        await page.goto(`?owa_do=base.profileSettings&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'networkidle' }),
+            page.locator('input[type="submit"][value="Save Settings"]').click(),
+        ]);
+
+        const status = page.locator('.owa_hierarchyContent .status');
+        await expect(status).toHaveCount(1);
+
+        const nav = await page.locator('.owa_reportLeftNavColumn').boundingBox();
+        const content = await page.locator('.owa_hierarchyContent').boundingBox();
+        const banner = await status.boundingBox();
+
+        expect(Math.abs(nav.y - content.y), 'the nav and the content start together').toBeLessThan(2);
+        expect(banner.x, 'the banner is in the content column').toBeGreaterThanOrEqual(content.x - 1);
     });
 });

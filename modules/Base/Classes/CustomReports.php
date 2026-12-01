@@ -1,22 +1,6 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
-
 /**
  * Custom reports: storing them, listing them, and deciding what may be stored.
  *
@@ -55,7 +39,14 @@ namespace OWA\Module\Base\Classes;
  * and it means the author is told at the moment they can still fix it, rather
  * than being handed a report that is broken every time it is opened.
  *
- * @since owa 1.8.0
+ *
+ * A definition, and each widget in it, is decoded JSON: key => value of any
+ * type, checked where it is read. A Report is a stored row with its
+ * definition decoded (hydrate()); the roster adds is_favorite.
+ *
+ * @phpstan-type Definition array<string, mixed>
+ * @phpstan-type Report array<string, mixed>
+ * @phpstan-type SaveResult array{ok: bool, id: string, error: string}
  */
 class CustomReports {
 
@@ -71,11 +62,13 @@ class CustomReports {
      * How many metrics one query may ask for.
      *
      * A limit on READABILITY as much as on cost. A metric-boxes widget draws a
-     * box per metric and a trend draws a box per metric under its chart, so
-     * beyond about four they stop fitting a row and the widget reads as a wall
-     * of numbers. Every metric is also another aggregate in the query.
+     * box per metric and a trend draws a box per metric with its chart; a row
+     * of boxes wider than the screen scrolls sideways (owa.kpibox.js), so the
+     * limit is where a row stops being one glance -- six, the most a shipped
+     * report's trend draws -- not where it stops fitting. Every metric is also
+     * another aggregate in the query.
      */
-    const MAX_METRICS = 4;
+    const MAX_METRICS = 6;
 
     /**
      * How many dimensions one query may group by.
@@ -88,16 +81,15 @@ class CustomReports {
     const MAX_DIMENSIONS = 4;
 
     /**
-     * The widget types the builder offers.
+     * How many dimensions a full-width table may group by (FULL_WIDTH_TYPES).
      *
-     * A SUBSET of what the renderer can draw, and deliberately so. The others
-     * exist to serve one shipped report each -- report-links needs a list of
-     * report ids, heatmap-link needs a document, the badge widgets need a
-     * particular dimension in a particular column -- so offering them would be
-     * offering configurations that mostly cannot be made to work.
-     *
-     * Keys are what a definition says; values are what a person is shown.
+     * More than MAX_DIMENSIONS because a list is the one widget for which
+     * near-unique rows are the point: Latest Visits groups by seven -- when,
+     * from where, by what route -- to list visits one per row. A card or a
+     * chart grouped that way answers nothing; a table of rows reads as rows.
      */
+    const FULL_WIDTH_MAX_DIMENSIONS = 8;
+
     /**
      * The visualizations, and the controller each resolves to.
      *
@@ -105,9 +97,9 @@ class CustomReports {
      * Only the funnel exists today, which is why the type is asked for at all
      * -- a single hardcoded kind would not need naming.
      */
-    const VISUALIZATION_TYPES = array(
+    const VISUALIZATION_TYPES = [
         'funnel' => 'Funnel',
-    );
+    ];
 
     /**
      * One line about each visualization, shown where the kind is chosen.
@@ -118,23 +110,55 @@ class CustomReports {
      * choice it says what the choice IS, and with two it will be what separates
      * them. Kept beside VISUALIZATION_TYPES so the two cannot drift.
      */
-    const VISUALIZATION_TYPE_HINTS = array(
+    const VISUALIZATION_TYPE_HINTS = [
         'funnel' => 'How many people reached each step of a path, in order, and where they left.',
-    );
+    ];
 
     /** A picture of each kind, in the Font Awesome 5 set the chrome loads. */
-    const VISUALIZATION_TYPE_ICONS = array(
+    const VISUALIZATION_TYPE_ICONS = [
         'funnel' => 'fas fa-filter',
-    );
+    ];
 
-    const WIDGET_TYPES = array(
+    /**
+     * The widget types the builder offers.
+     *
+     * A SUBSET of what the renderer can draw, and deliberately so. The others
+     * exist to serve one shipped report each -- report-links needs a list of
+     * report ids, heatmap-link needs a document, the badge widgets need a
+     * particular dimension in a particular column -- so offering them would be
+     * offering configurations that mostly cannot be made to work.
+     *
+     * Keys are what a definition says; values are what a person is shown.
+     *
+     * `pie` draws ranked share bars now (OWA.shareChart). The key stays, since
+     * saved reports and shipped definitions name it.
+     */
+    const WIDGET_TYPES = [
         'grid'          => 'Table',
         'grid-card'     => 'Table card',
-        'pie'           => 'Pie chart',
+        'pie'           => 'Share chart',
         'trend'         => 'Trend chart',
         'trend-card'    => 'Trend card',
         'metric-boxes'  => 'Info boxes',
-    );
+    ];
+
+    /**
+     * The keys a saved report's widget may use: what the builder writes and
+     * report_widgets.php reads. A save with any other is refused
+     * (widgetError()); a stored report is drawn without it (drawable()).
+     */
+    const WIDGET_KEYS = [
+        'type', 'id', 'container', 'title', 'showTitle', 'query', 'colspan', 'rowspan',
+        'chartMetric', 'metricSets', 'more', 'link', 'links', 'constraints', 'ownConstraints',
+        'compare', 'valueLabels', 'formatters', 'rowActions', 'excludeColumns', 'boxWidth',
+        'showMetricBoxes', 'showBreakdownGrid', 'breakdownRows', 'plotGridRows', 'pagePath',
+    ];
+
+    /**
+     * A box width (boxWidth) as a CSS length: a positive number in one of
+     * these units, at most the bound beside it.
+     */
+    const BOX_WIDTH_UNITS = [ 'px' => 2000, '%' => 100, 'em' => 100, 'rem' => 100, 'vw' => 100, 'vh' => 100 ];
 
     /**
      * One line about each type, shown where the type is chosen.
@@ -144,14 +168,14 @@ class CustomReports {
      * "Table card" says nothing about which to reach for. Kept beside
      * WIDGET_TYPES rather than in the template so the two cannot drift.
      */
-    const WIDGET_TYPE_HINTS = array(
+    const WIDGET_TYPE_HINTS = [
         'grid'          => 'A full-width table. Several metrics and dimensions, and the reader can regroup and filter it.',
         'grid-card'     => 'A narrow table of one metric by one dimension. No controls; its rows can link to the report that details them.',
-        'pie'           => 'Share of one metric across the values of one dimension.',
-        'trend'         => 'One metric over time, as a chart. Always by date.',
-        'trend-card'    => 'A half-width version: its totals sit above the chart, it cannot be broken out by a dimension, and it names its own metrics.',
+        'pie'           => 'Each value of one dimension as its share of one metric, ranked, with the rest as Other.',
+        'trend'         => 'One metric over time as a chart, with a box per metric under it. Always by date; a dimension added to it draws a line per value.',
+        'trend-card'    => 'A half-width trend chart: its totals sit above the chart, it cannot be broken out by a dimension, and it names its own metrics.',
         'metric-boxes'  => 'Totals for the period, one box per metric.',
-    );
+    ];
 
     /**
      * A picture of each type, for the screen where one is chosen.
@@ -161,14 +185,14 @@ class CustomReports {
      * faster than either the name or the sentence does, which matters most on
      * the two that are nearly the same word: a full table and a card.
      */
-    const WIDGET_TYPE_ICONS = array(
+    const WIDGET_TYPE_ICONS = [
         'grid'          => 'fas fa-table',
         'grid-card'     => 'fas fa-list-alt',
-        'pie'           => 'fas fa-chart-pie',
+        'pie'           => 'fas fa-chart-bar',
         'trend'         => 'fas fa-chart-area',
         'trend-card'    => 'fas fa-chart-line',
         'metric-boxes'  => 'fas fa-th-large',
-    );
+    ];
 
     /**
      * Types whose first dimension is not the author's to choose, and what it is.
@@ -180,34 +204,19 @@ class CustomReports {
      *
      * It may carry ONE more dimension, and that one IS the author's: its values
      * become the lines, so `visits` by `medium` is a line per medium over the
-     * filled total. See TIME_DIMENSIONS for what may not be that second one.
+     * filled total. See timeDimensions() for what may not be that second one.
      *
      * metric-boxes is deliberately NOT here: its boxes are totals, so it needs
      * no grouping, but a hand-written one that has some is not wrong and is not
      * refused.
      */
-    const FIXED_DIMENSIONS = array(
+    const FIXED_DIMENSIONS = [
         'trend'      => 'date',
         'trend-card' => 'date',
-    );
-
-    /**
-     * The dimensions that measure TIME.
-     *
-     * A trend's x axis is one of these, so none of them can also be the thing
-     * it is broken down by -- a trend of visits by month, over months, is not a
-     * chart anybody meant to ask for.
-     *
-     * Named rather than derived from the registry's `time` family, because the
-     * family is a grouping in the interface and this is a rule about what a
-     * chart can plot. They are the same list today and may diverge.
-     */
-    const TIME_DIMENSIONS = array(
-        'date', 'day', 'month', 'year', 'dayofweek', 'dayofyear', 'weekofyear',
-    );
+    ];
 
     /** How many dimensions a widget of this type may group by, in total. */
-    const FIXED_DIMENSION_EXTRA = array(
+    const FIXED_DIMENSION_EXTRA = [
         // One breakdown beyond the date: its values are the lines.
         'trend' => 1,
 
@@ -218,7 +227,7 @@ class CustomReports {
          * be a trend that had been made too small to read.
          */
         'trend-card' => 0,
-    );
+    ];
 
     /**
      * The two table widgets, and why there are two of them.
@@ -235,7 +244,34 @@ class CustomReports {
      * The size and the controls have to be decided together, so the type
      * decides both: a grid cannot be narrowed and a card cannot be widened.
      */
-    const FULL_WIDTH_TYPES = array( 'grid' );
+    const FULL_WIDTH_TYPES = [ 'grid' ];
+
+    /**
+     * The width the editor adds a new widget of each type at, out of
+     * ReportGrid::COLUMNS. Half a row for the narrow kinds, so two sit side
+     * by side; the rest are full width.
+     *
+     * Only for a NEW widget. A widget with no colspan stored renders at
+     * ReportGrid::defaultColspan(), which shipped definitions rely on.
+     */
+    const NEW_WIDGET_COLSPANS = [
+        'grid-card'  => 6,
+        'pie'        => 6,
+        'trend-card' => 6,
+    ];
+
+    /** The widths the editor offers, out of ReportGrid::COLUMNS, and their names. */
+    const WIDTHS = [ 4 => 'Third', 6 => 'Half', 8 => 'Two thirds', 12 => 'Full' ];
+
+    /** The heights the editor offers, in rows, and their names. */
+    const HEIGHTS = [ 1 => 'Short', 2 => 'Tall' ];
+
+    /**
+     * Types that show totals rather than a breakdown, so the editor asks for no
+     * dimensions. Unlike FIXED_DIMENSIONS this is only about the form: a
+     * hand-written metric-boxes widget with dimensions is not refused.
+     */
+    const UNGROUPED_TYPES = [ 'metric-boxes' ];
 
     /**
      * Widget types that take exactly one metric and exactly one dimension.
@@ -254,7 +290,7 @@ class CustomReports {
      * Every other type either draws all the metrics it is given (info boxes, a
      * trend's boxes) or ranks by whatever it has, so a set works for them.
      */
-    const SINGLE_FIELD_TYPES = array( 'grid-card', 'pie' );
+    const SINGLE_FIELD_TYPES = [ 'grid-card', 'pie' ];
 
     /**
      * Widget types that draw exactly one metric AND may not inherit a set.
@@ -266,13 +302,13 @@ class CustomReports {
      * chartMetric -- while a card or a pie has nowhere to put a second metric
      * and no way to choose between them.
      */
-    const SINGLE_METRIC_TYPES = array( 'grid-card', 'pie' );
+    const SINGLE_METRIC_TYPES = [ 'grid-card', 'pie' ];
 
     /**
      * Types that must name their own metrics, because a set is not an answer.
      *
-     * A report METRIC SET is a property of the SITE -- site usage, e-commerce,
-     * a group of goals -- and a widget that inherits one is saying "however
+     * A report METRIC SET is a property of the SITE -- site usage, e-commerce
+     * -- and a widget that inherits one is saying "however
      * this report is being measured". That is right for a trend, whose boxes
      * are the set made visible.
      *
@@ -286,7 +322,7 @@ class CustomReports {
      * stronger way: a card and a pie draw EXACTLY one metric, which no set can
      * supply. Named together so the reason is in one place.
      */
-    const OWN_METRIC_TYPES = array( 'grid-card', 'pie', 'trend-card' );
+    const OWN_METRIC_TYPES = [ 'grid-card', 'pie', 'trend-card' ];
 
     /**
      * Types that draw one metric as a chart and must be told which.
@@ -296,7 +332,7 @@ class CustomReports {
      * JavaScript, which is the copy that does not get updated when a type is
      * added -- and the symptom is a chart with no line rather than an error.
      */
-    const CHART_TYPES = array( 'trend', 'trend-card', 'pie' );
+    const CHART_TYPES = [ 'trend', 'trend-card', 'pie' ];
 
     /**
      * The link template a widget's rows may carry, in full.
@@ -317,7 +353,67 @@ class CustomReports {
      */
     const MORE_LABEL = 'View Full Report »';
 
-    /** How many metrics a widget of this type may ask for. */
+    /**
+     * A widget's "more" link label as shown: MORE_LABEL, which a saved widget
+     * holds when its author kept the default, in the locale in use; any
+     * other label as its author wrote it.
+     *
+     * @param  string $label
+     * @return string
+     */
+    public static function shownMoreLabel( $label ) {
+
+        return (string) $label === self::MORE_LABEL ? \OWA\Core\Strings::translate( self::MORE_LABEL ) : (string) $label;
+    }
+
+    /**
+     * A VALUE_TABLES constant's values in the locale in use (Strings::VALUE_TABLES).
+     *
+     * @param  array<int|string, string> $table  e.g. self::WIDGET_TYPES
+     * @return array<int|string, string>
+     */
+    public static function translatedTable( array $table ) {
+
+        return array_map( static function ( $value ) { return \OWA\Core\Strings::translate( $value ); }, $table );
+    }
+
+    /**
+     * The dimensions that measure TIME: every registered dimension in the
+     * `time` family.
+     *
+     * A trend's x axis is one of these, so none of them can also be the thing
+     * it is broken down by -- a trend of visits by month, over months, is not a
+     * chart anybody meant to ask for.
+     *
+     * Read from the registry rather than kept as a list here, so a time
+     * dimension added there is refused here too.
+     *
+     * The modules' dimensions alone (no Property): a custom dimension is in
+     * the `custom` family, never `time`.
+     *
+     * @return string[]
+     */
+    public static function timeDimensions() {
+
+        $names = [];
+
+        foreach ( DimensionRegistry::forProperty( null )->all() as $name => $dimension ) {
+
+            if ( isset( $dimension['family'] ) && $dimension['family'] === 'time' ) {
+
+                $names[] = (string) $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * How many metrics a widget of this type may ask for.
+     *
+     * @param  string $type
+     * @return int
+     */
     public static function maxMetricsFor( $type ) {
 
         return in_array( (string) $type, self::SINGLE_METRIC_TYPES, true )
@@ -331,6 +427,9 @@ class CustomReports {
      * A fixed-dimension type does not choose its first one, so this answers
      * what it may add beyond it -- a trend chooses the one whose values become
      * its lines, and nothing else.
+     *
+     * @param  string $type
+     * @return int
      */
     public static function maxDimensionsFor( $type ) {
 
@@ -338,7 +437,12 @@ class CustomReports {
 
         if ( array_key_exists( $type, self::FIXED_DIMENSIONS ) ) {
 
-            return self::FIXED_DIMENSION_EXTRA[ $type ] ?? 0;
+            return self::FIXED_DIMENSION_EXTRA[ $type ];
+        }
+
+        if ( in_array( $type, self::FULL_WIDTH_TYPES, true ) ) {
+
+            return self::FULL_WIDTH_MAX_DIMENSIONS;
         }
 
         return in_array( $type, self::SINGLE_FIELD_TYPES, true )
@@ -357,11 +461,12 @@ class CustomReports {
      * column is what keeps a reader's choice from being SQL, the same rule the
      * reporting stack applies to every dimension and metric name.
      */
-    const ROSTER_SORTS = array(
+    const ROSTER_SORTS = [
         'name'    => 'name',
+        'type'    => 'report_type',
         'author'  => 'user_id',
         'updated' => 'last_updated_timestamp',
-    );
+    ];
 
     /** Ordered by when it changed, newest first: the useful default for a list. */
     const ROSTER_DEFAULT_SORT = 'updated';
@@ -373,10 +478,24 @@ class CustomReports {
      * put the reason next to the field that caused it and a test can ask the
      * same question without a request.
      *
-     * @param mixed $definition a decoded definition
+     * Against one Property's dimensions (Classes\DimensionRegistry): a report
+     * grouped by a custom dimension can be drawn only for a Property that has
+     * it applied. Without a Property, the modules' dimensions alone.
+     *
+     * @param mixed           $definition  a decoded definition
+     * @param string|null     $property_id the Property it is saved or drawn for
      * @return string
      */
-    public static function validate( $definition ) {
+    public static function validate( $definition, $property_id = null ) {
+
+        // The filters first: getDefinitionError() refuses a malformed one too,
+        // in a definition author's words rather than the builder's.
+        $error = is_array( $definition ) ? self::validateFilters( $definition, $property_id ) : '';
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
 
         // Everything the renderer already refuses: a missing title, an unknown
         // top-level key, a malformed widget list, an unknown formatter.
@@ -387,16 +506,22 @@ class CustomReports {
             return $error;
         }
 
-        $widgets = isset( $definition['widgets'] ) ? (array) $definition['widgets'] : array();
+        // Who may open a saved report is decided by mayView(), not by its definition.
+        if ( isset( $definition['capability'] ) ) {
+
+            return \OWA\Core\CoreAPI::t( 'A saved report cannot declare a capability.' );
+        }
+
+        $widgets = isset( $definition['widgets'] ) ? (array) $definition['widgets'] : [];
 
         if ( ! $widgets ) {
 
-            return 'a report needs at least one widget';
+            return \OWA\Core\CoreAPI::t( 'A report needs at least one widget.' );
         }
 
         if ( count( $widgets ) > self::MAX_WIDGETS ) {
 
-            return sprintf( 'a report may have at most %d widgets; this one has %d',
+            return sprintf( \OWA\Core\CoreAPI::t( 'A report has at most %d widgets; this one has %d.' ),
                 self::MAX_WIDGETS, count( $widgets ) );
         }
 
@@ -411,22 +536,22 @@ class CustomReports {
 
         foreach ( $widgets as $i => $widget ) {
 
-            $where = sprintf( 'widget %d', $i + 1 );
+            $where = sprintf( \OWA\Core\CoreAPI::t( 'Widget %d' ), $i + 1 );
 
             if ( ! is_array( $widget ) ) {
 
-                return $where . ' is not an object';
+                return sprintf( \OWA\Core\CoreAPI::t( '%s is not an object.' ), $where );
             }
 
             $type = isset( $widget['type'] ) ? (string) $widget['type'] : '';
 
             if ( ! isset( self::WIDGET_TYPES[ $type ] ) ) {
 
-                return sprintf( '%s names widget type "%s", which is not one that can be built. Choose one of: %s',
+                return sprintf( \OWA\Core\CoreAPI::t( '%s has an unknown widget type "%s". Types: %s.' ),
                     $where, $type, implode( ', ', array_keys( self::WIDGET_TYPES ) ) );
             }
 
-            $error = self::validateQuery( $widget, $where, $has_report_metrics );
+            $error = self::validateQuery( $widget, $where, $has_report_metrics, $property_id );
 
             if ( $error !== '' ) {
 
@@ -439,7 +564,7 @@ class CustomReports {
          * tab group, independent of any one widget. Same registry check -- an
          * unresolvable name here takes down every widget rather than one.
          */
-        $error = self::validateNames( $definition, 'metrics', 'metric', 'the report metric set' );
+        $error = self::validateNames( $definition, 'metrics', 'metric', \OWA\Core\CoreAPI::t( 'The report metric set' ), $property_id );
 
         if ( $error !== '' ) {
 
@@ -448,17 +573,7 @@ class CustomReports {
 
         $error = self::validateFieldCount(
             isset( $definition['metrics'] ) ? $definition['metrics'] : '',
-            self::MAX_METRICS, 'metrics', 'the report metric set',
-            'the boxes stop fitting a row and the numbers stop being readable' );
-
-        if ( $error !== '' ) {
-
-            return $error;
-        }
-
-        $error = self::validateCombination(
-            isset( $definition['metrics'] ) ? $definition['metrics'] : '',
-            '', '', 'the report metric set' );
+            self::MAX_METRICS, 'metrics', \OWA\Core\CoreAPI::t( 'The report metric set' ) );
 
         if ( $error !== '' ) {
 
@@ -469,29 +584,186 @@ class CustomReports {
     }
 
     /**
+     * Why a definition's widgets may not be saved: a key outside WIDGET_KEYS,
+     * or a boxWidth that is not a box width (isBoxWidth()); '' when they may.
+     * Asked on save only: a stored report is drawn without them (drawable()).
+     *
+     * @param  mixed $definition a decoded definition
+     * @return string
+     */
+    public static function widgetError( $definition ) {
+
+        foreach ( array_values( (array) ( is_array( $definition ) ? ( $definition['widgets'] ?? [] ) : [] ) ) as $i => $widget ) {
+
+            if ( ! is_array( $widget ) ) {
+
+                continue;
+            }
+
+            $where   = sprintf( \OWA\Core\CoreAPI::t( 'Widget %d' ), $i + 1 );
+            $unknown = array_values( array_diff( array_map( 'strval', array_keys( $widget ) ), self::WIDGET_KEYS ) );
+
+            if ( $unknown ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s has unknown keys: %2$s. A widget may use %3$s.' ),
+                    $where, implode( ', ', $unknown ), implode( ', ', self::WIDGET_KEYS ) );
+            }
+
+            if ( isset( $widget['boxWidth'] ) && ! self::isBoxWidth( $widget['boxWidth'] ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%s has a box width that is not a CSS length such as 150px or 20%%.' ), $where );
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * A stored definition as it is drawn: each widget without a key outside
+     * WIDGET_KEYS or a boxWidth that is not a box width, so the default
+     * applies. A report saved before these were refused still draws; one
+     * debug line says what was dropped.
+     *
+     * @param  array<mixed> $definition
+     * @return array<mixed>
+     */
+    public static function drawable( array $definition ) {
+
+        if ( ! isset( $definition['widgets'] ) || ! is_array( $definition['widgets'] ) ) {
+
+            return $definition;
+        }
+
+        $dropped = [];
+
+        foreach ( $definition['widgets'] as $i => $widget ) {
+
+            if ( ! is_array( $widget ) ) {
+
+                continue;
+            }
+
+            foreach ( array_keys( $widget ) as $key ) {
+
+                $bad = ! in_array( (string) $key, self::WIDGET_KEYS, true )
+                    || ( $key === 'boxWidth' && ! self::isBoxWidth( $widget[ $key ] ) );
+
+                if ( $bad ) {
+
+                    $dropped[] = sprintf( '%s.%s', is_int( $i ) ? $i + 1 : $i, $key );
+                    unset( $definition['widgets'][ $i ][ $key ] );
+                }
+            }
+        }
+
+        if ( $dropped ) {
+
+            \OWA\Core\CoreAPI::debug( sprintf( 'Custom report "%s": drawn without widget values it may not carry: %s',
+                (string) ( $definition['title'] ?? '' ), implode( ', ', $dropped ) ) );
+        }
+
+        return $definition;
+    }
+
+    /**
+     * Whether a value is a box width: a number and a unit of BOX_WIDTH_UNITS,
+     * above zero and at most the unit's bound. It is written into a style
+     * attribute, so nothing else is.
+     *
+     * @param  mixed $value
+     * @return bool
+     */
+    public static function isBoxWidth( $value ) {
+
+        if ( ! is_string( $value ) || ! preg_match( '/^(\d{1,4}(?:\.\d{1,2})?)(px|%|em|rem|vw|vh)$/D', $value, $m ) ) {
+
+            return false;
+        }
+
+        return (float) $m[1] > 0 && (float) $m[1] <= self::BOX_WIDTH_UNITS[ $m[2] ];
+    }
+
+    /** The settings a saved report may carry: the filter its every widget applies, as a shipped report's. */
+    const SETTINGS_KEYS = [ 'constraints' ];
+
+    /**
+     * A saved report's settings: only SETTINGS_KEYS, and its constraints by
+     * names that resolve.
+     *
+     * The renderer copies every settings key onto the report's view
+     * (ConfiguredReport::action()), which is right for a shipped definition
+     * and not for one a person posted: a key the view reads for something
+     * else -- its title actions, its header -- would be theirs to set, on a
+     * report others open.
+     *
+     * A constraint reads no parameter: a saved report declares none. It
+     * names a dimension, not a metric.
+     *
+     * @param Definition  $definition
+     * @param string|null $property_id whose dimensions; see validate()
+     * @return string
+     */
+    private static function validateSettings( array $definition, $property_id ) {
+
+        if ( ! isset( $definition['settings'] ) ) {
+
+            return '';
+        }
+
+        $unknown = array_diff( array_map( 'strval', array_keys( (array) $definition['settings'] ) ), self::SETTINGS_KEYS );
+
+        if ( $unknown ) {
+
+            return sprintf( \OWA\Core\CoreAPI::t( 'A saved report\'s settings take only %s; this one has %s.' ),
+                implode( ', ', self::SETTINGS_KEYS ), implode( ', ', $unknown ) );
+        }
+
+        $constraints = $definition['settings']['constraints'] ?? null;
+        $where       = \OWA\Core\CoreAPI::t( 'The report filter' );
+        $error       = self::constraintsProblem( $constraints, $where, $property_id );
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
+
+        // Dimensions only: the report's filter applies to every widget.
+        foreach ( (array) $constraints as $part ) {
+
+            if ( ! self::isDimension( (string) $part['dimension'], $property_id ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%s names "%s", which is not a dimension.' ), $where, $part['dimension'] );
+            }
+        }
+
+        return '';
+    }
+
+    /**
      * The names inside one widget's query.
      *
-     * @param array  $widget
+     * @param Definition $widget
      * @param string $where human-readable position, for the message
      * @param bool   $has_report_metrics whether the REPORT declares a metric
      *               set. Only a report that has one may carry a widget naming
      *               no metrics of its own; see the rule below.
+     * @param string|null $property_id whose dimensions; see validate()
      * @return string
      */
-    private static function validateQuery( array $widget, $where, $has_report_metrics = false ) {
+    private static function validateQuery( array $widget, $where, $has_report_metrics, $property_id ) {
 
-        $query = isset( $widget['query'] ) ? (array) $widget['query'] : array();
+        $query = isset( $widget['query'] ) ? (array) $widget['query'] : [];
 
         $type = isset( $widget['type'] ) ? (string) $widget['type'] : '';
 
-        foreach ( array(
-            array( 'metrics',    'metric' ),
-            array( 'dimensions', 'dimension' ),
-        ) as $pair ) {
+        foreach ( [
+            [ 'metrics',    'metric' ],
+            [ 'dimensions', 'dimension' ],
+        ] as $pair ) {
 
             list( $key, $kind ) = $pair;
 
-            $error = self::validateNames( $query, $key, $kind, $where );
+            $error = self::validateNames( $query, $key, $kind, $where, $property_id );
 
             if ( $error !== '' ) {
 
@@ -508,7 +780,7 @@ class CustomReports {
 
             $fixed  = self::FIXED_DIMENSIONS[ $type ];
             $listed = self::asNames( $query['dimensions'] ?? '' );
-            $label  = self::WIDGET_TYPES[ $type ] ?? $type;
+            $label  = \OWA\Core\Strings::translate( self::WIDGET_TYPES[ $type ] );
 
             /*
              * The FIRST one, because it is the x axis. Order is not
@@ -517,19 +789,24 @@ class CustomReports {
              */
             if ( ( $listed[0] ?? '' ) !== $fixed ) {
 
-                return sprintf(
-                    '%s is a %s, which is always over %s; this one starts with "%s".',
-                    $where, $label, $fixed, $listed ? $listed[0] : 'nothing' );
+                return $listed
+                    ? sprintf( \OWA\Core\CoreAPI::t( '%s is a %s, which is always over %s; this one starts with "%s".' ),
+                        $where, $label, $fixed, $listed[0] )
+                    : sprintf( \OWA\Core\CoreAPI::t( '%s is a %s, which is always over %s; this one names no dimension.' ),
+                        $where, $label, $fixed );
             }
 
             $extra = array_slice( $listed, 1 );
 
-            if ( count( $extra ) > ( self::FIXED_DIMENSION_EXTRA[ $type ] ?? 0 ) ) {
+            if ( count( $extra ) > self::FIXED_DIMENSION_EXTRA[ $type ] ) {
 
-                return sprintf(
-                    '%s is a %s: one metric over %s, optionally broken out by one '
-                  . 'dimension. This one names %d beyond the %s.',
-                    $where, $label, $fixed, count( $extra ), $fixed );
+                return self::FIXED_DIMENSION_EXTRA[ $type ] === 0
+                    ? sprintf(
+                        \OWA\Core\CoreAPI::t( '%s is a %s: one metric over %s and no other dimension. This one names %d more.' ),
+                        $where, $label, $fixed, count( $extra ) )
+                    : sprintf(
+                        \OWA\Core\CoreAPI::t( '%s is a %s: one metric over %s and at most one more dimension. This one names %d more.' ),
+                        $where, $label, $fixed, count( $extra ) );
             }
 
             /*
@@ -538,12 +815,10 @@ class CustomReports {
              */
             foreach ( $extra as $name ) {
 
-                if ( in_array( $name, self::TIME_DIMENSIONS, true ) ) {
+                if ( in_array( $name, self::timeDimensions(), true ) ) {
 
                     return sprintf(
-                        '%s is broken out by "%s", which measures time -- and time is '
-                      . 'already the axis it is drawn against. Break it out by '
-                      . 'something else, or by nothing.',
+                        \OWA\Core\CoreAPI::t( '%s cannot be broken out by "%s": time is already its axis.' ),
                         $where, $name );
                 }
             }
@@ -576,21 +851,17 @@ class CustomReports {
         }
 
         /*
-         * EVERY WIDGET NAMES ITS OWN METRICS.
+         * EVERY WIDGET NAMES ITS OWN METRICS: the builder asks for no report metric
+         * set, so a widget naming none has nothing to inherit and would draw an empty
+         * panel.
          *
-         * A widget naming none used to inherit the report metric set. The
-         * builder no longer asks for that set (see custom_report_edit.php), so
-         * an empty list now has nothing to inherit and the widget draws an
-         * empty panel.
+         * A report that already HAS a set is exempt. validate() runs at render time as
+         * well as at save time, so refusing those would break reports that work, and
+         * their authors have no field to fix them with.
          *
-         * A report that already HAS a set is exempt. validate() runs at render
-         * time as well as at save time, so refusing those would break reports
-         * that work today, and their authors have no field left to fix them
-         * with.
-         *
-         * AFTER the single-field check, which says the same thing more
-         * precisely for a card or a pie: "draws one metric, this one names 0"
-         * names the count as well as the rule.
+         * AFTER the single-field check, which says the same thing more precisely for a
+         * card or a pie: "draws one metric, this one names 0" names the count as well
+         * as the rule.
          */
         if ( ! self::asNames( $query['metrics'] ?? '' ) ) {
 
@@ -603,21 +874,19 @@ class CustomReports {
             if ( $has_report_metrics && in_array( $type, self::OWN_METRIC_TYPES, true ) ) {
 
                 return sprintf(
-                    '%s is a %s, which names its own metrics -- it does not take the '
-                  . 'report metric set. This one names none.',
-                    $where, self::WIDGET_TYPES[ $type ] ?? $type );
+                    \OWA\Core\CoreAPI::t( '%s is a %s, which names its own metrics. This one names none.' ),
+                    $where, \OWA\Core\Strings::translate( self::WIDGET_TYPES[ $type ] ) );
             }
 
             if ( ! $has_report_metrics ) {
 
-                return sprintf( '%s names no metrics.', $where );
+                return sprintf( \OWA\Core\CoreAPI::t( '%s names no metrics.' ), $where );
             }
         }
 
         $error = self::validateFieldCount(
             isset( $query['metrics'] ) ? $query['metrics'] : '',
-            self::maxMetricsFor( $type ), 'metrics', $where,
-            'the boxes stop fitting a row and the numbers stop being readable' );
+            self::maxMetricsFor( $type ), 'metrics', $where );
 
         if ( $error !== '' ) {
 
@@ -635,49 +904,12 @@ class CustomReports {
 
             $error = self::validateFieldCount(
                 isset( $query['dimensions'] ) ? $query['dimensions'] : '',
-                self::maxDimensionsFor( $type ), 'dimensions', $where,
-                'every dimension multiplies the rows, and a grid grouped that many ways '
-              . 'is a list of near-unique rows' );
+                self::maxDimensionsFor( $type ), 'dimensions', $where );
 
             if ( $error !== '' ) {
 
                 return $error;
             }
-        }
-
-        /*
-         * EACH CONSTRAINT, CLAUSE BY CLAUSE.
-         *
-         * Before the combination check below, which folds the constraints'
-         * dimensions into the same reduction: constraintDimensions() keeps only
-         * the names that resolve, so a misspelled one reaches that check as
-         * nothing at all and the combination looks fine.
-         */
-        $error = self::validateConstraints( $widget, $where );
-
-        if ( $error !== '' ) {
-
-            return $error;
-        }
-
-        /*
-         * ...and everything asked for has to be ASKABLE TOGETHER.
-         *
-         * Metrics, dimensions AND the dimensions named by the widget's
-         * constraints: a query is answered from one fact table, and that table
-         * has to serve all three. Checked after the names resolve, because a
-         * combination check on a name that does not exist would report the
-         * wrong problem.
-         */
-        $error = self::validateCombination(
-            isset( $query['metrics'] ) ? $query['metrics'] : '',
-            isset( $query['dimensions'] ) ? $query['dimensions'] : '',
-            isset( $widget['constraints'] ) ? $widget['constraints'] : '',
-            $where );
-
-        if ( $error !== '' ) {
-
-            return $error;
         }
 
         $error = self::validateChartMetrics( $widget, $where );
@@ -719,9 +951,9 @@ class CustomReports {
                     continue;
                 }
 
-                if ( ! self::isKnownName( $name ) ) {
+                if ( ! self::isKnownName( $name, $property_id ) ) {
 
-                    return sprintf( '%s sorts on "%s", which is not a metric or a dimension', $where, $name );
+                    return sprintf( \OWA\Core\CoreAPI::t( '%s sorts on "%s", which is not a metric or a dimension.' ), $where, $name );
                 }
             }
         }
@@ -732,13 +964,14 @@ class CustomReports {
     /**
      * Every comma-separated name under $key must resolve as $kind.
      *
-     * @param array  $bag
+     * @param Definition $bag
      * @param string $key
      * @param string $kind metric|dimension
      * @param string $where
+     * @param string|null $property_id whose dimensions; see validate()
      * @return string
      */
-    private static function validateNames( array $bag, $key, $kind, $where ) {
+    private static function validateNames( array $bag, $key, $kind, $where, $property_id ) {
 
         if ( empty( $bag[ $key ] ) ) {
 
@@ -756,11 +989,13 @@ class CustomReports {
                 continue;
             }
 
-            $known = $kind === 'metric' ? self::isMetric( $name ) : self::isDimension( $name );
+            $known = $kind === 'metric' ? self::isMetric( $name ) : self::isDimension( $name, $property_id );
 
             if ( ! $known ) {
 
-                return sprintf( '%s names "%s", which is not a known %s', $where, $name, $kind );
+                return sprintf( $kind === 'metric'
+                    ? \OWA\Core\CoreAPI::t( '%s names "%s", which is not a known metric.' )
+                    : \OWA\Core\CoreAPI::t( '%s names "%s", which is not a known dimension.' ), $where, $name );
             }
         }
 
@@ -768,86 +1003,15 @@ class CustomReports {
     }
 
     /**
-     * Whether these metrics can be asked for in one query.
-     *
-     * Every metric is computed from one or more FACT TABLES, and a query is
-     * answered from one of them -- so a set is only askable if its metrics
-     * share a table. `domClicks` is measured in the click table alone and
-     * `visits` in the session or the request; no table holds both, so asking
-     * for them together is not a thin result, it is not a question.
-     *
-     * The answer comes from ResultSetManager, which performs exactly this
-     * reduction when it chooses a base entity. Asking IT rather than keeping a
-     * list here is what stops the two drifting: a metric registered tomorrow is
-     * covered without anything being added.
-     *
-     * @param string|array $metrics
-     * @param string|array $dimensions
-     * @param string $constraints the widget's constraint string, if any
-     * @param string $where human-readable position, for the message
-     * @return string
-     */
-    private static function validateCombination( $metrics, $dimensions = '', $constraints = '', $where = '' ) {
-
-        $names = self::asNames( $metrics );
-        $dims  = self::asNames( $dimensions );
-
-        /*
-         * Constraints contribute their DIMENSIONS to the same reduction -- the
-         * engine folds them in with getDimensionsFromConstraints(), so a
-         * constraint on a field the fact table does not carry breaks a query
-         * exactly as a dimension does.
-         */
-        foreach ( self::constraintDimensions( $constraints ) as $name ) {
-
-            $dims[] = $name;
-        }
-
-        // Nothing to reconcile: one field is always askable on its own.
-        if ( count( $names ) + count( $dims ) < 2 ) {
-
-            return '';
-        }
-
-        if ( ! $names ) {
-
-            /*
-             * Dimensions alone cannot be reduced here: the entity list starts
-             * from the METRICS, and a widget with none inherits the report's.
-             * Left to the query, which checks the pair it actually runs with.
-             */
-            return '';
-        }
-
-        $rsm = new ResultSetManager;
-
-        $clash = $rsm->firstIncompatible( $names, $dims );
-
-        if ( ! $clash ) {
-
-            return '';
-        }
-
-        /*
-         * The message NAMES BOTH SIDES. Listing everything asked for tells the
-         * author nothing they can act on; naming the field that broke the set
-         * and what it clashes with tells them which one to remove.
-         */
-        return $where . ': ' . ResultSetManager::incompatibleMessage(
-            $clash['name'], $clash['with'], $clash['kind'] );
-    }
-
-    /**
      * At most $max of one kind of field in one query.
      *
-     * @param string|array $fields
+     * @param string|string[] $fields a comma string or a list
      * @param int    $max
      * @param string $kind   metrics|dimensions, for the message
      * @param string $where
-     * @param string $why    what goes wrong past the limit
      * @return string
      */
-    private static function validateFieldCount( $fields, $max, $kind, $where, $why ) {
+    private static function validateFieldCount( $fields, $max, $kind, $where ) {
 
         $names = self::asNames( $fields );
 
@@ -856,24 +1020,24 @@ class CustomReports {
             return '';
         }
 
-        return sprintf(
-            '%s asks for %d %s; %d is the most one widget can carry. Beyond that %s -- '
-          . 'split them across widgets instead.',
-            $where, count( $names ), $kind, $max, $why );
+        return sprintf( $kind === 'metrics'
+            ? \OWA\Core\CoreAPI::t( '%s names %d metrics; the most is %d.' )
+            : \OWA\Core\CoreAPI::t( '%s names %d dimensions; the most is %d.' ), $where, count( $names ), $max );
     }
 
     /**
      * A single-field widget has one metric and one dimension. Both, and one of
      * each.
      *
-     * @param array  $query
+     * @param Definition $query
      * @param string $type
+     * @param string $key    metrics or dimensions
      * @param string $where human-readable position, for the message
      * @return string
      */
     private static function validateSingleField( array $query, $type, $key, $where ) {
 
-        $label = isset( self::WIDGET_TYPES[ $type ] ) ? self::WIDGET_TYPES[ $type ] : $type;
+        $label = \OWA\Core\Strings::translate( self::WIDGET_TYPES[ $type ] ?? $type );
 
         $count = count( self::asNames( isset( $query[ $key ] ) ? $query[ $key ] : '' ) );
 
@@ -882,13 +1046,10 @@ class CustomReports {
             return '';
         }
 
-        return sprintf(
-            '%s is a %s, which draws one %s. This one names %d %s. %s',
-            $where, $label, rtrim( $key, 's' ), $count, $key,
-            $key === 'metrics'
-                ? 'A report metric set is several metrics, and there is nothing to say '
-                  . 'which of them this would draw.'
-                : sprintf( 'Use a %s if you need more than one.', self::WIDGET_TYPES['grid'] ) );
+        return $key === 'metrics'
+            ? sprintf( \OWA\Core\CoreAPI::t( '%s is a %s, which draws one metric. This one names %d metrics.' ), $where, $label, $count )
+            : sprintf( \OWA\Core\CoreAPI::t( '%s is a %s, which draws one dimension. This one names %d dimensions. Use a %s for more than one.' ),
+                $where, $label, $count, \OWA\Core\Strings::translate( self::WIDGET_TYPES['grid'] ) );
     }
 
     // ------------------------------------------------------------------
@@ -911,11 +1072,11 @@ class CustomReports {
      * document.json names three constraints and one parameter, which is why
      * the count is of distinct parameters rather than of constraints.
      *
-     * @return array dimension => list of {id, label, param}
+     * @return array<string, list<array{id: string, label: string, param: string}>> dimension => targets
      */
     public static function linkTargetsByDimension() {
 
-        $targets = array();
+        $targets = [];
 
         foreach ( \OWA\Core\CoreAPI::getReportRegistry() as $id => $registration ) {
 
@@ -953,11 +1114,11 @@ class CustomReports {
                 continue;
             }
 
-            $targets[ $dimension ][] = array(
+            $targets[ $dimension ][] = [
                 'id'    => (string) $id,
                 'label' => self::reportLabel( $definition, $id ),
                 'param' => $params[0],
-            );
+            ];
         }
 
         foreach ( $targets as $dimension => $list ) {
@@ -993,11 +1154,11 @@ class CustomReports {
      * summary widgets' links exactly -- top products to Products, top page
      * types to Page Types, latest visits to Latest Visits.
      *
-     * @return array dimension => list of {id, label}
+     * @return array<string, list<array{id: string, label: string}>> dimension => targets
      */
     public static function moreTargetsByDimension() {
 
-        $targets = array();
+        $targets = [];
 
         foreach ( \OWA\Core\CoreAPI::getReportRegistry() as $id => $registration ) {
 
@@ -1029,7 +1190,7 @@ class CustomReports {
 
             foreach ( self::definitionDimensions( $definition ) as $dimension ) {
 
-                $targets[ $dimension ][] = array( 'id' => (string) $id, 'label' => $label );
+                $targets[ $dimension ][] = [ 'id' => (string) $id, 'label' => $label ];
             }
         }
 
@@ -1053,16 +1214,16 @@ class CustomReports {
      *
      * What the report is ABOUT, as far as anything readable can tell.
      *
-     * @param array $definition
-     * @return array
+     * @param Definition $definition
+     * @return list<string>
      */
     private static function definitionDimensions( array $definition ) {
 
-        $dimensions = array();
+        $dimensions = [];
 
-        foreach ( (array) ( $definition['widgets'] ?? array() ) as $widget ) {
+        foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
-            $query = (array) ( ( (array) $widget )['query'] ?? array() );
+            $query = (array) ( ( (array) $widget )['query'] ?? [] );
 
             $dimensions = array_merge( $dimensions,
                 self::asNames( $query['dimensions'] ?? '' ) );
@@ -1084,7 +1245,7 @@ class CustomReports {
      * place to re-derive that -- the names still have to resolve through the
      * registry, which validateNames() has already established.
      *
-     * @param array  $widget
+     * @param Definition $widget
      * @param string $where human-readable position, for the message
      * @return string
      */
@@ -1104,21 +1265,18 @@ class CustomReports {
          */
         if ( count( $charted ) !== 1 ) {
 
-            return sprintf(
-                '%s charts %d metrics; a chart draws one. The rest of a widget\'s '
-              . 'metrics are drawn as boxes beneath it.',
-                $where, count( $charted ) );
+            return sprintf( \OWA\Core\CoreAPI::t( '%s charts %d metrics; a chart draws one.' ), $where, count( $charted ) );
         }
 
         $error = self::validateNames(
-            array( 'metrics' => $charted ), 'metrics', 'metric', $where );
+            [ 'metrics' => $charted ], 'metrics', 'metric', $where, null );
 
         if ( $error !== '' ) {
 
             return $error;
         }
 
-        $query = (array) ( $widget['query'] ?? array() );
+        $query = (array) ( $widget['query'] ?? [] );
         $own   = self::asNames( $query['metrics'] ?? '' );
 
         if ( ! $own ) {
@@ -1131,8 +1289,7 @@ class CustomReports {
         if ( $missing ) {
 
             return sprintf(
-                '%s charts %s, which it does not measure. A chart draws lines from '
-              . 'the metrics the widget asks for: %s.',
+                \OWA\Core\CoreAPI::t( '%s charts %s, which it does not measure. Its metrics: %s.' ),
                 $where, implode( ', ', $missing ), implode( ', ', $own ) );
         }
 
@@ -1148,7 +1305,7 @@ class CustomReports {
      * need no value -- moreTargetsByDimension() offers only those, and this
      * refuses the rest rather than letting the builder be the only check.
      *
-     * @param array  $widget
+     * @param Definition $widget
      * @param string $where human-readable position, for the message
      * @return string
      */
@@ -1161,7 +1318,7 @@ class CustomReports {
 
         if ( ! is_array( $widget['more'] ) ) {
 
-            return $where . ' has a "more" link that is not an object';
+            return sprintf( \OWA\Core\CoreAPI::t( '%s has a full-report link that is not an object.' ), $where );
         }
 
         $reportId = (string) ( $widget['more']['reportId'] ?? '' );
@@ -1172,21 +1329,21 @@ class CustomReports {
 
         if ( ! $definition ) {
 
-            return sprintf( '%s has a full-report link to "%s", which is not a registered report',
+            return sprintf( \OWA\Core\CoreAPI::t( '%s has a full-report link to "%s", which is not a registered report.' ),
                 $where, $reportId );
         }
 
-        $unknown = array_diff( array_keys( $widget['more'] ), array( 'reportId', 'label' ) );
+        $unknown = array_diff( array_keys( $widget['more'] ), [ 'reportId', 'label' ] );
 
         if ( $unknown ) {
 
-            return sprintf( '%s has a full-report link with unknown key(s): %s',
+            return sprintf( \OWA\Core\CoreAPI::t( '%s has a full-report link with unknown keys: %s.' ),
                 $where, implode( ', ', $unknown ) );
         }
 
         if ( isset( $widget['more']['label'] ) && ! is_string( $widget['more']['label'] ) ) {
 
-            return $where . ' has a full-report link whose label is not text';
+            return sprintf( \OWA\Core\CoreAPI::t( '%s has a full-report link whose label is not text.' ), $where );
         }
 
         /*
@@ -1217,22 +1374,20 @@ class CustomReports {
         if ( $needs ) {
 
             return sprintf(
-                '%s has a full-report link to "%s", which is read under %s -- a link '
-              . 'below a widget carries no value, so that report cannot be reached '
-              . 'from one. Link the rows instead.',
+                \OWA\Core\CoreAPI::t( '%s has a full-report link to "%s", which needs %s. Link the rows instead.' ),
                 $where, $reportId, implode( ', ', array_unique( $needs ) ) );
         }
 
-        $mine  = self::asNames( ( (array) ( $widget['query'] ?? array() ) )['dimensions'] ?? '' );
+        $mine  = self::asNames( ( (array) ( $widget['query'] ?? [] ) )['dimensions'] ?? '' );
         $shown = self::definitionDimensions( $decoded );
 
         if ( ! array_intersect( $mine, $shown ) ) {
 
-            return sprintf(
-                '%s has a full-report link to "%s", which does not show %s. A full '
-              . 'report link goes to the report that shows more of the same thing.',
-                $where, $reportId,
-                $mine ? implode( ' or ', $mine ) : 'anything this widget shows' );
+            return $mine
+                ? sprintf( \OWA\Core\CoreAPI::t( '%s has a full-report link to "%s", which does not show %s.' ),
+                    $where, $reportId, implode( ', ', $mine ) )
+                : sprintf( \OWA\Core\CoreAPI::t( '%s has a full-report link to "%s", which shows nothing this widget shows.' ),
+                    $where, $reportId );
         }
 
         return '';
@@ -1242,17 +1397,17 @@ class CustomReports {
      * The dimension a report is constrained on, for the parameter it takes.
      *
      * Usually the same name as the parameter, and that is preferred when the
-     * report constrains several dimensions from one value: document.json
-     * constrains pagePath AND priorPagePath from `pagePath`, and a link into it
-     * is a link from a pagePath column.
+     * report constrains several dimensions from one value: a report
+     * constraining pagePath AND pageReferrer from `pagePath` is a link target
+     * from a pagePath column.
      *
-     * @param array  $definition
+     * @param Definition $definition
      * @param string $param
      * @return string '' when it cannot be told
      */
     private static function constrainedDimension( array $definition, $param ) {
 
-        $dimensions = array();
+        $dimensions = [];
 
         $collect = static function ( $constraints ) use ( &$dimensions, $param ) {
 
@@ -1274,7 +1429,7 @@ class CustomReports {
 
         $collect( $definition['settings']['constraints'] ?? null );
 
-        foreach ( (array) ( $definition['widgets'] ?? array() ) as $widget ) {
+        foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
             $collect( ( (array) $widget )['constraints'] ?? null );
         }
@@ -1297,13 +1452,13 @@ class CustomReports {
      * part that is not the name. Falls back to the id, which is at least
      * addressable.
      *
-     * @param array  $definition
+     * @param Definition $definition
      * @param string $id
      * @return string
      */
     private static function reportLabel( array $definition, $id ) {
 
-        $title = trim( (string) ( $definition['title'] ?? '' ) );
+        $title = trim( (string) ( \OWA\Core\ConfiguredReport::translated( $definition )['title'] ?? '' ) );
 
         $title = trim( (string) preg_replace( '/\{[^}]*\}/', '', $title ) );
 
@@ -1321,7 +1476,7 @@ class CustomReports {
      * definition could address any action with any parameters, and the builder
      * would be the only thing stopping it.
      *
-     * @param array  $widget
+     * @param Definition $widget
      * @param string $where human-readable position, for the message
      * @return string
      */
@@ -1334,42 +1489,42 @@ class CustomReports {
 
         if ( ! is_array( $widget['link'] ) ) {
 
-            return $where . ' has a link that is not an object';
+            return sprintf( \OWA\Core\CoreAPI::t( '%s has a link that is not an object.' ), $where );
         }
 
         $link       = $widget['link'];
-        $dimensions = self::asNames( ( (array) ( $widget['query'] ?? array() ) )['dimensions'] ?? '' );
+        $dimensions = self::asNames( ( (array) ( $widget['query'] ?? [] ) )['dimensions'] ?? '' );
 
-        foreach ( array( 'linkColumn', 'valueColumns' ) as $key ) {
+        foreach ( [ 'linkColumn', 'valueColumns' ] as $key ) {
 
             $column = (string) ( $link[ $key ] ?? '' );
 
             if ( $column === '' ) {
 
-                return sprintf( '%s has a link with no %s', $where, $key );
+                return sprintf( \OWA\Core\CoreAPI::t( '%s has a link with no %s.' ), $where, $key );
             }
 
             if ( ! in_array( $column, $dimensions, true ) ) {
 
-                return sprintf(
-                    '%s links from "%s", which is not a column it shows. A link has to '
-                  . 'come from one of this widget\'s dimensions: %s',
-                    $where, $column, implode( ', ', $dimensions ) ?: '(none)' );
+                return $dimensions
+                    ? sprintf( \OWA\Core\CoreAPI::t( '%s links from "%s", which it does not show. Its dimensions: %s.' ),
+                        $where, $column, implode( ', ', $dimensions ) )
+                    : sprintf( \OWA\Core\CoreAPI::t( '%s links from "%s" but shows no dimensions.' ), $where, $column );
             }
         }
 
-        $template = (array) ( $link['template'] ?? array() );
+        $template = (array) ( $link['template'] ?? [] );
 
         if ( ( $template['do'] ?? '' ) !== self::LINK_ACTION ) {
 
-            return sprintf( '%s has a link to something other than a report', $where );
+            return sprintf( \OWA\Core\CoreAPI::t( '%s has a link to something other than a report.' ), $where );
         }
 
         $reportId = (string) ( $template['reportId'] ?? '' );
 
         if ( $reportId === '' || ! \OWA\Core\CoreAPI::getReportDefinition( $reportId ) ) {
 
-            return sprintf( '%s links to report "%s", which is not registered',
+            return sprintf( \OWA\Core\CoreAPI::t( '%s links to report "%s", which is not registered.' ),
                 $where, $reportId );
         }
 
@@ -1378,13 +1533,12 @@ class CustomReports {
          * other key would be a parameter this report chose to put in a URL, and
          * nothing the builder can produce needs one.
          */
-        $extra = array_diff( array_keys( $template ), array( 'do', 'reportId' ) );
+        $extra = array_diff( array_keys( $template ), [ 'do', 'reportId' ] );
 
         if ( count( $extra ) !== 1 ) {
 
             return sprintf(
-                '%s has a link carrying %d parameters; it carries the one the '
-              . 'destination is read under, and nothing else.',
+                \OWA\Core\CoreAPI::t( '%s has a link with %d parameters; it takes exactly one.' ),
                 $where, count( $extra ) );
         }
 
@@ -1393,14 +1547,30 @@ class CustomReports {
         if ( $value !== '%s' ) {
 
             return sprintf(
-                '%s has a link whose parameter is "%s"; it is filled from the row, so '
-              . 'it has to be %%s', $where, $value );
+                \OWA\Core\CoreAPI::t( '%s has a link parameter "%s"; it must be %%s.' ), $where, $value );
+        }
+
+        // The values not linked: a list of strings, or absent.
+        if ( array_key_exists( 'except', $link ) ) {
+
+            $except = $link['except'];
+
+            if ( ! is_array( $except ) || $except !== array_values( $except )
+                 || array_filter( $except, function ( $v ) { return ! is_string( $v ); } ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%s has a link whose except is not a list of values.' ), $where );
+            }
         }
 
         return '';
     }
 
-    /** A comma string or list, as trimmed non-empty names. */
+    /**
+     * A comma string or list, as trimmed non-empty names.
+     *
+     * @param  string|string[] $value
+     * @return list<string>
+     */
     private static function asNames( $value ) {
 
         $names = is_array( $value ) ? $value : explode( ',', (string) $value );
@@ -1409,136 +1579,56 @@ class CustomReports {
     }
 
     /**
-     * The operators a constraint may use.
-     *
-     * Read from ResultSetManager, which parses these strings. A copy here
-     * would drift and start accepting clauses the engine drops.
+     * The operators a filter part may name: ResultSetManager's, which runs
+     * them, and the empty tests (ConstraintParts::EMPTY_TESTS).
      *
      * The full set, not the five the builder's picker offers: a definition
      * written by hand or carried over from an older report may use any operator
      * the engine can run.
      *
-     * @return array
+     * @return list<string>
      */
     private static function constraintOperators() {
 
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        $operators = (array) $rsm->constraint_operators;
-
-        /*
-         * LONGEST FIRST. '>=' contains '>' and '=@' contains '=', so testing in
-         * any other order splits `medium=@news` at the wrong character and
-         * reports a name of `medium=`. The builder's splitConstraint() sorts
-         * for the same reason.
-         */
-        usort( $operators, static function ( $a, $b ) {
-
-            return strlen( $b ) - strlen( $a );
-        } );
-
-        return $operators;
+        return array_merge( array_keys( ResultSetManager::CONSTRAINT_OPERATORS ),
+            array_keys( ConstraintParts::EMPTY_TESTS ) );
     }
 
     /**
-     * Every clause of a widget's constraints, checked the way every other name
-     * in a definition is checked.
+     * The report's filter and every widget's, checked the way every other name
+     * in a definition is checked (constraintsProblem()).
      *
-     * Constraints were not checked at save time, unlike metrics, dimensions,
-     * sorts, chart metrics and link targets. Two different failures followed.
+     * A filter that does not resolve -- `notADimension==direct`, `medium==`
+     * -- is refused by ResultSetManager at query time, so the report would
+     * fail for every reader every time it is opened, rather than for the
+     * author once.
      *
-     * `notADimension==direct` and `medium==` parse, but do not resolve.
-     * ResultSetManager refuses them at query time, so the report fails for
-     * every reader every time it is opened, rather than for the author once.
-     *
-     * `medium`, `==direct` and `medium~~x` do not parse at all.
-     * parseConstraintsString() finds no operator and contributes no constraint,
-     * so the query runs unfiltered and raises nothing.
-     *
-     * @param array  $widget
-     * @param string $where human-readable position, for the message
+     * @param Definition  $definition
+     * @param string|null $property_id whose dimensions; see validate()
      * @return string
      */
-    private static function validateConstraints( array $widget, $where ) {
+    private static function validateFilters( array $definition, $property_id ) {
 
-        $constraints = isset( $widget['constraints'] ) ? $widget['constraints'] : '';
+        $error = self::validateSettings( $definition, $property_id );
 
-        if ( ! is_string( $constraints ) || trim( $constraints ) === '' ) {
+        if ( $error !== '' ) {
 
-            return '';
+            return $error;
         }
 
-        $operators = self::constraintOperators();
+        foreach ( (array) ( $definition['widgets'] ?? [] ) as $i => $widget ) {
 
-        foreach ( explode( ',', $constraints ) as $clause ) {
-
-            $clause = trim( $clause );
-
-            if ( $clause === '' ) {
+            if ( ! is_array( $widget ) ) {
 
                 continue;
             }
 
-            $name     = '';
-            $value    = '';
-            $operator = '';
+            $error = self::constraintsProblem( $widget['constraints'] ?? null,
+                sprintf( \OWA\Core\CoreAPI::t( 'Widget %d' ), (int) $i + 1 ), $property_id );
 
-            foreach ( $operators as $candidate ) {
+            if ( $error !== '' ) {
 
-                $at = strpos( $clause, $candidate );
-
-                /*
-                 * `> 0`, not `!== false`: an operator at position 0 leaves no
-                 * name in front of it. parseConstraintsString() uses a truthy
-                 * strpos and skips such a clause, so it is caught below as
-                 * naming nothing rather than accepted here.
-                 */
-                if ( $at > 0 ) {
-
-                    $name     = trim( substr( $clause, 0, $at ) );
-                    $operator = $candidate;
-                    $value    = trim( substr( $clause, $at + strlen( $candidate ) ) );
-                    break;
-                }
-            }
-
-            if ( $operator === '' ) {
-
-                /*
-                 * "==direct" has an operator and no name; "medium" has
-                 * neither. The engine drops both, but they need different
-                 * messages: telling someone to add an operator to a clause
-                 * that has one points at the wrong half.
-                 */
-                foreach ( $operators as $candidate ) {
-
-                    if ( strpos( $clause, $candidate ) === 0 ) {
-
-                        return sprintf(
-                            '%s has the constraint "%s", which names nothing to '
-                          . 'constrain on.',
-                            $where, $clause );
-                    }
-                }
-
-                return sprintf(
-                    '%s has the constraint "%s", which names no operator. Use one of: %s.',
-                    $where, $clause, implode( ' ', $operators ) );
-            }
-
-            if ( ! self::isKnownName( $name ) ) {
-
-                return sprintf(
-                    '%s constrains on "%s", which is not a dimension or a metric.',
-                    $where, $name );
-            }
-
-            if ( $value === '' ) {
-
-                // ResultSetManager refuses this at query time; checked here so
-                // a half-filled row is caught before it is stored.
-                return sprintf(
-                    '%s constrains on "%s" but gives no value.', $where, $name );
+                return $error;
             }
         }
 
@@ -1546,41 +1636,182 @@ class CustomReports {
     }
 
     /**
-     * The dimension names a constraint string mentions.
-     *
-     * A constraint is `name==value`, comma separated. Only the NAME matters
-     * here, and only when it is a dimension -- a constraint on a metric is a
-     * having clause and does not decide the fact table.
-     *
-     * @param string $constraints
-     * @return array
+     * How a filter's condition reads, by its operator: as its pill words it
+     * (OWA.dataGrid.EMPTY_TESTS and OPERATOR_PHRASES in owa.resultSetExplorer.js),
+     * for every operator ResultSetManager parses. Translated where shown
+     * (Strings::VALUE_TABLES).
      */
-    private static function constraintDimensions( $constraints ) {
+    const CONSTRAINT_WORDS = [
+        '!=(not set)' => 'has a value',
+        '==(not set)' => 'is not set',
+        '=='          => 'is',
+        '!='          => 'is not',
+        '>='          => 'at least',
+        '<='          => 'at most',
+        '>'           => 'greater than',
+        '<'           => 'less than',
+        '=~'          => 'matches',
+        '!~'          => 'does not match',
+        '=@'          => 'contains',
+        '!@'          => 'does not contain',
+    ];
 
-        $out = array();
+    /**
+     * Filter parts in words, a part each: "Page Path contains /blog/".
+     *
+     * @param  mixed       $constraints filter parts (ConstraintParts); anything else has none
+     * @param  string|null $property_id whose dimensions' labels, a custom one's among them
+     * @return list<string>
+     */
+    public static function constraintsInWords( $constraints, $property_id = null ) {
 
-        foreach ( self::asNames( $constraints ) as $clause ) {
+        if ( ! is_array( $constraints ) ) {
 
-            // Split on the first operator character; the operators are
-            // ==, !=, >, <, >=, <=, =~ and so on, all starting with one of these.
-            $name = preg_split( '/[=!<>~]/', $clause, 2 )[0];
-            $name = trim( (string) $name );
+            return [];
+        }
 
-            if ( $name !== '' && self::isDimension( $name ) ) {
+        $labels = array_column(
+            \OWA\Module\Base\Controller\CustomReportEdit::dimensionChoices( $property_id ), 'label', 'name' );
 
-                $out[] = $name;
+        $out = [];
+
+        foreach ( $constraints as $part ) {
+
+            if ( ! is_array( $part ) ) {
+
+                continue;
             }
+
+            $name     = (string) ( $part['dimension'] ?? '' );
+            $label    = $labels[ $name ] ?? $name;
+            $operator = (string) ( $part['operator'] ?? '==' );
+
+            if ( isset( ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
+
+                $out[] = $label . ' ' . \OWA\Core\Strings::translate(
+                    self::CONSTRAINT_WORDS[ ConstraintParts::EMPTY_TESTS[ $operator ] ] );
+
+                continue;
+            }
+
+            $out[] = $label . ' ' . \OWA\Core\Strings::translate( self::CONSTRAINT_WORDS[ $operator ] ?? $operator )
+                . ' ' . (string) ( $part['value'] ?? '' );
         }
 
         return $out;
     }
 
-    /** Whether the name resolves as either kind -- what a sort may be. */
-    private static function isKnownName( $name ) {
+    /** The keys a saved filter part may have. */
+    const CONSTRAINT_KEYS = [ 'dimension', 'operator', 'value' ];
 
-        return self::isMetric( $name ) || self::isDimension( $name );
+    /**
+     * What is wrong with a saved definition's filter, or ''.
+     *
+     * A filter is stored as parts (ConstraintParts): a list of objects, each
+     * a dimension or metric this Property has, a known operator (`==` when
+     * left out), and a value unless the operator is an empty test. A filter
+     * given as text is refused, as is a part reading a request parameter: a
+     * saved definition declares none. No filter at all is fine.
+     *
+     * The check a widget's filter gets, for anything else that stores one --
+     * a report's settings, a funnel.
+     *
+     * @param mixed  $constraints
+     * @param string $where human-readable position, for the message
+     * @param string|null $property_id whose dimensions it may name; see validate()
+     * @return string
+     */
+    public static function constraintsProblem( $constraints, $where, $property_id = null ) {
+
+        if ( $constraints === null || $constraints === [] ) {
+
+            return '';
+        }
+
+        if ( ! is_array( $constraints ) || ! array_is_list( $constraints ) ) {
+
+            return sprintf( \OWA\Core\CoreAPI::t( '%s does not give its filters as a list.' ), $where );
+        }
+
+        foreach ( $constraints as $i => $part ) {
+
+            if ( ! is_array( $part ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s has filter %2$d, which is not an object.' ), $where, $i + 1 );
+            }
+
+            if ( array_key_exists( 'fromParam', $part ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%s reads a parameter, which a saved report does not take.' ), $where );
+            }
+
+            $unknown = array_diff( array_map( 'strval', array_keys( $part ) ), self::CONSTRAINT_KEYS );
+
+            if ( $unknown ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s has filter %2$d with unknown keys: %3$s.' ),
+                    $where, $i + 1, implode( ', ', $unknown ) );
+            }
+
+            $name = is_string( $part['dimension'] ?? null ) ? $part['dimension'] : '';
+
+            if ( ! self::isKnownName( $name, $property_id ) ) {
+
+                return sprintf(
+                    \OWA\Core\CoreAPI::t( '%s constrains on "%s", which is not a dimension or a metric.' ),
+                    $where, $name );
+            }
+
+            $operator = $part['operator'] ?? '==';
+
+            if ( ! is_string( $operator ) || ! in_array( $operator, self::constraintOperators(), true ) ) {
+
+                return sprintf(
+                    \OWA\Core\CoreAPI::t( '%1$s constrains on "%2$s" with an unknown operator. Operators: %3$s.' ),
+                    $where, $name, implode( ' ', self::constraintOperators() ) );
+            }
+
+            if ( isset( ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
+
+                if ( array_key_exists( 'value', $part ) ) {
+
+                    return sprintf( \OWA\Core\CoreAPI::t( '%1$s constrains on "%2$s" with %3$s, which takes no value.' ),
+                        $where, $name, $operator );
+                }
+
+                continue;
+            }
+
+            $value = $part['value'] ?? null;
+
+            if ( ! ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) || trim( (string) $value ) === '' ) {
+
+                // ResultSetManager refuses this at query time; checked here so
+                // a half-filled row is caught before it is stored.
+                return sprintf(
+                    \OWA\Core\CoreAPI::t( '%s constrains on "%s" but gives no value.' ), $where, $name );
+            }
+        }
+
+        return '';
     }
 
+    /**
+     * Whether the name resolves as either kind -- what a sort may be.
+     *
+     * @param  string      $name
+     * @param  string|null $property_id
+     * @return bool
+     */
+    private static function isKnownName( $name, $property_id ) {
+
+        return self::isMetric( $name ) || self::isDimension( $name, $property_id );
+    }
+
+    /**
+     * @param  string $name
+     * @return bool
+     */
     public static function isMetric( $name ) {
 
         $metrics = (array) \OWA\Core\CoreAPI::getAllMetrics();
@@ -1588,11 +1819,17 @@ class CustomReports {
         return array_key_exists( $name, $metrics );
     }
 
-    public static function isDimension( $name ) {
+    /**
+     * Whether the name is a dimension of this Property (Classes\DimensionRegistry),
+     * or with no Property one of the modules'.
+     *
+     * @param string      $name
+     * @param string|null $property_id
+     * @return bool
+     */
+    public static function isDimension( $name, $property_id = null ) {
 
-        $dimensions = (array) \OWA\Core\CoreAPI::getAllDimensions();
-
-        return array_key_exists( $name, $dimensions );
+        return DimensionRegistry::forProperty( $property_id )->has( $name );
     }
 
     /**
@@ -1603,7 +1840,7 @@ class CustomReports {
      * entity would make each of them remember to decode.
      *
      * @param string $id
-     * @return array|null {id, name, user_id, definition, ...}
+     * @return Report|null {id, name, user_id, definition, ...}
      */
     public static function load( $id ) {
 
@@ -1624,36 +1861,181 @@ class CustomReports {
     }
 
     /**
+     * One stored report of one Property, or null.
+     *
+     * A report of another Property is answered as one that does not exist, so
+     * a request naming the wrong Property cannot tell a report there from no
+     * report at all. Every screen and write that takes a report by id reads it
+     * through this, with the Property the request is on.
+     *
+     * @param  string     $id
+     * @param  string|int|null $property_id
+     * @return Report|null
+     */
+    public static function loadOf( $id, $property_id ) {
+
+        $report = self::load( $id );
+
+        return $report && self::isOfProperty( $report, $property_id ) ? $report : null;
+    }
+
+    /**
+     * The Property a stored report belongs to, or '' for a row that has none.
+     *
+     * @param  Report|null $report
+     * @return string
+     */
+    public static function propertyOf( $report ) {
+
+        $property_id = (string) ( ( (array) $report )['property_id'] ?? '' );
+
+        return $property_id === '0' ? '' : $property_id;
+    }
+
+    /**
+     * Whether a stored report belongs to this Property. A row with no Property
+     * belongs to none.
+     *
+     * @param  Report|null $report
+     * @param  string|int|null $property_id
+     * @return bool
+     */
+    public static function isOfProperty( $report, $property_id ) {
+
+        $own = self::propertyOf( $report );
+
+        return $own !== '' && $own === (string) $property_id;
+    }
+
+    /**
+     * Whether the signed-in user may report on this Property: view_reports,
+     * and the Property on their access list.
+     *
+     * Asked by the saves on top of edit_reports: a report or funnel is saved
+     * only to a Property its author can open it on.
+     *
+     * @param  string|int $property_id
+     * @return bool
+     */
+    public static function mayReportOn( $property_id ) {
+
+        if ( (string) $property_id === '' ) {
+
+            return false;
+        }
+
+        return (bool) \OWA\Core\CoreAPI::getCurrentUser()->isCapableOnProperty( 'view_reports', (string) $property_id );
+    }
+
+    /**
+     * The Property a request about one stored report is on: the one it names
+     * (propertyId, else its siteId's), else the report's own.
+     *
+     * A link that names no Property opens the report on its own, so a link
+     * made before reports had one, or cut down to its reportId, still works.
+     * Access is then checked against that Property, as for any report. A link
+     * naming another Property finds nothing (loadOf()).
+     *
+     * Asked by each controller's constructor, which sets it as the request's
+     * propertyId before the capability check and pre() read it. With no id,
+     * the request's propertyId as it is, and nothing is read: pre() resolves
+     * the Property of a screen about no report.
+     *
+     * @param  string      $id          the report's id, or '' for a new one
+     * @param  string|null $property_id the request's propertyId
+     * @param  string|null $site_id     the request's siteId
+     * @return string                   '' when the request names none and there is no such report
+     */
+    public static function requestProperty( $id, $property_id, $site_id ) {
+
+        if ( (string) $property_id !== '' || (string) $id === '' ) {
+
+            return (string) $property_id;
+        }
+
+        if ( (string) $site_id !== '' ) {
+
+            $named = (string) \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $site_id );
+
+            if ( $named !== '' ) {
+
+                return $named;
+            }
+        }
+
+        return self::propertyOf( self::load( $id ) );
+    }
+
+    /**
      * The reports a user may see listed.
      *
-     * Ownership governs the ROSTER, not viewing: an admin sees every report, a
-     * non-admin sees the ones they created, PLUS any their author has shared. A
-     * report reached by its URL renders for anyone with view_reports, which is
-     * what makes the URL shareable -- and is safe because a custom report can
-     * show nothing its reader could not already query for themselves.
-     *
-     * Sharing is therefore about being FOUND, not about being allowed. It puts
-     * a report on other people's lists; it does not open anything that was
-     * closed, and un-sharing does not close anything either -- a link someone
-     * already has goes on working.
+     * The same set as may open one (mayView()): an admin sees every report, a
+     * non-admin the ones they created PLUS any their author has shared.
+     * Un-sharing a report closes it to everyone else, links already sent
+     * included.
      *
      * @param string $user_id
      * @param bool   $all       true for a user who may see everyone's
+     * @param string $sort      a key of ROSTER_SORTS; another reads as the default
+     * @param bool|null $descending null for the sort's own direction
+     * @param int|null  $limit  null for ROSTER_LIMIT
+     * @param string|null $type CustomReport::TYPE_REPORT or TYPE_VISUALIZATION; null for both
      * @param bool   $mine_only true to list only this user's own, whatever
      *                          else they would be shown. A reader's choice,
      *                          not a permission -- it can only narrow.
      * @param bool   $favorites_only true to list only what this user starred.
      *                          The same kind of thing as $mine_only, and it
      *                          narrows the same way.
-     * @return array
+     * @param string|null $property_id the Property whose reports are listed;
+     *                          '' lists nothing, and null every Property's,
+     *                          which no screen asks for
+     * @return list<Report>
      */
-    public static function roster( $user_id, $all = false, $sort = '', $descending = null, $limit = null, $type = null, $mine_only = false, $favorites_only = false ) {
+    public static function roster( $user_id, $all = false, $sort = '', $descending = null, $limit = null, $type = null, $mine_only = false, $favorites_only = false, $property_id = null ) {
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        $sql    = 'SELECT * FROM owa_custom_report';
-        $params = array();
-        $where  = array();
+        $sql    = 'SELECT * FROM ' . \OWA\Core\CoreAPI::entityFactory( 'base.custom_report' )->getTableName();
+        $params = [];
+        $where  = [];
+
+        /*
+         * A report is of one Property, and is listed on that Property alone.
+         * No Property, which a reader who may see none has, lists none.
+         */
+        if ( $property_id !== null ) {
+
+            if ( (string) $property_id === '' ) {
+
+                return [];
+            }
+
+            $where[]  = 'property_id = ?';
+            $params[] = (string) $property_id;
+        }
+
+        /*
+         * A user's version of a shipped report is not a custom report on the
+         * roster: it is drawn in the shipped report's place (ReportOverrides).
+         */
+        $where[] = "( replaces IS NULL OR replaces = '' )";
+
+        $starred = \OWA\Module\Base\Classes\CustomReportFavorites::idsFor( $user_id );
+
+        /*
+         * Favorites are narrowed in the query, before the LIMIT, so a favorite
+         * older than the newest ten is still one of the reader's ten favorites.
+         */
+        if ( $favorites_only ) {
+
+            if ( ! $starred ) {
+
+                return [];
+            }
+
+            $where[] = 'id IN (' . implode( ', ', array_fill( 0, count( $starred ), '?' ) ) . ')';
+            $params  = array_merge( $params, array_map( 'strval', array_keys( $starred ) ) );
+        }
 
         if ( $mine_only ) {
 
@@ -1696,10 +2078,8 @@ class CustomReports {
             $params[] = \OWA\Module\Base\Entity\CustomReport::TYPE_VISUALIZATION;
         }
 
-        if ( $where ) {
-
-            $sql .= ' WHERE ' . implode( ' AND ', $where );
-        }
+        // Never empty: an override is always left out.
+        $sql .= ' WHERE ' . implode( ' AND ', $where );
 
         /*
          * The column comes from the allowlist, never from the request. An
@@ -1734,7 +2114,7 @@ class CustomReports {
 
         if ( ! $rows ) {
 
-            return array();
+            return [];
         }
 
         /*
@@ -1750,9 +2130,7 @@ class CustomReports {
          * keep the order the database returned -- which is the sort the reader
          * actually asked for.
          */
-        $starred = \OWA\Module\Base\Classes\CustomReportFavorites::idsFor( $user_id );
-
-        $out = array();
+        $out = [];
 
         foreach ( $rows as $row ) {
 
@@ -1772,10 +2150,15 @@ class CustomReports {
             return ( $b['is_favorite'] ? 1 : 0 ) <=> ( $a['is_favorite'] ? 1 : 0 );
         } );
 
-        return array_map( array( __CLASS__, 'hydrate' ), $out );
+        return array_map( [ __CLASS__, 'hydrate' ], $out );
     }
 
-    /** A stored row, with its definition decoded. */
+    /**
+     * A stored row, with its definition decoded.
+     *
+     * @param  array<string, mixed> $row column => value
+     * @return Report
+     */
     private static function hydrate( $row ) {
 
         $row = (array) $row;
@@ -1789,7 +2172,7 @@ class CustomReports {
          */
         $decoded = json_decode( html_entity_decode( $raw, ENT_QUOTES ), true );
 
-        $row['definition'] = is_array( $decoded ) ? $decoded : array();
+        $row['definition'] = is_array( $decoded ) ? $decoded : [];
 
         return $row;
     }
@@ -1800,20 +2183,38 @@ class CustomReports {
      * Returns the id on success, or a string error. The caller decides how to
      * show the error; this decides whether there is one.
      *
-     * @param array  $fields {id, name, definition}
+     * The Property is the one the report belongs to. A new report is stored
+     * on it, and an edit is refused unless the report is already of it, as
+     * one that does not exist is: a report never moves between Properties.
+     *
+     * @param array<string, mixed> $fields {id, name, definition, is_shared}, as posted; and, from
+     *                            ReportOverrides only, replaces and replaces_hash
      * @param string $user_id the author, for a new report
-     * @return array {ok:bool, id:string, error:string}
+     * @param string|null $property_id the Property it is built on, whose dimensions it may name
+     * @return SaveResult
      */
-    public static function save( array $fields, $user_id ) {
+    public static function save( array $fields, $user_id, $property_id = null ) {
+
+        $id = (string) ( $fields['id'] ?? '' );
+
+        if ( $id !== '' && ! self::loadOf( $id, $property_id ) ) {
+
+            return self::failure( \OWA\Core\CoreAPI::t( 'That report does not exist.' ) );
+        }
+
+        if ( $id === '' && (string) $property_id === '' ) {
+
+            return self::failure( \OWA\Core\CoreAPI::t( 'No Property was named to save this to.' ) );
+        }
 
         $name = trim( (string) ( $fields['name'] ?? '' ) );
 
         if ( $name === '' ) {
 
-            return self::failure( 'a report needs a name' );
+            return self::failure( \OWA\Core\CoreAPI::t( 'Name is required.' ) );
         }
 
-        $definition = $fields['definition'] ?? array();
+        $definition = $fields['definition'] ?? [];
 
         if ( is_string( $definition ) ) {
 
@@ -1821,7 +2222,7 @@ class CustomReports {
 
             if ( ! is_array( $decoded ) ) {
 
-                return self::failure( 'the report definition is not valid JSON: ' . json_last_error_msg() );
+                return self::failure( sprintf( \OWA\Core\CoreAPI::t( 'The report definition is not valid JSON: %s' ), json_last_error_msg() ) );
             }
 
             $definition = $decoded;
@@ -1836,7 +2237,12 @@ class CustomReports {
 
         $definition = self::normalize( $definition );
 
-        $error = self::validate( $definition );
+        $error = self::widgetError( $definition );
+
+        if ( $error === '' ) {
+
+            $error = self::validate( $definition, $property_id );
+        }
 
         if ( $error !== '' ) {
 
@@ -1845,7 +2251,6 @@ class CustomReports {
 
         $entity = \OWA\Core\CoreAPI::entityFactory( 'base.custom_report' );
 
-        $id  = (string) ( $fields['id'] ?? '' );
         $now = time();
 
         if ( $id !== '' ) {
@@ -1854,7 +2259,7 @@ class CustomReports {
 
             if ( ! $entity->wasPersisted() ) {
 
-                return self::failure( 'that report no longer exists' );
+                return self::failure( \OWA\Core\CoreAPI::t( 'That report does not exist.' ) );
             }
         }
 
@@ -1873,12 +2278,21 @@ class CustomReports {
             $entity->set( 'is_shared', $fields['is_shared'] ? 1 : 0 );
         }
 
+        // A user's version of a shipped report (ReportOverrides): what it
+        // replaces is set once, the shipped definition's hash on every save.
+        if ( isset( $fields['replaces_hash'] ) ) {
+
+            $entity->set( 'replaces_hash', (string) $fields['replaces_hash'] );
+        }
+
         if ( $id === '' ) {
 
-            $id = (string) \OWA\Core\Lib::generateRandomUid();
+            $id = \OWA\Core\Lib::randomId();
 
             $entity->set( 'id', $id );
             $entity->set( 'user_id', (string) $user_id );
+            $entity->set( 'property_id', (string) $property_id );
+            $entity->set( 'replaces', (string) ( $fields['replaces'] ?? '' ) );
             $entity->set( 'creation_timestamp', $now );
             $entity->create();
 
@@ -1886,28 +2300,27 @@ class CustomReports {
 
             // user_id is NOT reassigned on edit. The creator is a fact about
             // the report, and an admin editing someone's report must not
-            // silently become its author on the roster.
+            // silently become its author on the roster. Nor is property_id:
+            // the edit was refused above unless it is already this one.
             $entity->update();
         }
 
-        return array( 'ok' => true, 'id' => $id, 'error' => '' );
+        return [ 'ok' => true, 'id' => $id, 'error' => '' ];
     }
 
     /**
      * Settle the things the TYPE decides, before the definition is stored.
      *
-     * Only one so far: a full-width type carries no colspan. Dropping the key
-     * rather than writing 12 is what makes the rule survive a change to what
-     * full width means -- ReportGrid answers that question, and a definition
-     * that had baked in the old number would keep the old layout.
+     * A full-width type carries no colspan. Dropping the key rather than writing
+     * 12 keeps the rule true if what full width means changes -- ReportGrid
+     * answers that question.
      *
      * Here rather than in validate(), because this is not a reason to refuse a
-     * report. A definition arriving with a colspan on a grid is one written
-     * against an older builder, or by hand; the width simply is not the
-     * author's to choose, so it is taken off rather than argued about.
+     * report: the width is not the author's to choose, so a colspan on a grid is
+     * taken off.
      *
-     * @param array $definition
-     * @return array
+     * @param Definition $definition
+     * @return Definition
      */
     public static function normalize( array $definition ) {
 
@@ -1935,30 +2348,23 @@ class CustomReports {
     }
 
     /**
-     * How many custom reports the left-hand nav lists.
-     *
-     * The nav is a way IN, not an index -- the roster is the index, and the
-     * group's own heading links to it. Ten is enough that somebody's current
-     * work is nearly always there and few enough that the group can be read
-     * without scrolling.
+     * How many favorites the Custom Reports column lists. The roster is the
+     * index; the column is a way in.
      */
     const NAV_LIMIT = 10;
 
     /**
-     * The most recently changed reports a user may see, for the nav.
-     *
-     * Same visibility rule as the roster, because it is the same list: an admin
-     * sees everyone's, everyone else sees their own. Ordered by when they
-     * changed, which is the order that puts what somebody is working on at the
-     * top.
+     * The reader's favorites of either kind on one Property, for the nav: the
+     * ones they may still see, by name.
      *
      * @param string $user_id
      * @param bool   $all
-     * @return array
+     * @param string $property_id the Property the nav is of; '' lists none
+     * @return list<Report>
      */
-    public static function recent( $user_id, $all = false, $type = null ) {
+    public static function favorites( $user_id, $all = false, $property_id = '' ) {
 
-        return self::roster( $user_id, $all, 'updated', true, self::NAV_LIMIT, $type );
+        return self::roster( $user_id, $all, 'name', false, self::NAV_LIMIT, null, false, true, (string) $property_id );
     }
 
     /**
@@ -1993,13 +2399,55 @@ class CustomReports {
     }
 
     /**
+     * One stored report of one Property that the signed-in user may view, or
+     * null. A report they may not view is answered as one that does not exist,
+     * as a report of another Property is (loadOf()).
+     *
+     * @param  string     $id
+     * @param  string|int|null $property_id
+     * @return Report|null
+     */
+    public static function viewableOf( $id, $property_id ) {
+
+        $report = self::loadOf( $id, $property_id );
+
+        return $report && self::mayView(
+            $report,
+            (string) \OWA\Core\CoreAPI::getCurrentUser()->getUserData( 'user_id' ),
+            (bool) \OWA\Core\CoreAPI::isCurrentUserCapable( 'edit_users' )
+        ) ? $report : null;
+    }
+
+    /**
+     * Whether this user may view this report: its creator, anyone when its
+     * author has shared it (is_shared = 1; NULL, every row written before the
+     * column, is private), or anyone who may see every report. The roster
+     * lists the same set.
+     *
+     * @param Report|null $report
+     * @param string     $user_id
+     * @param bool       $all
+     * @return bool
+     */
+    public static function mayView( $report, $user_id, $all = false ) {
+
+        if ( ! $report ) {
+
+            return false;
+        }
+
+        return $all || (string) ( $report['is_shared'] ?? '' ) === '1' || self::mayEdit( $report, $user_id );
+    }
+
+    /**
      * Whether this user may edit this report.
      *
      * Editing is narrower than viewing: the creator, or anyone who may see
-     * every report. Checked against the ROW rather than re-read, so a caller
+     * every report; a shared report is not editable by those it is shared
+     * with. Checked against the ROW rather than re-read, so a caller
      * cannot check one report and act on another.
      *
-     * @param array|null $report
+     * @param Report|null $report
      * @param string     $user_id
      * @param bool       $all
      * @return bool
@@ -2020,9 +2468,12 @@ class CustomReports {
             && (string) $user_id !== '';
     }
 
-    /** @return array */
+    /**
+     * @param  string $message
+     * @return SaveResult
+     */
     private static function failure( $message ) {
 
-        return array( 'ok' => false, 'id' => '', 'error' => $message );
+        return [ 'ok' => false, 'id' => '', 'error' => $message ];
     }
 }

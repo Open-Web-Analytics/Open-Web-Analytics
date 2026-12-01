@@ -5,8 +5,9 @@ import { Util } from '../../modules/Base/src/common/Util.js';
 /**
  * A tracked page opened from an overlay link: #owa_overlay.<base64 params>.
  *
- * Only a link whose api_url is on the OWA server the page reports to starts an
- * overlay; any other is ignored and the page is tracked as usual.
+ * Anyone can write such a link to any tracked page. Only a link whose api_url is
+ * on the OWA server the page reports to starts an overlay; any other is ignored
+ * and the page is tracked as usual.
  */
 
 const OWA_SERVER = 'https://reporting.example.com/owa/';
@@ -38,7 +39,7 @@ describe('the overlay fragment on a tracked page', () => {
     });
 
     test('a link to this OWA server starts the overlay and pauses tracking', () => {
-        openWithOverlay({ action: 'loadHeatmap', api_url: `${OWA_SERVER}api/index.php?owa_do=reports` });
+        openWithOverlay({ action: 'loadHeatmap', api_url: `${OWA_SERVER}api/index.php?owa_do=clicks` });
 
         const t = new OWATracker({ baseUrl: OWA_SERVER });
 

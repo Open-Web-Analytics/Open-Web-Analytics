@@ -19,10 +19,7 @@ import { Util } from '../../modules/Base/src/common/Util.js';
  * Compatibility handled at the READ side spreads outwards. Every reader grows a
  * fallback; every fallback is a place the old shape can come back; and none of
  * them are ever removed, because nobody can demonstrate the last visitor holding
- * the old shape has gone. The legacy 'b' custom-variable store is the worked
- * example -- reading it as a fallback did keep visitors from losing values, and
- * also carried a session-boundary leak into the store it was being moved away
- * from, because nothing ever cleared it.
+ * the old shape has gone.
  *
  * A migration finishes. It normalises storage BEFORE anything reads it, so
  * readers only ever see the current shape and downstream code never learns a
@@ -86,20 +83,25 @@ describe('state storage migrations', () => {
 
     /**
      * The property the whole seam exists for: by the time anything reads state,
-     * storage is already in its current shape. Here a migration writes a session
-     * cookie and the pageview that follows picks it up -- without the tracker
-     * knowing a migration was involved.
+     * storage is already in its current shape. Here a migration writes a visitor
+     * and a session cookie and the pageview that follows picks both up --
+     * without the tracker knowing a migration was involved.
+     *
+     * Both, because a session found without its visitor is not continued: the
+     * tracker mints a visitor and starts a new session for it.
      */
     test('a migration lands before anything downstream reads', () => {
         OWA.registerStateMigration('seed-session', (state) => {
-            const store = {
-                sid: 'migrated-session',
-                last_req: Util.getCurrentUnixTimestamp(),
-            };
+            const now = Util.getCurrentUnixTimestamp();
+            const visitor = { vid: 'migrated-visitor', fsts: now - 86400, nps: 2 };
+            const session = { sid: 'migrated-session', last_req: now };
             if (OWA.getSetting('hashCookiesToDomain')) {
-                store.cdh = Util.getCookieDomainHash(OWA.getSetting('cookie_domain'));
+                const cdh = Util.getCookieDomainHash(OWA.getSetting('cookie_domain'));
+                visitor.cdh = cdh;
+                session.cdh = cdh;
             }
-            state.writePersistedStore('s', store, true);
+            state.writePersistedStore('v', visitor, true);
+            state.writePersistedStore('s', session, true);
             state.cookies = Util.readAllCookies();
         });
 
@@ -108,6 +110,7 @@ describe('state storage migrations', () => {
         t.logEvent = (p) => { beacon = { ...p }; };
         t.trackPageView(location.href);
 
+        expect(beacon.visitor_id).toBe('migrated-visitor');
         expect(beacon.session_id).toBe('migrated-session');
         expect(beacon.is_new_session).toBeFalsy();
     });
@@ -167,7 +170,7 @@ describe('state storage migrations', () => {
                 : null;
             const store = Object.assign({}, values);
             if (cdh) { store.cdh = cdh; }
-            Util.setCookie(OWA.getSetting('ns') + 's', JSON.stringify(store), 1, '/',
+            Util.setCookie('owa_s', JSON.stringify(store), 1, '/',
                 OWA.getSetting('cookie_domain'));
             OWA.state.cookies = Util.readAllCookies();
         }
@@ -185,7 +188,7 @@ describe('state storage migrations', () => {
 
             new OWATracker({ cookie_domain_set: true, site_id: 'migration-site' });
 
-            expect(Util.readCookie(OWA.getSetting('ns') + 's')).toBeFalsy();
+            expect(Util.readCookie('owa_s')).toBeFalsy();
         });
 
         /**
@@ -219,7 +222,7 @@ describe('state storage migrations', () => {
             const mine = { sid: 'already-mine' };
             if (cdh) { mine.cdh = cdh; }
 
-            Util.setCookie(OWA.getSetting('ns') + 's_migration-site', JSON.stringify(mine),
+            Util.setCookie('owa_s_migration-site', JSON.stringify(mine),
                 1, '/', OWA.getSetting('cookie_domain'));
             seedSharedSession({ sid: 'carried-session' });
 
@@ -227,7 +230,7 @@ describe('state storage migrations', () => {
 
             expect(OWA.getPersistedState(t.storeName('s'), 'sid')).toBe('already-mine');
             // ...and the residue is still cleaned up
-            expect(Util.readCookie(OWA.getSetting('ns') + 's')).toBeFalsy();
+            expect(Util.readCookie('owa_s')).toBeFalsy();
         });
     });
 });

@@ -3,6 +3,10 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/InstallerHarness.php';
+require_once __DIR__ . '/BootsWithConstants.php';
+require_once __DIR__ . '/CapturesLog.php';
+require_once __DIR__ . '/SettingsSingletonSnapshot.php';
 
 /**
  * The reporting timezone is chosen at INSTALL, because changing it later is not
@@ -15,9 +19,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * zone it was derived under -- reports group by yyyymmdd and silently mix the
  * two. The shift can be up to 21 hours, nearly a whole day.
  *
- * The setting shipped defaulting to America/Los_Angeles and was not asked for
- * anywhere in the wizard, so every install ran on US Pacific until someone
- * noticed. Asking at install is the only moment the choice is free.
+ * Asking at install is the only moment the choice is free.
  *
  * Note this is NOT the same class of problem as a wrong clock: `timestamp` is a
  * unix epoch and timezone-free, and there is no date arithmetic in SQL at all
@@ -27,24 +29,56 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class InstallTimezoneTest extends TestCase
 {
+    use InstallerHarness;
+    use BootsWithConstants;
+    use CapturesLog;
+    use SettingsSingletonSnapshot;
+
+    protected function setUp(): void
+    {
+        $this->snapshotSettings();
+        $this->setUpInstaller();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->restoreSettings();
+    }
+
+    /** The wizard's last step, run against the recording installer, with $timezone submitted. */
+    private function installWith(string $timezone): void
+    {
+        $this->installController(\OWA\Module\Base\Controller\InstallBase::class, [
+            'domain'        => 'https://example.test',
+            'user_id'       => 'owatest-admin',
+            'email_address' => 'owatest-admin@example.test',
+            'password'      => 'owatest-admin-password',
+            'timezone'      => $timezone,
+        ])->action();
+    }
+
     private function installForm(): string
     {
         return (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/install_defaults_entry.php'
+            \OWA\Core\Env::root() . '/modules/Base/templates/install_defaults_entry.php'
         );
     }
 
+    /**
+     * The timezone field as the settings page RENDERS it.
+     *
+     * Rendered rather than read from the template: the field is built from the
+     * declaration, and rendering goes through the same path the page does.
+     */
     private function optionsForm(): string
     {
-        return (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/options_general.php'
-        );
+        return \OWA\Module\Base\Classes\SettingsForm::field( 'base', 'timezone', 'owa_' );
     }
 
     public function testTheInstallWizardAsksForATimezone(): void
     {
         $this->assertStringContainsString(
-            'getNs();?>timezone',
+            'name="timezone"',
             $this->installForm(),
             'the install wizard must collect a timezone; it defaulted silently to US Pacific'
         );
@@ -68,17 +102,17 @@ final class InstallTimezoneTest extends TestCase
         );
     }
 
+    /** With the rest of the last step, inside finishInstall(). */
     public function testTheInstallerPersistsTheChosenTimezone(): void
     {
-        $controller = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/InstallBase.php'
-        );
+        $this->installWith('Pacific/Chatham');
 
-        $this->assertStringContainsString(
-            "persistSetting('base', 'timezone'",
-            $controller,
-            'a timezone collected but not persisted is worse than not asking'
-        );
+        $calls = InstallerRecording::$calls;
+        $at    = array_search('persistSetting:base.timezone="Pacific\\/Chatham"', $calls, true);
+
+        $this->assertIsInt($at, 'a timezone collected but not persisted is worse than not asking');
+        $this->assertGreaterThan(array_search('finishInstall:begin', $calls, true), $at);
+        $this->assertLessThan(array_search('finishInstall:end', $calls, true), $at);
     }
 
     /**
@@ -89,19 +123,12 @@ final class InstallTimezoneTest extends TestCase
      */
     public function testAnUnknownTimezoneIsRefusedRatherThanStored(): void
     {
-        $controller = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/InstallBase.php'
-        );
-
-        $this->assertStringContainsString(
-            'DateTimeZone::listIdentifiers()',
-            $controller,
-            'the submitted timezone must be checked against the real zone list'
-        );
-
-        // and the guard is real: a plausible-looking bad value is not a zone
         $this->assertNotContains('America/Nowhere', \DateTimeZone::listIdentifiers());
-        $this->assertContains('America/Los_Angeles', \DateTimeZone::listIdentifiers());
+
+        $this->installWith('America/Nowhere');
+
+        $this->assertSame([], $this->recorded('persistSetting:base.timezone'));
+        $this->assertNotSame([], $this->recorded('announceInstallComplete'), 'the install itself completes');
     }
 
     /**
@@ -128,13 +155,65 @@ final class InstallTimezoneTest extends TestCase
      */
     public function testAConfigConstantSuppliesTheTimezone(): void
     {
-        $settings = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Classes/Settings.php'
-        );
+        $this->assertSame(['base.timezone' => ['value' => 'Pacific/Chatham', 'constant' => 'OWA_TIMEZONE']],
+            $this->bootWith(['OWA_TIMEZONE' => 'Pacific/Chatham'], 'base.timezone'));
+    }
 
-        $this->assertStringContainsString("defined('OWA_TIMEZONE')", $settings);
-        $this->assertStringContainsString(
-            "setFromConfigConstant( 'base', 'timezone', OWA_TIMEZONE, 'OWA_TIMEZONE')", $settings);
+    /**
+     * The zone is the one PHP's date functions run in after the boot, so the
+     * day an event is filed under: 23:00 UTC on 29 November is already the
+     * 30th in Chatham (UTC+13:45).
+     *
+     * @covers-setting base.timezone
+     */
+    public function testTheBootsZoneDecidesAnEventsDay(): void
+    {
+
+        $this->assertSame(['zone' => 'Pacific/Chatham', 'yyyymmdd' => '20261130'],
+            $this->bootClockWith(['OWA_TIMEZONE' => 'Pacific/Chatham']));
+        $this->assertSame(['zone' => 'UTC', 'yyyymmdd' => '20261129'],
+            $this->bootClockWith(['OWA_TIMEZONE' => 'UTC']));
+    }
+
+    /**
+     * A stored zone, with no constant, is the one a boot runs in.
+     *
+     * @covers-setting base.timezone
+     */
+    public function testAStoredZoneIsTheOneABootRunsIn(): void
+    {
+
+        if (!owa_test_db_available()) {
+
+            $this->markTestSkipped('stores the setting');
+        }
+
+        $c = \OWA\Core\CoreAPI::configSingleton();
+
+        if ($c->configFileConstantFor('base', 'timezone')) {
+
+            $this->markTestSkipped('the install\'s owa-config.php sets OWA_TIMEZONE');
+        }
+
+        $row = \OWA\Core\CoreAPI::entityFactory('base.setting');
+        $row->load($row->makeId('install', '1', 'base', 'timezone'));
+        $held = $row->wasPersisted() ? unserialize((string) $row->get('value')) : null;
+
+        try {
+            $this->assertTrue((bool) $c->persistSetting('base', 'timezone', 'Pacific/Chatham'));
+            $this->assertNotFalse($c->save());
+
+            $this->assertSame(['zone' => 'Pacific/Chatham', 'yyyymmdd' => '20261130'], $this->bootClockWith([]));
+        } finally {
+            if ($held === null) {
+
+                \OWA\Core\CoreAPI::clearScopedSetting('install', '1', 'base', 'timezone');
+            } else {
+
+                $c->persistSetting('base', 'timezone', $held);
+                $c->save();
+            }
+        }
     }
 
     /**
@@ -144,24 +223,10 @@ final class InstallTimezoneTest extends TestCase
      */
     public function testAnUnrecognisedConstantIsIgnoredRatherThanApplied(): void
     {
-        $settings = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Classes/Settings.php'
-        );
+        $booted = $this->bootWith(['OWA_TIMEZONE' => 'America/Nowhere'], 'base.timezone')['base.timezone'];
 
-        // The guard and the assignment must be in the SAME statement, or the
-        // constant would be applied first and validated afterwards.
-        $i = strpos($settings, "defined('OWA_TIMEZONE')");
-        $this->assertNotFalse($i, 'OWA_TIMEZONE is not read at all');
-
-        $statement = substr($settings, $i, 260);
-
-        $this->assertStringContainsString('DateTimeZone::listIdentifiers()', $statement);
-        $this->assertStringContainsString('in_array', $statement);
-        $this->assertLessThan(
-            strpos($statement, "'base', 'timezone', OWA_TIMEZONE"),
-            strpos($statement, 'listIdentifiers'),
-            'the zone list must be checked BEFORE the value is applied'
-        );
+        $this->assertNotSame('America/Nowhere', $booted['value']);
+        $this->assertSame('', $booted['constant'], 'an ignored constant governs nothing');
     }
 
     /**
@@ -171,23 +236,21 @@ final class InstallTimezoneTest extends TestCase
      */
     public function testTheDistConfigDocumentsItAndSaysItWins(): void
     {
-        $dist = (string) file_get_contents( OWA_DIR . 'owa-config-dist.php' );
+        $dist = (string) file_get_contents( \OWA\Core\Env::root() . '/owa-config-dist.php' );
 
         $this->assertStringContainsString("OWA_TIMEZONE", $dist);
         $this->assertMatchesRegularExpression('/not retroactive/i', $dist);
-        $this->assertMatchesRegularExpression('/IF YOU SET THIS, IT WINS/i', $dist);
+        $this->assertMatchesRegularExpression('/A constant\s+\*?\s*defined here overrides the stored value/i', $dist);
     }
 
     /**
      * THE PRECEDENCE RULE. A constant declared in owa-config.php beats a value
      * stored in the database.
      *
-     * It used to lose: applyConfigConstants() runs before load(), and load()
-     * array_merges the database blob over the top, so the constant was silently
-     * discarded. And the options form writes EVERY field on its page rather than
-     * only the edited one, so a timezone entered the database the first time
-     * anyone saved General Settings for an unrelated reason -- after which the
-     * config file said one thing and the installation did another.
+     * applyConfigConstants() runs before load(), and load() array_merges the
+     * database blob over the top. The options form writes EVERY field on its page
+     * rather than only the edited one, so a timezone enters the database the
+     * first time anyone saves General Settings for an unrelated reason.
      *
      * Expressed as ABSENCE, like the config-file-only settings: the losing value
      * is removed from the database array before the merge, because a merge is
@@ -197,11 +260,11 @@ final class InstallTimezoneTest extends TestCase
     {
         $c = \OWA\Core\CoreAPI::configSingleton();
 
-        $ledger = $c->config_file_constants;
-        $c->config_file_constants = array( 'base' => array( 'timezone' => true ) );
+        $had = $c->configFileConstantFor( 'base', 'timezone' );
+        $c->noteConfigConstant( 'base', 'timezone', 'OWA_TIMEZONE' );
 
         try {
-            $stored = array( 'base' => array( 'timezone' => 'Europe/London', 'other' => 'kept' ) );
+            $stored = [ 'base' => [ 'timezone' => 'Europe/London', 'other' => 'kept' ] ];
             $result = $c->stripSettingsSuppliedByConstants( $stored );
 
             $this->assertArrayNotHasKey('timezone', $result['base'],
@@ -209,7 +272,11 @@ final class InstallTimezoneTest extends TestCase
             $this->assertSame('kept', $result['base']['other'],
                 'only the declared key is removed');
         } finally {
-            $c->config_file_constants = $ledger;
+            if ( $had ) {
+                $c->noteConfigConstant( 'base', 'timezone', $had );
+            } else {
+                $c->forgetConfigConstant( 'base', 'timezone' );
+            }
         }
     }
 
@@ -223,58 +290,53 @@ final class InstallTimezoneTest extends TestCase
     {
         $c = \OWA\Core\CoreAPI::configSingleton();
 
-        $ledger = $c->config_file_constants;
-        $c->config_file_constants = array();
+        // Simulate an installation that declares none: forget every recorded
+        // constant, then put them all back. An install with a config file declares
+        // several, so without the forget this would assert nothing.
+        $ledger = $c->configConstants();
+
+        foreach ( $ledger as $module => $keys ) {
+            foreach ( array_keys( $keys ) as $key ) {
+                $c->forgetConfigConstant( $module, $key );
+            }
+        }
 
         try {
-            $stored = array( 'base' => array( 'timezone' => 'Europe/London' ) );
+            $stored = [ 'base' => [ 'timezone' => 'Europe/London' ] ];
 
             $this->assertSame( $stored, $c->stripSettingsSuppliedByConstants( $stored ) );
         } finally {
-            $c->config_file_constants = $ledger;
+            foreach ( $ledger as $module => $keys ) {
+                foreach ( $keys as $key => $constant ) {
+                    $c->noteConfigConstant( $module, $key, $constant );
+                }
+            }
         }
     }
 
     /**
      * A constant-governed setting is NOT editable from the options page, so the
-     * form refuses it rather than storing a value that the next boot ignores.
+     * form refuses it rather than storing a value that the next boot ignores,
+     * and the notice NAMES the constant, because "set in owa-config.php" leaves
+     * the operator hunting for which line to change.
      *
      * The field renders disabled, so a browser will not submit it -- this is the
      * server-side guarantee behind that, for a crafted POST or a stale page.
      */
-    public function testTheOptionsFormRefusesAConstantGovernedSetting(): void
+    public function testTheOptionsFormRefusesAConstantGovernedSettingAndNamesTheConstant(): void
     {
-        $controller = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/OptionsUpdate.php'
-        );
+        $c = $this->settings();
+        $c->noteConfigConstant('base', 'timezone', 'OWA_TIMEZONE');
+        $c->set('base', 'timezone', 'Pacific/Chatham');
 
-        // Scoped to the governing-constant branch ONLY. A wider window catches
-        // the `continue` belonging to the sensitive-key check below it, and then
-        // passes even when this branch merely warns.
-        $i = strpos($controller, 'if ( $governing_constant ) {');
-        $this->assertNotFalse($i, 'the form never checks whether a constant governs the key');
+        $form = new \OWA\Module\Base\Controller\OptionsUpdate(['config' => ['base.timezone' => 'Europe/London']]);
 
-        $j = strpos($controller, 'isSensitiveSettingKey', $i);
-        $this->assertNotFalse($j, 'the sensitive-key check moved; this test needs updating');
+        $log = $this->logDuring(static function () use ($form) {
+            $form->action();
+        });
 
-        $branch = substr($controller, $i, $j - $i);
-
-        $this->assertMatchesRegularExpression('/Refusing to change/i', $branch);
-        $this->assertStringContainsString('continue;', $branch,
-            'it must skip the write, not merely warn about it');
-    }
-
-    /**
-     * ...and the notice NAMES the constant, because "set in owa-config.php"
-     * leaves the operator hunting for which line to change.
-     */
-    public function testTheRefusalNamesTheConstant(): void
-    {
-        $controller = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/OptionsUpdate.php'
-        );
-
-        $this->assertStringContainsString('$governing_constant', $controller);
+        $this->assertSame('Pacific/Chatham', $c->get('base', 'timezone'));
+        $this->assertStringContainsString('Refusing to change base.timezone: it is set by OWA_TIMEZONE in owa-config.php.', $log);
     }
 
     /**
@@ -282,13 +344,41 @@ final class InstallTimezoneTest extends TestCase
      */
     public function testTheFieldRendersDisabledAndNamesTheConstant(): void
     {
-        $form = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/templates/options_general.php'
-        );
+        $c = \OWA\Core\CoreAPI::configSingleton();
 
-        $this->assertStringContainsString("configFileConstantFor( 'base', 'timezone' )", $form);
-        $this->assertStringContainsString('disabled="disabled"', $form);
-        $this->assertMatchesRegularExpression('/Set by .*tz_constant/s', $form);
+        $already = $c->configFileConstantFor('base', 'timezone');
+
+        if (!$already) {
+            $c->noteConfigConstant('base', 'timezone', 'OWA_TIMEZONE');
+        }
+
+        try {
+            $form = $this->optionsForm();
+
+            $this->assertStringContainsString('disabled="disabled"', $form,
+                'a field a constant supplies must not invite an edit that cannot take effect');
+
+            $this->assertStringContainsString('OWA_TIMEZONE', $form,
+                'and it must name the constant, or there is nowhere to go and change it');
+
+            $this->assertMatchesRegularExpression('/Set by/', $form);
+
+        } finally {
+
+            if (!$already) {
+                $c->forgetConfigConstant('base', 'timezone');
+            }
+        }
+
+        /*
+         * Not hand-written for this one field: a check in the timezone block
+         * alone would let every other setting on the page accept an edit the next
+         * boot discards.
+         */
+        $this->assertStringNotContainsString(
+            'configFileConstantFor',
+            php_strip_whitespace(\OWA\Core\Env::root() . '/modules/Base/templates/options_general.php'),
+            'the check belongs to the renderer, so it applies to every field');
     }
 
     /**
@@ -306,7 +396,7 @@ final class InstallTimezoneTest extends TestCase
          * install on the author's box defines and CI does not -- so the test
          * encoded a fact about one machine.
          */
-        $ledger = $c->config_file_constants['base'] ?? array();
+        $ledger = $c->configConstants()['base'] ?? [];
 
         if ( ! $ledger ) {
             $this->markTestSkipped( 'this environment defines no config constants' );
@@ -328,7 +418,7 @@ final class InstallTimezoneTest extends TestCase
     /**
      * The ledger is populated by a REAL boot, not just by the tests that poke it.
      *
-     * The two tests above set config_file_constants by hand, which exercises the
+     * The two tests above record a constant through noteConfigConstant(), which exercises the
      * stripper but proves nothing about whether anything ever records into it.
      * This install defines OWA_DB_NAME among others, so after boot the ledger
      * must contain the settings those constants supplied.
@@ -338,7 +428,7 @@ final class InstallTimezoneTest extends TestCase
         $c = \OWA\Core\CoreAPI::configSingleton();
 
         $this->assertNotEmpty(
-            $c->config_file_constants,
+            $c->configConstants(),
             'applyConfigConstants() records nothing, so no constant can ever win'
         );
 
@@ -347,10 +437,10 @@ final class InstallTimezoneTest extends TestCase
          * code, so assert the SHAPE of the ledger rather than a particular key.
          * Every install that boots has defined at least the database ones.
          */
-        $this->assertArrayHasKey( 'base', $c->config_file_constants );
-        $this->assertNotEmpty( $c->config_file_constants['base'] );
+        $this->assertArrayHasKey( 'base', $c->configConstants() );
+        $this->assertNotEmpty( $c->configConstants()['base'] );
 
-        foreach ( $c->config_file_constants['base'] as $key => $constant ) {
+        foreach ( $c->configConstants()['base'] as $key => $constant ) {
             $this->assertIsString( $key );
             $this->assertNotSame( '', $constant,
                 "$key is recorded with no constant name, which makes the ledger useless" );
@@ -358,47 +448,36 @@ final class InstallTimezoneTest extends TestCase
     }
 
     /**
-     * ...and load() actually calls the stripper, in the right place.
-     *
-     * A source assertion, deliberately: the effect is only observable when an
-     * installation has BOTH a constant and a stored value for the same key, and
-     * the measured overlap across all three installs here is zero -- timezone is
-     * the only setting that can be written from both sides, and none of them has
-     * saved it. So there is no state in which the wiring can be observed from
-     * behaviour alone without fabricating a database.
-     *
-     * Position matters as much as presence: it must run after the security strip
-     * and before the merge, or the database values it is meant to lose to have
-     * already been merged in.
+     * ...and load() applies it: a stored timezone does not survive a declared
+     * constant, while a stored value no constant governs is merged in.
      */
-    public function testLoadAppliesTheStripperBeforeMergingTheDatabase(): void
+    public function testLoadKeepsTheConstantsValueOverAStoredOne(): void
     {
-        $src = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Classes/Settings.php'
-        );
+        $settings = new class extends \OWA\Module\Base\Classes\Settings {
+            /** @var array<string, array<string, mixed>> */
+            public $stored = [];
 
-        // Wide enough to reach the merge, which sits ~2.7k into load(). A window
-        // that stops short makes this test fail for the wrong reason.
-        $load = substr($src, strpos($src, 'function load('), 4000);
+            public function __construct()
+            {
+            }
 
-        $strip  = strpos($load, 'stripSettingsSuppliedByConstants(');
-        $secure = strpos($load, 'stripConfigFileOnlySettings(');
-        $merge  = strpos($load, 'array_merge($default[$k]');
+            protected function readStoreOfRecord()
+            {
+                return $this->stored;
+            }
+        };
 
-        $this->assertNotFalse($strip, 'load() never applies the constant precedence rule');
-        $this->assertNotFalse($merge, 'the merge moved; this test needs updating');
-        $this->assertGreaterThan($secure, $strip, 'must run after the security strip');
-        $this->assertLessThan($merge, $strip, 'must run before the database is merged in');
+        $settings->config = \OWA\Core\CoreAPI::entityFactory('base.configuration');
+        $settings->config->set('settings', ['base' => ['timezone' => 'Pacific/Chatham', 'currencyISO3' => 'USD']]);
+        $settings->noteConfigConstant('base', 'timezone', 'OWA_TIMEZONE');
+        $settings->stored = ['base' => ['timezone' => 'Europe/London', 'currencyISO3' => 'EUR']];
+
+        $settings->load(1);
+
+        $this->assertSame('Pacific/Chatham', $settings->get('base', 'timezone'), 'a stored value must not survive a declared constant');
+        $this->assertSame('EUR', $settings->get('base', 'currencyISO3'));
     }
 
-    /**
-     * UTC is selectable.
-     *
-     * conf/country2Timezones.php is keyed by COUNTRY, and UTC is not a country,
-     * so it was absent from both pickers -- 285 zones and no way to choose the
-     * one that does not move. For a self-hosted product whose operator may run
-     * servers in several regions, that is the omission most likely to matter.
-     */
     /**
      * A wizard whose timezone field is governed by a constant.
      *
@@ -411,11 +490,11 @@ final class InstallTimezoneTest extends TestCase
         $t = new class('base') extends \OWA\Core\Template {
             public $fake_constant = '';
             function configFileConstantFor( $module, $key ) { return $this->fake_constant; }
-            function getNs() { return ''; }
         };
 
         $t->fake_constant = $constant;
-        $t->set('defaults', array());
+        $t->set('defaults', []);
+        $t->set('db_name', '');
         $t->set_template('install_defaults_entry.php');
 
         return $t->fetch();
@@ -435,7 +514,7 @@ final class InstallTimezoneTest extends TestCase
         $html = $this->renderWizard( 'OWA_TIMEZONE' );
 
         $this->assertMatchesRegularExpression(
-            '/<select name="timezone" disabled="disabled">/', $html,
+            '/<select name="timezone" id="owa_install_timezone" disabled="disabled">/', $html,
             'the picker must not be editable when a constant decides the value' );
 
         $this->assertStringContainsString( 'OWA_TIMEZONE', $html,
@@ -460,7 +539,7 @@ final class InstallTimezoneTest extends TestCase
     {
         $html = $this->renderWizard( '' );
 
-        $this->assertStringContainsString( '<select name="timezone">', $html );
+        $this->assertStringContainsString( '<select name="timezone" id="owa_install_timezone">', $html );
         $this->assertStringNotContainsString( 'disabled="disabled"', $html );
         $this->assertStringNotContainsString( 'OWA_TIMEZONE', $html );
         $this->assertStringContainsString( 'not retroactive', $html,
@@ -491,20 +570,12 @@ final class InstallTimezoneTest extends TestCase
      */
     public function testTheInstallerDoesNotStoreAConstantGovernedTimezone(): void
     {
-        $src = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/InstallBase.php' );
+        $this->settings->constant = 'OWA_TIMEZONE';
 
-        $this->assertMatchesRegularExpression(
-            "/configFileConstantFor\(\s*'base',\s*'timezone'\s*\)/", $src,
-            'InstallBase must consult the constant before persisting' );
+        $this->installWith('Pacific/Chatham');
 
-        $guard = strpos( $src, 'configFileConstantFor' );
-        $store = strpos( $src, "persistSetting('base', 'timezone'" );
-
-        $this->assertNotFalse( $guard );
-        $this->assertNotFalse( $store );
-        $this->assertLessThan( $store, $guard,
-            'the guard has to come before the write, not after it' );
+        $this->assertSame([], $this->recorded('persistSetting:base.timezone'));
+        $this->assertNotSame([], $this->recorded('announceInstallComplete'), 'the install itself completes');
     }
 
     /**
@@ -513,11 +584,11 @@ final class InstallTimezoneTest extends TestCase
      * InstallBase sets 'defaults' only in errorAction() -- the re-render after a
      * validation failure -- so every genuine first visit to this step reads keys
      * that are not there. Unguarded, that is a PHP warning per field on every
-     * install; CI turns warnings into failures, which is how it surfaced.
+     * install, and CI turns warnings into failures.
      */
     public function testAFirstRenderWithNoDefaultsRaisesNoWarnings(): void
     {
-        $seen = array();
+        $seen = [];
 
         set_error_handler( static function ( $no, $msg ) use ( &$seen ) {
             $seen[] = $msg;
@@ -530,31 +601,26 @@ final class InstallTimezoneTest extends TestCase
             restore_error_handler();
         }
 
-        $this->assertSame( array(), $seen,
+        $this->assertSame( [], $seen,
             'the wizard must render cleanly before anything has been submitted' );
         $this->assertGreaterThan( 200, substr_count( $html, '<option' ) );
     }
 
+    /**
+     * UTC is selectable.
+     *
+     * conf/country2Timezones.php is keyed by COUNTRY, and UTC is not a country,
+     * so it was absent from both pickers -- 285 zones and no way to choose the
+     * one that does not move. For a self-hosted product whose operator may run
+     * servers in several regions, that is the omission most likely to matter.
+     */
     public function testUtcIsOfferedByThePicker(): void
     {
-        /*
-         * Loaded into an isolated scope with require, not require_once.
-         *
-         * These files only assign their arrays into the calling scope, so
-         * require_once here made this test depend on nothing else having
-         * included them first -- and once another test in this class started
-         * RENDERING the picker, that stopped being true and the arrays arrived
-         * undefined. Order-dependent by construction; this makes it not.
-         */
-        $load = static function ( string $file ) {
-            require OWA_DIR . 'conf/' . $file;
-            return get_defined_vars();
-        };
+        // require, not require_once: a second require_once answers true.
+        $timezones        = require \OWA\Core\Env::root() . '/conf/country2Timezones.php';
+        $countryCode2Name = require \OWA\Core\Env::root() . '/conf/countryCodes2Names.php';
 
-        $timezones        = $load('country2Timezones.php')['timezones'];
-        $countryCode2Name = $load('countryCodes2Names.php')['countryCode2Name'];
-
-        $offered = array();
+        $offered = [];
 
         foreach ($timezones as $zones) {
             $offered = array_merge($offered, $zones);
@@ -579,7 +645,7 @@ final class InstallTimezoneTest extends TestCase
     {
         $without = "<form method=\"POST\">\n<input name=\"domain\">\n</form>";
 
-        $this->assertStringNotContainsString('getNs();?>timezone', $without);
+        $this->assertStringNotContainsString('name="timezone"', $without);
         $this->assertDoesNotMatchRegularExpression('/not retroactive/i', $without);
     }
 }

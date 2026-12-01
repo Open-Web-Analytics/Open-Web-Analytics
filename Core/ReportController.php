@@ -1,53 +1,61 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Abstract Report Controller Class
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 
 class ReportController extends \OWA\Core\AdminController {
-	
-	/**
-	 * An array of request param keys that
-	 * should be passed downstream as state
-	 */
-	var $state_keys = [];
-	
+    
+
+    /**
+     * Whether this screen draws data from the reporting cube.
+     *
+     * Opt-in, because most report controllers do not: the builders, the custom
+     * report list and the REST controllers for sites and recordings all work
+     * with no cube. A screen that sets this is not drawn at all for a Property
+     * with no cube yet -- it shows why instead, and nothing
+     * queries a table that does not exist. See readiness in pre() and post().
+     *
+     * @var bool
+     */
+    protected $reads_reporting_data = false;
+
+    /**
+     * Whether a siteId on the request filters the report to that Profile.
+     *
+     * A report is of a Property, and every Profile in it. The REST API keeps a
+     * siteId as a Profile filter, so a client asking for one site's numbers
+     * still gets that site's numbers. A report SCREEN does not: a siteId there
+     * only names the Property, and the Profile dimension is how a screen breaks
+     * one out.
+     *
+     * @var bool
+     */
+    protected $filters_by_site = false;
+
+    /**
+     * Whether a REST request to this route is of a Property.
+     *
+     * One that names neither propertyId nor siteId is refused with a 422,
+     * whatever the reader may see: the API infers no Property. False for a
+     * route that is not about a Property (v1/sites). The REST API never reads or writes the last-Property cookie;
+     * the report screens do (resolvePropertyId()).
+     *
+     * @var bool
+     */
+    protected $rest_needs_property = true;
+
+    /** @var bool a REST request to a route of a Property named none */
+    private $names_no_property = false;
+    
     /**
      * Constructor
      *
-     * @param array $params
-     * @return
+     * @param array<mixed> $params
      */
-    function __construct($params) {
-        $this->setControllerType('report');
+    public function __construct($params) {
         $this->setRequiredCapability('view_reports');
         parent::__construct($params);
 
@@ -63,84 +71,192 @@ class ReportController extends \OWA\Core\AdminController {
         $this->setParam( 'siteId', $this->getCurrentSiteId() );
     }
 
+    // Access to a report is access to its Property, the one the request names else its siteId's.
+    use \OWA\Core\PropertyScopedAccess { isCurrentUserCapable as isCapableOnRequestProperty; }
+
     /**
-     * An invalid period is refused rather than quietly replaced.
+     * A REST request to a route of a Property that names none is refused
+     * (authenticatedButNotCapableAction()), before the capability check, so
+     * every signed-in caller gets the same 422.
      *
-     * It used to fall back to the default reporting period and say so only in a
-     * debug line, which is off unless debugging is on. That silence is not
-     * hypothetical harm: the visitor roster linked to `period=all_time` for
-     * years, all_time was never an accepted value, and every one of those links
-     * served seven days while claiming to show a visitor's whole history.
-     * Nobody could see it.
+     * @param  \OWA\Module\Base\Classes\ServiceUser $currentUser
+     * @return bool
+     */
+    protected function isCurrentUserCapable( $currentUser ) {
+
+        if ( $this->rest_needs_property && \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST )
+                && (string) $this->getParam( 'propertyId' ) === '' && ! $this->getCurrentSiteId() ) {
+
+            $this->names_no_property = true;
+
+            return false;
+        }
+
+        return $this->isCapableOnRequestProperty( $currentUser );
+    }
+
+    /**
+     * A 422 for a REST request that names no Property when one is needed
+     * (isCurrentUserCapable()); otherwise the refusal every controller gives.
+     *
+     * @param  string $additionalMessage
+     * @return mixed
+     */
+    public function authenticatedButNotCapableAction( $additionalMessage = '' ) {
+
+        if ( $this->names_no_property ) {
+
+            $this->set( 'error_msg', \OWA\Core\CoreAPI::t( 'Name the Property with propertyId, or a Profile with siteId.' ) );
+            $this->restResponse( 422 );
+
+            return;
+        }
+
+        return parent::authenticatedButNotCapableAction( $additionalMessage );
+    }
+
+    /**
+     * Whether this request reads and writes the last-Property cookie, and
+     * falls back to a Property it does not name: a report screen does, the
+     * REST API does not. A REST answer depends on the request, not on the
+     * browser it came from.
+     *
+     * @return bool
+     */
+    protected function remembersLastProperty() {
+
+        return ! \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST );
+    }
+
+    /**
+     * What the period picker starts from: the presets with today's dates for
+     * each, the period being shown, and the comparison if there is one.
+     *
+     * @param \OWA\Module\Base\Classes\TimePeriod $period
+     * @param array<string, mixed> $params request parameters
+     * @return array<string, mixed>
+     */
+    public static function periodPickerConfig( $period, $params ) {
+
+        $presets = $period->getPresets();
+        $today   = '';
+
+        foreach ( $presets as $p ) {
+
+            if ( $p['key'] === 'today' ) {
+
+                $today = $p['endDate'];
+            }
+        }
+
+        $compare = $period->getCompareFromMap( $params );
+        $labels  = [];
+
+        foreach ( \OWA\Module\Base\Classes\TimePeriod::COMPARE_PERIODS as $key => $label ) {
+
+            $labels[] = [ 'key' => $key, 'label' => \OWA\Core\Strings::translate( $label ) ];
+        }
+
+        return [
+            'today'            => $today,
+            'presets'          => $presets,
+            'compares'         => $labels,
+            'period'           => (string) $period->get(),
+            'startDate'        => $period->getStartDate()->getYyyymmdd(),
+            'endDate'          => $period->getEndDate()->getYyyymmdd(),
+            'compare'          => $compare ? $compare['compare'] : '',
+            'compareStartDate' => $compare ? $compare['startDate'] : '',
+            'compareEndDate'   => $compare ? $compare['endDate'] : '',
+        ];
+    }
+
+    /**
+     * An invalid period is refused rather than quietly replaced by the default,
+     * which would serve one period while claiming to show another.
      *
      * The picker constrains the choice, so an invalid period means the URL was
      * edited by hand -- exactly the case where an answer is better than a
-     * guess. This is also what the REST API already does, against the same
-     * list, so the two paths now agree on what a period may be AND on what
-     * happens when it is not one.
+     * guess. The REST API does the same, against the same list.
      *
      * setFromMap() keeps its fallback. It is the backstop for callers that do
      * not come through a controller, and defence in depth is worth more than
      * the tidiness of removing it.
+     *
+     * @return void
      */
-    function validate() {
+    public function validate() {
 
         /*
          * A range is both bounds or neither, and ordered. One bound alone is
          * not a range: an end date on its own resolved its missing start to
          * today, so "up to the 10th" ran from today BACKWARDS to the 10th.
          *
-         * Constructed rather than named, because addValidation() resolves a
-         * name through the legacy owa_*Validation compat map, and this class
-         * has no legacy name to bridge. setValidation() takes the object.
+         * Constructed rather than named: setValidation() takes the object.
          */
+        /*
+         * A retired period -- an old bookmark to "Same Month Last Year" -- is
+         * treated as no period, so the report opens on the default instead of
+         * refusing.
+         */
+        if ( \OWA\Module\Base\Classes\TimePeriod::isRetired( $this->getParam('period') ) ) {
+
+            unset( $this->params['period'] );
+        }
+
         $range = new \OWA\Core\Validation\DateRange();
 
-        $range->setValues( array(
+        $range->setValues( [
             'period'    => $this->getParam('period'),
             'startDate' => $this->getParam('startDate'),
             'endDate'   => $this->getParam('endDate'),
-        ) );
+        ] );
 
         $this->setValidation( 'dateRange', $range );
+
+        $compare = new \OWA\Core\Validation\CompareRange();
+
+        $compare->setValues( [
+            'compare'          => $this->getParam('compare'),
+            'compareStartDate' => $this->getParam('compareStartDate'),
+            'compareEndDate'   => $this->getParam('compareEndDate'),
+        ] );
+
+        $this->setValidation( 'compareRange', $compare );
 
         $period = $this->getParam('period');
 
         if ( $period ) {
 
-            $timePeriod = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'timePeriod' );
+            $timePeriod = new \OWA\Module\Base\Classes\TimePeriod();
 
             $this->addValidation(
                 'period',
                 $period,
                 'inArray',
-                array(
+                [
                     'possible_values' => $timePeriod->getValidPeriods(),
                     'stopOnError'     => true,
                     'errorMsg'        => sprintf(
-                        '"%s" is not a reporting period. Choose one from the date picker.',
-                        htmlspecialchars( (string) $period, ENT_QUOTES ) ),
-                )
+                        \OWA\Core\CoreAPI::t( '"%s" is not a reporting period.' ),
+                        (string) $period ),
+                ]
             );
         }
     }
 
     /**
-     * Where a failed validation lands.
+     * Where a failed validation lands: a 400 and the error view, naming what
+     * was wrong with the request. Core\Controller's errorAction() sets the
+     * error view alone.
      *
-     * Core\Controller has no errorAction() of its own -- doAction() calls it
-     * when validations fail, so a controller that validates without defining
-     * one fatals instead of refusing. Defining it here is part of adding the
-     * validation above, not an extra.
+     * @return mixed this controller's data
      */
-    function errorAction() {
+    public function errorAction() {
 
-        if ( ! headers_sent() ) {
-            http_response_code( 400 );
-        }
+        \OWA\Core\Response::current()->setStatus( 400 );
 
-        $this->set( 'error_msg', 'The report could not be shown: '
-            . implode( ' ', (array) $this->getValidationErrorMsgs() ) );
+        $this->set( 'error_msg', sprintf( \OWA\Core\CoreAPI::t( 'The report could not be shown: %s' ),
+            implode( ' ', (array) $this->getValidationErrorMsgs() ) ) );
 
         $this->setView( 'base.error' );
 
@@ -151,8 +267,36 @@ class ReportController extends \OWA\Core\AdminController {
      * Pre Action
      * Current user is fully authenticated and loaded by this point
      *
+     * @return void
      */
-    function pre() {
+    public function pre() {
+
+        /*
+         * A REST call answers JSON, not the screen: it needs the Property its
+         * request names and nothing of the screen's chrome -- the sites, the
+         * hierarchy, the period picker, the as-of line, the report nav, about
+         * ten queries a widget call threw away. Resolved as the screen does
+         * (resolvePropertyId(); under REST no remembered Property is read).
+         */
+        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            $propertyId = $this->resolvePropertyId( [] );
+
+            if ( $propertyId !== '' ) {
+
+                $this->setParam( 'propertyId', $propertyId );
+            }
+
+            if ( ! $this->filters_by_site ) {
+
+                unset( $this->params['siteId'], $this->params['site_id'] );
+            }
+
+            $this->set( 'currentPropertyId', $propertyId );
+            $this->data['params'] = $this->params;
+
+            return;
+        }
 
         $sites = $this->getSitesAllowedForCurrentUser();
         $this->set('sites', $sites);
@@ -165,76 +309,54 @@ class ReportController extends \OWA\Core\AdminController {
          */
         $this->set('site_hierarchy', $this->getSiteHierarchy( $sites ));
 
+        $propertyId = $this->resolvePropertyId( $sites );
+
+        if ( $propertyId !== '' ) {
+
+            $this->setParam( 'propertyId', $propertyId );
+        }
+
         /*
-         * Remember the Profile, so reporting resumes where it left off rather
+         * On a screen a siteId only named the Property. Dropped, so the links
+         * it builds and the queries it sends are of the Property.
+         */
+        if ( ! $this->filters_by_site ) {
+
+            unset( $this->params['siteId'], $this->params['site_id'] );
+        }
+
+        /*
+         * Remember the Property, so reporting resumes where it left off rather
          * than on a roster. Written on every report render -- the last one
          * looked at is the one to come back to, which is only knowable here.
          *
          * A cookie, not a user column: it is a per-browser convenience, and
          * making it account state would mean a write to the user table on every
-         * report view and two machines fighting over one value.
+         * report view and two machines fighting over one value. Not for the
+         * REST API (remembersLastProperty()).
          */
-        if ( $this->getParam( 'siteId' ) ) {
+        if ( $propertyId !== '' && $this->remembersLastProperty() ) {
 
             \OWA\Core\CoreAPI::createCookie(
-                \OWA\Module\Base\Controller\ReportingHome::LAST_PROFILE_COOKIE,
-                $this->getParam( 'siteId' ),
+                \OWA\Module\Base\Controller\ReportingHome::LAST_PROPERTY_COOKIE,
+                $propertyId,
                 time() + ( 3600 * 24 * 365 ) );
         }
 
+        $this->set( 'currentPropertyId', $propertyId );
+
+        // A Profile of the Property the reader may see; any one of them.
+        $this->set( 'currentSiteId', \OWA\Core\CoreAPI::getCurrentUser()->siteIdForProperty( $propertyId ) );
+
         /*
-         * A REPORT IS ALWAYS OF A SITE, so one is resolved when the request
-         * names none.
-         *
-         * Reporting is per site: the nav's links carry a siteId, view_reports
-         * is satisfied against a particular site, and every query is scoped to
-         * one. A report page with no site is not a neutral state -- it is a
-         * page that cannot answer anything.
-         *
-         * What it DID was worse than empty. makeNavigationMenu() returns false
-         * without a currentSiteId, so the entire left-hand navigation vanished
-         * -- and the nav is how you leave the page. The report drew its title
-         * and its chrome, so nothing looked broken; there was simply no way out
-         * of it except the browser's back button.
-         *
-         * The way in was ordinary: save a custom report from a builder that was
-         * itself opened without a site, and the redirect lands here with none.
-         * The builder is a ReportController too, so resolving it HERE fixes the
-         * whole chain at once -- the builder's hidden siteId is filled, the
-         * save carries it, and the report it redirects to has one.
-         *
-         * The constructor scaffolded this and never did it:
-         *
-         *     if ( ! $siteId ) {
-         *         //$siteId = $this->getDefaultSiteId();
-         *     }
-         *
-         * It belongs here rather than there. The constructor runs before
-         * checkCapabilityAndAuthenticateUser(), so the current user's site
-         * grants are not loaded yet and "the sites this user may see" has no
-         * answer; pre() is documented as running once the user is loaded, and
-         * $sites above is that answer.
-         *
-         * The FIRST allowed site, which is the one the site filter already
-         * shows selected -- so the page agrees with its own control. Chosen
-         * from the allowed list rather than from the sites table, so this can
-         * only ever land on a site the reader could have picked themselves.
-         *
-         * A user with no sites at all still gets none. There is nothing to
-         * default to, and inventing one would be inventing access.
+         * IS REPORTING READY for this Property? Asked once, here, by screens
+         * that draw cube data -- a cube exists only after a scheduled build, and
+         * a report on a Property without one would otherwise send every widget's
+         * query at a table that is not there. post() swaps the screen for the
+         * reason. Null when ready.
          */
-        $siteId = $this->getParam('siteId');
-
-        if ( ! $siteId && $sites ) {
-
-            $siteId = (string) array_key_first( $sites );
-
-            // The PARAM, not just the view value: pre() reads it again below
-            // for the metric sets, and everything downstream asks getParam().
-            $this->setParam( 'siteId', $siteId );
-        }
-
-        $this->set( 'currentSiteId', $siteId );
+        $this->set( 'reporting_readiness', $this->reads_reporting_data && $propertyId !== ''
+            ? \OWA\Module\Base\Classes\Cube\Status::readinessOfProperty( $propertyId ) : null );
 
         // pass full set of params to view
         $this->data['params'] = $this->params;
@@ -243,27 +365,39 @@ class ReportController extends \OWA\Core\AdminController {
         $this->setPeriod();
         // check to see if the period is a default period. TODO move this ot view where needed.
         $this->set('is_default_period', $this->period->isDefaultPeriod() );
+        $this->set( 'period_picker', self::periodPickerConfig( $this->period, $this->params ) );
         $this->setView('base.report');
         $this->setViewMethod('delegate');
 
         /*
-         * Derived from the report's identity, not from the action that reached
-         * it.
-         *
-         * Every report used to have its own action, so hyphenating `do` gave
-         * each one a distinct container id -- base-reportPages,
-         * base-reportEntryPages. Reaching them all through base.report collapses
-         * that to the single value "base-report" for every report on the
-         * installation.
-         *
-         * Nothing keys persistence off dom_id today, so nothing is broken by the
-         * collision right now. It is still worth not introducing: the id is what
-         * OWA.report binds to and what anything remembering per-report UI state
-         * would naturally key on, and a collision that costs nothing today is
-         * the kind that costs a confusing afternoon later.
-         *
-         * The direct route is unchanged -- there is no reportId on it -- so this
-         * adds a distinct id for the new route rather than altering the old one.
+         * "Data as of" in the header. Shown only for a period reaching into
+         * days a build has not settled -- yesterday or today, in practice --
+         * because a closed period reads partitions no routine build changes,
+         * and a stamp there would be noise. The time itself arrives with the
+         * widgets' results; this decides whether the line exists and whether
+         * it warns. Nothing here queries the cube.
+         */
+        $this->set( 'report_as_of', null );
+
+        if ( $propertyId !== '' && self::showsAsOf( $this->reads_reporting_data,
+                empty( $this->data['reporting_readiness'] ), $this->period->getEndDate()->getYyyymmdd() ) ) {
+
+            $property_id = $propertyId;
+
+            $this->set( 'report_as_of', [
+                'timezone'    => (string) ( \OWA\Core\CoreAPI::getSetting( 'base', 'timezone' ) ?: date_default_timezone_get() ),
+                'warning'     => \OWA\Module\Base\Classes\Cube\Status::asOfWarning( $property_id ),
+                'property_id' => $property_id,
+                'can_view'    => \OWA\Core\CoreAPI::isCurrentUserCapable( 'edit_modules' ),
+            ] );
+        }
+
+        /*
+         * Derived from the report's identity, not from the action that reached it:
+         * every report is reached through base.report, so hyphenating `do` would give
+         * every report the container id "base-report". The id is what OWA.report binds
+         * to and what anything remembering per-report UI state would key on. The
+         * direct route has no reportId and keeps its id.
          */
         $reportId = $this->getParam('reportId');
 
@@ -276,224 +410,244 @@ class ReportController extends \OWA\Core\AdminController {
             : (string) $this->getParam('do') );
         $this->data['dom_id'] = $this->dom_id;
         $this->data['do'] = $this->getParam('do');
-        $nav = \OWA\Core\CoreAPI::getGroupNavigation('Reports');
-        
+
         /*
-         * The metric sets this site offers -- site usage, e-commerce if the
-         * site has it, one per active goal group.
+         * The metric sets this Property offers -- site usage, and e-commerce if
+         * the Property has it.
          *
          * Derived by Core\MetricSets rather than built here: a report shows one
          * dimension measured several ways, and which ways exist depends on the
-         * site, not on the report. The interface draws them as tabs today,
-         * which is why this used to be called $tabs; that is a presentation
-         * choice and is expected to change.
+         * Property, not on the report. The interface draws them as tabs, which
+         * is a presentation choice and is expected to change.
          */
-        $siteId = $this->get('siteId');
+        $metricSets = \OWA\Core\MetricSets::forProperty( $propertyId );
 
-        $metricSets = \OWA\Core\MetricSets::forSite( $siteId );
+        $this->set('metricSets', $metricSets);
 
-        $tabs = \OWA\Core\MetricSets::toLegacyTabs( $metricSets );
+        $this->set('top_level_report_nav', self::reportNavigation( $propertyId ));
+    }
 
-        if ( $siteId && ! \OWA\Core\CoreAPI::getSiteSetting( $siteId, 'enableEcommerceReporting' ) ) {
+    /**
+     * The Reports navigation for a Property: the registered sections, less
+     * Ecommerce where the Property has none, plus the reader's own custom
+     * reports and visualizations.
+     *
+     * Static, because settings screens draw the same rail (OptionsHierarchy)
+     * and are not reports.
+     *
+     * @param string $propertyId
+     * @return array<mixed> section => nav entry
+     */
+    public static function reportNavigation( $propertyId ) {
+
+        $nav = \OWA\Core\CoreAPI::getGroupNavigation('Reports');
+
+        if ( $propertyId !== '' && ! \OWA\Core\CoreAPI::getSetting( 'base', 'enableEcommerceReporting', 'property', $propertyId ) ) {
 
             unset( $nav['Ecommerce'] );
         }
 
-        $this->set('metricSets', $metricSets);
-
-        $this->set('tabs', $tabs);
-        $this->set('tabs_json', json_encode($tabs));
-
-        $nav = $this->withCustomReports( $nav );
-
-        $this->set('top_level_report_nav', $nav);
+        return self::withCustomReports( $nav, (string) $propertyId );
     }
 
-    function post() {
-		
-		// pass the state_keys var to views
-        $this->set( 'state_keys', $this->state_keys );
+    /**
+     * Whether a report's header shows "Data as of".
+     *
+     * Only on a screen that draws cube data, only once reporting is ready, and
+     * only for a period reaching yesterday or today -- the days a routine build
+     * still rewrites. A closed period reads settled partitions, and a build time
+     * there would say nothing about the numbers.
+     *
+     * @param bool       $reads_reporting_data
+     * @param bool       $ready
+     * @param int|string $period_end yyyymmdd
+     * @return bool
+     */
+    public static function showsAsOf( $reads_reporting_data, $ready, $period_end ) {
+
+        return $reads_reporting_data && $ready
+            && (int) $period_end >= (int) date( 'Ymd', strtotime( '-1 day' ) );
+    }
+
+    /**
+     * @return void
+     */
+    public function post() {
+
+        /*
+         * Reporting not ready: the report's own subview is replaced, so none of
+         * its widgets is drawn and none asks for data. The chrome around it --
+         * the site control, the nav -- stays, so another Property is one click
+         * away.
+         */
+        if ( ! empty( $this->data['reporting_readiness'] ) ) {
+
+            $this->set( 'can_view_cube_status',
+                \OWA\Core\CoreAPI::isCurrentUserCapable( 'edit_modules' ) );
+            $this->setSubview( 'base.reportNotReady', [
+                'template' => 'report_not_ready.php', 'vars' => [ 'reporting_readiness', 'can_view_cube_status' ] ] );
+        }
     }
     
     /**
-	 * Used to designate a request param as state for
-     * use by downstream views and templates
+     * @param  string $title
+     * @param  string $suffix
+     * @return void
      */
-    function addState( $param_name ) {
-	    
-	    $this->state_keys[] = $param_name;
-    }
-
-    function setTitle($title, $suffix = '') {
+    public function setTitle($title, $suffix = '') {
 
         $this->set('title', $title);
         $this->set('titleSuffix', $suffix);
     }
 
     /**
-     * Chooses a siteId from a list of AllowedSites
+     * The Property this report is of.
      *
-     * needed jsut in case a siteId is not passed on the request.
-     * @return string
+     * In order: the one the request names; the one its siteId belongs to; on
+     * a report screen, the one this browser last reported on, if the reader
+     * may still see it, else the first the reader may see. A REPORT IS ALWAYS
+     * OF A PROPERTY: a report page with none has no nav (report.php draws none
+     * without one) and no way off it but the back button.
+     *
+     * A REST request goes no further than the siteId: one that needs a
+     * Property and names none was refused before this runs
+     * (isCurrentUserCapable()).
+     *
+     * A named Property is not checked against $sites here. Access was checked
+     * against it before pre() ran (isCurrentUserCapable()), and an
+     * administrator may open a Property with no Profiles -- which has no site
+     * in $sites to be found through.
+     *
+     * @param  array<\OWA\Module\Base\Entity\Site> $sites site_id => site entity, the ones the reader may see
+     * @return string        '' when the reader may see nothing, or for a REST request naming neither
      */
-    protected function getDefaultSiteId() {
+    protected function resolvePropertyId( $sites ) {
 
-        $db = \OWA\Core\CoreAPI::dbSingleton();
-        $db->select('site_id');
-        $db->from('owa_site');
-        $db->limit(1);
-        $ret = $db->getOneRow();
+        $named = (string) $this->getParam( 'propertyId' );
 
-        return $ret['site_id'];
+        if ( $named !== '' ) {
+
+            return $named;
+        }
+
+        $siteId = (string) $this->getParam( 'siteId' );
+
+        if ( $siteId !== '' ) {
+
+            return \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $siteId );
+        }
+
+        if ( ! $this->remembersLastProperty() ) {
+
+            return '';
+        }
+
+        $allowed = [];
+
+        foreach ( (array) $sites as $site ) {
+
+            $allowed[] = (string) $site->get( 'property_id' );
+        }
+
+        $last = (string) \OWA\Core\CoreAPI::getStateParam(
+            \OWA\Module\Base\Controller\ReportingHome::LAST_PROPERTY_COOKIE );
+
+        if ( $last !== '' && in_array( $last, $allowed, true ) ) {
+
+            return $last;
+        }
+
+        foreach ( $allowed as $propertyId ) {
+
+            if ( $propertyId !== '' && $propertyId !== '0' ) {
+
+                return $propertyId;
+            }
+        }
+
+        return '';
     }
 
     /**
-     * The reader's own custom reports, as a nav group.
+     * The Custom Reports section: All reports, then the reader's favorites.
      *
      * Added here rather than through registerNavigation() because these are
-     * ROWS, not registrations: they differ per reader, they change while the
-     * install is running, and half of them are invisible to anyone but their
-     * author. A module registering navigation is answering "what does this
-     * install have"; this is answering "what does this person have".
+     * ROWS, not registrations: they differ per reader and change while the
+     * install is running. A module registering navigation is answering "what
+     * does this install have"; this is answering "what does this person have".
      *
-     * The list ends with "See more..." rather than relying on the group heading
-     * -- the heading is a toggle as much as a link, so a reader with more than
-     * ten needs a line that plainly says where the rest are.
+     * Reports and funnels are one list, so their favorites are one group:
+     * those of the Property the nav is of, as a report is listed on its own
+     * Property alone. The section keeps its column with no favorites, since
+     * All reports is where one gets built, and it is current on any custom
+     * report and on both builders, favorite or not.
      *
-     * One small indexed query per report render. Worth it for the thing being
-     * bought -- a custom report that is not in the nav is a custom report
-     * nobody finds twice -- but it is the reason this reads ten rows and not
-     * five hundred.
-     *
-     * @param array $nav
-     * @return array
+     * @param array<mixed> $nav section => nav entry
+     * @param string $propertyId
+     * @return array<mixed>
      */
-    private function withCustomReports( array $nav ) {
+    private static function withCustomReports( array $nav, $propertyId ) {
 
         $user = \OWA\Core\CoreAPI::getCurrentUser();
 
-        // The roster's own capability: an entry that leads to a screen the
-        // reader cannot open is worse than no entry.
-        if ( ! $user->isCapable( 'view_site_list' ) ) {
+        /*
+         * The roster's own capability, view_reports on this Property: an
+         * entry that leads to a screen the reader cannot open is worse than no
+         * entry. The registered entry is left, and the rail drops it on the
+         * same capability.
+         */
+        if ( ! $user->isCapableOnProperty( 'view_reports', $propertyId ) ) {
 
             return $nav;
         }
 
-        /*
-         * REPORTS only. Visualizations live on this table too and get their own
-         * group below -- a list mixing "Pages by source" with "Checkout funnel"
-         * invites the reader to expect the same controls on both, and a
-         * visualization does not have them.
-         */
-        $reports = \OWA\Module\Base\Classes\CustomReports::recent(
+        $favorites = \OWA\Module\Base\Classes\CustomReports::favorites(
             (string) $user->getUserData( 'user_id' ),
             (bool) $user->isCapable( 'edit_users' ),
-            \OWA\Module\Base\Entity\CustomReport::TYPE_REPORT
+            $propertyId
         );
 
-        $links = array();
+        $links = [];
 
-        foreach ( $reports as $i => $report ) {
+        foreach ( $favorites as $i => $report ) {
 
-            $links[] = array(
-                'ref' => array(
+            $links[] = [
+                'ref' => [
                     'do'       => 'base.report',
                     'reportId' => \OWA\Module\Base\Controller\Report::CUSTOM_PREFIX . $report['id'],
-                ),
+                ],
                 'anchortext' => $report['name'],
                 'order'      => $i,
                 'priviledge' => 'view_reports',
-                'icon_class' => '',
-            );
+                'icon_class' => 'fas fa-star',
+                'heading'    => \OWA\Core\CoreAPI::t( 'Favorites' ),
+            ];
         }
 
-        /*
-         * ...and the way to all of them, last.
-         *
-         * Always present, including when there are none: the roster is where a
-         * report gets built, so an empty group still has somewhere to send a
-         * reader.
-         */
-        $links[] = array(
-            'ref'        => array( 'do' => 'base.customReports' ),
-            'anchortext' => 'See more...',
-            'order'      => count( $links ),
-            'priviledge' => 'view_site_list',
-            'icon_class' => '',
-        );
-
-        $nav['Custom Reports'] = array(
-            'ref'        => array( 'do' => 'base.customReports' ),
-            'anchortext' => 'Custom Reports',
+        $nav['Custom Reports'] = [
+            'ref'        => [ 'do' => 'base.customReports' ],
+            'anchortext' => \OWA\Core\CoreAPI::t( 'Custom Reports' ),
             'order'      => 999,
-            'priviledge' => 'view_site_list',
+            'priviledge' => 'view_reports',
             'icon_class' => 'fa fa-th-list',
+            // The rail's column lists the roster first, under this name.
+            'overview_label' => \OWA\Core\CoreAPI::t( 'All reports' ),
+            'keeps_column'   => true,
+            'current_for'    => [
+                [ 'do' => 'base.report', 'reportId' => \OWA\Module\Base\Controller\Report::CUSTOM_PREFIX . '*' ],
+                [ 'do' => 'base.customReportEdit' ],
+                [ 'do' => 'base.visualizationEdit' ],
+                [ 'do' => 'base.visualizations' ],
+            ],
             'subgroup'   => $links,
-        );
-
-        $nav['Visualizations'] = $this->visualizationsNavGroup( $user );
+        ];
 
         return $nav;
     }
 
     /**
-     * The Visualizations group.
-     *
-     * Its own group rather than an entry in Custom Reports, deliberately. The
-     * two behave identically in every other way -- same ownership, same access
-     * control, same editable titles, same delete -- but one CONFIGURES a query
-     * and the other COMPUTES, and the controls differ accordingly. Listing them
-     * together would teach the reader they are the same thing.
-     *
-     * Always present, including when there are none: the roster is where one
-     * gets built, so an empty group still has somewhere to send a reader. Same
-     * rule the Custom Reports group already follows.
-     *
-     * @return array
+     * @return void
      */
-    protected function visualizationsNavGroup( $user ) {
-
-        $links = array();
-
-        $visualizations = \OWA\Module\Base\Classes\CustomReports::recent(
-            (string) $user->getUserData( 'user_id' ),
-            (bool) $user->isCapable( 'edit_users' ),
-            \OWA\Module\Base\Entity\CustomReport::TYPE_VISUALIZATION
-        );
-
-        foreach ( $visualizations as $i => $visualization ) {
-
-            $links[] = array(
-                'ref' => array(
-                    'do'       => 'base.report',
-                    'reportId' => \OWA\Module\Base\Controller\Report::CUSTOM_PREFIX
-                                  . $visualization['id'],
-                ),
-                'anchortext' => $visualization['name'],
-                'order'      => $i,
-                'priviledge' => 'view_reports',
-                'icon_class' => '',
-            );
-        }
-
-        $links[] = array(
-            'ref'        => array( 'do' => 'base.visualizations' ),
-            'anchortext' => 'See more...',
-            'order'      => count( $links ),
-            'priviledge' => 'view_site_list',
-            'icon_class' => '',
-        );
-
-        return array(
-            'ref'        => array( 'do' => 'base.visualizations' ),
-            'anchortext' => 'Visualizations',
-            'order'      => 1000,
-            'priviledge' => 'view_site_list',
-            'icon_class' => 'fa fa-filter',
-            'subgroup'   => $links,
-        );
-    }
-
     protected function hideReportingNavigation() {
 
         $this->set('hideReportingNavigation', true);
@@ -506,16 +660,29 @@ class ReportController extends \OWA\Core\AdminController {
      * time range -- the custom report roster lists reports, and neither a date
      * range nor a refresh timer means anything to a list of them. Offering
      * controls that change nothing is worse than offering none.
+     *
+     * @return void
      */
     protected function hideTimeControls() {
 
         $this->set('hideTimeControls', true);
     }
 
+    /**
+     * No title row: for a screen whose own header is its title (the report editor).
+     *
+     * @return void
+     */
+    protected function hideReportHead() {
+
+        $this->set('hideReportHead', true);
+    }
+
+    /**
+     * @return void
+     */
     protected function hideSitesFilter() {
 
         $this->set('hideSitesFilter', true);
     }
 }
-
-?>

@@ -1,0 +1,31 @@
+{
+    "title": "Model Comparison",
+    "description": "Goal events, their value, transactions and revenue credited to the channel that first acquired the user, beside the channel credited by the last touch in the attribution window.",
+    "metrics": "goalEvents,goalValue,transactions,transactionRevenue",
+    "widgets": [
+        {
+            "type": "grid",
+            "id": "firstChannel",
+            "container": "first-visit-model",
+            "title": "First Visit",
+            "query": {
+                "metrics": "goalEvents,goalValue,transactions,transactionRevenue",
+                "dimensions": "firstChannel",
+                "sort": "transactionRevenue-",
+                "resultsPerPage": 30
+            }
+        },
+        {
+            "type": "grid",
+            "id": "attributedChannel",
+            "container": "last-touch-model",
+            "title": "Last Touch in Window",
+            "query": {
+                "metrics": "goalEvents,goalValue,transactions,transactionRevenue",
+                "dimensions": "attributedChannel",
+                "sort": "transactionRevenue-",
+                "resultsPerPage": 30
+            }
+        }
+    ]
+}

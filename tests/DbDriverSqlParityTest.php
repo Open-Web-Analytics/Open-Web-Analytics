@@ -51,11 +51,11 @@ final class DbDriverSqlParityTest extends TestCase
     private function driver(string $class): \OWA\Core\Db
     {
         $db = new $class(
-            owa_coreAPI::getSetting('base', 'db_host'),
-            owa_coreAPI::getSetting('base', 'db_port'),
-            owa_coreAPI::getSetting('base', 'db_name'),
-            owa_coreAPI::getSetting('base', 'db_user'),
-            owa_coreAPI::getSetting('base', 'db_password'),
+            \OWA\Core\CoreAPI::getSetting('base', 'db_host'),
+            \OWA\Core\CoreAPI::getSetting('base', 'db_port'),
+            \OWA\Core\CoreAPI::getSetting('base', 'db_name'),
+            \OWA\Core\CoreAPI::getSetting('base', 'db_user'),
+            \OWA\Core\CoreAPI::getSetting('base', 'db_password'),
             true,
             false
         );
@@ -204,7 +204,7 @@ final class DbDriverSqlParityTest extends TestCase
     }
 
     /**
-     * A report-shaped query: joins, group-by, having, order, limit and offset all
+     * A report-shaped query: group-by, having, order, limit and offset all
      * at once. This is the construction the reporting layer actually performs,
      * and each clause passes its own values through prepare().
      */
@@ -212,14 +212,13 @@ final class DbDriverSqlParityTest extends TestCase
     {
         $this->assertSameSql(function ($db) {
             $db->selectFrom('owa_request', 'r');
-            $db->selectColumn('COUNT(*)', 'visits');
+            $db->selectColumn('COUNT(*)', 'sessions');
             $db->selectColumn('r.page_url', 'pagePath');
-            $db->join(OWA_SQL_JOIN_LEFT_OUTER, 'owa_document', 'd', 'r.document_id', 'd.id');
             $db->where('r.site_id', "site'1");
             $db->where('r.yyyymmdd', ['start' => '20260101', 'end' => '20260131'], 'BETWEEN');
             $db->groupBy('r.page_url');
-            $db->having('visits', 5, '>');
-            $db->orderBy('visits', OWA_SQL_DESCENDING);
+            $db->having('sessions', 5, '>');
+            $db->orderBy('sessions', OWA_SQL_DESCENDING);
             $db->limit(25);
             $db->offset(50);
         }, 'a report-shaped query differs between drivers');
@@ -232,23 +231,25 @@ final class DbDriverSqlParityTest extends TestCase
      */
     public function testCalculatedMetricSelectExpressionsAreIdentical(): void
     {
-        // Fully qualified on purpose: metricFactory() with a BARE name resolves
-        // through getMetricClasses(), which returns an ARRAY when a metric is
-        // registered by more than one module, and moduleSpecificFactory() then
-        // explodes it -- a TypeError. Not this test's business to fix, but it is
-        // why these are 'base.x' rather than 'x'.
-        $metrics = ['base.bounceRate', 'base.actionsPerVisit', 'base.revenuePerVisit', 'base.ecommerceConversionRate'];
+        // Resolved as the result-set manager resolves them: each name's
+        // registered implementation, built with its own params. These are
+        // declared in config, so there is no class of the metric's own name.
+        $metrics = ['bounceRate', 'pageViewsPerSession', 'revenuePerSession', 'ecommerceConversionRate'];
         $checked = 0;
+        $service = \OWA\Core\CoreAPI::serviceSingleton();
 
         foreach ($metrics as $name) {
 
-            try {
-                $metric = owa_coreAPI::metricFactory($name);
-            } catch (\Throwable $e) {
+            $implementations = (array) $service->getMetricClasses($name);
+            $implementation  = reset($implementations);
+
+            if (! is_array($implementation) || empty($implementation['class'])) {
                 // Not registered in this build; the count assertion below is what
                 // stops the whole test quietly passing on an empty list.
                 continue;
             }
+
+            $metric = \OWA\Core\CoreAPI::metricFactory($implementation['class'], $implementation['params'] ?? []);
 
             if ( ! is_object($metric) || ! method_exists($metric, 'getSelect') ) {
                 continue;
@@ -326,6 +327,34 @@ final class DbDriverSqlParityTest extends TestCase
         $this->assertNotNull($rows['pdo']);
     }
 
+    /**
+     * A bound multi-row upsert that leaves duplicates unchanged reports only
+     * the new rows as affected, from both. The v1 migration's write() returns
+     * this as the number of rows it wrote.
+     */
+    public function testAnUnchangedDuplicateIsNotAnAffectedRowOnEitherDriver(): void
+    {
+        foreach ($this->drivers() as $name => $db) {
+            $table = 'owa_parity_upsert_' . $name;
+            $db->query("DROP TEMPORARY TABLE IF EXISTS $table");
+            $db->query("CREATE TEMPORARY TABLE $table (id BIGINT PRIMARY KEY, v VARCHAR(10))");
+
+            $upsert = "INSERT INTO $table (id, v) VALUES (?, ?), (?, ?) ON DUPLICATE KEY UPDATE id = id";
+
+            $this->assertNotFalse($db->query($upsert, [1, 'owner', 2, 'colleague']));
+            $this->assertSame(2, (int) $db->getAffectedRows(), "$name: two new rows");
+
+            $this->assertNotFalse($db->query($upsert, [2, 'colleague', 3, 'reader']));
+            $this->assertSame(1, (int) $db->getAffectedRows(), "$name: one new, one unchanged duplicate");
+
+            $this->assertNotFalse($db->query($upsert, [1, 'owner', 3, 'reader']));
+            $this->assertSame(0, (int) $db->getAffectedRows(), "$name: both duplicates");
+
+            $db->query("DROP TEMPORARY TABLE $table");
+            $db->close();
+        }
+    }
+
     /** No rows must read as null from both, not [] from one and null from the other. */
     public function testNoRowsIsNullFromBothDrivers(): void
     {
@@ -355,25 +384,25 @@ final class DbDriverSqlParityTest extends TestCase
      * get_result_iterator() exists because some callers treat the rows as WORK
      * rather than as the answer -- the funnel walks a row per matching event
      * and only ever looks at one -- and get_results() would build a PHP array
-     * of all of them first, measured at 46MB per 100,000 rows.
+     * of all of them first, about 46MB per 100,000 rows.
      *
      * Tested against both drivers HERE rather than left to whichever one the
-     * box happens to run, because that is the trap this file exists for: this
-     * machine is PDO, so local green proves nothing about mysqli.
+     * machine runs, because that is the trap this file exists for: a machine
+     * runs one driver, so local green proves nothing about the other.
      */
     public function testBothDriversCanIterateRowsOneAtATime(): void
     {
         $sql = "SELECT 1 AS n, 'O''Brien' AS name UNION ALL SELECT 2, 'x'";
 
-        $streamed = array();
-        $whole    = array();
+        $streamed = [];
+        $whole    = [];
 
         foreach ($this->drivers() as $name => $db) {
 
             $this->assertTrue(method_exists($db, 'get_result_iterator'),
                 "$name: driver cannot hand rows over one at a time");
 
-            $rows = array();
+            $rows = [];
 
             foreach ($db->get_result_iterator($sql) as $row) {
                 $rows[] = $row;
@@ -392,7 +421,7 @@ final class DbDriverSqlParityTest extends TestCase
         // mysqli driver puts rows through stringifyRow() on the way out of
         // get_results(), so an iterator that skipped it would return native
         // ints where the rest of OWA expects strings.
-        foreach (array('mysqli', 'pdo') as $name) {
+        foreach (['mysqli', 'pdo'] as $name) {
             $this->assertSame($whole[$name], $streamed[$name],
                 "$name: streaming returned something different from get_results()");
         }

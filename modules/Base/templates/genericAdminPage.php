@@ -3,11 +3,10 @@
 
     <div class="reportSectionContainer">
         <div id="owa_timePeriodControl" class="owa_reportPeriod" style="float:right;"></div>
-        <div id="liveViewSwitch" style="width:auto;float:right; padding-right:30px;"></div>
-        <div class="owa_reportTitle"><?php echo $view->title;?><span class="titleSuffix"><?php echo $view->get('titleSuffix');?></span></div>
+        <h1 class="owa_reportTitle"><?php $view->out( $view->title );?><span class="titleSuffix"><?php $view->out( $view->get('titleSuffix') );?></span></h1>
 
         <div class="clear"></div>
-        <?php echo $view->subview;?>
+        <?php echo $view->subview; /* trusted: a rendered template */ ?>
 
     </div>
 

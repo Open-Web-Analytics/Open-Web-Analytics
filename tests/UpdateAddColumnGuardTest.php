@@ -5,20 +5,15 @@ use PHPUnit\Framework\TestCase;
 /**
  * A migration must not treat "the column is already there" as a failure.
  *
- * THE BUG THIS EXISTS FOR, WHICH WAS FOUND IN PRODUCTION
- *
  * addColumn() answers FALSE both for "could not" and for "already exists". A
  * migration that stops on the second never writes its schema version, so every
  * request afterwards refuses with "OWA Updates required" -- on a database that
  * is already correct.
  *
- * That is not a re-run guard and it is not hypothetical. It is the ORDINARY
- * case for an install jumping several versions at once: a table created by an
- * earlier migration is built from the CURRENT entity definition, which already
- * carries every column later migrations add. An installation at schema 20 ran
- * Update021, which created owa_property complete with the archived_date that
- * Update023 then tried to add -- and the upgrade stopped dead at 23, mid-way,
- * on a live site.
+ * That is not a re-run guard. It is the ORDINARY case for an install jumping
+ * several versions at once: a table created by an earlier migration is built
+ * from the CURRENT entity definition, which already carries every column later
+ * migrations add.
  *
  * Update::addColumnIfMissing() is the one place that gets this right. This test
  * makes sure the next migration uses it rather than rediscovering the trap.
@@ -26,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 final class UpdateAddColumnGuardTest extends TestCase
 {
     /**
-     * The install root, resolved from this file rather than from OWA_DIR.
+     * The install root, resolved from this file rather than from Core\Env.
      *
      * A data provider runs BEFORE any bootstrap, so the constant does not exist
      * yet -- and a provider that throws reports as "the data provider is
@@ -40,12 +35,12 @@ final class UpdateAddColumnGuardTest extends TestCase
     /** @return array<string, array{0:string,1:string}> path => [path, source] */
     public static function updateFiles(): array
     {
-        $cases = array();
+        $cases = [];
 
         foreach ( (array) glob( self::root() . 'modules/*/Update/Update*.php' ) as $file ) {
 
             $cases[ basename( dirname( $file, 2 ) ) . '/' . basename( $file ) ]
-                = array( $file, (string) file_get_contents( $file ) );
+                = [ $file, (string) file_get_contents( $file ) ];
         }
 
         return $cases;
@@ -100,13 +95,14 @@ final class UpdateAddColumnGuardTest extends TestCase
     /**
      * And the migrations that add columns actually use it.
      *
-     * Named rather than discovered: these are the four that were adding columns
-     * when the trap was found, and a fifth appearing without the guard is
-     * exactly what the scan above is for.
+     * Named rather than discovered: the updates v2's chain carries that add a
+     * column, and one appearing without the guard is exactly what the scan
+     * above is for.
      */
     public function testTheColumnAddingUpdatesUseTheHelper(): void
     {
-        foreach ( array( 'Update023', 'Update024', 'Update026', 'Update027' ) as $name ) {
+        foreach ( [ 'Update036', 'Update037', 'Update040', 'Update043', 'Update046', 'Update052',
+                'Update053', 'Update056', 'Update061' ] as $name ) {
 
             $source = (string) file_get_contents(
                 self::root() . 'modules/Base/Update/' . $name . '.php' );
@@ -131,9 +127,9 @@ final class UpdateAddColumnGuardTest extends TestCase
      */
     public function testTheUpgradeCycleIsReachableAndWiredIntoCi(): void
     {
-        foreach ( array( 'tests/tools/upgrade_cycle.php',
+        foreach ( [ 'tests/tools/upgrade_cycle.php',
                          'tests/tools/upgrade_cycle_run.sh',
-                         'tests/tools/scratch_guard.php' ) as $file ) {
+                         'tests/tools/scratch_guard.php' ] as $file ) {
 
             $this->assertFileExists( self::root() . $file,
                 "$file is gone. It is the only thing that runs the schema updates -- "
@@ -168,10 +164,7 @@ final class UpdateAddColumnGuardTest extends TestCase
      *   - `return false` -- a refusal, which the runner reports as a failed
      *     rollback rather than a silent no-op
      *
-     * What is banned is the third: a bare success that did nothing. This test
-     * exists because five migrations were written that way in a row, which is a
-     * habit rather than an oversight and needed a mechanism rather than a
-     * resolution.
+     * What is banned is the third: a bare success that did nothing.
      *
      * @dataProvider updateFiles
      */
@@ -237,20 +230,15 @@ final class UpdateAddColumnGuardTest extends TestCase
         return substr( $code, $open );
     }
     /**
-     * THE PRODUCTION FAILURE, REPRODUCED.
-     *
      * The scans above prove the SHAPE of the code. This proves the behaviour:
-     * running an update whose column is already present must SUCCEED.
-     *
-     * That is exactly what killed the live upgrade -- Update023 asked for a
-     * column Update021 had already created, got false, and reported failure on
-     * a correct database. The source scan alone would pass against a helper
+     * running an update whose column is already present must SUCCEED. An
+     * upgrade that jumps versions meets exactly this: a table created by an
+     * earlier update already carries the column a later one adds. The source scan alone would pass against a helper
      * that was subtly wrong; this runs the real thing against a real table.
      *
-     * Update023's own targets are used because that is the update that failed.
-     * The column is already there on any install at schema 23 or above, which
-     * is every install this suite runs against -- so the test needs no fixture,
-     * only a database.
+     * Update040 is used because it does nothing but add one column, which is
+     * already there on any install at schema 40 or above -- every install this
+     * suite runs against -- so the test needs no fixture, only a database.
      */
     public function testAnUpdateSucceedsWhenItsColumnIsAlreadyThere(): void
     {
@@ -261,21 +249,21 @@ final class UpdateAddColumnGuardTest extends TestCase
             $this->markTestSkipped( 'the behaviour needs a database to be idempotent against' );
         }
 
-        $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+        $acquisition = \OWA\Core\CoreAPI::entityFactory( 'base.visitor_acquisition' );
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
         $present = (array) $db->get_results(
-            "SHOW COLUMNS FROM " . $property->getTableName() . " LIKE 'archived_date'" );
+            "SHOW COLUMNS FROM " . $acquisition->getTableName() . " LIKE 'properties'" );
 
         $this->assertNotEmpty( $present,
-            'this install is below schema 23, so the already-present case cannot be exercised' );
+            'this install is below schema 40, so the already-present case cannot be exercised' );
 
-        $update = new \OWA\Module\Base\Update\Update023;
+        $update = new \OWA\Module\Base\Update\Update040;
 
         $this->assertTrue( $update->up(),
-            'Update023 reported failure for a column that is already there. That is what '
-            . 'stopped a live upgrade at schema 22: addColumn() answers false for "already '
+            'Update040 reported failure for a column that is already there. That is what '
+            . 'stopped a live 1.x upgrade at schema 22: addColumn() answers false for "already '
             . 'exists", and reading that as a failure halts an install whose database is '
             . 'already correct.' );
 
@@ -322,10 +310,9 @@ final class UpdateAddColumnGuardTest extends TestCase
                 }
             };
 
-            $update = new \OWA\Module\Base\Update\Update023;
+            $update = new \OWA\Module\Base\Update\Update040;
 
             $drop = new ReflectionMethod( '\OWA\Core\Update', 'dropColumnIfPresent' );
-            $drop->setAccessible( true );
 
             $this->assertTrue( (bool) $drop->invoke( $update, $entity, 'archived_date' ),
                 'the first drop failed' );
@@ -336,6 +323,45 @@ final class UpdateAddColumnGuardTest extends TestCase
 
         } finally {
 
+            $db->query( "DROP TABLE IF EXISTS $table" );
+        }
+    }
+
+    /**
+     * An underscore in a column name is a character, not a LIKE wildcard: a
+     * table with axb does not have a_b, and has none to drop.
+     */
+    public function testAnUnderscoreInAColumnNameIsNotAWildcard(): void
+    {
+        require_once __DIR__ . '/bootstrap_owa.php';
+
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'asks the server which columns the table has' );
+        }
+
+        $db    = \OWA\Core\CoreAPI::dbSingleton();
+        $table = 'owa_test_like_' . bin2hex( random_bytes( 3 ) );
+
+        $entity = new class( $table ) {
+            private $t;
+            public function __construct( $t ) { $this->t = $t; }
+            public function getTableName() { return $this->t; }
+            public function dropColumn( $c ) { return \OWA\Core\CoreAPI::dbSingleton()->dropColumn( $this->t, $c ); }
+        };
+
+        $update = new \OWA\Core\Update();
+        $add    = new ReflectionMethod( $update, 'addColumnIfMissing' );
+        $drop   = new ReflectionMethod( $update, 'dropColumnIfPresent' );
+
+        try {
+            $db->query( "CREATE TABLE $table (id INT NOT NULL PRIMARY KEY, axb INT NULL)" );
+
+            $this->assertTrue( $drop->invoke( $update, $entity, 'a_b' ), 'there is no a_b to drop' );
+            $this->assertSame( [ 'id', 'axb' ], $db->listColumns( $table ) );
+
+            $this->assertTrue( $add->invoke( $update, $entity, 'a_b', 'INT NULL' ) );
+            $this->assertSame( [ 'id', 'axb', 'a_b' ], $db->listColumns( $table ), 'a_b was added' );
+        } finally {
             $db->query( "DROP TABLE IF EXISTS $table" );
         }
     }

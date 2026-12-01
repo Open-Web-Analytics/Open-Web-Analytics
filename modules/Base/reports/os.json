@@ -1,5 +1,6 @@
 {
     "title": "Operating Systems",
+    "description": "Sessions by operating system, without its version.",
     "widgets": [
         {
             "type": "trend",
@@ -8,8 +9,7 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {visits.formatted} visits for all operating systems."
+            }
         },
         {
             "type": "grid",
@@ -17,7 +17,7 @@
             "container": "dimension-grid",
             "query": {
                 "dimensions": "osType",
-                "sort": "visits-",
+                "sort": "sessions-",
                 "resultsPerPage": 25
             }
         }

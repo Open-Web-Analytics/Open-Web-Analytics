@@ -1,41 +1,14 @@
 <?php
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
-
-
 namespace OWA\Module\Base\Entity;
 
 /**
  * Site Entity
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class Site extends \OWA\Core\Entity {
 
-    /*
+    /**
      * Kept out of GET /v1/sites.
      *
      * The payload is a published contract the WordPress plugin reads, and
@@ -46,10 +19,13 @@ class Site extends \OWA\Core\Entity {
      * Declared rather than left to chance: getPublicProperties() emits every
      * column by default, so any column added to this entity joins a public API
      * unless someone says otherwise.
+     *
+     * @var list<string>
      */
     protected $private_properties = [ 'archived_date', 'stream_type', 'app_id' ];
 
-    private static $cachedAssignedUsers = array();
+    /** @var array<int|string, list<User>> site id => its users */
+    private static $cachedAssignedUsers = [];
 
     /**
      * Forget which users are assigned to which sites.
@@ -58,13 +34,15 @@ class Site extends \OWA\Core\Entity {
      * single site because they change a single site. Deleting a USER revokes
      * their access across every site at once, which no per-site eviction can
      * express -- so it clears the lot.
+     *
+     * @return void
      */
     public static function forgetAssignedUsers() {
 
-        self::$cachedAssignedUsers = array();
+        self::$cachedAssignedUsers = [];
     }
 
-    function __construct() {
+    public function __construct() {
 
         $this->setTableName('site');
         $this->setCachable();
@@ -74,6 +52,13 @@ class Site extends \OWA\Core\Entity {
         $this->properties['id']->setPrimaryKey();
         $this->properties['site_id'] = new \OWA\Module\Base\Classes\DbColumn;
         $this->properties['site_id']->setDataType(OWA_DTD_VARCHAR255);
+
+        /*
+         * Every beacon finds its Profile by site_id, which id is derived from
+         * (generateId()), so one site_id names one row. Update093 adds this
+         * to an existing table, as a plain index where the rows break that.
+         */
+        $this->addUniqueIndex( self::SITE_ID_INDEX, [ 'site_id' ] );
         $this->properties['domain'] = new \OWA\Module\Base\Classes\DbColumn;
         $this->properties['domain']->setDataType(OWA_DTD_VARCHAR255);
         $this->properties['name'] = new \OWA\Module\Base\Classes\DbColumn;
@@ -124,20 +109,15 @@ class Site extends \OWA\Core\Entity {
          * What KIND of thing this Profile observes: 'web' or 'app'.
          *
          * The identifier a Profile needs depends on this, which is why the type
-         * lives here and not on the Property. GA4 reaches the same place from
-         * the same problem: a Property carries no URL, and each data stream
-         * under it declares web / Android / iOS and supplies the identifier
-         * that kind requires. Universal Analytics DID put a website URL on the
-         * property, and Google moved it down when a property stopped being able
-         * to assume it was a website.
+         * lives here and not on the Property: a Property carries no URL, because
+         * a Property holding a site and its apps has no single domain to put
+         * there.
          *
          * Two values, not four. OWA has no app SDK -- log.php will take events
          * from anything that can make an HTTP request, but there is no client
          * library and no documented app ingestion, so splitting 'app' into ios
          * and android would be schema for something with no way to send. It can
          * split later; nothing here assumes there are only two.
-         *
-         * Everything that exists is a website, which is what the default says.
          */
         $this->properties['stream_type'] = new \OWA\Module\Base\Classes\DbColumn;
         $this->properties['stream_type']->setDataType(OWA_DTD_VARCHAR255);
@@ -150,27 +130,37 @@ class Site extends \OWA\Core\Entity {
         $this->properties['app_id']->setDataType(OWA_DTD_VARCHAR255);
     }
 
-    /** Web is the default: every Profile that existed before types did is one. */
+    /** The index on site_id. */
+    const SITE_ID_INDEX = 'site_id_lookup';
+
+    /** Web is the default, and what every Profile migrated from 1.x is. */
     const STREAM_WEB = 'web';
     const STREAM_APP = 'app';
 
     /**
-     * What kind of thing this Profile observes.
+     * What kind of thing this Profile observes (streamTypeOf()).
      *
-     * Falsy means web. The column is added by a migration and defaults to
-     * NULL on rows that predate it, and every one of those is a website.
+     * @return string
      */
     public function getStreamType() {
 
-        $type = (string) $this->get('stream_type');
-
-        return $type !== '' ? $type : self::STREAM_WEB;
+        return self::streamTypeOf( [ 'stream_type' => $this->get( 'stream_type' ) ] );
     }
 
-    /** Does this Profile observe a website? */
-    public function isWebStream() {
+    /**
+     * What kind of thing a Profile's row observes.
+     *
+     * Empty means web: a NULL is a row from 1.x, and every one of those is a
+     * website. So is no row at all, a Profile not yet made.
+     *
+     * @param  array<string, mixed>|null $row
+     * @return string a STREAM_* value
+     */
+    public static function streamTypeOf( $row ) {
 
-        return $this->getStreamType() === self::STREAM_WEB;
+        $type = is_array( $row ) ? (string) ( $row['stream_type'] ?? '' ) : '';
+
+        return $type !== '' ? $type : self::STREAM_WEB;
     }
 
     /**
@@ -179,26 +169,33 @@ class Site extends \OWA\Core\Entity {
      * Archiving is how a Profile is removed: the row and everything hanging off
      * it -- grants, scoped settings, collected data -- are kept, so a restore is
      * possible. Every listing and the tracking gate ask this.
+     *
+     * @return bool
      */
     public function isArchived() {
 
         return (bool) $this->get('archived_date');
     }
 
-    /**
-     * The identifier an existing site was given, derived from its domain.
-     *
-     * LEGACY. Every site_id issued before identity was decoupled from the
-     * domain has this shape, and they are never reissued -- every fact row
-     * references one. Kept so a legacy identifier can still be reconstructed
-     * from a domain where something needs to; new sites get mintSiteId().
-     *
-     * Deriving identity from the domain is what made two sites for one domain
-     * impossible, which is why new sites no longer use this.
-     */
-    function generateSiteId($domain) {
 
-        return md5($domain);
+    /**
+     * The Profile a site_id names. Not persisted when there is none, or no
+     * site_id.
+     *
+     * @param string $site_id
+     * @return Site
+     */
+    public static function forSiteId( $site_id ) {
+
+        $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+
+        // getByColumn() refuses a falsy value, '0' among them.
+        if ( $site_id ) {
+
+            $site->getByColumn( 'site_id', (string) $site_id );
+        }
+
+        return $site;
     }
 
     /**
@@ -212,13 +209,19 @@ class Site extends \OWA\Core\Entity {
      * Sixteen hex characters of randomness. The collision that actually matters
      * is not on this string but on the numeric key derived from it, so callers
      * mint against a uniqueness check rather than trusting the width alone.
+     *
+     * @return string
      */
-    function mintSiteId() {
+    public function mintSiteId() {
 
         return 'OWA-' . bin2hex( random_bytes( 8 ) );
     }
 
-    function settingsGetFilter($value) {
+    /**
+     * @param  string|null $value the stored column
+     * @return mixed unserialize()'s result, unchecked; null when nothing is stored
+     */
+    public function settingsGetFilter($value) {
         if ($value) {
             // Site settings are an array of scalars -- settingsSetFilter()
             // writes serialize($value) for exactly that. Refusing objects means
@@ -227,27 +230,23 @@ class Site extends \OWA\Core\Entity {
         }
     }
 
-    function settingsSetFilter($value) {
-        \OWA\Core\CoreAPI::debug('hello rom setFilter');
-        $value = serialize($value);
-        \OWA\Core\CoreAPI::debug($value);
-        return $value;
+    /**
+     * @param  array<string, scalar> $value
+     * @return string
+     */
+    public function settingsSetFilter($value) {
+
+        return serialize($value);
     }
 
     /**
-     * Retrieves a specific setting from the settings
-     * property for this site
-     *
-     * @param string $name the name of the setting
-     * @return mixed
-     */
-    /**
      * This Profile's effective value for one setting.
      *
-     * Reads the scoped store rather than this row's own settings blob. The
-     * blob is legacy: Update022 copied it into scoped rows and the screens
-     * write there, so reading it here would answer with a stale copy and
-     * could never inherit from the Property or Organization.
+     * Reads the scoped store rather than this row's own settings blob: the
+     * screens write there, and it inherits from the Property and Organization.
+     *
+     * @param  string $name
+     * @return mixed a setting's value, any type
      */
     public function getSiteSetting($name) {
 
@@ -258,19 +257,10 @@ class Site extends \OWA\Core\Entity {
     /**
      * The bare host, whether or not one was stored with a scheme.
      *
-     * Returned unconditionally. It used to be guarded by
-     * `strpos( $domain, '://' )` and fall off the end when there was no scheme
-     * -- returning NULL for a domain stored bare, which the table already
-     * contains. The one caller uses the result to build `'://' . $domain` when
-     * checking domain aliases, so a null turned that test into a search for
-     * '://' alone, which matches any absolute URL and skipped alias resolution
-     * entirely.
+     * A domain is stored bare (SiteManager::domainOnly()), but rows from 1.x
+     * may carry a scheme, so this copes with both shapes.
      *
-     * Schemes are on their way out of this column: a domain is not a URL, and
-     * storing one was only load-bearing while a site's identity was
-     * md5( domain ), where http:// and https:// produced two unrelated sites for
-     * one website. This method therefore has to cope with both shapes for as
-     * long as both exist.
+     * @return string
      */
     public function getDomainName() {
 
@@ -302,10 +292,10 @@ class Site extends \OWA\Core\Entity {
      *
      * Pure set arithmetic: no database, no entity state.
      *
-     * @param    array    $current    user ids holding a grant now
-     * @param    array    $rendered    user ids the form offered
-     * @param    array    $checked    user ids the operator ticked
-     * @return    array    [ 'grant' => int[], 'revoke' => int[] ]
+     * @param    array<int|string>    $current    user ids holding a grant now
+     * @param    array<int|string>    $rendered    user ids the form offered
+     * @param    array<int|string>    $checked    user ids the operator ticked
+     * @return    array{grant: list<int>, revoke: list<int>}
      */
     public static function computeGrantChanges( array $current, array $rendered, array $checked ) {
 
@@ -321,23 +311,22 @@ class Site extends \OWA\Core\Entity {
         // so it is either stale or forged. Ignore it.
         $checked = array_intersect( $toInt( $checked ), $rendered );
 
-        return array(
+        return [
             'grant'  => array_values( array_diff( $checked, $current ) ),
             'revoke' => array_values( array_intersect( array_diff( $rendered, $checked ), $current ) ),
-        );
+        ];
     }
 
     /**
      * Applies a form submission to this site's grants as a delta.
      *
      * Only users the form rendered can be affected, and only rows that
-     * actually change are written -- unlike updateAssignedUserIds(), which
-     * deletes every grant for the site before reinserting the survivors, so
-     * the common edit passes through a state where nobody has access at all.
+     * actually change are written, so an edit never passes through a state
+     * where nobody has access.
      *
-     * @param    array    $rendered    user ids the form offered
-     * @param    array    $checked    user ids the operator ticked
-     * @return    array    the changes applied
+     * @param    array<int|string>    $rendered    user ids the form offered
+     * @param    array<int|string>    $checked    user ids the operator ticked
+     * @return    array{grant: list<int>, revoke: list<int>}    the changes applied
      */
     public function applyAssignedUserChanges( array $rendered, array $checked ) {
 
@@ -346,7 +335,7 @@ class Site extends \OWA\Core\Entity {
             throw new \Exception('no site data loaded!');
         }
 
-        $current = array();
+        $current = [];
 
         foreach ( $this->getAssignedUsers() as $user ) {
 
@@ -366,7 +355,7 @@ class Site extends \OWA\Core\Entity {
         foreach ( $changes['revoke'] as $id ) {
 
             $db = \OWA\Core\CoreAPI::dbSingleton();
-            $db->deleteFrom('owa_site_user');
+            $db->deleteFrom( \OWA\Core\CoreAPI::entityFactory( 'base.site_user' )->getTableName() );
             $db->where( 'site_id', $this->get('id') );
             $db->where( 'user_id', $id );
             $db->executeQuery();
@@ -375,51 +364,6 @@ class Site extends \OWA\Core\Entity {
         unset ( self::$cachedAssignedUsers[$this->get('id')] );
 
         return $changes;
-    }
-
-    /**
-     * Replaces the whole grant set for this site.
-     *
-     * Prefer applyAssignedUserChanges(): this deletes every grant before
-     * reinserting, so a caller that computes the set wrongly -- or a form that
-     * submits nothing -- removes everyone.
-     *
-     * @param array $siteIds
-     */
-    public function updateAssignedUserIds(array $userIds) {
-         if (!$this->get('id')) {
-             throw new \Exception('no site data loaded!');
-         }
-         $db = \OWA\Core\CoreAPI::dbSingleton();
-         $db->deleteFrom('owa_site_user');
-         $db->where( 'site_id', $this->get('id') );
-         $ret = $db->executeQuery();
-
-         foreach ($userIds as $id) {
-             $relation = \OWA\Core\CoreAPI::entityFactory('base.site_user');
-            $relation->set( 'user_id', intval ($id ) );
-            $relation->set( 'site_id', $this->get('id') );
-            $relation->save();
-         }
-
-         unset ( self::$cachedAssignedUsers[$this->get('id')] );
-
-    }
-
-
-    /**
-     * Checks if user is allowed to access the site.
-     * @param integer $userId
-     * @return boolean
-     */
-    public function isUserAssigned($userId) {
-        $users = $this->getAssignedUsers();
-        foreach ($users as $user) {
-            if ($userId == $user->get('id')) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -432,11 +376,11 @@ class Site extends \OWA\Core\Entity {
         }
         if (!isset(self::$cachedAssignedUsers[$this->get('id')])) {
             $db = \OWA\Core\CoreAPI::dbSingleton();
-            $db->selectFrom( 'owa_site_user' );
+            $db->selectFrom( \OWA\Core\CoreAPI::entityFactory( 'base.site_user' )->getTableName() );
             $db->selectColumn( '*' );
             $db->where( 'site_id', $this->get('id') );
             $relations = $db->getAllRows();
-            $result = array();
+            $result = [];
             if (is_array($relations)) {
                 foreach ($relations as $row) {
                     $userEntity = \OWA\Core\CoreAPI::entityFactory('base.user');
@@ -451,5 +395,3 @@ class Site extends \OWA\Core\Entity {
     }
 
 }
-
-?>

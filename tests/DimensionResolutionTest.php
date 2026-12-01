@@ -3,34 +3,11 @@
 use PHPUnit\Framework\TestCase;
 
 /**
- * isDimensionRelated() must answer, not warn.
+ * How a query resolves the names it is given.
  *
- * WHY THIS EXISTS
- * ---------------
- * lookupDimension() returns null when a name does not resolve against the entity
- * being tested, having already recorded why via addError(). isDimensionRelated()
- * indexed that null directly:
- *
- *     $dimension = $this->lookupDimension($dimension_name, $entity);
- *     if ($dimension['denormalized'] === true) {     // <- null['denormalized']
- *
- * so every miss produced "Trying to access array offset on value of type null"
- * and the method fell out of the bottom returning an implicit NULL from a
- * predicate named is...().
- *
- * This fires on ORDINARY requests, not just bad input. lookupDimension() returns
- * null when a name does not resolve against THE ENTITY BEING TESTED, and a
- * denormalized dimension such as productName lives only under its own entity
- * (base.commerce_line_item_fact). The callers loop every requested dimension
- * against every candidate entity looking for one that fits them all, so most
- * pairings are expected to miss -- and every miss logged a warning. That is how
- * it turned up in a live Apache log, on a perfectly normal e-commerce report.
- *
- * Callers all test `if (!$check)`, so null and false were already equivalent to
- * them. The fix changes no behaviour; it removes the warning and makes the
- * return type match the method name. These tests pin both halves -- and the
- * positive case too, because "return false everywhere" would also silence the
- * warning while breaking every report.
+ * lookupDimension() answers a dimension of the cube, or null -- without a PHP
+ * diagnostic -- for a name that is not one. A query naming a metric or a
+ * dimension that is not one is refused with a request error naming it.
  */
 final class DimensionResolutionTest extends TestCase
 {
@@ -41,7 +18,18 @@ final class DimensionResolutionTest extends TestCase
 
     private function manager(): object
     {
-        return owa_coreAPI::supportClassFactory('base', 'resultSetManager');
+        return \OWA\Core\CoreAPI::supportClassFactory('base', 'resultSetManager');
+    }
+
+    /** A manager for a query with no constraints, which is what a caller sets up. */
+    private function query(array $metrics, array $dimensions = []): object
+    {
+        $rsm = $this->manager();
+        $rsm->metrics = $metrics;
+        $rsm->setDimensions($dimensions);
+        $rsm->setConstraints([]);
+
+        return $rsm;
     }
 
     /**
@@ -69,99 +57,88 @@ final class DimensionResolutionTest extends TestCase
     /**
      * @dataProvider unresolvableDimensions
      */
-    public function testAnUnresolvableDimensionIsNotRelatedAndDoesNotWarn(string $name): void
+    public function testAnUnresolvableDimensionIsNullAndDoesNotWarn(string $name): void
     {
         $rsm = $this->manager();
-        $result = null;
+        $result = 'unset';
 
         $diags = $this->diagnosticsFrom(
-            fn() => $rsm->isDimensionRelated($name, 'base.request'),
+            fn() => $rsm->lookupDimension($name, \OWA\Core\CoreAPI::entityFactory('base.event')),
             $result
         );
 
-        $this->assertSame([], $diags,
-            'a dimension that does not resolve against this entity raised a PHP diagnostic');
-        $this->assertFalse($result,
-            'an unresolvable dimension is "not related" -- and must say so with false, not null');
+        $this->assertSame([], $diags, 'an unknown name raised a PHP diagnostic');
+        $this->assertNull($result);
+        $this->assertContains("$name is not a registered dimension.", $rsm->errors);
     }
 
     public static function unresolvableDimensions(): array
     {
         return [
-            // Denormalized onto base.commerce_line_item_fact, so it does not
-            // resolve against base.request. The exact name from the live log.
-            'productName'       => ['productName'],
             'zz_not_a_thing'    => ['zz_not_a_thing'],
             'empty string'      => [''],
             'sql-ish'           => ["1' OR '1'='1"],
         ];
     }
 
-    /**
-     * The guard must not swallow the real answer. Without this, replacing the
-     * body with `return false;` would pass every other test in this file.
-     */
-    public function testAResolvableDimensionIsStillRelated(): void
+    /** A dimension of the cube resolves to its column, behind the table's alias. */
+    public function testADimensionOfTheCubeResolves(): void
     {
         $rsm = $this->manager();
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.event');
         $result = null;
 
+        $diags = $this->diagnosticsFrom(fn() => $rsm->lookupDimension('pagePath', $entity), $result);
+
+        $this->assertSame([], $diags);
+        $this->assertSame('pagePath', $result['name'] ?? null);
+        $this->assertStringStartsWith($entity->getTableAlias() . '.', (string) ($result['column'] ?? ''));
+    }
+
+    /** No dimension is a column of any other entity. */
+    public function testADimensionOfAnotherEntityDoesNotResolve(): void
+    {
+        $rsm = $this->manager();
+        $result = 'unset';
+
         $diags = $this->diagnosticsFrom(
-            fn() => $rsm->isDimensionRelated('pageTitle', 'base.request'),
+            fn() => $rsm->lookupDimension('pagePath', \OWA\Core\CoreAPI::entityFactory('base.event_raw')),
             $result
         );
 
         $this->assertSame([], $diags);
-        $this->assertTrue($result,
-            'pageTitle resolves via the global registry and has a foreign key to base.request');
+        $this->assertNull($result);
     }
 
-    /**
-     * A dimension that RESOLVES but has no foreign key to the entity. This is
-     * the ordinary case in the callers, which loop dimensions against candidate
-     * entities looking for one that fits them all -- most pairings do not.
-     *
-     * Covered explicitly because it is the only path that reaches the trailing
-     * return. Without it, deleting that return re-introduced the implicit null
-     * and every other test here still passed.
-     */
-    public function testAResolvableDimensionWithNoForeignKeyIsNotRelated(): void
+    /** A query naming a dimension that is not one is refused, and says which. */
+    public function testAQueryNamingAnUnknownDimensionIsRefused(): void
     {
-        $rsm = $this->manager();
-        $result = null;
+        $rsm = $this->query(['pageViews'], ['pagePath', 'zz_not_a_thing']);
 
-        // pageTitle resolves fine, but base.session has no foreign key to it.
-        $diags = $this->diagnosticsFrom(
-            fn() => $rsm->isDimensionRelated('pageTitle', 'base.session'),
-            $result
-        );
-
-        $this->assertSame([], $diags);
-        $this->assertFalse($result,
-            'no foreign key means not related -- and must be false, not an implicit null');
+        $this->assertNull($rsm->loadBaseEntity());
+        $this->assertSame(['"zz_not_a_thing" cannot be queried here.'], $rsm->request_errors);
     }
 
-    /**
-     * The method is a predicate. Returning null from the failure path made
-     * `$check === false` quietly untrue, so any caller tightening its test from
-     * `!$check` to `=== false` would have silently changed meaning.
-     */
-    public function testTheReturnIsAlwaysBoolean(): void
+    /** ...and so is one naming a metric that is not one. */
+    public function testAQueryNamingAnUnknownMetricIsRefused(): void
     {
-        $rsm = $this->manager();
+        $rsm = $this->query(['pageViews', 'zzNotAMetric']);
 
-        $cases = [
-            ['pageTitle',      'base.request'],   // true
-            ['pageTitle',      'base.session'],   // false via the no-fk path
-            ['productName',    'base.request'],   // false via the unresolvable path
-            ['zz_not_a_thing', 'base.request'],
-        ];
+        $this->assertNull($rsm->loadBaseEntity());
+        $this->assertSame(['"zzNotAMetric" cannot be queried here.'], $rsm->request_errors);
+    }
 
-        foreach ($cases as [$name, $entity]) {
-            $this->assertIsBool(
-                @$rsm->isDimensionRelated($name, $entity),
-                $name . ' / ' . $entity . ': is...() must answer with a boolean'
-            );
-        }
+    /** Known names give the cube, with a calculated metric's children built. */
+    public function testKnownNamesGiveTheCube(): void
+    {
+        $rsm = $this->query(['pageViewsPerSession'], ['pagePath']);
+
+        $entity = $rsm->loadBaseEntity();
+
+        $this->assertSame([], $rsm->request_errors);
+        $this->assertSame(\OWA\Core\Module::FACT_ENTITY, $entity->getName());
+        $this->assertArrayHasKey('pageViewsPerSession', $rsm->calculatedMetrics);
+        $this->assertArrayHasKey('pageViews', $rsm->metricObjects);
+        $this->assertArrayHasKey('sessions', $rsm->metricObjects);
     }
 }

@@ -22,32 +22,67 @@ describe('OWATracker event assembly', () => {
         tracker.trackEvent = (event) => { captured.push(event); };
     });
 
-    test('trackAction assembles a track.action event with all fields', () => {
-        tracker.trackAction('test group', 'test action', 'this is just a test', 10);
+    /**
+     * trackAction sends 1.x's track.action with 1.x's property names, for the
+     * server's beacon compat layer to reshape into the custom event a migrated
+     * 1.x action is. The reshaping rule lives on the server only.
+     */
+    test('trackAction sends a track.action event with the 1.x property names', () => {
+        tracker.trackAction('signup', 'Newsletter Opt In', 'footer form', 10);
 
         expect(captured).toHaveLength(1);
         const e = captured[0];
         expect(e.get('event_type')).toBe('track.action');
-        expect(e.get('action_group')).toBe('test group');
-        expect(e.get('action_name')).toBe('test action');
-        expect(e.get('action_label')).toBe('this is just a test');
+        expect(e.get('action_group')).toBe('signup');
+        expect(e.get('action_name')).toBe('Newsletter Opt In');
+        expect(e.get('action_label')).toBe('footer form');
         expect(e.get('numeric_value')).toBe(10);
     });
 
-    test('trackPageView assembles a base.page_request event', () => {
+    /** Absent arguments are not sent. */
+    test('trackAction leaves out the arguments it was not given', () => {
+        tracker.trackAction('group', 'Recipe Print');
+
+        const e = captured[0];
+        expect(e.get('action_label')).toBeUndefined();
+        expect(e.get('numeric_value')).toBeUndefined();
+    });
+
+    /**
+     * On the wire, as BeaconCompatActionTest.php feeds it to the server: the
+     * same fixture holds both sides.
+     */
+    test('trackAction puts on the wire what the server reshapes', () => {
+        const fixture = require('../fixtures/track_action_beacon.json');
+        const t = new OWATracker({ cookie_domain_set: true });
+        t.setSiteId('track-action-site');
+
+        let wire = null;
+        t.logEvent = (properties) => { wire = t.prepareRequestData(properties); };
+
+        t.trackAction('cooking', 'Recipe Print', 'Italian Chicken Soup', 1);
+
+        expect(wire).not.toBeNull();
+
+        for (const [key, value] of Object.entries(fixture.wire)) {
+            expect([key, wire[key]]).toEqual([key, value]);
+        }
+    });
+
+    test('trackPageView assembles a page_view event', () => {
         tracker.trackPageView('https://example.com/page');
 
         expect(captured).toHaveLength(1);
         const e = captured[0];
-        expect(e.get('event_type')).toBe('base.page_request');
-        expect(e.get('page_url')).toBe('https://example.com/page');
+        expect(e.get('event_type')).toBe('page_view');
+        expect(e.get('page_location')).toBe('https://example.com/page');
     });
 
     test('trackPageView without a url still sets the event_type', () => {
         tracker.trackPageView();
 
         expect(captured).toHaveLength(1);
-        expect(captured[0].get('event_type')).toBe('base.page_request');
+        expect(captured[0].get('event_type')).toBe('page_view');
     });
 
     test('trackTransaction assembles an ecommerce.transaction event with line items', () => {
@@ -57,7 +92,7 @@ describe('OWATracker event assembly', () => {
 
         expect(captured).toHaveLength(1);
         const e = captured[0];
-        expect(e.get('event_type')).toBe('ecommerce.transaction');
+        expect(e.get('event_type')).toBe('purchase');
         expect(e.get('ct_order_id')).toBe('order-1');
         expect(e.get('ct_order_source')).toBe('web');
         expect(e.get('ct_total')).toBe(42.5);
@@ -65,9 +100,10 @@ describe('OWATracker event assembly', () => {
 
         const items = e.get('ct_line_items');
         expect(items).toHaveLength(1);
-        expect(items[0].li_sku).toBe('SKU-1');
-        expect(items[0].li_product_name).toBe('Widget');
-        expect(items[0].li_quantity).toBe(2);
+        // The shape trackPurchase() takes, so every purchase's items read alike.
+        expect(items[0].item_id).toBe('SKU-1');
+        expect(items[0].item_name).toBe('Widget');
+        expect(items[0].quantity).toBe(2);
     });
 
     test('trackTransaction without a set-up transaction sends nothing', () => {
@@ -75,7 +111,7 @@ describe('OWATracker event assembly', () => {
         expect(captured).toHaveLength(0);
     });
 
-    test('clickEventHandler assembles a dom.click event from a DOM target', () => {
+    test('clickEventHandler assembles a click event from a DOM target', () => {
         // logClicksAsTheyHappen makes the handler hand the click to trackEvent.
         tracker.setOption('logClicksAsTheyHappen', true);
 
@@ -92,7 +128,7 @@ describe('OWATracker event assembly', () => {
 
         expect(captured).toHaveLength(1);
         const e = captured[0];
-        expect(e.get('event_type')).toBe('dom.click');
+        expect(e.get('event_type')).toBe('click');
         // dom_element_tag is lower-cased by getDomElementProperties() for
         // consistent storage regardless of how the browser reports tagName.
         expect(e.get('dom_element_tag')).toBe('a');
@@ -102,6 +138,45 @@ describe('OWATracker event assembly', () => {
         // Coordinates are captured as strings.
         expect(e.get('click_x')).toBe('12');
         expect(e.get('click_y')).toBe('34');
+
+        document.body.removeChild(link);
+    });
+
+    test('a click on an image outside a link has no target_url', () => {
+        tracker.setOption('logClicksAsTheyHappen', true);
+
+        const figure = document.createElement('figure');
+        const img = document.createElement('img');
+        img.alt = 'A rocket';
+        figure.appendChild(img);
+        document.body.appendChild(figure);
+
+        tracker.clickEventHandler({ target: img, pageX: 1, pageY: 2 });
+
+        const e = captured[0];
+        expect(e.get('dom_element_tag')).toBe('img');
+        expect(e.get('dom_element_text')).toBe('A rocket');
+        // Not on the wire at all: a key holding undefined went out as the
+        // string "undefined".
+        expect(e.getProperties()).not.toHaveProperty('target_url');
+
+        document.body.removeChild(figure);
+    });
+
+    test('a click on an image inside a link is the link, with its href', () => {
+        tracker.setOption('logClicksAsTheyHappen', true);
+
+        const link = document.createElement('a');
+        link.href = 'https://example.com/full-size';
+        const img = document.createElement('img');
+        link.appendChild(img);
+        document.body.appendChild(link);
+
+        tracker.clickEventHandler({ target: img, pageX: 1, pageY: 2 });
+
+        const e = captured[0];
+        expect(e.get('dom_element_tag')).toBe('a');
+        expect(e.get('target_url')).toBe('https://example.com/full-size');
 
         document.body.removeChild(link);
     });

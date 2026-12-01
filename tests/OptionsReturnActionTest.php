@@ -27,14 +27,13 @@ final class OptionsReturnActionTest extends TestCase {
     private function returnActionOf( $class ) {
 
         $method = new ReflectionMethod( $class, 'returnAction' );
-        $method->setAccessible( true );
 
         return $method->invoke( ( new ReflectionClass( $class ) )->newInstanceWithoutConstructor() );
     }
 
     /**
-     * Every form that existed before this change posts to the shared
-     * controller and must keep landing exactly where it did.
+     * Every form that posts to the shared controller keeps landing on General
+     * Settings.
      */
     public function testTheSharedControllerStillReturnsToGeneralSettings(): void {
 
@@ -86,11 +85,9 @@ final class OptionsReturnActionTest extends TestCase {
         };
 
         $data = new ReflectionProperty( \OWA\Core\Controller::class, 'data' );
-        $data->setAccessible( true );
         $data->setValue( $controller, [] );
 
         $params = new ReflectionProperty( \OWA\Core\Controller::class, 'params' );
-        $params->setAccessible( true );
         $params->setValue( $controller, [] );
 
         $controller->action();
@@ -115,7 +112,14 @@ final class OptionsReturnActionTest extends TestCase {
             'the destination is the controller\'s to know, not a value the browser posts' );
     }
 
+    /**
+     * The module registers its actions only while it is active, and is_active
+     * lives in the database. Registering through the module itself checks the
+     * real registration whether or not this install has it switched on.
+     */
     public function testTheSaveActionIsRegistered(): void {
+
+        ( new \OWA\Module\MaxmindGeoip\Module() )->registerActions();
 
         $this->assertSame(
             \OWA\Module\MaxmindGeoip\Controller\OptionsGeoipUpdate::class,
@@ -138,7 +142,6 @@ final class OptionsReturnActionTest extends TestCase {
     private function mayWrite( $class, $module ) {
 
         $m = new ReflectionMethod( $class, 'mayWriteModule' );
-        $m->setAccessible( true );
 
         return $m->invoke( ( new ReflectionClass( $class ) )->newInstanceWithoutConstructor(), $module );
     }
@@ -159,6 +162,21 @@ final class OptionsReturnActionTest extends TestCase {
 
             $this->assertFalse( $this->mayWrite( $class, $other ),
                 sprintf( 'a field naming "%s" was posted to the GeoIP form and must not be saved', $other ) );
+        }
+    }
+
+    /** The SQS page's save returns to it, and writes only the sqs module's settings. */
+    public function testTheSqsSaveReturnsToItsPageAndWritesOnlyItsModule(): void {
+
+        $class = \OWA\Module\Sqs\Controller\OptionsSqsUpdate::class;
+
+        $this->assertSame( 'sqs.optionsSqs', $this->returnActionOf( $class ) );
+        $this->assertTrue( $this->mayWrite( $class, 'sqs' ) );
+
+        foreach ( [ 'base', 'domstream', '', 'SQS' ] as $other ) {
+
+            $this->assertFalse( $this->mayWrite( $class, $other ),
+                sprintf( 'a field naming "%s" was posted to the SQS form and must not be saved', $other ) );
         }
     }
 
@@ -184,15 +202,34 @@ final class OptionsReturnActionTest extends TestCase {
      */
     public function testRestrictedSettingsAreStillRefusedForTheModuleThatOwnsThem(): void {
 
-        $m = new ReflectionMethod( \OWA\Module\Base\Controller\OptionsUpdate::class, 'isSensitiveSettingKey' );
-        $m->setAccessible( true );
+        $c = \OWA\Core\CoreAPI::configSingleton();
 
-        $denied = \OWA\Module\Base\Classes\Settings::configFileOnlySettings();
+        /*
+         * Two protections, two sources, and the test follows each to its own.
+         *
+         * A STATIC setting is refused by the registry: OptionsUpdate asks
+         * mayPersistInstallWide() before persisting anything, so a posted field
+         * naming one is dropped. The declaration says it once.
+         */
+        $static = \OWA\Module\Base\Classes\Settings::staticSettings();
+        $module = array_key_first( $static );
+        $key    = array_key_first( $static[ $module ] );
 
-        $module = array_key_first( $denied );
-        $key    = array_key_first( $denied[ $module ] );
-
-        $this->assertTrue( $m->invoke( null, $module, $key ),
+        $this->assertFalse( $c->mayPersistInstallWide( $module, $key ),
             sprintf( '%s.%s must stay unwritable from any settings form', $module, $key ) );
+
+        /*
+         * DATABASE STATE is the half the registry cannot express yet: code
+         * stores schema_version, a person must not. That is still the denylist.
+         */
+        $m = new ReflectionMethod( \OWA\Module\Base\Controller\OptionsUpdate::class, 'isSensitiveSettingKey' );
+
+        $state = \OWA\Module\Base\Classes\Settings::databaseStateSettings();
+        $state_module = array_key_first( $state );
+        $state_key    = array_key_first( $state[ $state_module ] );
+
+        $this->assertTrue( $m->invoke( null, $state_module, $state_key ),
+            sprintf( '%s.%s is database state and must stay off every form',
+                $state_module, $state_key ) );
     }
 }

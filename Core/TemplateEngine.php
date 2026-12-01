@@ -1,38 +1,13 @@
 <?php
 namespace OWA\Core;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Minimal PHP template engine — set vars, then include-and-buffer a template
  * file. OWA\Core\Template extends this with all the OWA-specific rendering
- * helpers. (Formerly the global-namespace `Template` class in
- * includes/template_class.php; relocated into Core/ during the Phase-6 PSR-4
- * migration. The old `CachedTemplate` subclass was dropped as dead code — it
- * had no instantiations or references anywhere in the tree.)
- *
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @since        owa 1.0.0
+ * helpers.
  */
-// TODO: replace with explicit property declarations (deprecated in PHP 8.2).
+// Templates set properties they do not declare; this attribute is PHP 8.2's
+// supported way to allow it.
 #[\AllowDynamicProperties]
 class TemplateEngine {
 
@@ -41,37 +16,38 @@ class TemplateEngine {
      *
      * @var string
      */
-    var $template_dir;
+    public $template_dir;
 
     /**
      * Template Variables
      *
-     * @var array
+     * @var array<string, mixed> name => the value a template reads as $view->name, any type
      */
-    var $vars = array();
+    public $vars = [];
 
     /**
-     * Template file
+     * Template file, null until one is set
      *
-     * @var string
+     * @var string|null
      */
-    var $file;
+    public $file;
 
     /**
      * Constructor
      *
      * @access public
      */
-    function __construct() {
+    public function __construct() {
 
     }
 
     /**
      * Set the template file
      *
-     * @param string $file
+     * @param  string|null $file
+     * @return void
      */
-    function set_template($file = null) {
+    public function set_template($file = null) {
         $this->file = $this->template_dir.$file;
         return;
     }
@@ -80,10 +56,11 @@ class TemplateEngine {
      * Set a template variable
      *
      * @param string $name
-     * @param unknown_value $value
+     * @param mixed $value any type; a template engine is fetched and stored as its output
+     * @return void
      * @access public
      */
-    function set($name, $value) {
+    public function set($name, $value) {
 
         if (is_object($value)) {
             if ($value instanceof $this) {
@@ -102,38 +79,30 @@ class TemplateEngine {
      * @return string $contents
      * @access public
      */
-    function fetch($file = null) {
+    public function fetch($file = null) {
         if(!$file):
              $__owa_template_file = $this->file;
         else:
             $__owa_template_file = $this->template_dir.$file;
         endif;
 
-        // DEPRECATED bare-variable contract, kept for compatibility. Third-party
-        // module templates, site-owner templates/local/ overrides and custom themes
-        // are written against extracted locals ($foo) and $this, and OWA neither
-        // ships nor can migrate them. They keep working; removed at v2.0, alongside
-        // the owa_* class-name bridge. OWA's own templates use $view instead.
-        //
-        // The locals above/below are underscore-prefixed because extract() defaults
-        // to EXTR_OVERWRITE: a template payload with a 'file' or 'contents' key
-        // would otherwise clobber the include path or the captured output.
-        extract($this->vars);
-
-        // The modern, analysable scope: $view->foo for data, $view->out() for
-        // helpers. Built AFTER extract() so a stray 'view' key cannot clobber it.
+        // A template reads its data through $view and nothing else. There is no
+        // extract(), and the include runs in a static closure, so $this is not
+        // in scope either.
         $view = new ViewScope($this);
 
         // try/finally so the buffer is always discarded, even when the template
         // throws. ViewScope::__get raises on a view var that was never set, and
         // that exception unwinds straight out of include() -- without the finally
-        // the ob_start() above would leak. A leaked buffer is nastier than it
-        // sounds: renders nest, so each swallowed template error leaves output
-        // captured in a buffer nobody closes, and a later ob_get_contents()
-        // returns unrelated markup.
+        // the ob_start() above would leak. Renders nest, so each swallowed
+        // template error would leave output captured in a buffer nobody closes,
+        // and a later ob_get_contents() would return unrelated markup.
         ob_start();
         try {
-            include($__owa_template_file);
+            ( static function ( $__owa_template_file, $view ) {
+                include $__owa_template_file;
+            } )( $__owa_template_file, $view );
+
             return ob_get_contents();
         } finally {
             ob_end_clean();

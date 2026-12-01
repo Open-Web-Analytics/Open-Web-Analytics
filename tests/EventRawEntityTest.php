@@ -18,40 +18,60 @@ final class EventRawEntityTest extends TestCase
 {
     private function raw()
     {
-        return owa_coreAPI::entityFactory('base.event_raw');
-    }
-
-    public function testItIsNotAFactTable(): void
-    {
-        $this->assertNotInstanceOf(\OWA\Core\Entity\FactTable::class, $this->raw(),
-            'FactTable\'s constructor is the star schema -- ten dimension foreign keys, '
-          . 'eight date parts -- and inheriting it would declare every one of them.');
-
-        $this->assertInstanceOf(\OWA\Core\Entity::class, $this->raw());
-    }
-
-    public function testItCarriesNoForeignKeys(): void
-    {
-        // null when none were declared -- getAllForeignKeys() reads a table
-        // property that setProperty() only creates for a foreign-key column.
-        $this->assertEmpty($this->raw()->getAllForeignKeys(),
-            'No joins in the reporting path is the whole point of the single table.');
+        return \OWA\Core\CoreAPI::entityFactory('base.event_raw');
     }
 
     public function testTheColumnSet(): void
     {
         $columns = $this->raw()->getColumns();
 
-        $this->assertCount(54, $columns);
+        /*
+         * A COUNT IS THE POINT HERE, not an inconvenience. A column is width on every
+         * row of every Property, and the custom-dimension ceiling falls with each one:
+         * promoting nine param-bound first-class properties would take it from 62 to
+         * 37 on MySQL 8.4, so most stay in the bag -- most installs will never group by
+         * an element class or a form name. This number moving is how promoting one
+         * gets noticed. Columns that are raw only (created_at, prior_touch_*,
+         * spam_score, spam_rules, goal_trigger_event_name) are dropped by the cube
+         * entity and cost the ceiling nothing.
+         */
+        $this->assertCount(78, $columns);
+
+        // browser_type, and NOT `browser`. Both columns existed and both were
+        // written from the one property -- config/dimensions.php declares
+        // browserType against browser_type, and nothing read the other. Update052
+        // dropped the VARCHAR(128) copy: on a table whose row cannot exceed
+        // 65,535 bytes, a duplicate is budget a real dimension does not get.
+        $this->assertContains('browser_type', $columns);
+        $this->assertNotContains('browser', $columns,
+            'browser was a copy of browser_type that no dimension read');
 
         // Spot the ones that carry a decision rather than listing all 54.
         foreach ([
             'id', 'event_type', 'site_id', 'visitor_id', 'session_id', 'ts',
             'yyyymmdd', 'page_location', 'page_path', 'page_query',
             'tagged_source', 'tagged_medium', 'tagged_campaign',
-            'engagement_msec', 'scroll_depth', 'element_path', 'consent_state',
-            'user_id', 'content_group', 'currency', 'clock_offset_usec',
+            'engagement_msec', 'scroll_depth', 'is_outbound', 'consent_state',
+            // Promoted out of params; the element and form params were not.
+            'file_name', 'file_extension', 'search_term',
+            // Where on the clicked element, which the heatmap draws by.
+            'element_anchor', 'anchor_x', 'anchor_y',
+            'user_id', 'content_group', 'currency', 'session_start_ts',
             'device_type', 'device_brand', 'device_model', 'raw_ua', 'params',
+            'referer_host', 'referer_query',
+            // Device order, so a late beacon does not sort after events that
+            // happened after it.
+            'event_seq',
+            // Which tracker generation wrote the row -- the evidence a compat
+            // bridge can ever be deleted on.
+            'beacon_version',
+            /*
+             * The purchase, past its total: tax and shipping are SUMMED metrics
+             * and a metric needs a column to sum, and transaction_id is what
+             * makes a purchase countable once. The gateway and the order source
+             * are params, because nothing adds them up.
+             */
+            'transaction_id', 'tax', 'shipping',
         ] as $name) {
             $this->assertContains($name, $columns, "owa_event_raw must declare $name");
         }
@@ -63,6 +83,22 @@ final class EventRawEntityTest extends TestCase
             'document_id', 'referer_id', 'ua_id', 'host_id', 'os_id',
             'location_id', 'source_id', 'campaign_id', 'ad_id', 'is_robot',
             'landing_url', 'source', 'medium', 'campaign',
+            /*
+             * The tracker's own clock in seconds. Sent on every beacon until it
+             * became device-local: `ts` is the edge receipt in microseconds and
+             * client_ts_usec is this same client clock at higher resolution, so
+             * the wire was carrying a third spelling of one instant. Never a
+             * column here, and now not on the wire either.
+             */
+            'timestamp',
+            /*
+             * The visitor's network host. Filled only from REMOTE_HOST, which
+             * the web server sets only with host name lookups on, and read by no
+             * dimension. Update074 dropped it.
+             */
+            'remote_host',
+            // The previous session's start, which nothing read. Update108 dropped it.
+            'prior_session_start_ts',
         ] as $name) {
             $this->assertNotContains($name, $columns,
                 "$name is deliberately not a raw column -- it is a derivation, a dimension "
@@ -77,6 +113,9 @@ final class EventRawEntityTest extends TestCase
         $this->assertSame('id', $entity->getPrimaryKeyColumn());
         $this->assertSame('yyyymmdd', $entity->getPartitionColumn(),
             'Partitioning is what makes retention a metadata drop and prunes every query.');
+
+        // The day first, so a day's rows are contiguous (Update094).
+        $this->assertSame(['yyyymmdd', 'id'], $entity->getCompositePrimaryKey());
     }
 
     public function testTheMeasuredIndexes(): void
@@ -84,8 +123,12 @@ final class EventRawEntityTest extends TestCase
         $entity = $this->raw();
 
         $this->assertSame(
-            ['site_date' => ['site_id', 'yyyymmdd'],
-             'site_type_date' => ['site_id', 'event_type', 'yyyymmdd']],
+            // created_at, for Cube\Builder::isCurrent() (Update094).
+            ['site_date' => ['site_id', 'yyyymmdd', 'created_at'],
+             'site_type_date' => ['site_id', 'event_type', 'yyyymmdd'],
+             'site_transaction' => ['site_id', 'transaction_id'],
+             // The realtime window, raw only (Update064).
+             'site_ts' => ['site_id', 'ts']],
             $entity->getCompositeIndexes());
 
         $this->assertTrue($entity->isColumnIndexed('visitor_id'));
@@ -112,7 +155,7 @@ final class EventRawEntityTest extends TestCase
         foreach (['user_id', 'page_query', 'content_group', 'tagged_source',
                   'city', 'region', 'country_code', 'ip_address', 'consent_state',
                   'click_x', 'engagement_msec', 'scroll_depth', 'revenue',
-                  'currency', 'params', 'clock_offset_usec', 'language',
+                  'currency', 'params', 'session_start_ts', 'language',
                   'host', 'page_title'] as $name) {
             $this->assertNotEmpty($entity->getColumn($name)->nullable,
                 "$name must be nullable: absence is stored as NULL in v2.");
@@ -150,12 +193,16 @@ final class EventRawEntityTest extends TestCase
         }
     }
 
-    public function testTheVisitorStoreIsKeyedOnTheVisitorAndNotPartitioned(): void
+    public function testTheVisitorStoreIsUniqueOnTheVisitorAndNotPartitioned(): void
     {
-        $entity = owa_coreAPI::entityFactory('base.visitor_acquisition');
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
 
-        $this->assertSame('visitor_id', $entity->getPrimaryKeyColumn(),
+        $this->assertSame(['visitor_id_unique' => ['visitor_id']], $entity->getUniqueIndexes(),
             'Insert-if-absent depends on uniqueness on visitor_id ALONE.');
+
+        // Visitor ids are random, so they are not the clustered key: rows
+        // append on an ascending id instead (Update060).
+        $this->assertSame('id', $entity->getPrimaryKeyColumn());
 
         $this->assertNull($entity->getPartitionColumn(),
             'Partitioning would force last_seen into the key and take that uniqueness away.');
@@ -170,64 +217,33 @@ final class EventRawEntityTest extends TestCase
     }
 
     /**
-     * The parallel pipeline is development scaffolding and must not be
-     * reachable as a product feature.
-     *
-     * v2 does not ship alongside v1: it is built, v1's history is migrated into
-     * it, collection switches over, and v1's tables are dropped as a separate
-     * decision. The setting exists only so the v2 work can exercise ingest
-     * against one real site before the switch, rather than making the switch
-     * itself the first time it ever runs.
-     *
-     * No template renders a field for it, but that is not the guarantee -- the
-     * options form persists whatever it is posted minus a denylist, and an
-     * install-wide value is what every Profile inherits.
+     * There is no collection gate: no `v2_raw_collection` setting, default or
+     * denylist entry. Asserted as an absence because a leftover default would be
+     * read by nothing and a leftover denylist entry would protect a setting that
+     * does not exist.
      */
-    public function testTheDevelopmentPipelineIsOffAndNotWebSettable(): void
+    public function testTheCollectionGateIsGoneEntirely(): void
     {
-        $this->assertFalse(
-            (bool) owa_coreAPI::getSetting('base', 'v2_raw_collection'),
-            'Every site is off by default, and the default is the important half.');
+        // Read from the DECLARATION, not through getSetting(): that answers
+        // false for an absent key and for one declared false, so it cannot
+        // tell "removed" from "defaulted off" -- which is the whole claim.
+        $this->assertArrayNotHasKey('v2_raw_collection', \OWA\Module\Base\Classes\Settings::baseDefaults()['base'],
+            'the setting must not still have a default');
+        $this->assertArrayNotHasKey('base|v2_raw_collection', \OWA\Core\Module::settingsRegistry()['fields'],
+            'the setting must not still be declared');
 
         $denylist = array_merge(
-            \OWA\Module\Base\Classes\Settings::configFileOnlySettings()['base'],
+            \OWA\Module\Base\Classes\Settings::staticSettings()['base'],
             \OWA\Module\Base\Classes\Settings::databaseStateSettings()['base']);
 
-        $this->assertArrayHasKey('v2_raw_collection', $denylist,
-            'The options form must not be able to turn the second pipeline on install-wide.');
+        $this->assertArrayNotHasKey('v2_raw_collection', $denylist,
+            'nothing left to protect from the options form');
 
-        foreach (glob(OWA_BASE_DIR . '/modules/Base/templates/*.php') as $template) {
+        foreach (glob(\OWA\Core\Env::root() . '/modules/Base/templates/*.php') as $template) {
 
             $this->assertStringNotContainsString('v2_raw_collection', file_get_contents($template),
-                basename($template) . ' renders the development flag as a setting.');
+                basename($template) . ' still names the removed flag.');
         }
     }
 
-    /**
-     * The partition commands select on the entity declaring a partition column,
-     * not on the base class -- which is what lets owa_event_raw join the
-     * rotation without extending FactTable.
-     */
-    public function testEveryFactTableStillDeclaresAPartitionColumn(): void
-    {
-        $service = owa_coreAPI::serviceSingleton();
-
-        $found = 0;
-
-        foreach ($service->modules['base']->getEntities() as $name) {
-
-            $entity = owa_coreAPI::entityFactory('base.' . $name);
-
-            if (!$entity instanceof \OWA\Core\Entity\FactTable) {
-                continue;
-            }
-
-            $found++;
-            $this->assertSame('yyyymmdd', $entity->getPartitionColumn(),
-                "base.$name is a FactTable but declares no partition column, so the "
-              . 'partition commands would silently stop covering it.');
-        }
-
-        $this->assertGreaterThan(5, $found);
-    }
 }

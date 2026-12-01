@@ -1,0 +1,32 @@
+{
+    "about": "Settings (module.key) and owa-config.php constants that no test marked @covers-setting proves the effect of. Checked by tests/SettingEffectTestsTest.php: an item leaves untested when a test proving it gains the marker, and a new item ships with such a test. exempt lists items with no effect to test, each with the reason.",
+    "untested": [
+        "OWA_CLI_ALLOW_ROOT",
+        "OWA_LOCALE",
+        "base.async_log_dir",
+        "base.auto_update",
+        "base.auto_update_days",
+        "base.auto_update_download_url",
+        "base.auto_update_email_success",
+        "base.auto_update_level",
+        "base.auto_update_problem",
+        "base.auto_update_releases_url",
+        "base.auto_update_window",
+        "base.db_supported_types",
+        "base.directory_index_pages",
+        "base.install_complete",
+        "base.is_active",
+        "base.main_absolute_url",
+        "base.main_url",
+        "base.reserved_words",
+        "base.rest_api_url",
+        "base.use_32bit_hash_before_v2",
+        "domstream.is_active",
+        "domstream.schema_version",
+        "sqs.is_active",
+        "sqs.schema_version"
+    ],
+    "exempt": {
+        "base.modules_url": "Set by Settings::setupPaths() and read by nothing."
+    }
+}

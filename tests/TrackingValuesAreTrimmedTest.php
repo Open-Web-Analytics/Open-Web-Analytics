@@ -18,17 +18,11 @@ final class PaddingResolver
 }
 
 /**
- * Leading and trailing whitespace is removed once, in the pipeline.
- *
- * It used to be removed in some paths and not others. The catch-all property
- * definition applies lowercaseString(), which is strtolower( trim() ); eight
- * resolvers trim for themselves; and Sanitize::cleanInput(), which every
- * explicitly-defined string property flows through, does not trim at all --
- * removeHiddenSpaces() only swaps a non-breaking space. So the properties that
- * escaped trimming were exactly the ones carrying their own definitions.
- *
- * That asymmetry had teeth rather than being untidy: ' Google ' and 'Google'
- * hashed to different dimension rows depending which code path derived the id.
+ * Leading and trailing whitespace is removed once, in the pipeline, for every
+ * property -- not by each resolver, and not by Sanitize::cleanInput(), which
+ * does not trim (removeHiddenSpaces() only swaps a non-breaking space).
+ * ' Google ' and 'Google' must not hash to different dimension rows depending
+ * on which code path derived the id.
  */
 final class TrackingValuesAreTrimmedTest extends TestCase
 {
@@ -49,7 +43,7 @@ final class TrackingValuesAreTrimmedTest extends TestCase
         $event->set( $property, $value );
 
         ( new Helpers() )->setTrackerProperties(
-            $event, array( $property => $definitions[ $property ] ) );
+            $event, [ $property => $definitions[ $property ] ] );
 
         return $event->get( $property );
     }
@@ -62,14 +56,14 @@ final class TrackingValuesAreTrimmedTest extends TestCase
 
     public static function paddedValues(): array
     {
-        return array(
-            'spaces'          => array( 'page_title', '  Spaced Title  ', 'Spaced Title' ),
-            'trailing break'  => array( 'page_title', "Title\n",          'Title' ),
-            'tabs'            => array( 'page_title', "\tTitle\t",        'Title' ),
-            'custom var'      => array( 'cv1_value',  '  value  ',        'value' ),
-            'user name'       => array( 'user_name',  '  Peter Adams  ',  'Peter Adams' ),
-            'a url'           => array( 'page_url',   '  https://x.test/a  ', 'https://x.test/a' ),
-        );
+        return [
+            'spaces'          => [ 'page_title', '  Spaced Title  ', 'Spaced Title' ],
+            'trailing break'  => [ 'page_title', "Title\n",          'Title' ],
+            'tabs'            => [ 'page_title', "\tTitle\t",        'Title' ],
+            'content group'   => [ 'content_group', '  Docs  ',      'Docs' ],
+            'consent state'   => [ 'consent_state', '  granted  ', 'granted' ],
+            'a url'           => [ 'target_url', '  https://x.test/a  ', 'https://x.test/a' ],
+        ];
     }
 
     /**
@@ -90,15 +84,15 @@ final class TrackingValuesAreTrimmedTest extends TestCase
          * encodes non-ASCII on the way in -- 'Grüße' becomes 'Gr&uuml;&szlig;e'
          * -- which is long-standing and is what keeps stored payloads inert.
          * Trimming neither causes nor changes it, and asserting a round-trip
-         * here would be testing the encoder, not this change.
+         * here would be testing the encoder, not the trim.
          */
 
         /*
          * Not asserted on a custom variable: cv{n}_name and cv{n}_value are
          * added dynamically and pick up the CATCH-ALL definition, whose callback
-         * is lowercaseString(). So they are lowercased today, and this change
-         * neither causes that nor fixes it -- whether user-supplied custom
-         * variable values should be case-folded is its own question.
+         * is lowercaseString(). So they are lowercased, and trimming neither
+         * causes that nor fixes it -- whether user-supplied values
+         * should be case-folded is its own question.
          */
     }
 
@@ -106,27 +100,23 @@ final class TrackingValuesAreTrimmedTest extends TestCase
     public function testInteriorWhitespaceSurvives(): void
     {
         $this->assertSame( 'a  b', $this->through( 'page_title', 'a  b' ) );
-        $this->assertSame( 'two  spaces here', $this->through( 'cv1_value', '  two  spaces here  ' ) );
+        $this->assertSame( 'two  spaces here', $this->through( 'content_group', '  two  spaces here  ' ) );
     }
 
     /**
      * It runs after the callbacks, not only on the raw input.
      *
      * setDataType() sanitises the value as it ARRIVES, and a callback's return
-     * goes to the event untouched -- which is how a derivation that reintroduced
-     * padding would have slipped through. resolveSource() happens to trim for
-     * itself; this asserts the pipeline no longer depends on each resolver
-     * remembering to.
+     * goes to the event untouched, so a derivation that reintroduces padding is
+     * caught by the pipeline rather than by each resolver remembering to trim.
      */
     public function testAResolvedValueIsTrimmedToo(): void
     {
         /*
-         * Deliberately a synthetic resolver rather than a real one. Asserting
-         * on resolveSource() proved nothing: it trims for itself, so the test
-         * passed with the trim moved to BEFORE the callbacks -- vacuous, and it
-         * survived a mutation that reintroduced the defect. This callback
-         * returns padding unconditionally, so only a trim placed after the
-         * filter can clean it up.
+         * Deliberately a synthetic resolver rather than a real one: a resolver
+         * that trims for itself would pass with the trim moved to BEFORE the
+         * callbacks. This callback returns padding unconditionally, so only a trim
+         * placed after the filter can clean it up.
          *
          * A unique property name per run: registerFilter() is global and
          * registerCallbacks() dedupes per process, so reusing a real property
@@ -136,13 +126,13 @@ final class TrackingValuesAreTrimmedTest extends TestCase
 
         $event = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'event' );
 
-        ( new Helpers() )->setTrackerProperties( $event, array(
-            $property => array(
+        ( new Helpers() )->setTrackerProperties( $event, [
+            $property => [
                 'required'  => false,
                 'data_type' => 'string',
-                'callbacks' => array( array( PaddingResolver::class, 'pad' ) ),
-            ),
-        ) );
+                'callbacks' => [ [ PaddingResolver::class, 'pad' ] ],
+            ],
+        ] );
 
         $this->assertSame( 'resolved with padding', $event->get( $property ),
             'a value produced by a callback reached the event with padding' );
@@ -161,25 +151,34 @@ final class TrackingValuesAreTrimmedTest extends TestCase
          * ...and the column treats it as absence either way. The entity is the
          * last line of defence here: a caller that hands setProperties() a value
          * directly has not been through the pipeline's trim, and a column that
-         * stored '   ' would be neither a value nor the label every other empty
-         * row carries.
+         * stored '   ' would be a value that looks like one and is not.
+         *
+         * ABSENCE IS NULL, not a label. page_title declared '(not set)' as its
+         * default until the sentinels came out of the registry: on the v2 path
+         * that label was never applied to the event and never reached a nullable
+         * column, and the reporting layer renders absence as that same string at
+         * read time. What this asserts is that whitespace does not survive as a
+         * value -- which is the part that matters and is unchanged.
          */
-        foreach ( array( '   ', "\t", '', null, false ) as $nothing ) {
+        foreach ( [ '   ', "\t", '', null, false ] as $nothing ) {
 
-            $document = \OWA\Core\CoreAPI::entityFactory( 'base.document' );
-            $document->setProperties( array( 'page_title' => $nothing ) );
+            $row = \OWA\Core\CoreAPI::entityFactory( 'base.event_raw' );
+            $row->setProperties( [ 'page_title' => $nothing ] );
 
-            $this->assertSame( Helpers::ABSENT_VALUE_LABEL, $document->get( 'page_title' ),
-                var_export( $nothing, true ) . ' should store as absence' );
+            $stored = $row->get( 'page_title' );
+
+            $this->assertTrue( $stored === null || $stored === '' || $stored === false,
+                var_export( $nothing, true ) . ' should store as absence, not as '
+                . var_export( $stored, true ) );
         }
     }
 
     /** Non-text declared types are left alone. */
     public function testNonTextTypesAreUntouched(): void
     {
-        $this->assertSame( array( 'string', 'url', '' ), Helpers::TRIMMED_TYPES );
+        $this->assertSame( [ 'string', 'url', '' ], Helpers::TRIMMED_TYPES );
 
-        foreach ( array( 'json', 'boolean', 'integer' ) as $type ) {
+        foreach ( [ 'json', 'boolean', 'integer' ] as $type ) {
             $this->assertNotContains( $type, Helpers::TRIMMED_TYPES );
         }
     }

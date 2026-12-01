@@ -2,12 +2,6 @@
  * @jest-environment jsdom
  * @jest-environment-options {"url": "https://example.com/p"}
  */
-jest.mock('jquery', () => {
-    const jq = jest.requireActual('jquery');
-    jq.__esModule = true;
-    return jq;
-});
-
 import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';
 import { OWATracker } from '../../modules/Base/src/tracker/Tracker.js';
 import { Util } from '../../modules/Base/src/common/Util.js';
@@ -17,20 +11,23 @@ import { Util } from '../../modules/Base/src/common/Util.js';
  *
  * Visitor state ('v', ~1yr) and session state ('s') are separate cookies with
  * very different lifetimes, and a browser, an extension or a person can remove
- * either one without touching the other. Neither is evidence about the other:
+ * either one without touching the other:
  *
  *   - a visitor whose session cookie is gone is NOT a new visitor. They are a
  *     known visitor starting a new session, and counting them as new would
  *     inflate unique visitors by one for every expired or cleared session.
- *   - a session whose visitor cookie is gone is still a running session. The
- *     visitor cannot be identified any more, but that is no reason to also
- *     tear down a session the server already knows about.
+ *   - a session whose visitor cookie is gone ENDS. The visitor cannot be
+ *     identified, so the tracker mints one, and a session belongs to one
+ *     visitor. Continuing it would put a single session across two visitors: a
+ *     second first_visit part way through, and no nps on the new visitor's
+ *     beacons, so the server could not tell new from returning. A browser can
+ *     lose the visitor cookie (written once per page) while the session cookie
+ *     (rewritten by every event, the unload beacon included) comes back.
  *
- * This matters more since the session store stopped hydrating on first touch:
- * the session decision now depends on reading the persisted 's' store at a
- * specific moment, and a fixture that seeds both cookies together would never
- * exercise the case where only one is there. Nothing else in the suite covers
- * either half-cleared state.
+ * The session store does not hydrate on first touch, so the session decision
+ * depends on reading the persisted 's' store at a specific moment, and a fixture
+ * that seeds both cookies together would never exercise the case where only one
+ * is there.
  *
  * These drive the real trackPageView pipeline so the whole chain is exercised
  * in order -- setVisitorId, setLastRequestTime, setSessionId -- rather than the
@@ -71,7 +68,7 @@ function seed({ visitor = false, session = false } = {}) {
     const cdh = OWA.getSetting('hashCookiesToDomain')
         ? Util.getCookieDomainHash(OWA.getSetting('cookie_domain'))
         : undefined;
-    const ns = OWA.getSetting('ns');
+    const ns = 'owa_';
     const domain = OWA.getSetting('cookie_domain');
 
     if (visitor) {
@@ -80,7 +77,7 @@ function seed({ visitor = false, session = false } = {}) {
         Util.setCookie(ns + 'v', JSON.stringify(v), 364, '/', domain);
     }
     if (session) {
-        const s = { sid: SESSION_SID, last_req: now, cv1: 'plan=pro' };
+        const s = { sid: SESSION_SID, sts: now - 600, last_req: now, cv1: 'plan=pro' };
         if (cdh) { s.cdh = cdh; }
         Util.setCookie(ns + 's_partial-cookie-site', JSON.stringify(s), 1, '/', domain);
     }
@@ -114,47 +111,49 @@ describe('one OWA cookie cleared but not the other', () => {
         // The point of the whole file. Visitor identity comes from 'v' and must
         // not be re-minted because 's' is missing.
         expect(beacon.visitor_id).toBe(VISITOR_VID);
-        expect(beacon.is_new_visitor).toBeFalsy();
+        expect(beacon.is_new_visitor_created).toBeFalsy();
         // ...while the session correctly starts fresh.
-        expect(beacon.is_new_session).toBe(true);
+        expect(beacon.is_new_session_start).toBe(true);
         expect(beacon.session_id).toBeTruthy();
         expect(beacon.session_id).not.toBe(SESSION_SID);
     });
 
-    test('the visitor cookie is gone: the running session is not torn down', () => {
+    test('the visitor cookie is gone: the new visitor starts a new session', () => {
         seed({ visitor: false, session: true });
 
         const beacon = pageView(newTracker());
 
         // A visitor who cannot be identified is genuinely a new visitor -- there
         // is nothing to recover them from, and this is the honest answer.
-        expect(beacon.is_new_visitor).toBe(true);
+        expect(beacon.is_new_visitor_created).toBe(true);
         expect(beacon.visitor_id).toBeTruthy();
-        // But the session the server already knows about survives intact.
-        expect(beacon.session_id).toBe(SESSION_SID);
-        expect(beacon.is_new_session).toBeFalsy();
+        // The orphaned session is not continued under the new visitor.
+        expect(beacon.is_new_session_start).toBe(true);
+        expect(beacon.session_id).toBeTruthy();
+        expect(beacon.session_id).not.toBe(SESSION_SID);
+        // Its first session: nps is on the beacon, and it is 0.
+        expect(beacon.nps).toBe(0);
     });
 
-    test('a session-scoped custom var survives the visitor cookie being cleared', () => {
-        // Custom variables live in the session store, so they follow the
-        // session, not the visitor.
+    test('the visitor cookie is gone: later events stay in the new session, and it is the one persisted', () => {
         seed({ visitor: false, session: true });
 
-        const beacon = pageView(newTracker());
+        const t = newTracker();
+        const first = pageView(t);
+        // logEvent is stubbed, so announce the delivery a real send would.
+        t.sendAccepted();
+        const second = pageView(t);
 
-        expect(beacon.cv1).toBe('plan=pro');
-    });
+        expect(second.session_id).toBe(first.session_id);
+        expect(second.visitor_id).toBe(first.visitor_id);
+        expect(second.is_new_session_start).toBeFalsy();
 
-    test('a session-scoped custom var does NOT survive the session cookie being cleared', () => {
-        // The converse, and the reason it is not a bug: the variable was scoped
-        // to a session whose state is gone. Carrying it into a new session on
-        // the strength of the visitor cookie would attach it to a session it was
-        // never set for.
-        seed({ visitor: true, session: false });
-
-        const beacon = pageView(newTracker());
-
-        expect(beacon.cv1).toBeFalsy();
+        // The cookie as the browser now holds it, read from the jar itself.
+        const raw = document.cookie.split(';').map((c) => c.trim())
+            .find((c) => c.startsWith('owa_s_partial-cookie-site='));
+        const stored = JSON.parse(unescape(raw.split('=').slice(1).join('=')));
+        expect(stored.sid).toBe(first.session_id);
+        expect(stored.sid).not.toBe(SESSION_SID);
     });
 
     test('both cookies gone: a new visitor and a new session, as on a first visit', () => {
@@ -162,7 +161,7 @@ describe('one OWA cookie cleared but not the other', () => {
 
         const beacon = pageView(newTracker());
 
-        expect(beacon.is_new_visitor).toBe(true);
-        expect(beacon.is_new_session).toBe(true);
+        expect(beacon.is_new_visitor_created).toBe(true);
+        expect(beacon.is_new_session_start).toBe(true);
     });
 });

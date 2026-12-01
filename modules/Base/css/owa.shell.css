@@ -1,0 +1,536 @@
+/* ---------------------------------------------------------------------------
+ * The navigation: rail and column (nav_shell.php).
+ *
+ * The rail holds the sections, icon over label, with Settings at its foot.
+ * Beside it, the column lists the current section's pages. A section with no
+ * pages under it has no column, and the page has the width.
+ *
+ * Current is a pale blue fill with the label in the reporting blue, in the
+ * rail and the column alike.
+ * ------------------------------------------------------------------------- */
+
+.owa_navShell {
+    display: flex;
+    box-sizing: border-box;
+    background: #ffffff;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.owa_navShell ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+/*
+ * The rail and the column carry a width as well as a flex basis. They sit in a
+ * table cell sized to its content (report.php, options_hierarchy.php), and
+ * Safari and Firefox size that cell from the content's widths, not its flex
+ * bases: the cell came out narrower than the column, and the page drew over it.
+ */
+
+/* The rail. */
+.owa_rail {
+    flex: 0 0 88px;
+    width: 88px;
+    box-sizing: border-box;
+    padding: 20px 0;
+    border-right: 1px solid #eef0f3;
+}
+
+.owa_railList {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+}
+
+.owa_railEntry {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    width: 100%;
+}
+
+/* Settings, at the foot of the rail. */
+.owa_railEntry.is-foot {
+    margin-top: auto;
+}
+
+.owa_navShell .owa_railItem {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 64px;
+    padding: 10px 0;
+    border-radius: 10px;
+    color: #4b5563;
+    font-size: 0.6875rem;
+    line-height: 1.25;
+    text-align: center;
+    text-decoration: none;
+}
+
+.owa_railIcon {
+    font-size: 1.125rem;
+    line-height: 1.25rem;
+}
+
+.owa_navShell .owa_railItem:hover,
+.owa_navShell .owa_railEntry:hover > .owa_railItem {
+    background: #f3f5f8;
+    color: #111827;
+}
+
+.owa_navShell .owa_railItem.is-current,
+.owa_navShell .owa_railItem.is-current:hover {
+    background: #eef4fb;
+    color: #0f5596;
+    font-weight: 600;
+}
+
+/* A section's pages, shown while it is hovered. It starts at the right edge of
+   the rail item, so the pointer can cross to it without leaving the entry. */
+.owa_railFlyout {
+    display: none;
+    position: absolute;
+    top: 0;
+    left: 76px;
+    z-index: 30;
+    width: 240px;
+    box-sizing: border-box;
+    padding: 8px;
+    background: #ffffff;
+    border: 1px solid #eef0f3;
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(17, 24, 39, 0.12);
+    text-align: left;
+}
+
+.owa_railEntry:hover > .owa_railFlyout,
+.owa_railEntry:focus-within > .owa_railFlyout {
+    display: block;
+}
+
+/* Escape dismissed it (owa.reportnav.js): hidden until the pointer and the
+   focus have left the entry. */
+.owa_railEntry.is-dismissed:hover > .owa_railFlyout,
+.owa_railEntry.is-dismissed:focus-within > .owa_railFlyout {
+    display: none;
+}
+
+.owa_railFlyoutTitle {
+    padding: 6px 12px 8px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #111827;
+}
+
+/* The column. */
+.owa_navColumn {
+    flex: 0 0 248px;
+    width: 248px;
+    box-sizing: border-box;
+    padding: 24px 12px;
+    border-right: 1px solid #eef0f3;
+    overflow-y: auto;
+}
+
+.owa_navColumnHead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 0 0 12px 12px;
+}
+
+.owa_navColumnTitle {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.5rem;
+    color: #111827;
+}
+
+.owa_navColumnToggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    margin-top: -4px;
+    padding: 0;
+    border: 0;
+    border-radius: 16px;
+    background: transparent;
+    color: #4b5563;
+    font-size: 0.875rem;
+    cursor: pointer;
+}
+
+.owa_navColumnToggle:hover {
+    background: #f3f5f8;
+    color: #111827;
+}
+
+.owa_navColumnToggle i {
+    transition: transform 0.12s ease;
+}
+
+.owa_navColumnHeading {
+    margin: 20px 12px 6px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #6b7280;
+}
+
+.owa_navColumnBody > .owa_navColumnHeading:first-child {
+    margin-top: 4px;
+}
+
+.owa_navShell .owa_navColumnItem {
+    display: block;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    line-height: 1.3;
+    color: #374151;
+    text-decoration: none;
+}
+
+.owa_navShell .owa_navColumnItem:hover {
+    background: #f3f5f8;
+    color: #111827;
+}
+
+.owa_navShell .owa_navColumnItem.is-current,
+.owa_navShell .owa_navColumnItem.is-current:hover {
+    background: #eef4fb;
+    color: #0f5596;
+    font-weight: 600;
+}
+
+.owa_navShell .owa_navColumnIcon {
+    width: 1em;
+    margin-right: 8px;
+    text-align: center;
+}
+
+/* A favorite's star, the same gold as the star on the roster. */
+.owa_navShell .owa_navColumnIcon.fa-star {
+    color: #a67c00;
+}
+
+/* Hidden, the column keeps only its chevron, turned to point back out. */
+.owa_navShell.is-collapsed .owa_navColumn {
+    flex-basis: 48px;
+    width: 48px;
+    padding: 24px 8px;
+    overflow: hidden;
+}
+
+.owa_navShell.is-collapsed .owa_navColumnHead {
+    padding: 0;
+}
+
+.owa_navShell.is-collapsed .owa_navColumnTitle,
+.owa_navShell.is-collapsed .owa_navColumnBody {
+    display: none;
+}
+
+.owa_navShell.is-collapsed .owa_navColumnToggle i {
+    transform: rotate(180deg);
+}
+
+/* At full width the window does not scroll. The header is at the top, the
+   navigation under it is as tall as the window less the header, and beside
+   the navigation the content column is a box of the same height that scrolls
+   on its own (.owa_contentScroll, report.php and options_hierarchy.php). The
+   page is then exactly the window's height, so Settings at the foot of the
+   rail is always in view.
+
+   The rail cannot scroll inside itself, since its flyouts would be clipped, so
+   a short window gets a compact rail rather than a page that scrolls. */
+@media (min-width: 901px) {
+
+    :root {
+        --owa-header-height: 81px;
+        --owa-below-header: calc(100vh - var(--owa-header-height));
+    }
+
+    /* Above the content column, so a section's flyout opens over the page. */
+    .owa_reportNavRail {
+        position: relative;
+        z-index: 20;
+    }
+
+    .owa_navShell {
+        height: var(--owa-below-header);
+    }
+
+    /* Positioned, so it is the containing block of whatever is absolutely
+       positioned inside it, such as a grid's screen-reader status line: that
+       scrolls and clips with the content instead of extending the window. */
+    .owa_contentScroll {
+        position: relative;
+        height: var(--owa-below-header);
+        overflow-y: auto;
+        box-sizing: border-box;
+    }
+
+    /* The cells' own padding would make the row taller than the window. A
+       settings screen's spacing moves into its scrolling box, so it scrolls
+       with the page rather than staying as a band at the top and bottom. */
+    .owa .owa_reportLeftNavColumn,
+    .owa .owa_reportContentColumn {
+        padding-top: 0;
+        padding-bottom: 0;
+    }
+
+    .owa_hierarchyPage > tbody > tr > td.owa_hierarchyContent {
+        padding: 0;
+    }
+
+    .owa_hierarchyContent > .owa_contentScroll {
+        padding: 20px 2px 32px 20px;
+    }
+}
+
+/* A short window: smaller rail items, so the whole rail, Settings included,
+   fits beside a content column that scrolls. */
+@media (min-width: 901px) and (max-height: 720px) {
+
+    .owa_rail {
+        padding: 8px 0;
+    }
+
+    .owa_railList {
+        gap: 0;
+    }
+
+    .owa_navShell .owa_railItem {
+        gap: 2px;
+        padding: 5px 0;
+    }
+}
+
+/* Narrow: all of it is in the slide-out (owa.report.css), which is as wide as
+   the rail and column. No flyouts there, and the column always shows. */
+@media (max-width: 900px) {
+
+    .owa_reportNavRail {
+        width: auto;
+    }
+
+    /* The rest of the slide-out's height (owa.report.css), with the rail and
+       the column each scrolling on its own, so Settings at the foot of the
+       rail is at the foot of the screen. With the site control open, the
+       nav gives up its height and the slide-out scrolls. */
+    .owa_navShell {
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+
+    /* More sections than the rail's height scroll under Settings, which
+       stays at the foot. */
+    .owa_rail {
+        overflow-y: auto;
+    }
+
+    .owa_railEntry.is-foot {
+        position: sticky;
+        bottom: 0;
+        background: #ffffff;
+    }
+
+    .owa_railFlyout,
+    .owa_railEntry:hover > .owa_railFlyout,
+    .owa_railEntry:focus-within > .owa_railFlyout {
+        display: none;
+    }
+
+    .owa_navColumnToggle {
+        display: none;
+    }
+
+    .owa_navShell.is-collapsed .owa_navColumn {
+        flex-basis: 248px;
+        width: 248px;
+        padding: 24px 12px;
+        overflow-y: auto;
+    }
+
+    .owa_navShell.is-collapsed .owa_navColumnHead {
+        padding: 0 0 12px 12px;
+    }
+
+    .owa_navShell.is-collapsed .owa_navColumnTitle,
+    .owa_navShell.is-collapsed .owa_navColumnBody {
+        display: block;
+    }
+}
+
+/* A phone held sideways: a shorter head, site control and rail items, so
+   more of the menu shows above the fold. */
+@media (max-width: 900px) and (max-height: 500px) {
+
+    .owa_reportNavRailHead { padding: 0 8px; }
+
+    .owa_railLogo img { height: 28px; }
+
+    .owa_siteControlSummary { padding-top: 4px; padding-bottom: 4px; }
+
+    .owa_rail { padding: 4px 0; }
+
+    .owa_railList { gap: 0; }
+
+    .owa_navShell .owa_railItem { gap: 2px; padding: 5px 0; }
+
+    .owa_navColumn,
+    .owa_navShell.is-collapsed .owa_navColumn { padding-top: 8px; }
+
+    .owa_navColumnHead,
+    .owa_navShell.is-collapsed .owa_navColumnHead { padding-bottom: 4px; }
+}
+
+@media (max-width: 600px) {
+
+    /* The whole screen, as owa.report.css has it; the rule above is later. */
+    .owa_reportNavRail {
+        width: 100%;
+    }
+
+    /* The sections as a grid across the top, as many columns of 96px or
+       more as the width has, Settings among them, and the current section's
+       pages under it at the full width. The slide-out scrolls as one. */
+    .owa_navShell {
+        flex-direction: column;
+        flex: none;
+        min-height: 0;
+    }
+
+    .owa_rail {
+        flex: none;
+        width: auto;
+        padding: 8px 12px 12px;
+        border-right: 0;
+        border-bottom: 1px solid #eef0f3;
+        overflow: visible;
+    }
+
+    .owa_railList {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+        gap: 4px;
+        height: auto;
+    }
+
+    .owa_railEntry.is-foot {
+        position: static;
+        margin-top: 0;
+    }
+
+    .owa_navShell .owa_railItem {
+        width: 100%;
+        min-height: 64px;
+        justify-content: center;
+    }
+
+    .owa_navColumn,
+    .owa_navShell.is-collapsed .owa_navColumn {
+        flex: none;
+        width: auto;
+        border-right: 0;
+        overflow: visible;
+    }
+
+    /* Links a thumb can hit. */
+    .owa_navShell .owa_navColumnItem { padding: 12px; min-height: 44px; box-sizing: border-box; }
+}
+
+/* ---------------------------------------------------------------------------
+ * A page's tabs: a Profile's page is its tag, how it observes, and its details.
+ * ------------------------------------------------------------------------- */
+
+.owa_pageTabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    margin: 0 0 20px;
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.owa .owa_pageTab {
+    margin-bottom: -1px;
+    padding: 0 0 12px;
+    border-bottom: 2px solid transparent;
+    font-size: 0.875rem;
+    color: #4b5563;
+    text-decoration: none;
+}
+
+.owa .owa_pageTab:hover {
+    color: #111827;
+}
+
+.owa .owa_pageTab.is-current {
+    border-bottom-color: #1874CD;
+    color: #111827;
+    font-weight: 600;
+}
+
+/* ---- Home Screen app (owa.appmode.js) ------------------------------------- */
+
+/*
+ * Opened from a phone's Home Screen there is no browser pull-to-refresh, so
+ * the page draws its own. The page's own rubber-band is held in, so the pull
+ * moves the spinner rather than the page.
+ */
+.owa_appMode,
+.owa_appMode body {
+    overscroll-behavior-y: contain;
+}
+
+.owa_pullRefresh {
+    position: fixed;
+    top: env(safe-area-inset-top, 0);
+    left: 50%;
+    z-index: 10000;
+    width: 36px;
+    height: 36px;
+    margin-left: -18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+    color: #6b7280;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transform: translateY(-48px);
+    pointer-events: none;
+}
+
+.owa_pullRefresh.is-ready {
+    color: #1874CD;
+}
+
+.owa_pullRefresh.is-refreshing i {
+    animation: owa-pull-spin 0.8s linear infinite;
+}
+
+@keyframes owa-pull-spin {
+    to { transform: rotate(360deg); }
+}
+
+/* With reduced motion, the chevron turns at once and the refresh icon holds still. */
+@media (prefers-reduced-motion: reduce) {
+    .owa_navColumnToggle i {
+        transition: none;
+    }
+
+    .owa_pullRefresh.is-refreshing i {
+        animation: none;
+    }
+}

@@ -1,6 +1,7 @@
 {
     "title": "Pages",
-    "metrics": "pageViews,visits,uniquePageViews",
+    "description": "Page views and sessions by page path, every query string of a path counted as that path. Each page leads to its heatmap, its element clicks, its recordings and the pages before and after it.",
+    "metrics": "pageViews,sessions",
     "widgets": [
         {
             "type": "trend",
@@ -10,27 +11,24 @@
                 "dimensions": "date",
                 "sort": "date"
             },
-            "chartMetric": "pageViews",
-            "headline": "There were {pageViews.formatted} page views for {uniquePageViews.raw} unique pages."
+            "chartMetric": "pageViews"
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "pagePath,pageTitle,pageType",
+                "dimensions": "pagePath",
                 "sort": "pageViews-",
                 "resultsPerPage": 30
             },
-            "link": {
-                "linkColumn": "pagePath",
-                "template": {
-                    "do": "base.report",
-                    "reportId": "document",
-                    "pagePath": "%s"
-                },
-                "valueColumns": "pagePath"
-            }
+            "rowActions": [
+                "heatmap",
+                "pathHeatmap",
+                "clicks",
+                "recordings",
+                "paths"
+            ]
         }
     ]
 }

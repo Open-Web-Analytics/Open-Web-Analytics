@@ -78,13 +78,10 @@ describe('setCookieDomain: automatic (no argument) resolution from document.doma
     });
 
     test('the CONSTRUCTOR resolves it, so nothing is written against an unknown domain', () => {
-        // This used to assert the opposite -- that cookie_domain_set was still
-        // false after construction, because resolution waited for the first
-        // tracked event. That wait was a bug: every store stamps a hash of the
-        // cookie domain when it is WRITTEN, and readPersistedStore() refuses a
-        // store whose hash does not match, so a custom var set before the first
-        // event (the documented order) was stamped against the wrong domain and
-        // silently lost on the next page load.
+        // The domain is resolved at construction: every store stamps a hash of
+        // the cookie domain when it is WRITTEN, and readPersistedStore() refuses
+        // a store whose hash does not match, so a custom var set before the first
+        // event (the documented order) must be stamped against the real domain.
         setDocumentDomain('example.com');
         const t = newTracker();
 
@@ -235,20 +232,25 @@ describe('state written before the first event survives the next page load', () 
         OWA.state.cookies = Util.readAllCookies();
     });
 
-    test('a visitor custom var set BEFORE any tracking is readable on the next page', () => {
+    // Payload is setUserId(), which writes the visitor store. These cases are
+    // about the STORE surviving a page load and the domain it was stamped with,
+    // not about what was put in it -- they used a visitor-scoped custom var
+    // until those were retired for setUserProperty(), which is page-lifetime
+    // and deliberately writes no cookie.
+    test('visitor state written BEFORE any tracking is readable on the next page', () => {
         const first = new OWATracker({ site_id: 'domain-persist-site' });
-        first.setCustomVar(1, 'Plan', 'Pro', 'visitor');
+        first.setUserId('u-123');
 
         // The page went away; cookies survive, memory does not.
         OWA.state = new StateManager();
         OWA.state.cookies = Util.readAllCookies();
 
-        expect(OWA.getPersistedState('v', 'cv1')).toBe('Plan=Pro');
+        expect(OWA.getPersistedState('v', 'user_id')).toBe('u-123');
     });
 
     test('the value it was stamped with is the domain it is later read against', () => {
         const t = new OWATracker({ site_id: 'domain-persist-site' });
-        t.setCustomVar(2, 'Tier', 'Gold', 'visitor');
+        t.setUserId('u-456');
 
         const stamped = OWA.getState('v', 'cdh');
 

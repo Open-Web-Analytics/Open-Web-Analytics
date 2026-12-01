@@ -1,51 +1,73 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Base Options Update Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 class OptionsUpdate extends \OWA\Core\AdminController {
 
-    function __construct($params) {
+    public function __construct($params) {
 
         $this->setRequiredCapability('edit_settings');
         $this->setNonceRequired();
-        return parent::__construct($params);
+        parent::__construct($params);
 
     }
 
-    function action() {
+    /**
+     * A value its declaration refuses -- a lookback past its maximum -- is
+     * reported on the form. persistSetting() refuses it regardless.
+     */
+    public function validate() {
+
+        $c = \OWA\Core\CoreAPI::configSingleton();
+
+        foreach ( (array) $this->getParam( 'config' ) as $k => $v ) {
+
+            if ( strpos( (string) $k, '.' ) === false ) {
+
+                continue;
+            }
+
+            list( $module, $name ) = explode( '.', (string) $k, 2 );
+
+            $problem = $c->valueProblem( $module, $name, $v );
+
+            if ( $problem !== null ) {
+
+                $this->addValidationError( (string) $k, $problem );
+            }
+        }
+    }
+
+    /**
+     * The screen the form is on (returnAction()), drawn again with what was
+     * posted and each refusal beside its field (SettingsForm::redrawRefused()).
+     *
+     * @return mixed the screen's answer
+     */
+    public function errorAction() {
+
+        $map   = \OWA\Core\CoreAPI::serviceSingleton()->getMapValue( 'actions', $this->returnAction() );
+        $class = is_array( $map ) ? (string) ( $map['class_name'] ?? '' ) : '';
+
+        if ( $class === '' || ! class_exists( $class ) ) {
+
+            $this->setRedirectAction( $this->returnAction() );
+
+            return null;
+        }
+
+        return \OWA\Module\Base\Classes\SettingsForm::redrawRefused( $this->params, (array) $this->getValidationErrorMsgs(), $class );
+    }
+
+    public function action() {
 
         $c = \OWA\Core\CoreAPI::configSingleton();
 
         $config_values = $this->get('config');
+        $saved = [];
 
         if (!empty($config_values)) {
 
@@ -96,13 +118,51 @@ class OptionsUpdate extends \OWA\Core\AdminController {
                         continue;
                     }
 
-                    $c->persistSetting($module, $name, $v);
+                    /*
+                     * THE REGISTRY DECIDES. A form may only write a setting the
+                     * module declared storable.
+                     *
+                     * A posted field names its own key, so without this the
+                     * form's reach is whatever a browser chooses to send. The
+                     * checks above are specific refusals -- a module it may not
+                     * write, a constant that governs it, a key on the denylist
+                     * -- and each had to be thought of in advance. This one is
+                     * the opposite shape: nothing is writable unless something
+                     * said it was.
+                     */
+                    if ( ! $c->mayPersistInstallWide( $module, $name ) ) {
+
+                        \OWA\Core\CoreAPI::notice( sprintf(
+                            'Refusing to persist %s.%s: %s does not declare it as a setting '
+                          . 'that can be stored.', $module, $name, $module ) );
+                        continue;
+                    }
+
+                    if ( $c->persistSetting($module, $name, $v) !== false ) {
+
+                        $saved[ $module ][] = $name;
+                    }
                 }
             }
 
             $c->save();
             \OWA\Core\CoreAPI::notice("Configuration changes saved to database.");
             $this->setStatusCode(2500);
+
+            /*
+             * Each module whose install-level settings were saved hears which
+             *: the SQS module creates its queues when its region
+             * is saved. After save(), so a handler reads what was stored.
+             */
+            $d = \OWA\Core\CoreAPI::getEventDispatch();
+
+            foreach ( $saved as $module => $keys ) {
+
+                $event = $d->makeEvent( 'base.install_settings_saved' );
+                $event->set( 'module', $module );
+                $event->set( 'keys', $keys );
+                $d->notify( $event );
+            }
         }
 
         $this->setRedirectAction( $this->returnAction() );
@@ -150,10 +210,7 @@ class OptionsUpdate extends \OWA\Core\AdminController {
      *
      * This controller is the action every settings form in OWA posts to, so on
      * its own it can only send everyone to the same place -- which is right for
-     * the general settings page the form came from, and wrong for every other
-     * one. Saving the GeoIP settings used to land the administrator on the
-     * general settings page, with "Options Saved." attached to a page they had
-     * not been editing.
+     * the general settings page, and wrong for every other one.
      *
      * A page that wants to be returned to subclasses this and says so. That
      * keeps the destination a fact about the code rather than a value posted by
@@ -176,25 +233,33 @@ class OptionsUpdate extends \OWA\Core\AdminController {
      * roots that must only ever be set via the config file or the installer.
      * Allowing them to be overwritten by an authenticated web request is an
      * RCE primitive (see error_log_file + report_wrapper chain).
+     *
+     * @param  string $module
+     * @param  string $key
+     * @return bool
      */
     private static function isSensitiveSettingKey( $module, $key ) {
 
-        // Composed from the two lists on Settings so there is a single source
-        // of truth, and so the REASON a key is denylisted stays visible:
+        // Composed from Settings so there is a single source of truth, and so
+        // the REASON a key is denylisted stays visible:
         //
-        //   configFileOnlySettings() - must never live in the database at all;
-        //                              load() drops them, Update012 clears them.
         //   databaseStateSettings()  - legitimate database state that the form
         //                              simply must not edit (schema_version,
-        //                              install_complete, ...).
+        //                              install_complete, ...). Code writes
+        //                              these; a person must not, and the
+        //                              registry cannot yet say that -- it says
+        //                              whether a value can be STORED, not who
+        //                              may store it. When fieldsets drive the
+        //                              screens, "listed in a fieldset of this
+        //                              page" becomes that test and this goes.
         //
-        // The union is identical to the previous hard-coded denylist; a test
-        // pins that so the form's protection cannot narrow by accident.
+        // Config-file-only settings are declared static, so the registry check
+        // above refuses them.
         static $denylist = null;
 
         if ( $denylist === null ) {
 
-            $denylist = \OWA\Module\Base\Classes\Settings::configFileOnlySettings();
+            $denylist = [];
 
             foreach ( \OWA\Module\Base\Classes\Settings::databaseStateSettings() as $m => $keys ) {
 
@@ -208,6 +273,3 @@ class OptionsUpdate extends \OWA\Core\AdminController {
     }
 
 }
-
-
-?>

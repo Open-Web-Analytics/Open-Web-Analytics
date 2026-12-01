@@ -1,62 +1,34 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Site Manager Class
  * 
  * handels the common tasks associated with creating and manipulating tracked sites
- *
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.4.1
  */
 
 class SiteManager extends \OWA\Core\Base {
 
-    function __construct() {
-
-        return parent::__construct();
-    }
-
     /**
      * Ensure a site exists for a domain, and return it if this call created it.
      *
-     * The contract is unchanged: calling this twice for one domain creates one
-     * site, and the second call returns nothing. What changed is HOW that is
-     * achieved. Identity used to be md5( $domain ), so deriving the key and
-     * finding a row already there was the same operation as recognising the
-     * domain -- idempotency came free, as a side effect of the coupling that
-     * made two sites per domain impossible.
-     *
-     * Identity is now minted, so the domain is looked up explicitly instead.
-     * Same behaviour, no longer resting on identity and domain being the same
-     * fact.
+     * Calling this twice for one domain creates one site, and the second call
+     * returns nothing. Identity is minted, not derived from the domain, so the
+     * domain is looked up explicitly.
      *
      * For a second site on a domain that already has one -- a website measured
      * by more than one profile -- use createSite().
+     *
+     * @param  string $domain
+     * @param  string $name
+     * @param  string $description
+     * @param  string $site_family
+     * @param  string $site_id      a pinned identifier; one is minted when empty
+     * @return \OWA\Module\Base\Entity\Site|void nothing when the domain has a site, or the site was not created
      */
-    function createNewSite( $domain, $name = '', $description = '', $site_family = '', $site_id = '' ) {
+    public function createNewSite( $domain, $name = '', $description = '', $site_family = '', $site_id = '' ) {
+
+        $domain = self::domainOnly( $domain );
 
         $existing = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
         $existing->load( $domain, 'domain' );
@@ -72,35 +44,38 @@ class SiteManager extends \OWA\Core\Base {
         return $this->createSite( $domain, $name, $description, $site_family, $site_id );
     }
 
-    /**
-     * Create a site for a domain, whether or not one already exists.
-     *
-     * Nothing calls this yet. It exists because a tracked website will be able
-     * to have several profiles measuring it, and that is only expressible once
-     * identity stops being a function of the domain. Introducing it now keeps
-     * the two intents that createNewSite() used to conflate -- "make sure there
-     * is one" and "make another" -- separable and testable before anything
-     * depends on the distinction.
-     */
     /*
-     * The hierarchy defaults, duplicated from Update021 ON PURPOSE.
-     *
-     * A migration must stay self-contained -- it runs against a schema and a
-     * codebase that may be older than itself -- so it cannot reach in here, and
-     * this must not reach into it. The values are the contract between them:
-     * a freshly installed OWA and a migrated one have to be indistinguishable,
-     * or "Observation Profile 1" means one thing on one install and another
-     * elsewhere.
+     * The hierarchy defaults. 1.13's Update021 built the hierarchy of every
+     * upgraded installation with these same values, so a fresh install and an
+     * upgraded one are indistinguishable: "Observation Profile 1" means the
+     * same thing on both.
      */
     const DEFAULT_ORGANIZATION_NAME = 'My Organization';
 
     /*
      * The key the default Organization's id is derived from -- a fixed string,
-     * not the name. Same value Update021 uses, so an install that migrated and
-     * one installed fresh mint the same id.
+     * not the name. The value 1.13's Update021 used, so an install that
+     * migrated and one installed fresh mint the same id.
      */
     const DEFAULT_ORGANIZATION_KEY  = 'organization:default';
     const PROFILE_NAME_PREFIX       = 'Observation Profile ';
+
+    /**
+     * The id the install's first Organization gets.
+     *
+     * A database OWA created for this install is named for its Organization
+     * (InstallDatabase): the Organization takes that id, so the two belong
+     * together from the start. Otherwise the id is derived from
+     * DEFAULT_ORGANIZATION_KEY.
+     *
+     * @param string $db_name
+     * @return string
+     */
+    public static function newOrganizationId( $db_name ) {
+
+        return \OWA\Module\Base\Classes\InstallDatabase::organizationIdFrom( $db_name )
+            ?? \OWA\Core\CoreAPI::entityFactory( 'base.organization' )->generateId( self::DEFAULT_ORGANIZATION_KEY );
+    }
 
     /**
      * The Organization every Property hangs from, created on first need.
@@ -109,26 +84,19 @@ class SiteManager extends \OWA\Core\Base {
      * why this looks one up rather than taking a name. Installing does not have
      * to know about it, and neither does adding a site.
      *
-     * @return string|null organization id
+     * @return mixed|void organization id; nothing when it could not be created
      */
     public function ensureOrganization() {
 
         $organization = \OWA\Core\CoreAPI::entityFactory( 'base.organization' );
 
         /*
-         * Found by EXISTENCE, not by name.
+         * Found by EXISTENCE, not by name: there is a screen for renaming an
+         * Organization, and a name match would mint a second one after a rename.
          *
-         * This matched on DEFAULT_ORGANIZATION_NAME, which quietly made the
-         * name a key -- and there is a screen for renaming an Organization.
-         * Renaming the only one made this stop finding it and mint a second,
-         * so the rename appeared to revert, OrganizationProfile showed the new
-         * empty row, and every Property added afterwards hung from that one
-         * instead.
-         *
-         * There is exactly one Organization until someone builds a screen to
-         * make more, so the first row IS the answer -- and looking for it this
-         * way is indifferent to how its id was derived, which matters because
-         * installs made before this fix derived it from the name.
+         * There is exactly one Organization, so the first row IS the answer -- and
+         * looking for it this way is indifferent to how its id was derived, which
+         * differs between installs.
          */
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->selectFrom( $organization->getTableName() );
@@ -141,7 +109,7 @@ class SiteManager extends \OWA\Core\Base {
             return $existing['id'];
         }
 
-        $id = $organization->generateId( self::DEFAULT_ORGANIZATION_KEY );
+        $id = self::newOrganizationId( (string) \OWA\Core\CoreAPI::getSetting( 'base', 'db_name' ) );
 
         $organization->set( 'id', $id );
         $organization->set( 'name', self::DEFAULT_ORGANIZATION_NAME );
@@ -154,54 +122,53 @@ class SiteManager extends \OWA\Core\Base {
     }
 
     /**
-     * The Property a new Profile belongs to, found by domain or created.
+     * The Property a new Profile belongs to, found by domain among the
+     * Properties that are not archived, or created.
      *
-     * Keyed on the domain, matching Update021's planner: two Profiles of one
+     * Keyed on the domain, as 1.13's Update021 grouped them: two Profiles of one
      * website share a Property, and that is what makes adding a second way of
      * tracking a site produce a second Profile rather than a second website.
+     * Domains are compared by host (livePropertyWithHost()), so www.example.com
+     * finds the Property of example.com: only one live Property may have a
+     * host.
      *
      * The NAME given here lands on the Property, not the Profile. That is the
      * migration's rule too -- the human name describes the website, and the
      * Profile is only one way of watching it.
      *
-     * @return string|null property id
+     * @param  mixed  $domain
+     * @param  string $name
+     * @param  string $description
+     * @return int|string|null property id
      */
     public function ensurePropertyFor( $domain, $name = '', $description = '' ) {
 
-        $domain = \OWA\Module\Base\Update\Update021::normaliseDomain( $domain );
+        $domain = self::normaliseDomain( $domain );
 
         $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
 
         if ( $domain !== '' ) {
 
-            $property->getByColumn( 'domain', $domain );
-
-            $existing = $property->get( 'id' );
+            $existing = self::livePropertyWithHost( $domain );
 
             if ( $existing ) {
 
-                return $existing;
+                return (string) $existing['id'];
             }
         }
 
         /*
          * The id encodes nothing about the Property.
          *
-         * A Property is an artificial grouping. Its domain is OPTIONAL -- an
-         * app has none -- and editable where it exists, so it is not an
-         * identity. This derived the id from 'domain:' . $domain, which made a
-         * mutable, absent-able attribute the primary key: move a Property from
-         * a.com to b.com and its id stays derived from a.com, so the next
-         * Property for a.com derived an id that was already taken, the insert
-         * failed, and this handed back null -- the Profile being added would
-         * have been created with no Property at all.
+         * A Property is an artificial grouping. Its domain is OPTIONAL -- an app has
+         * none -- and editable where it exists, so it is not an identity: an id
+         * derived from it would collide once a Property moved to another domain and a
+         * new one was made for the old.
          *
-         * Grouping still happens by the domain COLUMN, looked up above. It is
-         * just no longer what the row is CALLED. PropertyEdit already minted
-         * ids this way; the two paths agree now.
+         * Grouping happens by the domain's host, looked up above. PropertyEdit mints
+         * ids the same way.
          */
-        $id = $property->generateId(
-            'property:' . ( $name !== '' ? $name : $domain ) . ':' . uniqid( '', true ) );
+        $id = \OWA\Core\Lib::randomId( \OWA\Core\Lib::useNarrowGuid() );
 
         $property->set( 'id', $id );
         $property->set( 'organization_id', $this->ensureOrganization() );
@@ -214,6 +181,111 @@ class SiteManager extends \OWA\Core\Base {
 
             return $id;
         }
+
+        return null;
+    }
+
+    /**
+     * The live Property ensurePropertyFor() would put a domain's Profile
+     * under; '' when it would make one.
+     *
+     * @param  string $domain
+     * @return string
+     */
+    public static function propertyIdForDomain( $domain ) {
+
+        $row = self::livePropertyWithHost( self::normaliseDomain( $domain ) );
+
+        return $row ? (string) $row['id'] : '';
+    }
+
+    /**
+     * The live web Property that has this domain's host, oldest first; null
+     * when none has, or the domain has no host. One at most once Update103
+     * has run (Entity\Property::LIVE_HOST_INDEX).
+     *
+     * @param  mixed      $domain
+     * @param  int|string $except  a Property id to pass over: the one being edited
+     * @return array<string, mixed>|null its row
+     */
+    public static function livePropertyWithHost( $domain, $except = '' ) {
+
+        $host = Spam\Hosts::of( (string) $domain );
+
+        if ( $host === '' ) {
+
+            return null;
+        }
+
+        foreach ( self::propertiesWithHost( $host ) as $row ) {
+
+            $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+            $property->setProperties( $row );
+
+            if ( (string) $row['id'] !== (string) $except && $property->liveHost() !== null ) {
+
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Every Property, live or archived, whose domain has this domain's host:
+     * oldest first. The table holds a few rows, so they are compared here,
+     * with the same parse as the rest of OWA.
+     *
+     * @param  mixed $domain
+     * @return list<array<string, mixed>> rows
+     */
+    public static function propertiesWithHost( $domain ) {
+
+        $host = Spam\Hosts::of( (string) $domain );
+
+        if ( $host === '' ) {
+
+            return [];
+        }
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->selectFrom( \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() );
+        $db->selectColumn( '*' );
+        $db->orderBy( 'creation_date', 'ASC' );
+        $db->orderBy( 'id', 'ASC' );
+
+        $out = [];
+
+        foreach ( (array) $db->getAllRows() as $row ) {
+
+            if ( Spam\Hosts::of( (string) ( $row['domain'] ?? '' ) ) === $host ) {
+
+                $out[] = (array) $row;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Why a live web Property may not have this domain: the live Property
+     * that has its host already. '' when none has.
+     *
+     * @param  mixed      $domain
+     * @param  int|string $except  the Property being edited
+     * @return string
+     */
+    public static function domainTakenMessage( $domain, $except = '' ) {
+
+        $row = self::livePropertyWithHost( $domain, $except );
+
+        if ( ! $row ) {
+
+            return '';
+        }
+
+        return sprintf( \OWA\Core\CoreAPI::t( 'The Property %1$s (id %2$s) already has the domain %3$s. Only one live Property may have a domain.' ),
+            (string) $row['name'], (string) $row['id'], Spam\Hosts::of( (string) $domain ) );
     }
 
     /**
@@ -222,6 +294,9 @@ class SiteManager extends \OWA\Core\Base {
      * Counts what is already there rather than tracking a sequence, so it is
      * correct after a migration, after a delete, and on an install whose
      * Profiles arrived by several different routes.
+     *
+     * @param  int|string $property_id
+     * @return string
      */
     public function nextProfileName( $property_id ) {
 
@@ -238,13 +313,26 @@ class SiteManager extends \OWA\Core\Base {
     }
 
     /**
+     * Create a site for a domain, whether or not one already exists: a website
+     * may have several Profiles measuring it.
+     *
+     * @param mixed  $domain
+     * @param string $name
+     * @param string $description
+     * @param string $site_family
+     * @param string $site_id      a pinned identifier; one is minted when empty
      * @param string $property_id  Put the Profile in THIS Property, instead of
      *                             deriving one from the domain. This is how a
      *                             second Profile is added to a website, and the
      *                             only way to add one to a Property that has no
      *                             domain to be found by.
+     * @param string $stream_type  a Site::STREAM_* value
+     * @param string $app_id       an app stream's id
+     * @return \OWA\Module\Base\Entity\Site|void nothing when it was not created
      */
-    function createSite( $domain, $name = '', $description = '', $site_family = '', $site_id = '', $property_id = '', $stream_type = '', $app_id = '' ) {
+    public function createSite( $domain, $name = '', $description = '', $site_family = '', $site_id = '', $property_id = '', $stream_type = '', $app_id = '' ) {
+
+        $domain = self::domainOnly( $domain );
 
         $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
 
@@ -276,11 +364,9 @@ class SiteManager extends \OWA\Core\Base {
         }
 
         /*
-         * A Property named by the caller wins over one derived from the domain.
-         *
-         * Deriving was the only way in, which made the domain the Property's
-         * key -- so a second Profile for a website meant retyping its domain,
-         * and a Property with no domain (an app) could never be chosen at all.
+         * A Property named by the caller wins over one derived from the domain: a
+         * second Profile for a website needs no retyped domain, and a Property with
+         * no domain (an app) can be chosen.
          */
         if ( $property_id ) {
 
@@ -299,7 +385,7 @@ class SiteManager extends \OWA\Core\Base {
             /*
              * The name the caller gave describes the WEBSITE, so it goes on the
              * Property; the Profile takes the generated "Observation Profile N".
-             * That is the same split Update021 applies to existing sites, and
+             * That is the split 1.13's Update021 applied to existing sites, and
              * the two have to agree -- a fresh install and a migrated one must
              * not be distinguishable.
              */
@@ -345,13 +431,12 @@ class SiteManager extends \OWA\Core\Base {
     /**
      * A minted site_id whose derived numeric key is not already taken.
      *
-     * Worth the loop rather than trusting the width. Under the old scheme a
-     * derived key colliding meant "same domain", and returning the existing row
-     * was correct. Under a minted one a collision would mean handing back a
-     * DIFFERENT site than the caller asked to create -- silently, with no error
-     * anywhere. Checking costs one indexed read on a table with a handful of
-     * rows.
+     * Worth the loop rather than trusting the width: a collision would hand
+     * back a DIFFERENT site than the caller asked to create, silently. Checking
+     * costs one indexed read on a table with a handful of rows.
      *
+     * @param  \OWA\Module\Base\Entity\Site $site
+     * @param  int $attempts
      * @return array{0: string, 1: string} the site_id and its numeric key, or
      *                                     two empty strings if none was free
      */
@@ -367,12 +452,51 @@ class SiteManager extends \OWA\Core\Base {
 
             if ( ! $taken->wasPersisted() ) {
 
-                return array( $site_id, $id );
+                return [ $site_id, $id ];
             }
         }
 
-        return array( '', '' );
+        return [ '', '' ];
+    }
+
+    /**
+     * A Profile or Property domain as it is stored: host[:port], with no
+     * scheme and no trailing slash.
+     *
+     * Every save of a domain goes through this, and Update088 applies it to
+     * the rows saved before it. A leading http:// or https:// (any case) and
+     * trailing slashes are removed, and surrounding space; nothing else, so a
+     * port or a path stays. Repeated until nothing changes, so a value it
+     * returns comes back unchanged.
+     *
+     * @param mixed $domain
+     * @return string
+     */
+    public static function domainOnly( $domain ) {
+
+        $domain = (string) $domain;
+
+        do {
+
+            $before = $domain;
+            $domain = rtrim( trim( (string) preg_replace( '#^https?://#i', '', trim( $domain ) ) ), '/' );
+
+        } while ( $domain !== $before );
+
+        return $domain;
+    }
+
+    /**
+     * A domain reduced to the host, so that values differing only by scheme,
+     * case or a trailing slash group together.
+     *
+     * @param  mixed $domain
+     * @return string
+     */
+    public static function normaliseDomain( $domain ) {
+
+        // Lower-cased because hosts are case-insensitive, and two rows differing
+        // only in case are one website however they were typed.
+        return strtolower( self::domainOnly( $domain ) );
     }
 }
-
-?>

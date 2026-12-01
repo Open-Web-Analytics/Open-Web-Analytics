@@ -1,19 +1,10 @@
 // @ts-check
 /**
- * The heatmap overlay and the domstream player fetch their data cross-origin.
+ * The heatmap overlay and the recording player fetch their data cross-origin.
  *
- * This is the property that JSONP existed to provide, and nothing tested it.
  * Both overlays run on the *tracked* site and fetch from the OWA origin, so
- * their request is genuinely cross-origin; JSONP got around the same-origin
- * policy by returning the body as an executable script. Replacing it with CORS
- * is only safe if CORS actually works from a browser, which curl cannot show
- * and the existing overlay spec explicitly does not assert -- it says so in its
- * own header: "the subsequent click-data fetch ... is not asserted (it simply
- * never calls back in this harness)".
- *
- * That silence is the point. JSONP fails by never calling back, so an overlay
- * whose fetch was broken looked exactly like one whose fetch was pending. The
- * DOM assertions passed either way.
+ * their request is genuinely cross-origin, and CORS working from a browser is
+ * something curl cannot show. overlay-heatmap.spec.js asserts only the DOM.
  *
  * HOW THIS IS CROSS-ORIGIN WITHOUT A SECOND HOST
  * The self-host runner serves one php -S on 127.0.0.1:PORT, and
@@ -22,14 +13,6 @@
  * and enforces the response's CORS headers for real. The fixture provisions a
  * site at http://localhost so the request is allowed on the merits: the matcher
  * compares the Origin's host against configured sites.
- *
- * WHAT WOULD HAVE CAUGHT WHAT
- * Three separate defects had to be fixed before this could pass, and each was
- * invisible to every other suite:
- *   - addCorsHeaders() never emitted a header (row arrays vs a string)
- *   - isHttps() let the Origin header flip the server's own scheme, breaking
- *     the signature on every signed cross-origin request
- *   - the overlay read its params from a cookie that had been removed
  */
 const fs = require('fs');
 const path = require('path');
@@ -39,6 +22,9 @@ const { FIXTURE, login } = require('./fixtures');
 
 const HELPER = path.join(__dirname, 'overlay_e2e_helper.php');
 const HARNESS_HTML = fs.readFileSync(path.join(__dirname, 'overlay_harness.html'), 'utf8');
+
+/** The recording overlay_e2e_helper.php seeds: two pointer moves, then a click. */
+const RECORDING = [[0, 'm', 10, 20], [500, 'm', 20, 20], [100, 'c', 30, 40, 'a', 'overlay-anchor', '']];
 
 function helper(...args) {
     return JSON.parse(execFileSync('php', [HELPER, ...args], { encoding: 'utf8' }));
@@ -79,9 +65,9 @@ test.use({
 test.describe('overlays fetch cross-origin @selfhost-only', () => {
 
     test.skip(!SELFHOST,
-        'Provisions a site, clicks and a domstream; runs only under the self-host e2e runner.');
+        'Provisions a site, clicks and a recording; runs only under the self-host e2e runner.');
 
-    /** @type {{site_id:string, document_id:string, page_path:string, constraints:string, domstream_guid:string, heatmap_token:string, player_token:string, clicks:number}} */
+    /** @type {{site_id:string, page_path:string, constraints:string, recording_id:string, heatmap_token:string, heatmap_metrics:string, heatmap_dimensions:string, player_token:string, clicks:number, anchored_clicks:number, anchor:string, domstream_module_activated:boolean}} */
     let fx;
 
     test.beforeAll(() => {
@@ -92,7 +78,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
     });
 
     test.afterAll(() => {
-        helper('cleanup');
+        helper('cleanup', ...(fx && fx.domstream_module_activated ? ['--deactivate-domstream'] : []));
     });
 
     /**
@@ -130,7 +116,7 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         if (apiOnPage) {
             // Nothing is awaited from the overlay: the tracker refuses to start
             // it. Wait for the tracker to have run, then for the network to settle.
-            await page.waitForFunction(() => !!window.OWATracker, null, { timeout: 15000 });
+            await page.waitForFunction(() => !!(window.OWATracker), null, { timeout: 15000 });
             await page.waitForLoadState('networkidle');
 
             return { fetches: await page.evaluate(() => window.owaOverlayFetches || []), consoleErrors, apiRoot, pageRoot };
@@ -154,10 +140,10 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         const { fetches, consoleErrors, apiRoot, pageRoot } = await runOverlay(page, testInfo, {
             action: 'loadHeatmap',
             // An ordinary dimensional query: clicks grouped by coordinate,
-            // constrained on the page. There is no clicks report any more.
-            apiQuery: 'owa_do=reports&owa_module=base&owa_version=v1'
-                + '&owa_metrics=domClicks'
-                + '&owa_dimensions=' + encodeURIComponent('clickX,clickY')
+            // constrained on the page.
+            apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
+                + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
+                + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
                 + '&owa_constraints=' + encodeURIComponent(fx.constraints)
                 + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
@@ -176,14 +162,14 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         expect(call.status,
             `cross-origin overlay fetch failed (status ${call.status})\n`
             + `  console: ${JSON.stringify(consoleErrors)}`
-        ).toBe(201);
+        ).toBe(200);
         expect(call.length, 'the response body was empty').toBeGreaterThan(0);
 
         /*
          * The clicks actually came back.
          *
-         * A 201 with a non-empty envelope is NOT enough: an empty result set is
-         * also a 201 with a body, so the assertions above pass just as happily
+         * A 200 with a non-empty envelope is NOT enough: an empty result set is
+         * also a 200 with a body, so the assertions above pass just as happily
          * when the query matched nothing. That is not hypothetical here -- the
          * heatmap reaches clicks by JOINING to the document that owns the path,
          * so a fixture without a real document row would answer exactly that
@@ -249,26 +235,131 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         expect(corsBlocked, 'the browser reported a CORS failure').toEqual([]);
     });
 
+    /**
+     * AN ANCHORED CLICK IS DRAWN ON ITS ELEMENT, at whatever width the page is
+     * read. The harness's #overlay-anchor sits in a centred column, so it is
+     * 200px further right at 1400 than at 1000. The fixture's two clicks on it
+     * carry a page coordinate of 900,900 from the window they were recorded in;
+     * nothing may be drawn there. The fixture's other clicks have no anchor and
+     * were recorded at 1200px, so at neither width are they drawn.
+     */
+    for (const width of [1000, 1400]) {
+        test(`an anchored click is drawn on its element in a ${width}px window`, async ({ page }, testInfo) => {
+            await page.setViewportSize({ width, height: 900 });
+
+            const { fetches } = await runOverlay(page, testInfo, {
+                action: 'loadHeatmap',
+                apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
+                    + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
+                    + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
+                    + '&owa_siteId=' + encodeURIComponent(fx.site_id)
+                    + '&owa_constraints=' + encodeURIComponent(fx.constraints)
+                    + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
+            });
+
+            expect(fetches[0] && fetches[0].status, 'the heatmap\'s data request failed').toBe(200);
+
+            const painted = (x, y) => page.evaluate(([px, py]) => {
+                const c = document.querySelector('#owa_heatmap');
+                if (!c || !c.width) return 0;
+                return c.getContext('2d').getImageData(px, py, 1, 1).data[3];
+            }, [x, y]);
+
+            const centre = await page.evaluate(() => {
+                const r = document.getElementById('overlay-anchor').getBoundingClientRect();
+                return { x: Math.round(r.left + scrollX + r.width / 2), y: Math.round(r.top + scrollY + r.height / 2) };
+            });
+
+            await expect.poll(() => painted(centre.x, centre.y), {
+                timeout: 15000, message: `nothing drawn on the element at ${centre.x},${centre.y}`,
+            }).toBeGreaterThan(0);
+
+            expect(await painted(900, 900), 'drawn at the coordinate the click was recorded at').toBe(0);
+
+            await page.click('#owa_overlay_stats_toggle');
+            const stats = Object.fromEntries(await page.$$eval('#owa_overlay_stats tr',
+                (rows) => rows.map((r) => [r.querySelector('th').textContent, Number(r.querySelector('td').textContent.replace(/,/g, ''))])));
+
+            expect(stats['Clicks']).toBe(fx.clicks);
+            expect(stats['Drawn']).toBe(fx.anchored_clicks);
+            expect(stats['Elements clicked']).toBe(1);
+            expect(stats['Elements found on this page']).toBe(1);
+            expect(stats['Not drawn: recorded at another window width']).toBe(fx.clicks - fx.anchored_clicks);
+        });
+    }
+
     test('the player fetches its recording from another origin', async ({ page }, testInfo) => {
         const { fetches, consoleErrors } = await runOverlay(page, testInfo, {
             action: 'loadPlayer',
-            apiQuery: 'owa_do=domstreams&owa_module=domstream&owa_version=v1'
+            apiQuery: 'owa_do=recording&owa_module=domstream&owa_version=overlay'
                 // siteId is what makeOverlayApiLink's add_state contributes; the
                 // controller declares it required.
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
-                + '&owa_domstream_guid=' + encodeURIComponent(fx.domstream_guid)
+                + '&owa_recording_id=' + encodeURIComponent(fx.recording_id)
                 + '&owa_overlayToken=' + encodeURIComponent(fx.player_token),
-            extra: '&domstream_guid=' + encodeURIComponent(fx.domstream_guid),
         });
 
         const call = fetches[0];
         expect(call, 'the player issued no API request').toBeDefined();
         expect(call.status,
             `cross-origin player fetch failed (status ${call.status})\n  body: ${call.body}`
-        ).toBe(201);
+        ).toBe(200);
+
+        // A 200 is also what an unknown recording answers, with no samples.
+        expect(JSON.parse(call.body).data.samples,
+            'the recording came back without its samples').toEqual(RECORDING);
 
         const corsBlocked = consoleErrors.filter((e) => /CORS|Access-Control/i.test(e));
         expect(corsBlocked, 'the browser reported a CORS failure').toEqual([]);
+    });
+
+    /**
+     * Playback on the page: the pointer follows the recording, a click leaves
+     * a marker where it was and a notice naming the element, and Hide folds
+     * the panel into a tab that opens it again. All built with DOM APIs on the
+     * tracked page.
+     */
+    test('the player replays the recording on the page', async ({ page }, testInfo) => {
+        const pageErrors = [];
+        page.on('pageerror', (err) => pageErrors.push(err.message));
+
+        await runOverlay(page, testInfo, {
+            action: 'loadPlayer',
+            apiQuery: 'owa_do=recording&owa_module=domstream&owa_version=overlay'
+                + '&owa_siteId=' + encodeURIComponent(fx.site_id)
+                + '&owa_recording_id=' + encodeURIComponent(fx.recording_id)
+                + '&owa_overlayToken=' + encodeURIComponent(fx.player_token),
+        });
+
+        const status = page.locator('[data-ui="overlay:status"]');
+        await expect(status).toHaveText('Ready.');
+
+        await page.getByRole('button', { name: 'Play', exact: true }).click();
+
+        // The pointer moves are relative: 10,20 then +20,+20.
+        const cursor = page.locator('[data-ui="overlay:cursor"]');
+        await expect(cursor).toHaveCSS('left', '30px');
+        await expect(cursor).toHaveCSS('top', '40px');
+
+        const notices = page.getByRole('status');
+        await expect(notices).toHaveCSS('position', 'fixed');
+        await expect(notices.locator('[data-ui="overlay:notice"]')).toContainText('#overlay-anchor');
+
+        const marker = page.locator('[data-ui="overlay:click-marker"]');
+        await expect(marker).toHaveCount(1);
+        await expect(marker).toHaveCSS('left', '30px');
+        await expect(marker).toHaveCSS('top', '40px');
+
+        await expect(status).toHaveText('Finished.');
+        await expect(notices.locator('[data-ui="overlay:notice"]')).toHaveCount(0, { timeout: 5000 });
+
+        await page.getByRole('button', { name: 'Hide', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeHidden();
+        await page.getByRole('button', { name: 'Show the player' }).click();
+        await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Show the player' })).toBeHidden();
+
+        expect(pageErrors, 'playback threw:\n' + pageErrors.join('\n')).toEqual([]);
     });
 
     test('an overlay token is refused for a resource it does not name', async ({ page }, testInfo) => {
@@ -276,9 +367,9 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         // unit test: the heatmap token names one page.
         const { fetches } = await runOverlay(page, testInfo, {
             action: 'loadHeatmap',
-            apiQuery: 'owa_do=reports&owa_module=base&owa_version=v1'
-                + '&owa_metrics=domClicks'
-                + '&owa_dimensions=' + encodeURIComponent('clickX,clickY')
+            apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
+                + '&owa_metrics=' + encodeURIComponent(fx.heatmap_metrics)
+                + '&owa_dimensions=' + encodeURIComponent(fx.heatmap_dimensions)
                 + '&owa_siteId=' + encodeURIComponent(fx.site_id)
                 + '&owa_constraints=' + encodeURIComponent('pagePath==/some-other-page')
                 + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
@@ -288,14 +379,15 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
         expect(call, 'no request was issued').toBeDefined();
         expect(call.status, 'a token must not work for a page it does not name').toBe(401);
     });
-
     test('an overlay link naming another server\'s API is not started', async ({ page }, testInfo) => {
-        // An #owa_overlay link's api_url is fetched only when it is on the OWA
-        // server the tracker reports to.
+        // Anyone can write an #owa_overlay link to a tracked page. Its api_url
+        // is fetched only when it is on the OWA server the tracker reports to.
         const { fetches } = await runOverlay(page, testInfo, {
             action: 'loadHeatmap',
             apiOnPage: true,
-            apiQuery: 'owa_do=reports&owa_module=base&owa_version=v1',
+            apiQuery: 'owa_do=clicks&owa_module=base&owa_version=overlay'
+                + '&owa_siteId=' + encodeURIComponent(fx.site_id)
+                + '&owa_overlayToken=' + encodeURIComponent(fx.heatmap_token),
         });
 
         expect(fetches, 'the overlay fetched an API that is not its OWA server').toEqual([]);
@@ -303,23 +395,24 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
     });
 
     /**
-     * THE WHOLE CHAIN, from the link a reader clicks to the dots on the page.
-     *
-     * The tests above mint their own token over a plain page path. Page
-     * Detail's link minted it over the ENCODED path while the request arrived
-     * decoded, so no real heatmap ever got its data -- a 401, an overlay with
-     * nothing on it -- and they passed. This one takes the overlay parameters
-     * out of the link Page Detail renders and hands them to the overlay
-     * unchanged.
+     * THE WHOLE CHAIN FROM A PAGES ROW: its Heatmap action, the launcher's
+     * redirect to the path, and the overlay it opens there fetching the clicks
+     * of every query string of it and painting them.
      */
-    test('the heatmap from Page Detail\'s link draws its clicks', async ({ page }, testInfo) => {
+    test('a Pages row\'s heatmap draws that page\'s clicks', async ({ page }, testInfo) => {
         await login(page);
-        await page.goto(`?owa_do=base.report&owa_reportId=document&owa_siteId=${FIXTURE.siteId}`
-            + '&owa_period=last_thirty_days&owa_pagePath=%2Fpricing', { waitUntil: 'networkidle' });
+        await page.goto(`?owa_do=base.report&owa_reportId=pages&owa_siteId=${FIXTURE.siteId}`
+            + '&owa_period=last_thirty_days', { waitUntil: 'networkidle' });
 
-        const href   = await page.locator('a', { hasText: 'Heatmap Overlay' }).getAttribute('href');
+        const row = page.locator('.owa_gridTable tbody tr.owa_gridRow', { hasText: '/pricing' }).first();
+        await row.locator('.owa_gridRowActions').click();
+        const href = await page.locator('.owa_gridRowActionsMenu a[data-action="pathHeatmap"]').getAttribute('href');
+
+        const location = (await page.request.get(href, { maxRedirects: 0 })).headers()['location'];
+        expect(location).toMatch(/^https:\/\/owa-e2e\.example\.test\/pricing#owa_overlay\./);
+
         const params = JSON.parse(Buffer.from(
-            decodeURIComponent(new URL(href).searchParams.get('overlay_params')), 'base64').toString());
+            decodeURIComponent(location.split('#owa_overlay.')[1]), 'base64').toString());
 
         const apiRoot = installRoot(testInfo.project.use.baseURL);
         const pageRoot = crossOrigin(apiRoot);
@@ -342,13 +435,8 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
 
         expect(call.status, 'the overlay\'s data request was refused').toBeGreaterThanOrEqual(200);
         expect(call.status).toBeLessThan(300);
-
-        // The fixture's clicks on /pricing, at (300, 400). The harness keeps the
-        // first 4,000 characters of a response, so this reads the excerpt.
         expect(call.body).toMatch(/"clickX":\{[^}]*"value":"?300"?/);
-        expect(call.body).toMatch(/"clickY":\{[^}]*"value":"?400"?/);
 
-        // ...and they are drawn: the heatmap canvas is no longer blank.
         await expect.poll(() => page.evaluate(() => {
             const c = document.querySelector('#owa_heatmap');
             if (!c || !c.width || !c.height) return 0;

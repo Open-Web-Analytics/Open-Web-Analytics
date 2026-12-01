@@ -30,7 +30,6 @@ final class MaxmindUpdateCliTest extends TestCase {
         $module = \OWA\Core\CoreAPI::moduleClassFactory( $module_name, 'Module' );
 
         $property = new ReflectionProperty( $module, 'cli_commands' );
-        $property->setAccessible( true );
 
         return (array) $property->getValue( $module );
     }
@@ -38,7 +37,7 @@ final class MaxmindUpdateCliTest extends TestCase {
     public function testTheModuleRegistersTheCommand(): void {
 
         $this->assertArrayHasKey(
-            'update-geoip-db',
+            'geoip-update-db',
             $this->commandsFor( 'maxmind_geoip' ),
             'the module must offer the command when it is active'
         );
@@ -51,10 +50,44 @@ final class MaxmindUpdateCliTest extends TestCase {
     public function testBaseDoesNotRegisterIt(): void {
 
         $this->assertArrayNotHasKey(
-            'update-geoip-db',
+            'geoip-update-db',
             $this->commandsFor( 'base' ),
             'registering this in Base would offer it to installations with no GeoIP module'
         );
+    }
+
+    private function jobsFor( $module_name ) {
+
+        return (array) \OWA\Core\CoreAPI::moduleClassFactory( $module_name, 'Module' )->scheduled_jobs;
+    }
+
+    /**
+     * The weekly refresh is the module's job, so it runs only while the module
+     * is active, and as a scheduled run.
+     */
+    public function testTheModuleRegistersAWeeklyRefresh(): void {
+
+        $jobs = $this->jobsFor( 'maxmind_geoip' );
+
+        $this->assertArrayHasKey( 'refresh-geoip-db', $jobs );
+        $this->assertArrayNotHasKey( 'refresh-geoip-db', $this->jobsFor( 'base' ) );
+
+        $job = $jobs['refresh-geoip-db'];
+
+        $this->assertSame( 'geoip-update-db', $job['command'] );
+        $this->assertSame( [ 'scheduled' => 1 ], $job['params'] );
+        $this->assertSame( 'maxmind_geoip', $job['module'] );
+        $this->assertMatchesRegularExpression( '/^\d+ \d+ \* \* [0-6]$/', $job['schedule'],
+            'weekly, at a time this install derives' );
+        $this->assertNotSame( '0 0 * * 0', $job['schedule'] );
+        $this->assertNotEmpty( $job['description'] );
+    }
+
+    /** On the servers that run the scheduler, and only there. */
+    public function testTheCommandRunsOnTheSchedulerRoles(): void {
+
+        $this->assertSame( \OWA\Core\ServerRole::SCHEDULER,
+            \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli::serverRoles() );
     }
 
     /**
@@ -67,22 +100,21 @@ final class MaxmindUpdateCliTest extends TestCase {
     public function testTheActionResolvesToItsClass(): void {
 
         $this->assertSame(
-            \OWA\Module\MaxmindGeoip\Controller\UpdateGeoipDbCli::class,
+            \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli::class,
             ( \OWA\Core\CoreAPI::serviceSingleton()
-                ->getMapValue( 'actions', 'maxmind_geoip.updateGeoipDbCli' )['class_name'] ?? null )
+                ->getMapValue( 'actions', 'maxmind_geoip.geoipUpdateDbCli' )['class_name'] ?? null )
         );
     }
 
     private function command() {
 
-        return ( new ReflectionClass( \OWA\Module\MaxmindGeoip\Controller\UpdateGeoipDbCli::class ) )
+        return ( new ReflectionClass( \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli::class ) )
             ->newInstanceWithoutConstructor();
     }
 
     private function invoke( $method, ...$args ) {
 
-        $m = new ReflectionMethod( \OWA\Module\MaxmindGeoip\Controller\UpdateGeoipDbCli::class, $method );
-        $m->setAccessible( true );
+        $m = new ReflectionMethod( \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli::class, $method );
 
         return $m->invoke( $this->command(), ...$args );
     }
@@ -140,7 +172,7 @@ final class MaxmindUpdateCliTest extends TestCase {
      * Scheduling it while the module is inactive is refused, with a reason.
      *
      * OWA_SCHEDULED_JOBS can name any command, and command registration is
-     * what this module gates. So an installation that schedules update-geoip-db
+     * what this module gates. So an installation that schedules geoip-update-db
      * without activating the module would otherwise get a job listed as healthy
      * with a next-due time that failed silently at dispatch every time it fired.
      *
@@ -152,7 +184,7 @@ final class MaxmindUpdateCliTest extends TestCase {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
 
-        $resolved = $service->getCliCommandClass( 'update-geoip-db' );
+        $resolved = $service->getCliCommandClass( 'geoip-update-db' );
 
         if ( $resolved ) {
             $this->markTestSkipped( 'the maxmind_geoip module is active on this installation' );
@@ -170,20 +202,95 @@ final class MaxmindUpdateCliTest extends TestCase {
      * they disagree is quiet: Country gets downloaded, the reader goes looking
      * for City, and lookups fail against a database sitting right there in the
      * directory.
+     *
+     * For each edition the setting can name, a dry run of geoip-update-db (no
+     * request made, writability not checked) must ask MaxMind for that edition
+     * and name as its destination the file the reader opens.
      */
     public function testTheReaderAndTheDownloaderAgreeOnTheEdition(): void {
 
-        $this->assertSame(
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::edition(),
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::edition(),
-            'both consult Maxmind::edition(), so there is one answer by construction'
-        );
+        $config   = \OWA\Core\CoreAPI::configSingleton();
+        $previous = \OWA\Core\CoreAPI::getSetting( 'maxmind_geoip', 'db_edition' );
 
-        $this->assertContains(
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::edition(),
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::EDITIONS,
-            'the resolved edition must be one the module can read'
-        );
+        try {
+
+            foreach ( \OWA\Module\MaxmindGeoip\Classes\Maxmind::EDITIONS as $edition ) {
+
+                $config->set( 'maxmind_geoip', 'db_edition', $edition );
+
+                $reader = new \OWA\Module\MaxmindGeoip\Classes\Maxmind();
+                $reader->isDbReady();
+
+                $this->assertSame( $edition . '.mmdb', basename( (string) $reader->db_file_path ),
+                    "the reader opens the $edition file" );
+
+                $cli = $this->dryRun();
+
+                $this->assertSame( 'refused', $cli->getCliOutcome()['outcome'], "a dry run of $edition stops before the transfer" );
+                $this->assertCount( 1, $cli->checked, "a dry run of $edition asks MaxMind once" );
+                $this->assertStringContainsString( 'edition_id=' . $edition . '&', $cli->checked[0],
+                    "the downloader asks MaxMind for $edition" );
+                $this->assertStringContainsString( 'and write ' . $reader->db_file_path . '.', $cli->said,
+                    "the downloader writes $edition where the reader opens it" );
+            }
+        } finally {
+
+            $config->set( 'maxmind_geoip', 'db_edition', $previous );
+        }
+    }
+
+    /**
+     * geoip-update-db run with dry-run=1 and a licence key, its requests and
+     * outcome recorded instead of made.
+     */
+    private function dryRun() {
+
+        $cli = new class( [ 'license-key' => 'fixture-key-not-a-real-one', 'dry-run' => 1 ] )
+            extends \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli {
+
+            /** @var string[] the URLs a HEAD request was asked for */
+            public $checked = [];
+
+            /** @var string the outcome's message */
+            public $said = '';
+
+            public function __construct( array $params ) {
+
+                $this->params = $params;
+                $this->data   = [];
+            }
+
+            protected function whyNotWritable( $dir, $edition = 'GeoLite2-City' ) { return null; }
+
+            protected function lastModified( $url ) {
+
+                $this->checked[] = $url;
+
+                return 0;
+            }
+
+            protected function download( $url, $destination ) { return 'no transfer in a test'; }
+
+            protected function write( $lines ) {}
+
+            protected function refuse( $msg ) { return $this->outcome( 'refused', $msg ); }
+
+            protected function fail( $msg, $final = false ) { return $this->outcome( 'failed', $msg ); }
+
+            protected function skip( $msg ) { return $this->outcome( 'ok', $msg ); }
+
+            private function outcome( $outcome, $msg ) {
+
+                $this->cli_outcome = $outcome;
+                $this->said        = (string) $msg;
+
+                return null;
+            }
+        };
+
+        $cli->action();
+
+        return $cli;
     }
 
     public function testCityIsTheDefaultWhenNothingIsConfigured(): void {
@@ -205,6 +312,8 @@ final class MaxmindUpdateCliTest extends TestCase {
      * Country is the reason this is configurable: a fraction of the size, for
      * an installation whose reports never go below country level. It works
      * because getLocation() reads the finer fields behind isset() guards.
+     *
+     * @covers-setting maxmind_geoip.db_edition
      */
     public function testCountryIsAcceptedAsAnEdition(): void {
 
@@ -251,30 +360,10 @@ final class MaxmindUpdateCliTest extends TestCase {
     }
 
     /**
-     * The archive must be named something PharData will open.
-     *
-     * It refuses a file whose extension it does not recognise -- "file
-     * extension (or combination) not recognised" -- and tempnam() produces a
-     * name with no extension at all. The download succeeded, the unpack failed,
-     * and the command reported the failure correctly while leaving no database.
-     *
-     * It survived earlier testing because every run until a real licence key
-     * existed stopped at the download, so the unpack was never reached. That is
-     * the shape of thing this test exists for: the step after the one that
-     * usually fails.
-     */
-    public function testTheArchiveIsNamedSomethingPharDataWillOpen(): void {
-
-        $source = (string) file_get_contents(
-            dirname( __DIR__ ) . '/modules/MaxmindGeoip/Controller/UpdateGeoipDbCli.php' );
-
-        $this->assertStringContainsString( ".tar.gz'", $source,
-            'the temporary archive must carry a .tar.gz extension or PharData will not open it' );
-    }
-
-    /**
-     * PharData proves it rather than the source scan alone: a name without an
-     * extension throws, the same name with .tar.gz does not.
+     * The archive is given a .tar.gz name before PharData opens it, because a
+     * name without an extension throws, and tempnam() makes one
+     * (MaxmindDownloadFlowTest::testAFullRunWritesTheDatabaseWhereLookupsReadIt
+     * unpacks a real archive through the command).
      */
     public function testPharDataRejectsAnExtensionlessArchive(): void {
 
@@ -299,25 +388,5 @@ final class MaxmindUpdateCliTest extends TestCase {
 
         $this->assertTrue( $threw,
             'if PharData ever accepts an extensionless file, the rename is no longer needed' );
-    }
-
-    /**
-     * A dry run must not spend the account's download limit to say what it
-     * would do. It used to fetch the whole archive -- tens of megabytes -- and
-     * report afterwards, which costs exactly as much as doing the work.
-     */
-    public function testADryRunStopsBeforeTheTransfer(): void {
-
-        $source = (string) file_get_contents(
-            dirname( __DIR__ ) . '/modules/MaxmindGeoip/Controller/UpdateGeoipDbCli.php' );
-
-        $dry_run_return = strpos( $source, "'Dry run: would download" );
-        $download_call  = strpos( $source, '$bytes = $this->download(' );
-
-        $this->assertIsInt( $dry_run_return, 'the dry run must report and return' );
-        $this->assertIsInt( $download_call );
-
-        $this->assertLessThan( $download_call, $dry_run_return,
-            'the dry run must return BEFORE the download, or asking costs the same as doing' );
     }
 }

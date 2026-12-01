@@ -1,0 +1,44 @@
+<?php
+
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/bootstrap_owa.php';
+
+/**
+ * A request carrying ?pk= and a 'u' state value is not authenticated, and is
+ * not an error: there is no login-by-URL-passkey branch.
+ */
+final class AuthUrlPasskeyRemovedTest extends TestCase
+{
+    public function testAPasskeyParamWithAUserStateIsNotAnErrorAndDoesNotAuthenticate(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('authentication reads the user store');
+        }
+
+        $this->assertFalse(\OWA\Core\CoreAPI::getCurrentUser()->isAuthenticated(), 'precondition: nobody signed in');
+
+        // 'u' arrives as a cookie, which the request's state holds as a store.
+        $state = \OWA\Core\CoreAPI::serviceSingleton()->request->state;
+        $had   = array_key_exists('u', (array) $state->stores);
+        $was   = $had ? $state->stores['u'] : null;
+
+        \OWA\Core\CoreAPI::setRequestParam('pk', md5('owner'));
+        $state->stores['u'] = 'owner';
+        $this->assertSame('owner', \OWA\Core\CoreAPI::getStateParam('u'), 'precondition: the user state is set');
+
+        try {
+            $auth = \OWA\Core\Auth::get_instance();
+            $this->assertFalse($auth->authenticateUser()['auth_status'], 'a URL passkey is not a credential');
+        } finally {
+            \OWA\Core\CoreAPI::setRequestParam('pk', null);
+            if ($had) {
+                $state->stores['u'] = $was;
+            } else {
+                unset($state->stores['u']);
+            }
+        }
+
+        $this->assertFalse(method_exists(\OWA\Core\Auth::class, 'authenticateUserByUrlPasskey'));
+    }
+}

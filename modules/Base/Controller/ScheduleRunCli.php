@@ -1,10 +1,5 @@
 <?php
 namespace OWA\Module\Base\Controller;
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
 /**
  * Run whatever is due. The one command that belongs in cron.
  *
@@ -15,8 +10,7 @@ namespace OWA\Module\Base\Controller;
  * the floor never binds and an in-app schedule always means what it says. A
  * coarser line would let an operator configure a job for `* * * * *` and have it
  * silently run every five minutes, and configuration that quietly cannot do what
- * it says is worse than none. A boot costs about 66ms, so the whole day's ticks
- * are around 95 seconds of CPU.
+ * it says is worse than none. A boot costs tens of milliseconds.
  *
  *   cmd=schedule-run                        run everything due
  *   cmd=schedule-run --dry-run              report what would run, change nothing
@@ -24,10 +18,47 @@ namespace OWA\Module\Base\Controller;
  *   cmd=schedule-run --force-release job=X  drop a lock left by a dead process
  *   cmd=schedule-run --prune-orphans        forget jobs that are no longer registered
  *
+ * --dry-run with --force-release or --prune-orphans says what would be
+ * released or pruned, and changes nothing. --force needs job=.
+ *
  * A no-op tick is SILENT -- debug(), never notice(). At a tick a minute, a
  * notice per tick would bury the one that matters within a week.
+ *
+ * @phpstan-import-type Row from \OWA\Core\Db
+ * @phpstan-import-type JobRegistration from \OWA\Core\Module
  */
 class ScheduleRunCli extends SchedulerCli {
+
+    /** See \OWA\Core\Controller\Cli::usage(). */
+    public static function usage() {
+
+        return [
+            'description' => 'Runs every scheduled job that is due. The one command that belongs in cron, every minute.',
+            'arguments'   => [
+                '--dry-run' => [
+                    'type'        => 'flag',
+                    'description' => 'Report what would run, release or prune, and change nothing.',
+                ],
+                'job' => [
+                    'type'        => 'string',
+                    'value'       => '<name>',
+                    'description' => 'With --force or --force-release: the job to act on.',
+                ],
+                '--force' => [
+                    'type'        => 'flag',
+                    'description' => 'With job=: run the job now, whatever its schedule.',
+                ],
+                '--force-release' => [
+                    'type'        => 'flag',
+                    'description' => 'With job=: drop a lock left by a process that died.',
+                ],
+                '--prune-orphans' => [
+                    'type'        => 'flag',
+                    'description' => 'Forget the state of jobs that are no longer registered.',
+                ],
+            ],
+        ];
+    }
 
     /**
      * Wall-clock budget for starting new jobs, checked BEFORE each one and
@@ -37,48 +68,90 @@ class ScheduleRunCli extends SchedulerCli {
      */
     const MAX_RUNTIME = 240;
 
-    function action() {
+    /**
+     * Runs while schema updates are pending: action() then runs only the jobs
+     * registered for it (core-update, which may install the release that
+     * fixes them).
+     */
+    public function needsCurrentSchema() {
+
+        return false;
+    }
+
+    public function action() {
 
         $started = time();
 
-        if ( ! \OWA\Core\CoreAPI::getSetting( 'base', 'scheduler_enabled' ) ) {
+        $only          = $this->param( 'job' ) ?: null;
+        $force         = (bool) $this->param( 'force' );
+        $dry_run       = (bool) $this->param( 'dry-run' );
+        $prune_orphans = (bool) $this->param( 'prune-orphans' );
+        $force_release = (bool) $this->param( 'force-release' );
 
-            return $this->refuse( 'The scheduler is disabled (OWA_SCHEDULER_ENABLED). Nothing will run.' );
+        if ( $force && ! $only ) {
+
+            return $this->usageError( \OWA\Core\CoreAPI::t( '--force runs one job: name it with job=. Nothing was run.' ) );
         }
 
-        // Checked once, here, rather than being discovered separately by every
-        // job: Controller::doAction() intercepts each controller with the same
-        // check and would render the update view once per job.
-        if ( \OWA\Core\CoreAPI::isUpdateRequired() ) {
+        $role = \OWA\Core\ServerRole::current();
 
-            return $this->refuse(
-                'Schema updates are pending, so no job can run. Apply them with cmd=update.'
-            );
+        if ( ! $role->runsScheduler() ) {
+
+            return $this->refuse( sprintf( 'This server (role %s) does not run the scheduler. Nothing will run.', $role->name() ) );
         }
 
         $jobs = $this->jobs();
+        $all  = $jobs;
 
-        if ( $this->getParam( 'prune-orphans' ) ) {
+        // Checked once, here, rather than being discovered separately by every
+        // job: Controller::doAction() intercepts each controller with the same
+        // check and would render the update view once per job, recording each
+        // as refused and so satisfied. The schema only: a new release not yet
+        // applied leaves it as the jobs expect. Only a job registered to run
+        // while updates are pending runs (core-update, which may install
+        // the release that fixes them); the others stay due, unrecorded.
+        $pending = \OWA\Core\CoreAPI::isSchemaUpdateRequired();
 
-            $this->pruneOrphans( $jobs );
+        if ( $pending ) {
+
+            // Never with a filtered list: pruning would forget every job left out.
+            $jobs = $prune_orphans || $force_release ? []
+                : array_filter( $jobs, static fn ( $job ) => ! empty( $job['while_updates_pending'] ) );
+
+            if ( ! $jobs ) {
+
+                return $this->refuse( sprintf(
+                    \OWA\Core\CoreAPI::t( 'Schema updates are pending, so only %s can run. Apply them with cmd=core-update-schema.' ),
+                    implode( ', ', array_keys( array_filter( $all, static fn ( $job ) => ! empty( $job['while_updates_pending'] ) ) ) ) ?: \OWA\Core\CoreAPI::t( '(none)' )
+                ) );
+            }
+
+            \OWA\Core\CoreAPI::notice( sprintf( 'Schema updates are pending: running only %s. Apply them with cmd=core-update-schema.',
+                implode( ', ', array_keys( $jobs ) ) ) );
+        }
+
+        if ( $prune_orphans ) {
+
+            $this->pruneOrphans( $jobs, $dry_run );
 
             return;
         }
 
-        if ( $this->getParam( 'force-release' ) ) {
+        if ( $force_release ) {
 
-            $this->forceRelease();
+            $this->forceRelease( $dry_run );
 
             return;
         }
 
-        $only    = $this->getParam( 'job' ) ?: null;
-        $force   = (bool) $this->getParam( 'force' );
-        $dry_run = (bool) $this->getParam( 'dry-run' );
+        if ( $only && $pending && isset( $all[ $only ] ) && ! isset( $jobs[ $only ] ) ) {
+
+            return $this->refuse( sprintf( 'Schema updates are pending, so %s cannot run. Apply them with cmd=core-update-schema.', $only ) );
+        }
 
         if ( $only && ! isset( $jobs[ $only ] ) ) {
 
-            return $this->refuse( sprintf(
+            return $this->usageError( sprintf(
                 'No job named "%s". Registered jobs: %s.',
                 $only, implode( ', ', array_keys( $jobs ) ) ?: '(none)'
             ) );
@@ -86,7 +159,7 @@ class ScheduleRunCli extends SchedulerCli {
 
         if ( $only ) {
 
-            $jobs = array( $only => $jobs[ $only ] );
+            $jobs = [ $only => $jobs[ $only ] ];
         }
 
         foreach ( $jobs as $name => $job ) {
@@ -102,13 +175,68 @@ class ScheduleRunCli extends SchedulerCli {
 
             $this->considerJob( $name, $job, $force, $dry_run );
         }
+
+        // Then the one-off jobs, in what is left of the budget.
+        // Not when asked to run one named job, and not on a dry run.
+        if ( ! $only && ! $dry_run && ! $pending ) {
+
+            $this->drainQueue( $started + self::MAX_RUNTIME );
+        }
+    }
+
+    /**
+     * Run queued one-off jobs until the queue is empty or the deadline.
+     *
+     * Each through the same path as a scheduled job -- its controller built
+     * directly, its outcome read the same way -- with a JobQueueLease so its
+     * heartbeat() extends the job's own claim.
+     *
+     * @param  int $deadline
+     * @return void
+     */
+    protected function drainQueue( $deadline ) {
+
+        $counts = \OWA\Module\Base\Classes\JobQueue::drain( $deadline,
+            function ( $command, array $params, array $row ) {
+
+                $controller = $this->makeController( [ 'command' => $command, 'params' => $params ] );
+
+                if ( ! $controller ) {
+
+                    return [ 'outcome' => 'failed', 'message' => 'controller could not be constructed' ];
+                }
+
+                // The command takes only the arguments its usage() declares, as a scheduled job and cli.php.
+                $undeclared = \OWA\Core\Controller\Cli::undeclaredArguments( get_class( $controller ), $params );
+
+                if ( $undeclared ) {
+
+                    // Final: the row's arguments are the same on every attempt.
+                    return [ 'outcome' => 'failed', 'final' => true,
+                             'message' => sprintf( '%s does not take %s', $command, implode( ', ', $undeclared ) ) ];
+                }
+
+                $controller->setJobLease(
+                    new \OWA\Module\Base\Classes\JobQueueLease( $row['id'], $row['lease_seconds'], $row['attempts'] ) );
+
+                \OWA\Core\CoreAPI::notice( sprintf( 'Running queued job %s (%s), attempt %d of %d.',
+                    $row['id'], $command, $row['attempts'], $row['max_attempts'] ) );
+
+                return $this->readOutcome( $controller, $this->doJobAction( $controller ) );
+            } );
+
+        if ( array_sum( $counts ) ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf( 'Queued jobs: %d done, %d to retry, %d failed, %d gave up after dying.',
+                $counts['done'], $counts['retried'], $counts['failed'], $counts['exhausted'] ) );
+        }
     }
 
     /**
      * Decide whether one job runs, and run it.
      *
      * @param string $name
-     * @param array  $job
+     * @param JobRegistration $job
      * @param bool   $force
      * @param bool   $dry_run
      * @return void
@@ -186,6 +314,35 @@ class ScheduleRunCli extends SchedulerCli {
 
                 return;
             }
+
+            // A failed attempt at this occurrence: the next waits for its window.
+            if ( $state && (string) $state->get( 'last_status' ) === 'failed' ) {
+
+                $policy  = self::retryPolicyFor( $job );
+                $attempt = \OWA\Module\Base\Classes\RetryPolicy::attemptOf( $policy, $slot, (int) $state->get( 'last_run_at' ) );
+
+                // Spent but unanswered: the policy was tightened after the
+                // attempt. The occurrence has had its attempts.
+                if ( $attempt > 0 && \OWA\Module\Base\Classes\RetryPolicy::attemptsSpent( $policy, $attempt ) && ! $dry_run ) {
+
+                    $state->set( 'last_run_slot', $slot );
+                    $state->update();
+
+                    return;
+                }
+
+                $next = $attempt > 0
+                    ? \OWA\Module\Base\Classes\RetryPolicy::windowOpens( $policy, $slot, $attempt + 1 )
+                    : 0;
+
+                if ( time() < $next ) {
+
+                    \OWA\Core\CoreAPI::debug( sprintf( 'Job "%s" failed attempt %d; attempt %d after %s.',
+                        $name, $attempt, $attempt + 1, date( 'c', $next ) ) );
+
+                    return;
+                }
+            }
         }
 
         if ( $dry_run ) {
@@ -204,10 +361,61 @@ class ScheduleRunCli extends SchedulerCli {
     }
 
     /**
+     * The retry policy a registered job runs under (Classes\RetryPolicy).
+     *
+     * @param JobRegistration $job
+     * @return array{max_attempts: int|null, backoff: list<int>}
+     */
+    public static function retryPolicyFor( $job ) {
+
+        return \OWA\Module\Base\Classes\RetryPolicy::resolve(
+            \OWA\Module\Base\Classes\RetryPolicy::KIND_RECURRING, (string) $job['command'], $job['retry'] ?? null );
+    }
+
+    /**
+     * Whether a run's outcome answers its occurrence, so the job is next due
+     * at its next scheduled time rather than retried, and what to record.
+     *
+     * ok and refused answer it: a refusal is an answer about the occurrence.
+     * A failure leaves it due, to be retried as the job's retry policy says,
+     * unless the run gave up (Cli::fail( $msg, true )) or was the policy's
+     * last attempt. Either way it is still recorded as failed, and the
+     * message says it is not retried.
+     *
+     * @param array{outcome: string, message?: string, final?: bool} $outcome
+     * @param array{max_attempts: int|null, backoff: list<int>} $policy
+     * @param int   $attempt  which attempt at the occurrence this was; 0 for a forced run
+     * @return array{answered: bool, message: string}
+     */
+    public static function settle( array $outcome, array $policy, $attempt ) {
+
+        $message = (string) ( $outcome['message'] ?? '' );
+
+        if ( in_array( $outcome['outcome'], [ 'ok', 'refused' ], true ) ) {
+
+            return [ 'answered' => true, 'message' => $message ];
+        }
+
+        if ( ! empty( $outcome['final'] ) ) {
+
+            return [ 'answered' => true, 'message' => 'Gave up, not retried before the next run: ' . $message ];
+        }
+
+        if ( $attempt > 0 && \OWA\Module\Base\Classes\RetryPolicy::attemptsSpent( $policy, $attempt ) ) {
+
+            // Not "N attempts": a run that started late lands in a later
+            // window, and the windows it skipped were never tried.
+            return [ 'answered' => true, 'message' => 'No attempts left, not retried before the next run: ' . $message ];
+        }
+
+        return [ 'answered' => false, 'message' => $message ];
+    }
+
+    /**
      * Take the lock, run the command, record what happened.
      *
      * @param string $name
-     * @param array  $job
+     * @param JobRegistration $job
      * @param object $state
      * @param int|null $slot
      * @return void
@@ -219,6 +427,20 @@ class ScheduleRunCli extends SchedulerCli {
         if ( ! $controller ) {
 
             $this->record( $state, $job, 'failed', 'controller could not be constructed', time(), time(), null );
+
+            return;
+        }
+
+        // The command takes only the arguments its usage() declares, as from cli.php.
+        $undeclared = \OWA\Core\Controller\Cli::undeclaredArguments( get_class( $controller ), (array) $job['params'] );
+
+        // Final: the arguments come from the registration, the same on every attempt.
+        if ( $undeclared ) {
+
+            $settled = self::settle( [ 'outcome' => 'failed', 'final' => true, 'message' => sprintf( '%s does not take %s',
+                $job['command'], implode( ', ', $undeclared ) ) ], self::retryPolicyFor( $job ), 0 );
+
+            $this->record( $state, $job, 'failed', $settled['message'], time(), time(), $slot );
 
             return;
         }
@@ -238,12 +460,27 @@ class ScheduleRunCli extends SchedulerCli {
 
         $began = time();
 
+        // Written before the run, so a run that never finishes leaves
+        // last_finished_at older than last_run_at for JobStatus to report.
+        if ( $state ) {
+
+            $state->set( 'last_run_at', $began );
+            $state->update();
+        }
+
         \OWA\Core\CoreAPI::notice( sprintf( 'Running "%s".', $name ) );
 
         try {
 
-            $data    = $controller->doAction();
+            $data    = $this->doJobAction( $controller );
             $outcome = $this->readOutcome( $controller, $data );
+
+        } catch ( \OWA\Core\Controller\JobLeaseLost $lost ) {
+
+            // Another run holds the job now and records its outcome.
+            \OWA\Core\CoreAPI::notice( sprintf( 'Job "%s" stopped: %s', $name, $lost->getMessage() ) );
+
+            return;
 
         } catch ( \Throwable $t ) {
 
@@ -252,10 +489,10 @@ class ScheduleRunCli extends SchedulerCli {
             // uncaught one would end the whole run and every job after it.
             // \Throwable rather than \Exception: a TypeError from a third-party
             // command must not take the dispatcher with it.
-            $outcome = array(
+            $outcome = [
                 'outcome' => 'failed',
                 'message' => sprintf( '%s: %s', get_class( $t ), $t->getMessage() ),
-            );
+            ];
 
             \OWA\Core\CoreAPI::notice( sprintf(
                 'Job "%s" threw %s: %s', $name, get_class( $t ), $t->getMessage()
@@ -266,17 +503,39 @@ class ScheduleRunCli extends SchedulerCli {
             $lease->release();
         }
 
+        $settled = self::settle( $outcome, self::retryPolicyFor( $job ),
+            $slot ? \OWA\Module\Base\Classes\RetryPolicy::attemptOf( self::retryPolicyFor( $job ), $slot, $began ) : 0 );
+
         $this->record(
             $state,
             $job,
             $outcome['outcome'],
-            $outcome['message'],
+            $settled['message'],
             $began,
             time(),
-            // Only ok and refused satisfy the occurrence. A refusal is an answer
-            // about it; a failure is not, so the job stays due and is retried.
-            in_array( $outcome['outcome'], array( 'ok', 'refused' ), true ) ? $slot : null
+            $settled['answered'] ? $slot : null
         );
+    }
+
+    /**
+     * Run a job's controller, leaving this run's exit code as it was: a job's
+     * outcome is recorded in its state, and schedule-run exits on its own.
+     *
+     * @param object $controller
+     * @return mixed
+     */
+    protected function doJobAction( $controller ) {
+
+        $exit_code = \OWA\Core\Controller\Cli::$exit_code;
+
+        try {
+
+            return $controller->doAction();
+
+        } finally {
+
+            \OWA\Core\Controller\Cli::$exit_code = $exit_code;
+        }
     }
 
     /**
@@ -287,7 +546,7 @@ class ScheduleRunCli extends SchedulerCli {
      * every job's --dry-run. And not through performAction() either, because the
      * object is needed afterwards to read its outcome.
      *
-     * @param array $job
+     * @param array{command: string, params: array<mixed>} $job a JobRegistration, or a queued job's command and params
      * @return object|null
      */
     protected function makeController( $job ) {
@@ -303,7 +562,7 @@ class ScheduleRunCli extends SchedulerCli {
 
         try {
 
-            return \OWA\Core\Lib::simpleFactory( $map['class_name'], $map['file'], (array) $job['params'] );
+            return \OWA\Core\Lib::simpleFactory( $map['class_name'], '', (array) $job['params'] );
 
         } catch ( \Throwable $t ) {
 
@@ -320,34 +579,35 @@ class ScheduleRunCli extends SchedulerCli {
      *
      * @param object $controller
      * @param mixed  $data
-     * @return array
+     * @return array{outcome: string, message: string}
      */
     protected function readOutcome( $controller, $data ) {
 
-        $data = is_array( $data ) ? $data : array();
+        $data = is_array( $data ) ? $data : [];
 
         // doAction() intercepts on its own account before reaching action().
         if ( isset( $data['view'] ) && $data['view'] === 'base.error' ) {
 
-            return array( 'outcome' => 'failed', 'message' => 'capability check failed' );
+            return [ 'outcome' => 'failed', 'message' => 'capability check failed' ];
         }
 
         if ( isset( $data['view'] ) && $data['view'] === 'base.genericCli' ) {
 
-            return array( 'outcome' => 'refused', 'message' => 'schema updates are pending' );
+            return [ 'outcome' => 'refused', 'message' => 'schema updates are pending' ];
         }
 
         if ( method_exists( $controller, 'getCliOutcome' ) ) {
 
             $outcome = $controller->getCliOutcome();
 
-            return array(
+            return [
                 'outcome' => isset( $outcome['outcome'] ) ? $outcome['outcome'] : 'ok',
                 'message' => isset( $outcome['message'] ) ? $outcome['message'] : '',
-            );
+                'final'   => ! empty( $outcome['final'] ),
+            ];
         }
 
-        return array( 'outcome' => 'ok', 'message' => '' );
+        return [ 'outcome' => 'ok', 'message' => '' ];
     }
 
     /**
@@ -388,7 +648,7 @@ class ScheduleRunCli extends SchedulerCli {
      * consecutive-failures counter to reset.
      *
      * @param object   $state
-     * @param array    $job
+     * @param JobRegistration $job
      * @param string   $outcome
      * @param string   $message
      * @param int      $began
@@ -446,10 +706,11 @@ class ScheduleRunCli extends SchedulerCli {
      * temporary too, and losing last_run_slot makes the job read as never-run
      * when it comes back.
      *
-     * @param array $jobs
+     * @param array<string, JobRegistration> $jobs
+     * @param bool $dry_run say what would be pruned, and prune nothing
      * @return void
      */
-    protected function pruneOrphans( $jobs ) {
+    protected function pruneOrphans( $jobs, $dry_run = false ) {
 
         $db      = \OWA\Core\CoreAPI::dbSingleton();
         $pruned  = 0;
@@ -461,16 +722,25 @@ class ScheduleRunCli extends SchedulerCli {
                 continue;
             }
 
+            $pruned++;
+
+            if ( $dry_run ) {
+
+                \OWA\Core\CoreAPI::notice( sprintf( \OWA\Core\CoreAPI::t( 'Would prune orphaned job "%s".' ), $name ) );
+
+                continue;
+            }
+
             \OWA\Core\CoreAPI::entityFactory( 'base.scheduled_job' )->delete( $name, 'job_name' );
             $db->releaseJobLock( $name, $row['owner'] ?? '' );
             $db->deleteJobLock( $name, time() + 86400 * 3650 );
 
             \OWA\Core\CoreAPI::notice( sprintf( 'Pruned orphaned job "%s".', $name ) );
-
-            $pruned++;
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( '%d orphaned job(s) pruned.', $pruned ) );
+        \OWA\Core\CoreAPI::notice( $dry_run
+            ? sprintf( \OWA\Core\CoreAPI::tn( '%d orphaned job would be pruned. Nothing was changed.', '%d orphaned jobs would be pruned. Nothing was changed.', $pruned ), $pruned )
+            : sprintf( '%d orphaned job%s pruned.', $pruned, $pruned === 1 ? '' : 's' ) );
     }
 
     /**
@@ -480,15 +750,18 @@ class ScheduleRunCli extends SchedulerCli {
      * which is the real need behind wanting a shorter lease -- and a far better
      * one, since it carries no standing risk of a duplicate run.
      *
+     * @param bool $dry_run say what would be released, and release nothing
      * @return void
      */
-    protected function forceRelease() {
+    protected function forceRelease( $dry_run = false ) {
 
-        $name = $this->getParam( 'job' );
+        $name = $this->param( 'job' );
 
         if ( ! $name ) {
 
-            return $this->refuse( 'Say which job: cmd=schedule-run --force-release job=NAME' );
+            $this->usageError( 'Say which job: cmd=schedule-run --force-release job=NAME' );
+
+            return;
         }
 
         $db   = \OWA\Core\CoreAPI::dbSingleton();
@@ -497,6 +770,15 @@ class ScheduleRunCli extends SchedulerCli {
         if ( ! $lock ) {
 
             \OWA\Core\CoreAPI::notice( sprintf( 'No lock held for "%s".', $name ) );
+
+            return;
+        }
+
+        if ( $dry_run ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::t( 'Would release the lock on "%1$s", held since %2$s by %3$s. Nothing was changed.' ),
+                $name, $this->readable( $lock['acquired_at'] ), $lock['owner'] ) );
 
             return;
         }

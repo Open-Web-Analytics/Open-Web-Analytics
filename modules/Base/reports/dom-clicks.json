@@ -1,21 +1,21 @@
 {
     "title": "Dom Clicks: ",
+    "description": "Clicks on one page, by the id and tag of the element clicked.",
     "titleSuffix": "{pagePath}",
     "params": {
         "pagePath": {}
     },
-    "metrics": "domClicks",
+    "metrics": "eventCount",
     "widgets": [
         {
             "type": "trend",
             "id": "trend",
             "container": "trend-chart",
-            "chartMetric": "domClicks",
+            "chartMetric": "eventCount",
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {domClicks.formatted} dom clicks for this web page."
+            }
         },
         {
             "type": "grid",
@@ -24,18 +24,7 @@
             "title": "Dom IDs",
             "query": {
                 "dimensions": "domElementId",
-                "sort": "domClicks-",
-                "resultsPerPage": 5
-            }
-        },
-        {
-            "type": "grid",
-            "id": "domnames",
-            "container": "topDomNames",
-            "title": "Name Attributes",
-            "query": {
-                "dimensions": "domElementName",
-                "sort": "domClicks-",
+                "sort": "eventCount-",
                 "resultsPerPage": 5
             }
         },
@@ -46,25 +35,21 @@
             "title": "HTML Tags",
             "query": {
                 "dimensions": "domElementTag",
-                "sort": "domClicks-",
-                "resultsPerPage": 5
-            }
-        },
-        {
-            "type": "grid",
-            "id": "domclasses",
-            "container": "topDomClasses",
-            "title": "Dom Classes",
-            "query": {
-                "dimensions": "domElementClass",
-                "sort": "domClicks-",
+                "sort": "eventCount-",
                 "resultsPerPage": 5
             }
         }
     ],
     "settings": {
         "constraints": [
-            { "dimension": "pagePath", "fromParam": "pagePath" }
+            {
+                "dimension": "pagePath",
+                "fromParam": "pagePath"
+            },
+            {
+                "dimension": "eventName",
+                "value": "click"
+            }
         ]
     }
 }

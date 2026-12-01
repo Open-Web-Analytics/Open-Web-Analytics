@@ -1,17 +1,10 @@
 <?php /** @var \OWA\Core\ViewScope $view */ ?>
 <?php
 /**
- * Goal funnel: a control bar, the funnel left to right, and the numbers under it.
+ * A funnel: a control bar, the funnel left to right, and the numbers under it.
  *
- * The funnel used to run DOWN the page as a three-column table -- prior pages,
- * the step, next pages -- one row per step. Left to right is how every other
- * tool draws a funnel, and it is what makes the drop-off legible: the bars
+ * Left to right, because that is what makes the drop-off legible: the bars
  * shorten as you read.
- *
- * The per-step "prior page / next page" grids are gone with that layout. They
- * had not worked in a long time: their queries constrained on
- * `funnel_json[step]['url']`, and a step is keyed `path` -- so every one of them
- * asked for `pagePath==undefined` and drew an empty grid.
  */
 $owa_steps = (array) $view->funnel;
 $owa_scope = $view->get('funnel_scope');
@@ -34,39 +27,43 @@ foreach ( $owa_steps as $owa_s ) {
 
     <?php
         /*
-         * Counting scope, styled as the same two-segment switch the Live View
-         * control uses, and carried on the URL rather than stored. A scope is a
-         * way of LOOKING at the report, not a property of the site: persisting
-         * it would make one link mean different things to two people.
+         * Counting scope: two radios drawn as a segmented control, and carried
+         * on the URL rather than stored. A scope is a way of LOOKING at the
+         * report, not a property of the site: persisting it would make one
+         * link mean different things to two people.
          */
     ?>
     <span class="owa_reportControl">
-        <div class="autoRefreshControl" id="funnelScopeSwitch">
-            <span class="label">Counting:</span>
-            <span class="buttons">
+        <div class="owa_scopeSwitch" id="funnelScopeSwitch" role="radiogroup" aria-labelledby="funnelScopeLabel">
+            <span class="label" id="funnelScopeLabel"><?php $view->out( \OWA\Core\CoreAPI::t( 'Counting:' ) ); ?></span>
+            <span class="buttons owa_seg">
                 <input type="radio" name="funnelscope" id="funnel-scope-visitor"<?php if ($owa_scope !== 'session'): ?> checked="checked"<?php endif; ?> />
-                <label for="funnel-scope-visitor">Visitors</label>
+                <label for="funnel-scope-visitor"><?php $view->out( \OWA\Core\CoreAPI::t( 'Visitors' ) ); ?></label>
                 <input type="radio" name="funnelscope" id="funnel-scope-session"<?php if ($owa_scope === 'session'): ?> checked="checked"<?php endif; ?> />
-                <label for="funnel-scope-session">Visits</label>
+                <label for="funnel-scope-session"><?php $view->out( \OWA\Core\CoreAPI::t( 'Visits' ) ); ?></label>
             </span>
-            <div style="clear:both;"></div>
         </div>
     </span>
 
     <?php
         /*
-         * The segment: WHICH people the funnel is drawn for.
-         *
-         * The same constraint builder the report grids use, so the funnel
-         * accepts exactly the constraints every other report does -- and offers
-         * exactly the same choices, because the options come from the reporting
-         * stack rather than a list written here. It keeps itself behind its own
-         * toggle, which is why this is a bare container.
+         * The segment: WHICH people the funnel is drawn for, as filter pills.
+         * The choices come from the reporting stack (ReportSegment::options()),
+         * so the funnel offers exactly the constraints every other report
+         * accepts.
          */
     ?>
-    <span class="owa_reportControl">
-        <span class="label">Filter:</span>
-        <span id="funnelFilter" class="constraintPicker"></span>
+    <span class="owa_reportControl owa_reportFilters">
+        <span class="owa_srOnly" id="funnelFiltersLabel"><?php $view->out( \OWA\Core\CoreAPI::t( 'Filters' ) ); ?></span>
+        <?php
+            $owa_fp = [
+                'pills' => 'funnelFilters', 'add' => 'funnelAddFilter', 'form' => 'funnelFilterForm',
+                'dimension' => 'funnelFilterDimension', 'operator' => 'funnelFilterOperator',
+                'value' => 'funnelFilterValue', 'addFilter' => 'funnelFilterAdd',
+                'cancel' => 'funnelFilterCancel', 'label' => 'funnelFiltersLabel',
+            ];
+            include( 'filter_pills.php' );
+        ?>
     </span>
 
     <?php
@@ -82,6 +79,12 @@ foreach ( $owa_steps as $owa_s ) {
     <div style="clear:both;"></div>
 </div>
 
+<?php if ( $view->get('funnel_saved_filter') ): ?>
+<p class="owa_funnelSavedFilter"><?php
+    $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Counts only where %s.' ),
+        implode( \OWA\Core\CoreAPI::t( ', and ' ), (array) $view->get('funnel_saved_filter') ) ) ); ?></p>
+<?php endif; ?>
+
 <?php if ( $view->get('funnel_segment_error') ): ?>
 <?php
     /*
@@ -95,8 +98,8 @@ foreach ( $owa_steps as $owa_s ) {
 <?php if ( $view->get('funnel_step_error') ): ?>
 <?php
     /*
-     * A step names a goal event that is gone, or one whose conditions a funnel
-     * cannot count against. Nothing is drawn below, on purpose: a funnel with a
+     * A step has no event to match, or tests a property a funnel step cannot.
+     * Nothing is drawn below, on purpose: a funnel with a
      * stage quietly missing still looks like a funnel, and every percentage
      * after the gap would be a plausible number against the wrong denominator.
      */
@@ -109,8 +112,8 @@ foreach ( $owa_steps as $owa_s ) {
 <div class="owa_reportSectionContent">
 
     <div class="owa_funnelHeadline">
-        <?php $view->out($view->goal_conversion_rate);?>
-        <span class="secondaryText">conversion rate</span>
+        <?php $view->out($view->completion_rate);?>
+        <span class="secondaryText"><?php $view->out( \OWA\Core\CoreAPI::t( 'Completion Rate' ) );?></span>
     </div>
 
     <div class="owa_funnelChart">
@@ -125,19 +128,19 @@ foreach ( $owa_steps as $owa_s ) {
         <div class="owa_funnelStepColumn" id="step_<?php $view->out($owa_step['step_number']);?>">
 
             <div class="owa_funnelBarArea">
-                <div class="owa_funnelBar" style="height:<?php $view->out($owa_h, false);?>%;" title="<?php $view->out($owa_count);?> <?php $view->out($owa_label);?>"></div>
+                <div class="owa_funnelBar" style="height:<?php $view->out($owa_h);?>%;" title="<?php $view->out($owa_count);?> <?php $view->out($owa_label);?>"></div>
             </div>
 
-            <div class="owa_funnelStepNumber">Step <?php $view->out($owa_step['step_number']);?></div>
+            <div class="owa_funnelStepNumber"><?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Step %s' ), $owa_step['step_number'] ) );?></div>
             <div class="funnelStepName"><?php $view->out($owa_step['name']);?></div>
-            <div class="funnelStepCount"><?php $view->out($owa_count);?> <span class="visitorCountLabel"><?php $view->out($owa_label);?></span></div>
-            <div class="funnelStepPath"><?php $view->out($owa_step['path']);?></div>
+            <div class="funnelStepCount" data-ui="funnel:step-count"><?php $view->out($owa_count);?> <span class="visitorCountLabel"><?php $view->out($owa_label);?></span></div>
+            <div class="funnelStepPath"><?php $view->out($owa_step['summary'] ?? '');?></div>
 
             <?php if ( $owa_k > 0 ):?>
             <div class="owa_funnelDrop">
-                <?php $view->out($owa_step['visitor_percentage']);?> continued
+                <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( '%s continued' ), $owa_step['visitor_percentage'] ) );?>
                 <?php if ( $owa_drop > 0 ):?>
-                <span class="secondaryText">(<?php $view->out($owa_drop);?> dropped)</span>
+                <span class="secondaryText"><?php $view->out( sprintf( \OWA\Core\CoreAPI::t( '(%s dropped)' ), $owa_drop ) );?></span>
                 <?php endif;?>
             </div>
             <?php endif;?>
@@ -149,7 +152,7 @@ foreach ( $owa_steps as $owa_s ) {
 </div>
 
 <div class="owa_reportSectionContent">
-    <div class="owa_reportSectionHeader">Funnel Steps</div>
+    <div class="owa_reportSectionHeader"><h2 class="owa_reportSectionTitle"><?php $view->out( \OWA\Core\CoreAPI::t( 'Funnel Steps' ) ); ?></h2></div>
     <?php
         /*
          * The same grid every other report draws, fed the steps directly rather
@@ -160,79 +163,33 @@ foreach ( $owa_steps as $owa_s ) {
          * cannot do anything.
          */
     ?>
-    <div id="funnel-steps-grid"></div>
+    <div id="funnel-steps-grid" data-ui="funnel:steps"></div>
 </div>
 
 <?php else:?>
 <div class="owa_reportSectionContent">
-    This visualization has no steps yet.
-    <a href="<?php echo $view->makeLink( array( 'do' => 'base.visualizationEdit', 'visualizationId' => $view->visualization_id, 'siteId' => $view->get('siteId') ) ); ?>">Add some</a>.
+    <?php $view->out( \OWA\Core\CoreAPI::t( 'This visualization has no steps yet.' ) ); ?>
+    <?php $view->outMarkup( \OWA\Core\CoreAPI::t( '%1$sAdd some%2$s.' ),
+        '<a href="' . $view->makeLink( [ 'do' => 'base.visualizationEdit', 'visualizationId' => $view->visualization_id ], true ) . '">', '</a>' ); ?>
 </div>
 <?php endif;?>
 
-<script>
-(function () {
-
-    // The goal chooser and the scope switch both reload the report, because both
-    // are server-rendered state on the URL. Built from the CURRENT location so
-    // every other parameter -- period, site, segment -- rides along.
-    function goTo( params ) {
-
-        var url = new URL( window.location.href );
-
-        for ( var k in params ) {
-            if ( params.hasOwnProperty( k ) ) {
-                url.searchParams.set( k, params[ k ] );
-            }
-        }
-
-        window.location.href = url.toString();
-    }
-
-    // The steps table: the standard grid, given data instead of a URL.
-    var funnelTable = <?php echo $view->get('funnel_table_json') ?: 'null'; ?>;
-
-    if ( funnelTable && funnelTable.resultsRows && funnelTable.resultsRows.length ) {
-
-        OWA.items.funnelSteps = new OWA.resultSetExplorer( 'funnel-steps-grid' );
-        OWA.items.funnelSteps.options.grid.showExplorerControls = false;
-        OWA.items.funnelSteps.setResultSet( funnelTable );
-        OWA.items.funnelSteps.refreshGrid();
-    }
-
-    // The segment filter. Applying one reloads the report, because the segment
-    // is resolved server-side -- it selects the people, and the funnel is then
-    // counted over all of their pages.
-    var funnelFilter = <?php echo $view->get('funnel_filter_json') ?: 'null'; ?>;
-
-    if ( funnelFilter ) {
-
-        OWA.items.funnelConstraints = new OWA.constraintBuilder( '#funnelFilter', {} );
-        OWA.items.funnelConstraints.setRelatedDimensions( funnelFilter.dimensions, [] );
-        OWA.items.funnelConstraints.setRelatedMetrics( funnelFilter.metrics, [] );
-        OWA.items.funnelConstraints.display( funnelFilter.constraints || '' );
-
-        jQuery( '#funnelFilter' ).bind( 'constraint_change', function ( event, constraints ) {
-            goTo( { 'owa_constraints': constraints } );
-        } );
-    }
-
+<?php
     /*
-     * Same two-segment switch the Live View control draws. checkboxradio with
-     * icon:false BEFORE controlgroup(), or jQuery-UI 1.13 prepends a radio dot
-     * to each label and it stops looking like a switch -- the same ordering
-     * owa.report.js documents for the Live View toggle.
+     * The steps table's rows, the segment filter and the scope switch, for
+     * owa.rowsReport.js. A filter added, changed or removed reloads the
+     * report, because the segment is resolved server-side -- it selects the
+     * people, and the funnel is then counted over all of their pages.
      */
-    jQuery( '#funnelScopeSwitch > .buttons > input[type=radio]' ).checkboxradio( { icon: false } );
-    jQuery( '#funnelScopeSwitch > .buttons' ).controlgroup();
-
-    jQuery( '#funnel-scope-visitor' ).change( function () {
-        goTo( { 'owa_funnelScope': 'visitor' } );
-    } );
-
-    jQuery( '#funnel-scope-session' ).change( function () {
-        goTo( { 'owa_funnelScope': 'session' } );
-    } );
-
-}());
-</script>
+?>
+<script type="application/json" data-ui="rows-report:config"><?php echo $view->scriptJson( [
+    'grid'     => 'funnel-steps-grid',
+    'item'     => 'funnelSteps',
+    'table'    => $view->get( 'funnel_table' ),
+    'filter'   => [ 'ids' => 'funnel', 'item' => 'funnelConstraints', 'firstPage' => false ]
+        + (array) $view->get( 'funnel_filter' ),
+    'reloadOn' => [
+        [ 'input' => 'funnel-scope-visitor', 'params' => [ 'owa_funnelScope' => 'visitor' ] ],
+        [ 'input' => 'funnel-scope-session', 'params' => [ 'owa_funnelScope' => 'session' ] ],
+    ],
+] ); ?></script>

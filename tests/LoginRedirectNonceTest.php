@@ -28,11 +28,19 @@ final class LoginRedirectNonceTest extends TestCase
      * controller that writes to a report is not a report screen.
      */
     private const WRITE_VERBS =
-        '/(Add|Edit|Save|Delete|Dismiss|Update|Apply|Activate|Deactivate|Install|Mark)/';
+        '/(Add|Edit|Save|Delete|Dismiss|Update|Apply|Activate|Deactivate|Install|Mark|Create|Revoke|Flush|Reset)/';
 
     public static function setUpBeforeClass(): void
     {
         require_once __DIR__ . '/bootstrap_owa.php';
+    }
+
+    /** @var mixed request_type before the test, put back after it */
+    private $savedRequestType;
+
+    protected function tearDown(): void
+    {
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', $this->savedRequestType);
     }
 
     /**
@@ -50,20 +58,19 @@ final class LoginRedirectNonceTest extends TestCase
         \OWA\Core\CoreAPI::setSetting('base', 'public_url', 'https://owa.example.test/owa/');
 
         // notAuthenticatedAction() answers a REST request with a 401 body and
-        // never sets 'go' at all. request_mode is global, so a REST test running
+        // never sets 'go' at all. request_type is global, so a REST test running
         // earlier in the suite would otherwise send these down that branch and
         // make the assertions meaningless.
-        \OWA\Core\CoreAPI::setSetting('base', 'request_mode', 'admin_web');
+        $this->savedRequestType = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'ui');
     }
 
     /** Run notAuthenticatedAction() on a controller and report whether 'go' was set. */
     private function setsGo(bool $nonceRequired): bool
     {
         /*
-         * ReportingHome stands in for "any ordinary controller". It used to be
-         * base.sites, the roster screen, which was retired when reporting
-         * started landing on the last Profile viewed -- nothing here depends on
-         * which controller it is, only that it is one.
+         * ReportingHome stands in for "any ordinary controller": nothing here
+         * depends on which controller it is, only that it is one.
          */
         $controller = new \OWA\Module\Base\Controller\ReportingHome([]);
 
@@ -77,7 +84,6 @@ final class LoginRedirectNonceTest extends TestCase
         // get() reads request params. Asserting via get() would report NULL for
         // every case and pass this whole file for the wrong reason.
         $prop = new ReflectionProperty($controller, 'data');
-        $prop->setAccessible(true);
         $data = (array) $prop->getValue($controller);
 
         return isset($data['go']) && $data['go'] !== '';
@@ -109,12 +115,11 @@ final class LoginRedirectNonceTest extends TestCase
      * The list is write VERBS on purpose. `Read` is deliberately absent: it is
      * the word that signals read-only, and admitting it would blunt the check
      * this whole test exists to make. A controller that writes a read FLAG has
-     * to say so in its name -- NotificationMarkReadRest, not
-     * NotificationReadRest -- which is what `Mark` covers.
+     * to say so in its name -- NotificationMarkReadAjax, not
+     * NotificationReadAjax -- which is what `Mark` covers.
      *
-     * `Save` was added with the custom report builder. It is a write verb in
-     * the same sense as the rest -- nothing named Save is read-only -- so it
-     * does not blunt anything.
+     * `Save`, `Create`, `Revoke`, `Flush` and `Reset` are write verbs in the
+     * same sense as the rest: nothing named with one is read-only.
      */
     public function testOnlyWriteControllersRequireANonce()
     {

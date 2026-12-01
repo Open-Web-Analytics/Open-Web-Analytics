@@ -2,12 +2,6 @@
  * @jest-environment jsdom
  * @jest-environment-options {"url": "https://example.com/p"}
  */
-jest.mock('jquery', () => {
-    const jq = jest.requireActual('jquery');
-    jq.__esModule = true;
-    return jq;
-});
-
 import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';
 import { OWATracker } from '../../modules/Base/src/tracker/Tracker.js';
 import { StateManager } from '../../modules/Base/src/common/StateManager.js';
@@ -25,8 +19,8 @@ import { Util } from '../../modules/Base/src/common/Util.js';
  * the cookie on beacon acceptance, and that write REPLACES the cookie wholesale
  * -- so the erase is redundant in the normal path, and in the path where the
  * beacon never lands it would leave the visitor with no session cookie at all,
- * having had one a moment earlier. Measured, GA behaves the same way: a tag that
- * loads and sends nothing writes no cookies, so it never destroys what was there.
+ * having had one a moment earlier. A tracker that loads and sends nothing
+ * writes no cookies, so it never destroys what was there.
  *
  * And the persisted values have to stay readable for the rest of the page load.
  * setLastRequestTime() runs AFTER the session decision and reads the persisted
@@ -81,12 +75,16 @@ describe('crossing a session boundary', () => {
     beforeEach(wipe);
     afterEach(wipe);
 
-    test('the new session reports the PRIOR session last request', () => {
-        // Regression. setLastRequestTime() runs after the session decision, so
-        // erasing the cookie at that decision made this read find nothing --
-        // every new session reported an empty last_req, and the server derived
-        // no prior_session_lastreq and none of the prior_session_* date parts
-        // from it.
+    test('the new session can still read the PRIOR session last request', () => {
+        /*
+         * setLastRequestTime() runs AFTER the session decision, so erasing the
+         * cookie at that decision would make this read find nothing.
+         *
+         * ASSERTED ON STATE, NOT ON THE WIRE: last_req is not sent. The invariant
+         * is the STORE's: the persisted session survives the decision long enough
+         * for the rest of the page load to read it. Reading prior_last_req proves
+         * exactly that, and the value is still the aged one rather than now.
+         */
         const first = establishSession();
         const aged = expire(first);
 
@@ -97,9 +95,14 @@ describe('crossing a session boundary', () => {
         t.logEvent = (p) => beacons.push({ ...p });
         t.trackPageView('https://example.com/second');
 
-        expect(beacons[0].is_new_session).toBe(true);
-        expect(beacons[0].last_req).toBe(aged.last_req);
-        expect(beacons[0].prior_session_id).toBe(first.sid);
+        expect(beacons[0].is_new_session_start).toBe(true);
+        // The server reads no prior session id, so the tracker sends none.
+        expect(beacons[0].prior_session_id).toBeUndefined();
+
+        expect(OWA.getState('s_boundary-site', 'prior_last_req')).toBe(aged.last_req);
+
+        // And it is NOT on the beacon, in either spelling.
+        expect(beacons[0].hasOwnProperty('last_req')).toBe(false);
     });
 
     test('the previous session cookie survives until a beacon is accepted', () => {
@@ -168,7 +171,7 @@ describe('crossing a session boundary', () => {
         t.logEvent = (p) => beacons.push({ ...p });
         t.trackPageView('https://example.com/second');
 
-        expect(beacons[0].is_new_session).toBe(true);
+        expect(beacons[0].is_new_session_start).toBe(true);
         expect(beacons[0].cv1).toBeFalsy();
         expect(OWA.getState('s_boundary-site', 'cv1')).toBeFalsy();
     });

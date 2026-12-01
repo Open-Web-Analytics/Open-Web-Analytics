@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/ReportCharacterizationHarness.php';
+require_once __DIR__ . '/DomstreamFixtures.php';
 
 use OWA\Tests\ReportCharacterizationHarness as Harness;
 
@@ -24,17 +25,49 @@ use OWA\Tests\ReportCharacterizationHarness as Harness;
 final class ReportRegistryTest extends TestCase
 {
     /** Report-defining keys: what a report IS, as opposed to request scaffolding. */
-    private const DEFINING = array(
+    private const DEFINING = [
         'subview', 'view_method', 'metrics', 'dimensions', 'sort', 'resultsPerPage',
-        'constraints', 'trendChartMetric', 'trendTitle', 'gridTitle',
+        'constraints', 'trendChartMetric', 'gridTitle',
         'excludeColumns', 'dimensionLink', 'dimension', 'title', 'titleSuffix',
-    );
+    ];
 
     protected function setUp(): void
     {
         $user = \OWA\Core\CoreAPI::getCurrentUser();
         $user->setRole( 'admin' );
         $user->setAuthStatus( true );
+    }
+
+    /**
+     * And the configuration half: every definition file is registered, and every
+     * registration that names a file names one that exists.
+     *
+     * A file nobody registers is loaded by nobody -- left behind by a rename, it
+     * sits there diverging from the report it looks like it belongs to. A
+     * registration naming a missing file is a nav link to an error.
+     */
+    public function testEveryDefinitionFileIsRegisteredAndEveryRegistrationHasOne(): void
+    {
+        $registered = [];
+
+        foreach ( $this->registry() as $id => $def ) {
+
+            if ( empty( $def['json'] ) ) {
+                continue;
+            }
+
+            $this->assertFileExists( $def['json'], "report '$id' is registered against a missing file" );
+
+            $registered[] = realpath( $def['json'] );
+        }
+
+        $this->assertNotEmpty( $registered, 'no report is registered from a file; this would pass vacuously' );
+
+        foreach ( glob( \OWA\Core\Env::root() . '/modules/Base/reports/*.json' ) as $file ) {
+
+            $this->assertContains( realpath( $file ), $registered,
+                basename( $file ) . ' is in the reports directory but nothing registers it' );
+        }
     }
 
     /**
@@ -64,7 +97,7 @@ final class ReportRegistryTest extends TestCase
 
         $this->assertNotEmpty( $registry );
 
-        $controllers = array();
+        $controllers = [];
 
         foreach ( $registry as $id => $def ) {
             if ( ! empty( $def['controller'] ) ) {
@@ -74,7 +107,19 @@ final class ReportRegistryTest extends TestCase
 
         // Every report reachable as an action must be reachable as an id, or
         // moving nav onto ids would silently drop reports out of the interface.
-        foreach ( glob( OWA_DIR . 'modules/Base/Controller/Report*.php' ) as $file ) {
+        // Asked of every ACTIVE module: an inactive one registers neither.
+        $files = [];
+
+        foreach ( \OWA\Core\CoreAPI::serviceSingleton()->modules as $module ) {
+            foreach ( (array) glob( $module->path . 'Controller/Report*.php' ) as $file ) {
+                $files[ $file ] = $module->name;
+            }
+        }
+
+        $this->assertArrayHasKey( \OWA\Core\Env::modulesDir() . 'Base/Controller/ReportQueryAjax.php', $files,
+            'no controllers were found -- this asserts nothing without them' );
+
+        foreach ( $files as $file => $module_name ) {
 
             $name = basename( $file, '.php' );
 
@@ -82,13 +127,14 @@ final class ReportRegistryTest extends TestCase
              * ReportingHome matches Report*.php but is not a report -- it
              * resolves which Profile to open and redirects to base.report. It
              * has no id because it is not something you can navigate TO by id;
-             * it is what decides the id.
+             * it is what decides the id. The ReportQuery classes answer
+             * queries; they are not reports.
              */
-            if ( in_array( $name, array( 'ReportsRest', 'Report', 'ReportingHome' ), true ) ) {
+            if ( in_array( $name, [ 'ReportQueryAjax', 'ReportQueryRestV2', 'Report', 'ReportingHome' ], true ) ) {
                 continue;
             }
 
-            $action = 'base.' . lcfirst( $name );
+            $action = $module_name . '.' . lcfirst( $name );
 
             $this->assertContains( $action, $controllers,
                 "$action has no report id, so it would be unreachable once nav moves to ids" );
@@ -110,13 +156,13 @@ final class ReportRegistryTest extends TestCase
     }
 
     /**
-     * For a report still implemented by a controller, the new route is the old
-     * route.
+     * For a report still implemented by a controller, the registry route is the
+     * direct route.
      *
-     * The converted reports are deliberately not in this provider: they have no
-     * direct route left to compare against, which is the change rather than a
-     * gap. What they render is held to the recorded baseline instead, by
-     * ReportConfigEquivalenceTest and the characterization fixture.
+     * Reports that are configuration are deliberately not in this provider: they
+     * have no direct route to compare against. Their definitions are checked
+     * by ReportDefinitionFilesTest, and running each of them by
+     * ReportCharacterizationTest.
      *
      * @dataProvider sampleReportProvider
      */
@@ -124,9 +170,15 @@ final class ReportRegistryTest extends TestCase
     {
         $this->requireDb();
 
-        $direct = (array) ( new $class( array() ) )->doAction();
-        $viaId  = (array) ( new \OWA\Module\Base\Controller\Report(
-            array( 'reportId' => $id ) ) )->doAction();
+        $restore = DomstreamFixtures::registerReport();
+
+        try {
+            $direct = (array) ( new $class( [] ) )->doAction();
+            $viaId  = (array) ( new \OWA\Module\Base\Controller\Report(
+                [ 'reportId' => $id ] ) )->doAction();
+        } finally {
+            $restore();
+        }
 
         foreach ( self::DEFINING as $key ) {
 
@@ -143,32 +195,29 @@ final class ReportRegistryTest extends TestCase
     public static function sampleReportProvider(): array
     {
         /*
-         * The bespoke report -- singular now.
+         * The bespoke report -- one, and a module's: Base has none.
          *
-         * The funnel was the other one. It is not a registered report any more:
-         * it became a VISUALIZATION, which is a row on owa_custom_report drawn
-         * by its own controller, reached as custom-<id> rather than by a
-         * registered id. So there is no registry route to compare a direct
-         * route against.
+         * The funnel is a VISUALIZATION, a row on owa_custom_report drawn by its own
+         * controller and reached as custom-<id>, so it has no registry route to
+         * compare.
          *
-         * domstreams prefetches result sets, so it is also the one the
-         * characterization harness cannot snapshot; this is the coverage it
-         * gets instead.
+         * domstreams prefetches result sets, so the characterization harness
+         * cannot snapshot it; this is the coverage it gets instead.
          */
-        return array(
-            'bespoke stays'  => array( 'domstreams', '\OWA\Module\Base\Controller\ReportDomstreams' ),
-        );
+        return [
+            'bespoke stays'  => [ 'domstreams', '\OWA\Module\Domstream\Controller\ReportDomstreams' ],
+        ];
     }
 
     /**
-     * A converted report renders through the registry, and its old action is
-     * gone.
+     * A report that is configuration renders through the registry, and has no
+     * action of its own.
      *
      * Both halves matter. The first says the JSON path actually works end to
-     * end rather than only under the harness; the second says the controller
-     * really was retired, because an action left registered would keep serving
-     * a report from code that no longer matches the configuration -- two
-     * answers to one question, with nothing to say which is authoritative.
+     * end rather than only under the harness; the second says no controller still
+     * serves it, because an action left registered would serve a report from code
+     * that does not match the configuration -- two answers to one question, with
+     * nothing to say which is authoritative.
      *
      * @dataProvider convertedReportProvider
      */
@@ -177,7 +226,7 @@ final class ReportRegistryTest extends TestCase
         $this->requireDb();
 
         $data = (array) ( new \OWA\Module\Base\Controller\Report(
-            array( 'reportId' => $id ) ) )->doAction();
+            [ 'reportId' => $id ] ) )->doAction();
 
         $this->assertNotEmpty( $data['subview'] ?? '',
             "report '$id' did not render from its definition" );
@@ -193,12 +242,12 @@ final class ReportRegistryTest extends TestCase
 
     public static function convertedReportProvider(): array
     {
-        return array(
-            'pages'           => array( 'pages',           'base.reportPages' ),
-            'entry-pages'     => array( 'entry-pages',     'base.reportEntryPages' ),
-            'referring-sites' => array( 'referring-sites', 'base.reportReferringSites' ),
-            'traffic'         => array( 'traffic',         'base.reportTraffic' ),
-        );
+        return [
+            'pages'           => [ 'pages',           'base.reportPages' ],
+            'entry-pages'     => [ 'entry-pages',     'base.reportEntryPages' ],
+            'referring-sites' => [ 'referring-sites', 'base.reportReferringSites' ],
+            'traffic'         => [ 'traffic',         'base.reportTraffic' ],
+        ];
     }
 
     /**
@@ -209,10 +258,10 @@ final class ReportRegistryTest extends TestCase
     {
         $this->requireDb();
 
-        $viaId = (array) ( new \OWA\Module\Base\Controller\Report( array(
-            'reportId' => 'source-detail',
-            'source'   => Harness::SENTINEL,
-        ) ) )->doAction();
+        $viaId = (array) ( new \OWA\Module\Base\Controller\Report( [
+            'reportId' => 'dom-clicks',
+            'pagePath' => Harness::SENTINEL,
+        ] ) )->doAction();
 
         $this->assertStringContainsString( Harness::SENTINEL, (string) ( $viaId['constraints'] ?? '' ),
             'the delegated report built its constraint without the parameter' );
@@ -220,26 +269,26 @@ final class ReportRegistryTest extends TestCase
 
     public function testAnUnknownIdIsRefusedRatherThanDispatched(): void
     {
-        $before = http_response_code();
+        \OWA\Core\Response::begin();
 
-        ( new \OWA\Module\Base\Controller\Report( array( 'reportId' => 'no-such-report' ) ) )
+        ( new \OWA\Module\Base\Controller\Report( [ 'reportId' => 'no-such-report' ] ) )
             ->doAction();
 
-        $this->assertSame( 404, http_response_code(),
+        $this->assertSame( 404, \OWA\Core\Response::current()->status(),
             'an unknown report id must 404 rather than fall through to something' );
 
-        http_response_code( $before ?: 200 );
+        \OWA\Core\Response::begin();
     }
 
     public function testAMissingIdIsRefused(): void
     {
-        $before = http_response_code();
+        \OWA\Core\Response::begin();
 
-        ( new \OWA\Module\Base\Controller\Report( array() ) )->doAction();
+        ( new \OWA\Module\Base\Controller\Report( [] ) )->doAction();
 
-        $this->assertSame( 400, http_response_code() );
+        $this->assertSame( 400, \OWA\Core\Response::current()->status() );
 
-        http_response_code( $before ?: 200 );
+        \OWA\Core\Response::begin();
     }
 
     /**
@@ -252,13 +301,24 @@ final class ReportRegistryTest extends TestCase
      */
     public function testRegistrationIsNotDoneByTheConstructor(): void
     {
-        $src = (string) file_get_contents( OWA_DIR . 'Core/Module.php' );
+        $module = new class extends \OWA\Core\Module {
 
-        $constructor = substr( $src, strpos( $src, 'function __construct' ) );
-        $constructor = substr( $constructor, 0, strpos( $constructor, "\n    }" ) );
+            const NAME = 'owatest_lazy_reports';
 
-        $this->assertStringNotContainsString( 'registerReports', $constructor,
+            /** @var int */
+            public static $asked = 0;
+
+            public function registerReports() {
+
+                self::$asked++;
+
+                return false;
+            }
+        };
+
+        $this->assertSame( 0, $module::$asked,
             'report registration in the constructor puts it on the tracker path' );
+        $this->assertFalse( $module->reports_registered );
 
         // ...and the lazy path is what actually populates it.
         $this->assertNotEmpty( \OWA\Core\CoreAPI::getReportRegistry() );
@@ -279,7 +339,7 @@ final class ReportRegistryTest extends TestCase
         $user->setAuthStatus( false );
 
         $refused = (array) ( new \OWA\Module\Base\Controller\Report(
-            array( 'reportId' => 'pages' ) ) )->doAction();
+            [ 'reportId' => 'pages' ] ) )->doAction();
 
         $this->assertArrayNotHasKey( 'subview', $refused,
             'an unauthenticated request reached the report through base.report' );
@@ -290,18 +350,22 @@ final class ReportRegistryTest extends TestCase
         $user->setAuthStatus( true );
 
         $allowed = (array) ( new \OWA\Module\Base\Controller\Report(
-            array( 'reportId' => 'pages' ) ) )->doAction();
+            [ 'reportId' => 'pages' ] ) )->doAction();
 
-        $this->assertSame( 'base.reportWidgets', $allowed['subview'] ?? null );
+        // Reaching the report is what this asserts, not whether it has data to
+        // draw: with no cube for the resolved Profile's Property the report
+        // is reached and shows why instead (ReportController::post()).
+        $this->assertContains( $allowed['subview'] ?? null,
+            [ 'base.reportWidgets', 'base.reportNotReady' ] );
     }
 
     /**
      * The dispatcher must not add a gate of its own.
      *
-     * Asserted structurally rather than through a role, and the reason is worth
-     * recording: view_reports is in capabilitiesThatRequireSiteAccess, so any
-     * non-admin identity is refused for lack of a site assignment long before a
-     * second capability could matter. Every role available without database
+     * Asserted structurally rather than through a role: a report needs
+     * view_reports and access to its Property, so any non-admin identity is
+     * refused for lack of access long before a second capability could
+     * matter. Every role available without database
      * fixtures therefore produces the same answer whether the dispatcher gates
      * or not, which makes a role-based test look like it passes while proving
      * nothing.
@@ -313,7 +377,7 @@ final class ReportRegistryTest extends TestCase
     public function testTheDispatcherDeclaresNoCapabilityOfItsOwn(): void
     {
         $dispatcher = new \OWA\Module\Base\Controller\Report(
-            array( 'reportId' => 'pages' ) );
+            [ 'reportId' => 'pages' ] );
 
         $this->assertSame( '', (string) $dispatcher->getRequiredCapability(),
             'base.report declaring a capability means a report can be gated by two '
@@ -331,7 +395,7 @@ final class ReportRegistryTest extends TestCase
         // was silently dropped and the name stayed null all the way into
         // moduleDirName(). Set the property, as a real module does.
         $module = new class extends \OWA\Core\Module {
-            public function __construct() { $this->name = 'base'; parent::__construct(); }
+            const NAME = 'base';
             public function takeIt() { return $this->registerReport( 'pages', 'x.json' ); }
         };
 
@@ -340,5 +404,49 @@ final class ReportRegistryTest extends TestCase
 
         $this->assertSame( $before, $service->getMapValue( 'reports', 'pages' ),
             'the original definition must survive the attempt' );
+    }
+
+    /**
+     * A report link in the nav and the report it opens require the same
+     * capability. A link gated more tightly than its report hides the report
+     * from the menu while its URL still opens it.
+     */
+    public function testANavLinkRequiresWhatItsReportRequires(): void
+    {
+        $checked = 0;
+
+        foreach ( \OWA\Core\CoreAPI::serviceSingleton()->modules as $module ) {
+
+            // Registered once: registerNavigation() adds to what is there.
+            if ( empty( $module->nav_links ) ) {
+
+                $module->registerNavigation();
+            }
+
+            foreach ( (array) ( $module->getNavigationLinks()['Reports'] ?? [] ) as $group ) {
+
+                foreach ( array_merge( [ $group ], array_values( (array) ( $group['subgroup'] ?? [] ) ) ) as $link ) {
+
+                    $id         = is_array( $link['ref'] ?? null ) ? (string) ( $link['ref']['reportId'] ?? '' ) : '';
+                    $definition = $id !== '' ? \OWA\Core\CoreAPI::getReportDefinition( $id ) : null;
+
+                    if ( empty( $definition['json'] ) ) {
+
+                        continue;
+                    }
+
+                    $controller = new \OWA\Core\ConfiguredReport( [] );
+                    $controller->setDefinition( (array) json_decode(
+                        (string) file_get_contents( $definition['json'] ), true ) );
+
+                    $this->assertSame( (string) $link['priviledge'], $controller->getRequiredCapability(),
+                        "the nav link to '$id' and the report require different capabilities" );
+
+                    $checked++;
+                }
+            }
+        }
+
+        $this->assertGreaterThan( 0, $checked, 'no nav link to a configured report was found' );
     }
 }

@@ -71,7 +71,7 @@ final class DbDriverResolutionTest extends TestCase {
 
     public function testAnUnrecognisedTypePassesThrough() {
 
-        // The third-party driver seam: plugins/db/owa_db_<type>.php.
+        // The third-party driver seam: an autoloadable owa_db_<type>.
         $this->assertSame(
             'acme',
             \OWA\Core\CoreAPI::resolveDbDriver( 'acme', true ),
@@ -80,17 +80,10 @@ final class DbDriverResolutionTest extends TestCase {
     }
 
     /**
-     * The invariant, stated without reference to which token is which: every
-     * driver this can select for a bundled type must resolve to a class that
-     * exists. This is the assertion the previous fallback failed.
-     */
-    /**
      * 'pdo' is a configuration spelling, and it has to name a real driver.
      *
-     * It used to reach the class owa_db_pdo, which exists nowhere -- it was an
-     * entry in the compatibility map pointing at PdoMysql. A value an
-     * installation may put in its config file is not a legacy class name, so
-     * the spelling is normalised here instead, and the map no longer carries it.
+     * A value an installation may put in its config file is not a legacy class
+     * name, so the spelling is normalised here rather than mapped to a class.
      */
     public function testPdoIsAnAliasForThePdoDriver() {
 
@@ -107,6 +100,11 @@ final class DbDriverResolutionTest extends TestCase {
         );
     }
 
+    /**
+     * The invariant, stated without reference to which token is which: every
+     * driver this can select for a bundled type must resolve to a class that
+     * exists. This is the assertion the previous fallback failed.
+     */
     public function testEveryResolvableDriverNamesALoadableClass() {
 
         foreach ( [ 'mysql', 'mysqli' ] as $configured ) {
@@ -116,22 +114,10 @@ final class DbDriverResolutionTest extends TestCase {
                 $token = \OWA\Core\CoreAPI::resolveDbDriver( $configured, $pdo_available );
                 $legacy_class = 'owa_db_' . $token;
 
-                /*
-                 * Resolved the way production resolves it: by CONVENTION first
-                 * -- pdo_mysql -> OWA\Core\Db\PdoMysql -- and only then
-                 * through the compatibility map.
-                 *
-                 * Asking the map alone would be asking the wrong question. A
-                 * bundled driver needs no entry there, so a map-only check
-                 * fails for a driver that loads perfectly well, and passes for
-                 * one that is merely listed. What has teeth is whether the
-                 * token names a class that exists.
-                 */
+                // Resolved the way production resolves it: pdo_mysql -> OWA\Core\Db\PdoMysql.
                 $conventional = 'OWA\\Core\\Db\\' . str_replace( '_', '', ucwords( $token, '_' ) );
 
-                $resolved = class_exists( $conventional )
-                    ? $conventional
-                    : \OWA\Core\Lib::resolveNamespacedClass( $legacy_class );
+                $resolved = class_exists( $conventional ) ? $conventional : null;
 
                 $this->assertNotNull(
                     $resolved,
@@ -151,5 +137,37 @@ final class DbDriverResolutionTest extends TestCase {
                 );
             }
         }
+    }
+
+    /**
+     * A third-party driver is a class owa_db_<type> some autoloader can load;
+     * nothing is required from a plugins/ directory.
+     */
+    public function testAThirdPartyDriverLoadsOnlyWhenItsClassIsLoadable(): void
+    {
+        require_once __DIR__ . '/bootstrap_owa.php';
+
+        $this->assertFalse( \OWA\Core\CoreAPI::setupStorageEngine( 'acme_probe_missing' ),
+            'a type naming no loadable class must fail to set up' );
+
+        $loader = static function ( $class ) {
+            if ( $class === 'owa_db_acme_probe' ) {
+                require __DIR__ . '/fixtures/owa_db_acme_probe.php';
+            }
+        };
+
+        spl_autoload_register( $loader );
+
+        try {
+            $this->assertTrue( \OWA\Core\CoreAPI::setupStorageEngine( 'acme_probe' ) );
+        } finally {
+            spl_autoload_unregister( $loader );
+        }
+    }
+
+    /** An empty type is no database: set up fails here, not as a fatal on a class named owa_db_. */
+    public function testNoTypeIsNotASupportedDatabase(): void
+    {
+        $this->assertFalse( \OWA\Core\CoreAPI::setupStorageEngine( '' ) );
     }
 }

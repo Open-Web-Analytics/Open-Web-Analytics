@@ -11,29 +11,53 @@
     Require all denied
 
     # Public PHP entry points, matched by BASENAME so this also covers api/index.php.
-    <FilesMatch "^(index|log|install|queue|blank)\.php$">
+    <FilesMatch "^(index|log|install|blank)\.php$">
         Require all granted
     </FilesMatch>
 
-    # Path-based allows, matched on REQUEST_URI. Authorization runs in the auth phase,
-    # BEFORE mod_rewrite's fixup-phase rules -- so the `api/` PREFIX must be allowed
-    # here (not just the rewritten api/index.php target) or the REST pretty-URLs 403
-    # before the rewrite ever fires. Also: the public/ built-asset tree, where EVERY
-    # browser-fetched asset now lives -- built JS/CSS (including the whole tracker family:
+    # Those names anywhere but the install root (templates/install.php, modules/index.php,
+    # vendor/.../index.php) are denied again: the file's own directory must hold
+    # owa_env.php. An <If> is merged after <FilesMatch>, so this replaces the grant above;
+    # api/index.php is granted again by the api/ rule below, which comes later. The grant
+    # stays a <FilesMatch> for a server that reads `Require` but not `<If>` (see public/
+    # below): there the entry points are served as before.
+    <If "%{REQUEST_FILENAME} =~ m#^(.*)/(?:index|log|install|blank)\.php$# && ! -f '$1/owa_env.php'">
+        Require all denied
+    </If>
+
+    # The install root's api/ and public/ directories. Authorization runs in the auth
+    # phase, BEFORE mod_rewrite's fixup-phase rules -- so the `api/` PREFIX must be
+    # allowed here (not just the rewritten api/index.php target) or the REST pretty-URLs
+    # 403 before the rewrite ever fires. public/ is the built-asset tree, where EVERY
+    # browser-fetched asset lives -- built JS/CSS (including the whole tracker family:
     # owa.tracker/vendors/heatmap/player), AND the server-side makeImageLink images (via
-    # assets_url). The only two module-tree paths still allowed are the two legacy tracker
-    # ENTRY points that in-the-wild embeds hardcode (modules/base/dist/owa.tracker.js and
-    # modules/base/js/owa.tracker-combined-min.js); both are 301'd to public/ below, but
-    # must pass authz here first to reach the redirect. Their async chunks are NOT allowed
-    # here anymore -- the moved tracker pins its publicPath to public/base/dist/, so it
-    # never requests owa.vendors/heatmap/player from the module tree. Nothing else under
-    # modules/ is served.
+    # assets_url).
+    #
+    # Matched on the FILE the request maps to, not on REQUEST_URI: a URI test matches
+    # api/ or public/ anywhere in the path, including after a script name
+    # (<any>.php/public/x, served as PATH_INFO) and in any nested directory of that name
+    # (vendor/.../api/). The directory before api/ or public/ must be the install root,
+    # the one holding owa_env.php. REQUEST_FILENAME stops at the last path segment that
+    # exists, so a REST URL maps to api/ itself. Both the first and the last api/ or
+    # public/ segment are tried, so an install root whose own path has one still matches.
     #
     # public/ is ALSO granted by public/.htaccess, which the build writes
-    # (webpack.public-htaccess.js), without an expression. A server that
-    # reads `Require` but not `<If>` -- reported on shared hosting running LiteSpeed --
-    # otherwise denies every stylesheet and script: the pages load, unstyled.
-    <If "%{REQUEST_URI} =~ m#/(api/|public/|modules/base/dist/owa\.tracker\.js$|modules/base/js/owa\.tracker-combined-min\.js$)#">
+    # (webpack.public-htaccess.js), without an expression. A server that reads `Require`
+    # but not `<If>` -- reported on shared hosting running LiteSpeed -- otherwise denies
+    # every stylesheet and script: the pages load, unstyled.
+    <If "(%{REQUEST_FILENAME} =~ m#^(.*?)/(?:api|public)(?:/.*)?$# && -f '$1/owa_env.php') || (%{REQUEST_FILENAME} =~ m#^(.*)/(?:api|public)(?:/.*)?$# && -f '$1/owa_env.php')">
+        Require all granted
+    </If>
+
+    # The two legacy tracker ENTRY points that in-the-wild embeds hardcode
+    # (modules/base/dist/owa.tracker.js and modules/base/js/owa.tracker-combined-min.js);
+    # both are 301'd to public/ below, but must pass authz here first to reach the
+    # redirect. Their async chunks are not allowed -- the moved tracker pins its
+    # publicPath to public/base/dist/, so it never requests owa.vendors/heatmap/player
+    # from the module tree. Nothing else under modules/ is served. Neither path names a
+    # file in v2, so the request maps to a directory; one that maps to another existing
+    # file is that file with the legacy path as PATH_INFO, and is not allowed.
+    <If "%{REQUEST_URI} =~ m#/modules/base/(?:dist/owa\.tracker|js/owa\.tracker-combined-min)\.js$# && (! -f %{REQUEST_FILENAME} || %{REQUEST_FILENAME} =~ m#/modules/base/(?:dist/owa\.tracker|js/owa\.tracker-combined-min)\.js$#i)">
         Require all granted
     </If>
 
@@ -45,6 +69,19 @@
         Require all granted
     </If>
 
+</IfModule>
+
+# --- Pass the Authorization header to PHP ---------------------------------------------
+#
+# REST API application passwords arrive in the Authorization header. Apache withholds
+# that header from PHP-FPM (mod_proxy_fcgi), FastCGI and CGI unless the server sets
+# CGIPassAuth On, and without it every application password is answered 401. Copying
+# it into the environment reaches PHP under all of them; after the api/ rewrite it
+# arrives as REDIRECT_HTTP_AUTHORIZATION, which Auth reads as well. Under mod_php,
+# which already sees the header, this changes nothing. Needs the same AllowOverride
+# FileInfo as the rewrite rules below.
+<IfModule mod_setenvif.c>
+    SetEnvIfNoCase ^Authorization$ "(.+)" HTTP_AUTHORIZATION=$1
 </IfModule>
 
 <IfModule mod_rewrite.c>
@@ -101,3 +138,38 @@ RewriteRule owa.tracker.js$ http://%{HTTP_HOST}%1/public/base/dist/owa.tracker.j
 
 </IfModule>
 
+
+# --- Tracker cache headers ------------------------------------------------
+#
+# A Profile's tracking bundle (public/tracker/<site id>.js) and the generic tracker keep
+# one URL for life, so a browser must revalidate them on every page view: no-cache keeps
+# the copy but asks, and an unchanged file answers 304. mod_headers and mod_expires are
+# Extension modules a stock Apache may not load, and .htaccess itself needs AllowOverride,
+# so publishing reads the header back and the Tracking Tag screen says when it is missing.
+#
+# A request with ?version= is not one of them: the screens load their scripts and
+# stylesheets with the build's version on the URL (View::assetVersion()), so a new
+# build is a new URL, and the copy a browser has never needs asking about again.
+<If "%{REQUEST_URI} =~ m#/public/(tracker|base/dist)/[^/]+\.js$# && %{QUERY_STRING} !~ /(^|&)version=/">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "no-cache"
+    </IfModule>
+    <IfModule !mod_headers.c>
+        <IfModule mod_expires.c>
+            ExpiresActive On
+            ExpiresDefault "access plus 0 seconds"
+        </IfModule>
+    </IfModule>
+</If>
+<If "%{REQUEST_URI} =~ m#/public/.+\.(js|css)$# && %{QUERY_STRING} =~ /(^|&)version=/">
+    <IfModule mod_headers.c>
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </IfModule>
+</If>
+
+# Scripts, stylesheets and SVG compressed, where mod_deflate is loaded. Not JSON: a
+# REST answer can hold a secret beside text the request chose, which compression
+# can leak by its length (BREACH).
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE application/javascript text/javascript text/css image/svg+xml
+</IfModule>

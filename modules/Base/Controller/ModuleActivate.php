@@ -1,63 +1,52 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
- * Module Activation Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ * Module Activation Controller: installs and activates a module in
+ * modules/ (CoreAPI::installModule()), as cmd=activate does.
  */
 
 class ModuleActivate extends \OWA\Core\AdminController {
 
-    function __construct($params) {
+    public function __construct($params) {
 
         $this->setRequiredCapability('edit_modules');
         $this->setNonceRequired();
-        return parent::__construct($params);
+        parent::__construct($params);
     }
 
-    function action() {
+    public function action() {
 
         $module = $this->getParam('module');
 
-        if ( $module ) {
-            $ret = \OWA\Core\CoreAPI::installModule($module);
+        if ( ! is_string( $module ) || $module === '' ) {
+
+            return OptionsModules::refuse( $this->params, 3033, [] );
         }
 
-        $data = array();
+        if ( ! OptionsModules::isPresent( $module ) ) {
 
-        $data['do'] = 'base.optionsModules';
-        $data['view_method'] = 'redirect';
-        $data['status_code'] = 2501;
+            return OptionsModules::refuse( $this->params, 3031, [ $module ] );
+        }
 
-        return $data;
+        if ( ! $this->install( $module, $problem ) ) {
 
+            return OptionsModules::refuse( $this->params, 3030,
+                [ $module, $problem !== '' ? $problem : \OWA\Core\CoreAPI::t( 'The error log says why.' ) ] );
+        }
+
+        $this->setRedirectAction( 'base.optionsModules' );
+        $this->setStatusCode( 2501 );
+    }
+
+    /**
+     * @param  string      $module
+     * @param  string|null $problem set to why it failed, '' when it did not
+     * @return bool|void CoreAPI::installModule()'s answer
+     */
+    protected function install( $module, &$problem ) {
+
+        return \OWA\Core\CoreAPI::installModule( $module, $problem );
     }
 
 }
-
-?>

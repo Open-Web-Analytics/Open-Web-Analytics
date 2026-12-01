@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/PartitionFixtures.php';
+
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -14,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 final class PartitionOperationsTest extends TestCase
 {
     /** @var string[] */
-    private $tables = array();
+    private $tables = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -40,7 +42,7 @@ final class PartitionOperationsTest extends TestCase
             $db->query(sprintf('DROP TABLE IF EXISTS %s', $t));
         }
 
-        $this->tables = array();
+        $this->tables = [];
     }
 
     /** A table with the composite key partitioning requires. */
@@ -59,7 +61,7 @@ final class PartitionOperationsTest extends TestCase
 
     private function partitionNames($table)
     {
-        $names = array();
+        $names = [];
 
         foreach (\OWA\Core\CoreAPI::dbSingleton()->listPartitions($table) as $p) {
             $names[] = $p['name'];
@@ -75,8 +77,7 @@ final class PartitionOperationsTest extends TestCase
 
         $this->assertFalse($db->isPartitioned($t));
 
-        $ok = $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20260101, 20260315, 'monthly'));
-        $this->assertTrue($ok, 'partitioning should succeed');
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20260101, 20260315, 'monthly'));
         $this->assertTrue($db->isPartitioned($t));
 
         // A malformed date has no lower bound to fall below, so it lands in the
@@ -88,27 +89,13 @@ final class PartitionOperationsTest extends TestCase
         $this->assertSame(2, (int) $db->get_row("SELECT COUNT(*) AS n FROM $t")['n'], 'the January rows should be gone');
     }
 
-    /** The primary key is widened where it does not already carry the column. */
-    public function testPartitioningWidensThePrimaryKey()
-    {
-        $db = \OWA\Core\CoreAPI::dbSingleton();
-        $name = 'owa_test_part_' . bin2hex(random_bytes(4));
-        $this->tables[] = $name;
-
-        $db->query(sprintf('CREATE TABLE %s (id BIGINT NOT NULL, yyyymmdd INT NOT NULL, PRIMARY KEY (id))', $name));
-        $this->assertSame(array('id'), $db->getPrimaryKeyColumns($name));
-
-        $this->assertTrue($db->partitionTable($name, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20260101, 20260131, 'monthly')));
-        $this->assertSame(array('id', 'yyyymmdd'), $db->getPrimaryKeyColumns($name));
-    }
-
     /** Changing granularity rewrites one month at a time, and is a no-op when already correct. */
     public function testRepartitionIsPerMonthAndIdempotent()
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20260101, 20260315, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20260101, 20260315, 'monthly'));
         $db->query(sprintf('INSERT INTO %s VALUES (1,20260103),(2,20260210),(3,20260315)', $t));
 
         $result = $db->repartitionTable($t, 'half-month');
@@ -128,12 +115,12 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20251101, 20260315, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20251101, 20260315, 'monthly'));
 
         // Mid-January: December and earlier can go, January cannot.
         $plan = $db->getDroppablePartitions($t, 20260115);
 
-        $this->assertSame(array('p20251101', 'p20251201'), $plan['drop']);
+        $this->assertSame(['p20251101', 'p20251201'], $plan['drop']);
         $this->assertSame('20260101', $plan['effective'], 'the boundary reached, not the one asked for');
         $this->assertNotNull($plan['straddling'], 'the partition holding both sides should be reported');
         $this->assertSame('p20260101', $plan['straddling']['name']);
@@ -145,7 +132,7 @@ final class PartitionOperationsTest extends TestCase
 
         // Before all data, nothing is droppable.
         $none = $db->getDroppablePartitions($t, 20250101);
-        $this->assertSame(array(), $none['drop']);
+        $this->assertSame([], $none['drop']);
         $this->assertNull($none['effective']);
     }
 
@@ -155,7 +142,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20260101, 20260131, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20260101, 20260131, 'monthly'));
 
         $plan = $db->getDroppablePartitions($t, 29991231);
 
@@ -174,7 +161,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20260101, 20260415, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20260101, 20260415, 'monthly'));
         $db->query(sprintf('INSERT INTO %s VALUES (1,20260105),(2,20260205),(3,20260305),(4,20260405)', $t));
 
         $result = $db->repartitionTable($t, 'quarter-month', false, '20260301', '20260401');
@@ -197,7 +184,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20260101, 20260131, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20260101, 20260131, 'monthly'));
         $before = $this->partitionNames($t);
 
         $result = $db->repartitionTable($t, 'quarter-month', false, '20200101', '20200201');
@@ -216,7 +203,7 @@ final class PartitionOperationsTest extends TestCase
         $t = $this->makeTable();
 
         // Three months, monthly.
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20260101, 20260315, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20260101, 20260315, 'monthly'));
 
         // Converting only March: four parts for March, plus January and February.
         $plan = $db->repartitionTable($t, 'quarter-month', true, '20260301', '20260401');
@@ -261,10 +248,10 @@ final class PartitionOperationsTest extends TestCase
         $current = date('Ymd', strtotime('-10 days'));
         $ahead   = date('Ymd', strtotime('+10 days'));
 
-        $db->partitionTable($t, 'yyyymmdd', array(
+        owa_test_partition_table($t, [
             'p' . $older   => $current,
             'p' . $current => $ahead,
-        ));
+        ]);
 
         $db->query(sprintf(
             'INSERT INTO %s VALUES (1,%s),(2,%s)',
@@ -294,7 +281,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20240101, 20240415, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20240101, 20240415, 'monthly'));
 
         $this->assertNull($db->getDroppablePartitions($t, 20240301)['requested']);
     }
@@ -314,7 +301,7 @@ final class PartitionOperationsTest extends TestCase
         // A table partitioned months ago and never topped up: recent writes
         // have piled into the catch-all, where retention cannot reach them.
         $start = date('Ymd', strtotime($month . ' -6 months'));
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges($start, $start, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges($start, $start, 'monthly'));
         $db->query(sprintf('INSERT INTO %s VALUES (1,%s),(2,%s)', $t, $start, date('Ymd')));
 
         $this->assertSame(1, (int) $db->get_row("SELECT COUNT(*) AS n FROM $t PARTITION (pmax)")['n'],
@@ -369,7 +356,7 @@ final class PartitionOperationsTest extends TestCase
 
         $through = \OWA\Core\Db::partitionLeadBoundary();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd'), date('Ymd', strtotime($through . ' -1 day')), 'monthly'
         ));
 
@@ -379,6 +366,110 @@ final class PartitionOperationsTest extends TestCase
         $this->assertTrue($result['covered']);
         $this->assertSame($through, $result['top'], 'the lead should already be exactly met');
         $this->assertSame($before, $this->partitionNames($t));
+    }
+
+    /**
+     * A table partitioned daily from this month, holding a row from ten years
+     * ago in its first partition.
+     */
+    private function youngTableWithOldRow($years_back)
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $t = $this->makeTable();
+
+        $month = date('Ym') . '01';
+        $old = date('Ymd', strtotime($month . ' -' . $years_back . ' years +14 days'));
+
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
+            $month, date('Ymd', strtotime($month . ' +2 days')), 'daily'));
+        $db->query(sprintf('INSERT INTO %s VALUES (1,%s),(2,%s)', $t, $old, $month));
+
+        return [$t, $old, $month];
+    }
+
+    /**
+     * Reaching back splits the first partition into the shape rotation keeps:
+     * years before the detail window, months within it. No row is lost,
+     * rotation finds nothing to merge, and a second run changes nothing.
+     */
+    public function testReachingBackTenYearsCutsYearsThenMonths()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        [$t, $old, $month] = $this->youngTableWithOldRow(10);
+
+        $window = date('Ymd', strtotime($month . ' -36 months'));
+        $result = $db->extendPartitionsBack($t, $old, 36, 400);
+
+        $this->assertFalse($result['covered']);
+        $this->assertSame($month, $result['start'], 'where the table began');
+
+        $spans = $db->getPartitionSpans($t);
+        $this->assertSame(substr($old, 0, 4) . '0101', $spans[0]['start'], 'from the January of the oldest year');
+
+        $years = $months = 0;
+        foreach ($spans as $span) {
+            if ($span['less_than'] <= $window) {
+                $years++;
+                $this->assertStringEndsWith('0101', $span['start'], 'before the window, whole years');
+            } elseif ($span['less_than'] <= $month) {
+                $months++;
+            }
+        }
+        $this->assertSame((int) substr($window, 0, 4) - (int) substr($old, 0, 4) + 1, $years,
+            'a block per year, the last closing where the window opens');
+        $this->assertSame(36, $months);
+
+        $this->assertSame([], $db->planPartitionCompaction($t, 400, 36)['operations'],
+            'rotation should find the layout already in shape');
+        $this->assertSame(2, (int) $db->get_row("SELECT COUNT(*) AS n FROM $t")['n'], 'no rows may be lost');
+        $this->assertSame(1, (int) $db->get_row(sprintf('SELECT COUNT(*) AS n FROM %s PARTITION (p%s0101)',
+            $t, substr($old, 0, 4)))['n']);
+
+        $names  = $this->partitionNames($t);
+        $second = $db->extendPartitionsBack($t, $old, 36, 400);
+
+        $this->assertTrue($second['covered']);
+        $this->assertSame($names, $this->partitionNames($t));
+    }
+
+    /** Under a tight ceiling the year blocks widen, as rotation would widen them. */
+    public function testReachingBackWidensYearBlocksUnderTheLimit()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        [$t, $old] = $this->youngTableWithOldRow(10);
+
+        // Room for the table's own partitions, the window's months and two blocks.
+        $limit = count($db->getPartitionSpans($t)) + 36 + 2;
+
+        $db->extendPartitionsBack($t, $old, 36, $limit);
+
+        $plan = $db->planPartitionCompaction($t, $limit, 36);
+
+        $this->assertSame([], $plan['operations']);
+        $this->assertGreaterThan(1, $plan['block_years']);
+        $this->assertLessThanOrEqual($limit, count($db->getPartitionSpans($t)));
+    }
+
+    /** Within the detail window it is months only; a dry run changes nothing. */
+    public function testReachingBackWithinTheWindowIsMonthly()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $t = $this->makeTable();
+
+        $month = date('Ym') . '01';
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges($month, $month, 'monthly'));
+
+        $before = $this->partitionNames($t);
+        $from = date('Ymd', strtotime($month . ' -3 months +19 days'));
+        $result = $db->extendPartitionsBack($t, $from, 36, 400, true);
+
+        $expected = [];
+        foreach ([3, 2, 1] as $back) {
+            $expected[] = 'p' . date('Ymd', strtotime($month . ' -' . $back . ' months'));
+        }
+
+        $this->assertSame($expected, $result['added']);
+        $this->assertSame($before, $this->partitionNames($t), 'a dry run changes nothing');
     }
 
     /** Every scheme is recognisable from the boundaries it cuts on. */
@@ -391,7 +482,7 @@ final class PartitionOperationsTest extends TestCase
 
             $t = $this->makeTable();
 
-            $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+            owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
                 date('Ymd', strtotime($month . ' -2 months')), date('Ymd'), $granularity
             ));
 
@@ -432,7 +523,7 @@ final class PartitionOperationsTest extends TestCase
             $this->assertCount($expected, $ranges, "$label should yield $expected daily partitions");
 
             $t = $this->makeTable();
-            $db->partitionTable($t, 'yyyymmdd', $ranges);
+            owa_test_partition_table($t, $ranges);
 
             $this->assertSame(
                 'daily',
@@ -453,7 +544,7 @@ final class PartitionOperationsTest extends TestCase
         $t = $this->makeTable();
         $month = date('Ym') . '01';
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             $month, date('Ymd', strtotime(\OWA\Core\Db::partitionLeadBoundary(3) . ' -1 day')), 'quarter-month'
         ));
 
@@ -483,7 +574,7 @@ final class PartitionOperationsTest extends TestCase
         $t = $this->makeTable();
         $month = date('Ym') . '01';
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd', strtotime($month . ' -6 months')), date('Ymd'), 'monthly'
         ));
 
@@ -515,7 +606,7 @@ final class PartitionOperationsTest extends TestCase
         $month = date('Ym') . '01';
 
         // Three years of history, and a lead that ran down long ago.
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd', strtotime($month . ' -36 months')), date('Ymd'), 'monthly'
         ));
 
@@ -536,7 +627,7 @@ final class PartitionOperationsTest extends TestCase
             foreach ($plan['drop'] as $p) {
                 $db->dropPartition($t, $p);
             }
-            return array(count($added['added']), count($plan['drop']));
+            return [count($added['added']), count($plan['drop'])];
         };
 
         list($added, $dropped) = $rotate();
@@ -611,7 +702,7 @@ final class PartitionOperationsTest extends TestCase
         $t = $this->makeTable();
 
         $db->query(sprintf('ALTER TABLE %s ADD session_id BIGINT, ADD KEY session_id (session_id)', $t));
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20250101, 20251231, 'monthly'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20250101, 20251231, 'monthly'));
 
         // One session on 15 June with three requests, one of them next day.
         $db->query(sprintf(
@@ -628,66 +719,42 @@ final class PartitionOperationsTest extends TestCase
         $this->assertSame(3, (int) $unbounded['n']);
         $this->assertSame((int) $unbounded['n'], (int) $bounded['n'], 'the bound must not change the count');
 
-        // And it really does prune.
-        $plan = $db->get_results("EXPLAIN SELECT COUNT(DISTINCT id) FROM $t WHERE session_id = 77
-                                  AND yyyymmdd BETWEEN {$range['start']} AND {$range['end']}");
-        $scanned = count(explode(',', $plan[0]['partitions']));
-        $all     = count($db->getPartitionSpans($t));
+        // And it really does prune. The JSON plan names the partitions on MySQL
+        // and MariaDB alike; MariaDB's tabular EXPLAIN has no partitions column.
+        $plan = $db->get_row("EXPLAIN FORMAT=JSON SELECT COUNT(DISTINCT id) FROM $t WHERE session_id = 77
+                              AND yyyymmdd BETWEEN {$range['start']} AND {$range['end']}");
+        $partitions = self::planPartitions(json_decode((string) reset($plan), true));
+        $all        = count($db->getPartitionSpans($t));
 
-        $this->assertLessThan($all, $scanned, 'the bound should reduce the partitions scanned');
+        $this->assertNotNull($partitions, 'the plan names the partitions it reads');
+        $this->assertLessThan($all, count($partitions), 'the bound should reduce the partitions scanned');
     }
 
     /**
-     * The id-derived range is a hint drawn from a clock we do not control, so
-     * it must be usable only where a miss can fall back. These pin the shape
-     * and the refusals; the fallback itself is at the call sites.
+     * The first `partitions` list in an EXPLAIN FORMAT=JSON plan.
+     *
+     * @param mixed $node
+     * @return list<string>|null
      */
-    public function testFactDateRangeFromId()
+    private static function planPartitions($node): ?array
     {
-        // generateRandomUid(): 10 digits of unix time, 6 random, 3 server.
-        $ts = strtotime('2026-08-15 12:00:00');
-        $id = $ts . '611353' . '957';
-
-        $this->assertSame(19, strlen($id), 'the fixture must be a well-formed uid');
-
-        $range = \OWA\Core\Db::factDateRangeFromId($id, 2);
-
-        $this->assertSame(date('Ymd', strtotime('2026-08-13')), $range['start']);
-        $this->assertSame(date('Ymd', strtotime('2026-08-17')), $range['end']);
-        $this->assertLessThan($range['end'], $range['start']);
-
-        // The window is configurable, and always brackets the id's own day.
-        $wide = \OWA\Core\Db::factDateRangeFromId($id, 10);
-        $this->assertLessThan($range['start'], $wide['start']);
-        $this->assertGreaterThan($range['end'], $wide['end']);
-
-        // A crc32-era id is a hash: its leading digits are not a date, and
-        // reading one as a timestamp would send the query to a wrong partition.
-        foreach (['71927192', '-1', '', null, 'abc', '123', str_repeat('1', 18), str_repeat('1', 20)] as $bad) {
-            $this->assertNull(\OWA\Core\Db::factDateRangeFromId($bad), var_export($bad, true) . ' must not yield a range');
+        if (!is_array($node)) {
+            return null;
         }
-    }
 
-    /** A constrained entity load still finds a row the constraint excludes. */
-    public function testConstrainedLoadFallsBackWhenTheHintIsWrong()
-    {
-        $db = \OWA\Core\CoreAPI::dbSingleton();
-        $t = $this->makeTable();
+        if (isset($node['partitions']) && is_array($node['partitions'])) {
+            return $node['partitions'];
+        }
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(20250101, 20251231, 'monthly'));
-        $db->query(sprintf('INSERT INTO %s (id, yyyymmdd) VALUES (42, 20250615)', $t));
+        foreach ($node as $child) {
+            $found = self::planPartitions($child);
 
-        // Deliberately wrong window -- as a skewed browser clock would give.
-        $wrong = array('yyyymmdd' => array(
-            'value' => array('start' => '20251101', 'end' => '20251130'), 'operator' => 'between'
-        ));
+            if ($found !== null) {
+                return $found;
+            }
+        }
 
-        $bounded = $db->getOneRowFromTable($t, 42, $wrong);
-        $this->assertEmpty($bounded, 'the wrong window must genuinely exclude the row');
-
-        // What getByColumn() does on a miss: repeat without the constraint.
-        $unbounded = $db->getOneRowFromTable($t, 42, array());
-        $this->assertSame(42, (int) $unbounded['id'], 'the row must still be reachable');
+        return null;
     }
 
     /**
@@ -696,8 +763,8 @@ final class PartitionOperationsTest extends TestCase
      *
      * This is exercised through a real entity rather than the db seam, because
      * the retry lives in Entity::getByColumn() precisely so that no call site
-     * has to remember it. A session that is not found is not a slow path -- it
-     * is a second session row for a visit that already had one.
+     * has to remember it. A row that is not found is not a slow path -- it is
+     * a second row written for one that already exists.
      */
     public function testEntityLoadRetriesWhenTheConstraintExcludesTheRow()
     {
@@ -706,83 +773,35 @@ final class PartitionOperationsTest extends TestCase
         $id = (string) random_int(1, PHP_INT_MAX);
         $ymd = date('Ymd', strtotime('-90 days'));
 
-        $s = \OWA\Core\CoreAPI::entityFactory('base.session');
+        $s = \OWA\Core\CoreAPI::entityFactory('base.event_raw');
         $s->set('id', $id);
         $s->set('site_id', 'phpunit-partition');
+        $s->set('event_type', 'page_view');
         $s->set('yyyymmdd', $ymd);
-        $s->set('timestamp', strtotime('-90 days'));
+        $s->set('ts', strtotime('-90 days') * 1000000);
         $s->create();
 
         try {
             // A window nowhere near the row -- what a browser clock decades out
-            // would produce, or a session older than the lookup window.
+            // would produce, or an event older than the lookup window.
             $wrong = \OWA\Core\Db::factDateConstraint(date('Ymd'));
 
             $this->assertNotEmpty($wrong, 'the fixture needs a real constraint to be a test');
 
-            $found = \OWA\Core\CoreAPI::entityFactory('base.session');
+            $found = \OWA\Core\CoreAPI::entityFactory('base.event_raw');
             $found->getByPk('id', $id, $wrong);
 
             $this->assertSame($id, (string) $found->get('id'), 'the row must be found despite the wrong window');
-            $this->assertTrue($found->wasPersisted(), 'and must be reported as persisted, not as a new session');
+            $this->assertTrue($found->wasPersisted(), 'and must be reported as persisted, not as new');
 
             // The unconstrained load agrees, so the retry returns the same row.
-            $plain = \OWA\Core\CoreAPI::entityFactory('base.session');
+            $plain = \OWA\Core\CoreAPI::entityFactory('base.event_raw');
             $plain->getByPk('id', $id);
             $this->assertSame((string) $plain->get('yyyymmdd'), (string) $found->get('yyyymmdd'));
 
         } finally {
-            $db->query(sprintf("DELETE FROM owa_session WHERE id = '%s'", $db->prepare($id)));
+            $db->query('DELETE FROM owa_event_raw WHERE id = ?', [$id]);
         }
-    }
-
-    /**
-     * A long-running installation must be partitionable at all.
-     *
-     * A flat monthly layout over decades asks for one partition per month, which
-     * no open-file budget accommodates — and there is no way out, since monthly
-     * is already the coarsest granularity and old data cannot be pruned before
-     * partitions exist to prune. The old tier is what makes it possible.
-     */
-    public function testTieredRangesMakeALongHistoryPartitionable()
-    {
-        $through = \OWA\Core\Db::partitionLeadBoundary();
-        $min     = date('Ymd', strtotime(date('Ym') . '01 -300 months'));
-
-        $flat   = \OWA\Core\Db::makePartitionRanges($min, date('Ymd', strtotime($through . ' -1 day')), 'monthly');
-        $tiered = \OWA\Core\Db::makeTieredPartitionRanges($min, $through, 'monthly', 36);
-
-        $this->assertGreaterThan(300, count($flat), '25 years flat should be unmanageable');
-        $this->assertLessThan(100, count($tiered), 'tiered should be manageable');
-
-        // Ascending, contiguous, and every boundary a real date.
-        $prev = null;
-        foreach ($tiered as $name => $less_than) {
-            $this->assertMatchesRegularExpression('/^p\d{8}$/', $name, 'names must stay p<yyyymmdd>');
-            if ($prev !== null) {
-                $this->assertSame($prev, substr($name, 1), 'tiers must not leave a gap or overlap');
-            }
-            $prev = $less_than;
-        }
-
-        // Recent history keeps its granularity.
-        $recent = array_slice(array_keys($tiered), -12);
-        foreach ($recent as $name) {
-            $this->assertSame('01', substr($name, 7, 2), 'detail-window partitions are monthly');
-        }
-    }
-
-    /** An install with only recent data gets no old tier at all. */
-    public function testTieredRangesAreFlatWhenAllDataIsRecent()
-    {
-        $through = \OWA\Core\Db::partitionLeadBoundary();
-        $min     = date('Ymd', strtotime(date('Ym') . '01 -6 months'));
-
-        $this->assertSame(
-            count(\OWA\Core\Db::makePartitionRanges($min, date('Ymd', strtotime($through . ' -1 day')), 'monthly')),
-            count(\OWA\Core\Db::makeTieredPartitionRanges($min, $through, 'monthly', 36)),
-            'nothing outside the detail window means nothing to coarsen'
-        );
     }
 
     /**
@@ -797,7 +816,7 @@ final class PartitionOperationsTest extends TestCase
         $t = $this->makeTable();
 
         $start = date('Ymd', strtotime(date('Ym') . '01 -120 months'));
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             $start, date('Ymd', strtotime(\OWA\Core\Db::partitionLeadBoundary() . ' -1 day')), 'monthly'));
 
         for ($m = -120; $m <= 0; $m += 6) {
@@ -831,6 +850,59 @@ final class PartitionOperationsTest extends TestCase
     }
 
     /**
+     * No merge crosses the retention cutoff, so the drop reaches it.
+     *
+     * Merged into a year, the days before the cutoff stayed until the year's
+     * last day aged out. With the cutoff, the year straddling it is split there
+     * and the drop takes everything before it.
+     */
+    public function testCompactionNeverMergesAcrossTheRetentionCutoff()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $t = $this->makeTable();
+
+        $start = date('Ymd', strtotime(date('Ym') . '01 -120 months'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
+            $start, date('Ymd', strtotime(\OWA\Core\Db::partitionLeadBoundary() . ' -1 day')), 'monthly'));
+
+        for ($m = -120; $m <= 0; $m++) {
+            $db->query(sprintf('INSERT INTO %s VALUES (%d,%s)', $t, $m + 200,
+                date('Ymd', strtotime(date('Ym') . "01 $m months +13 days"))));
+        }
+
+        // Merged as before: years.
+        foreach ($db->planPartitionCompaction($t, 400, 36)['operations'] as $op) {
+            $this->assertTrue($db->reshapePartitions($t, $op['names'], $op['ranges']));
+        }
+
+        // Mid-month and mid-year, inside the old tier.
+        $cutoff = date('Ymd', strtotime(date('Y', strtotime('-5 years')) . '0710'));
+        $kept   = (int) $db->get_row("SELECT COUNT(*) AS n FROM $t WHERE yyyymmdd >= $cutoff")['n'];
+
+        $plan = $db->planPartitionCompaction($t, 400, 36, $cutoff);
+        $this->assertNotEmpty($plan['operations'], 'the year holding the cutoff is split');
+
+        foreach ($plan['operations'] as $op) {
+            $this->assertTrue($db->reshapePartitions($t, $op['names'], $op['ranges']));
+        }
+
+        $this->assertContains($cutoff, array_column($db->getPartitionSpans($t), 'less_than'), 'split at the cutoff');
+
+        foreach ($db->getDroppablePartitions($t, $cutoff)['drop'] as $name) {
+            $this->assertTrue((bool) $db->dropPartition($t, $name));
+        }
+
+        $this->assertGreaterThanOrEqual((int) $cutoff, (int) $db->get_row("SELECT MIN(yyyymmdd) AS d FROM $t")['d'],
+            'nothing before the cutoff outlives the drop');
+        $this->assertSame($kept, (int) $db->get_row("SELECT COUNT(*) AS n FROM $t")['n'], 'nothing after it is lost');
+        $this->assertSame($plan['projected'], count($db->getPartitionSpans($t)), 'the plan predicts the outcome');
+
+        $next = date('Ymd', strtotime($cutoff . ' +1 day'));
+        $this->assertSame([], $db->planPartitionCompaction($t, 400, 36, $cutoff)['operations'], 'done once');
+        $this->assertSame([], $db->planPartitionCompaction($t, 400, 36, $next)['operations'], 'not again the next day');
+    }
+
+    /**
      * An unreachable budget must not collapse all of history into one partition.
      *
      * That would fit no better and would leave a table whose entire past ages
@@ -842,7 +914,7 @@ final class PartitionOperationsTest extends TestCase
         $t = $this->makeTable();
 
         $start = date('Ymd', strtotime(date('Ym') . '01 -240 months'));
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             $start, date('Ymd', strtotime(\OWA\Core\Db::partitionLeadBoundary() . ' -1 day')), 'monthly'));
 
         // A budget below the floor: the detail window alone exceeds it.
@@ -879,34 +951,34 @@ final class PartitionOperationsTest extends TestCase
      */
     public function testPeriodsAreNamedAsOperatorsNameThem()
     {
-        $cases = array(
+        $cases = [
             // monthly
-            array('20260101', '20260201', 'monthly'),
-            array('20260201', '20260301', 'monthly'),   // short month
-            array('20241201', '20250101', 'monthly'),   // across a year end
+            ['20260101', '20260201', 'monthly'],
+            ['20260201', '20260301', 'monthly'],   // short month
+            ['20241201', '20250101', 'monthly'],   // across a year end
             // sub-month, by the cuts that produce them
-            array('20260101', '20260116', 'half-month'),
-            array('20260116', '20260201', 'half-month'),
-            array('20260216', '20260301', 'half-month'),
-            array('20260101', '20260108', 'quarter-month'),
-            array('20260108', '20260115', 'quarter-month'),
-            array('20260115', '20260122', 'quarter-month'),
-            array('20260122', '20260201', 'quarter-month'),
+            ['20260101', '20260116', 'half-month'],
+            ['20260116', '20260201', 'half-month'],
+            ['20260216', '20260301', 'half-month'],
+            ['20260101', '20260108', 'quarter-month'],
+            ['20260108', '20260115', 'quarter-month'],
+            ['20260115', '20260122', 'quarter-month'],
+            ['20260122', '20260201', 'quarter-month'],
             // merged blocks
-            array('20260101', '20270101', '1 year'),
-            array('20200101', '20250101', '5 years'),
-            array('20200101', '20300101', '10 years'),
-            array('20260101', '20260401', '3 months'),
-            array('20260101', '20261101', '10 months'),
+            ['20260101', '20270101', '1 year'],
+            ['20200101', '20250101', '5 years'],
+            ['20200101', '20300101', '10 years'],
+            ['20260101', '20260401', '3 months'],
+            ['20260101', '20261101', '10 months'],
             // a block that begins mid-month, which merging never produces but
             // a hand-altered table can
-            array('20260116', '20260316', '59 days'),
+            ['20260116', '20260316', '59 days'],
             // unreadable
-            array('20260101', '20260101', 'unknown'),   // empty
-            array('20260201', '20260101', 'unknown'),   // reversed
-            array('garbage',  '20260101', 'unknown'),
-            array('20260101', '',         'unknown'),
-        );
+            ['20260101', '20260101', 'unknown'],   // empty
+            ['20260201', '20260101', 'unknown'],   // reversed
+            ['garbage',  '20260101', 'unknown'],
+            ['20260101', '',         'unknown'],
+        ];
 
         foreach ($cases as list($start, $less_than, $expected)) {
             $this->assertSame(
@@ -930,7 +1002,7 @@ final class PartitionOperationsTest extends TestCase
         $this->assertNull($layout['granularity']);
         $this->assertNull($layout['catch_all']);
         $this->assertNull($layout['ahead']);
-        $this->assertSame(array(), $layout['tiers']);
+        $this->assertSame([], $layout['tiers']);
     }
 
     /**
@@ -943,7 +1015,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t  = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd', strtotime(date('Ym') . '01 -6 months')),
             date('Ymd', strtotime(date('Ym') . '01 +3 months')),
             'monthly'
@@ -974,7 +1046,7 @@ final class PartitionOperationsTest extends TestCase
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        foreach (array('monthly', 'half-month', 'quarter-month') as $granularity) {
+        foreach (['monthly', 'half-month', 'quarter-month'] as $granularity) {
 
             $t      = $this->tieredTable(180, $granularity);
             $layout = $db->describePartitionLayout($t);
@@ -1022,11 +1094,11 @@ final class PartitionOperationsTest extends TestCase
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        foreach (array(0, 1, 3, 12) as $ahead) {
+        foreach ([0, 1, 3, 12] as $ahead) {
 
             $t = $this->makeTable();
 
-            $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+            owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
                 date('Ymd', strtotime(date('Ym') . '01 -6 months')),
                 date('Ymd', strtotime(date('Ym') . "01 +$ahead months")),
                 'monthly'
@@ -1063,7 +1135,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t  = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd', strtotime(date('Ym') . '01 -12 months')),
             date('Ymd', strtotime(date('Ym') . '01 -3 months')),
             'monthly'
@@ -1089,7 +1161,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t  = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd', strtotime(date('Ym') . '01 -6 months')),
             date('Ymd', strtotime(date('Ym') . '01 +1 month')),
             'monthly'
@@ -1103,10 +1175,10 @@ final class PartitionOperationsTest extends TestCase
         $this->assertNull($empty['max']);
 
         // Rows past the top boundary land in the catch-all.
-        $dates = array();
+        $dates = [];
         $id = 0;
 
-        foreach (array(3, 6, 9) as $months) {
+        foreach ([3, 6, 9] as $months) {
             $d = date('Ymd', strtotime(date('Ym') . "01 +$months months +5 days"));
             $dates[] = $d;
             $db->query(sprintf('INSERT INTO %s VALUES (%d,%s)', $t, ++$id, $d));
@@ -1137,28 +1209,28 @@ final class PartitionOperationsTest extends TestCase
         $spy = new class extends \OWA\Core\Db\Mysql {
 
             /** @var string[] */
-            public $sql = array();
+            public $sql = [];
 
             public function __construct() {}
 
-            function get_row($sql, array $params = array())
+            function get_row($sql, array $params = [])
             {
                 $this->sql[] = $sql;
 
-                return array('n' => 0, 'lo' => null, 'hi' => null);
+                return ['n' => 0, 'lo' => null, 'hi' => null];
             }
         };
 
-        $bad = array(
-            array('owa_t',  'pmax; DROP TABLE x', 'yyyymmdd'),
-            array('owa_t',  'p max',              'yyyymmdd'),
-            array('owa_t',  "p'max",              'yyyymmdd'),
-            array('owa_t',  '',                   'yyyymmdd'),
-            array('owa t',  'pmax',               'yyyymmdd'),
-            array('x; DROP TABLE y', 'pmax',      'yyyymmdd'),
-            array('owa_t',  'pmax',               'yyyymmdd; DROP TABLE x'),
-            array('owa_t',  'pmax',               '1) OR (1'),
-        );
+        $bad = [
+            ['owa_t',  'pmax; DROP TABLE x', 'yyyymmdd'],
+            ['owa_t',  'p max',              'yyyymmdd'],
+            ['owa_t',  "p'max",              'yyyymmdd'],
+            ['owa_t',  '',                   'yyyymmdd'],
+            ['owa t',  'pmax',               'yyyymmdd'],
+            ['x; DROP TABLE y', 'pmax',      'yyyymmdd'],
+            ['owa_t',  'pmax',               'yyyymmdd; DROP TABLE x'],
+            ['owa_t',  'pmax',               '1) OR (1'],
+        ];
 
         foreach ($bad as list($table, $partition, $column)) {
             $this->assertNull(
@@ -1167,7 +1239,7 @@ final class PartitionOperationsTest extends TestCase
             );
         }
 
-        $this->assertSame(array(), $spy->sql,
+        $this->assertSame([], $spy->sql,
             'a refused identifier must not reach the database at all');
 
         // ...and a well-formed one does query, so the guard is not simply
@@ -1184,13 +1256,13 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t  = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd', strtotime(date('Ym') . '01 -2 months')),
             date('Ymd', strtotime(date('Ym') . '01 +1 month')),
             'monthly'
         ));
 
-        foreach (array('pmax; DROP TABLE ' . $t, 'p max', "p'max", '') as $bad) {
+        foreach (['pmax; DROP TABLE ' . $t, 'p max', "p'max", ''] as $bad) {
             $this->assertNull($db->getPartitionContents($t, $bad), var_export($bad, true));
         }
 
@@ -1202,7 +1274,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makePartitionRanges(
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(
             date('Ymd', strtotime(date('Ym') . "01 -$months months")),
             date('Ymd', strtotime(\OWA\Core\Db::partitionLeadBoundary() . ' -1 day')),
             'monthly'
@@ -1247,6 +1319,56 @@ final class PartitionOperationsTest extends TestCase
     }
 
     /**
+     * partition-rotate's compaction plans with partition_detail_months: a
+     * dry run at 12 months leaves fewer partitions than at 72, and 0 plans as
+     * the default window does.
+     *
+     * @covers-setting base.partition_detail_months
+     */
+    public function testTheCompactionPlansWithTheDetailMonthsSetting()
+    {
+        $t = $this->historyTable(120);
+
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionRotateCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $class->getProperty('params')->setValue($cli, []);
+        $compact = new ReflectionMethod($cli, 'compactTable');
+
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'partition_detail_months');
+
+        $leaving = function ($months) use ($cli, $compact, $t) {
+
+            \OWA\Core\CoreAPI::setSetting('base', 'partition_detail_months', $months);
+
+            $e      = \OWA\Core\CoreAPI::errorSingleton();
+            $sinks  = new ReflectionProperty($e, 'sinks');
+            $held   = $sinks->getValue($e);
+            $stream = fopen('php://memory', 'w+');
+            $sinks->setValue($e, [['path' => null, 'stream' => $stream]]);
+
+            try {
+                $compact->invoke($cli, $t, ['limit' => 40, 'reason' => 'test'], true);
+            } finally {
+                $sinks->setValue($e, $held);
+            }
+
+            rewind($stream);
+            $log = (string) stream_get_contents($stream);
+
+            $this->assertSame(1, preg_match('/would reshape .* leaving (\d+) partitions/', $log, $m), "at $months: " . $log);
+
+            return (int) $m[1];
+        };
+
+        try {
+            $this->assertLessThan($leaving(72), $leaving(12), 'a narrower detail window leaves fewer partitions');
+            $this->assertSame($leaving(\OWA\Core\Db::PARTITION_DETAIL_MONTHS), $leaving(0), '0 is the default window');
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'partition_detail_months', $was);
+        }
+    }
+
+    /**
      * The block cap must bound the coarsest partition. Without it an unreachable
      * budget collapses history into one partition -- the cliff this design
      * exists to prevent.
@@ -1285,7 +1407,7 @@ final class PartitionOperationsTest extends TestCase
 
         // Longer than the data: nothing is old enough to drop.
         $this->assertSame(
-            array(),
+            [],
             $db->getDroppablePartitions($t, date('Ymd', strtotime('-600 months')))['drop'],
             'a keep longer than the history must drop nothing'
         );
@@ -1306,7 +1428,7 @@ final class PartitionOperationsTest extends TestCase
 
         // And re-running the same cutoff now drops nothing: retention settles.
         $this->assertSame(
-            array(),
+            [],
             $db->getDroppablePartitions($t, $cut)['drop'],
             'retention must be idempotent for a fixed cutoff'
         );
@@ -1321,7 +1443,7 @@ final class PartitionOperationsTest extends TestCase
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        foreach (array( 'with keep' => date('Ymd', strtotime('-24 months')), 'without keep' => null ) as $label => $cutoff) {
+        foreach ([ 'with keep' => date('Ymd', strtotime('-24 months')), 'without keep' => null ] as $label => $cutoff) {
 
             $t = $this->historyTable(96);
 
@@ -1360,7 +1482,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t = $this->makeTable();
 
-        $db->partitionTable($t, 'yyyymmdd', \OWA\Core\Db::makeTieredPartitionRanges(
+        owa_test_partition_table($t, owa_test_tiered_ranges(
             date('Ymd', strtotime(date('Ym') . "01 -$history_months months")),
             \OWA\Core\Db::partitionLeadBoundary(),
             $granularity,
@@ -1386,7 +1508,7 @@ final class PartitionOperationsTest extends TestCase
             if ($span['less_than'] <= $month_after) { $fine++; } else { $coarse++; }
         }
 
-        return array('coarse' => $coarse, 'fine' => $fine);
+        return ['coarse' => $coarse, 'fine' => $fine];
     }
 
     /**
@@ -1433,6 +1555,336 @@ final class PartitionOperationsTest extends TestCase
                 "$granularity: the recent end should now read as that granularity"
             );
         }
+    }
+
+    /** A cube-shaped table: two months of daily, then monthly lead, rows in the front. */
+    private function cubeShapedTable()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $t  = $this->makeTable();
+
+        /*
+         * DELIBERATELY SMALLER THAN A REAL CUBE: one month of daily and three
+         * of lead, not two and twelve. Every assertion here is about WHICH
+         * partitions a skip range protects and which a run plans, so the shape
+         * has to be daily-then-coarse and the size is free. A full-size fixture
+         * built and dropped ~360 partitions across this file's cases, and a
+         * partition costs about 10ms to create and 9ms to drop -- which is paid
+         * on every run of the isolation sweep, once per driver.
+         */
+        $front  = date('Ym01');
+        $lead   = date('Ym01', strtotime('first day of +1 month'));
+        $ranges = [];
+
+        for ($d = $front; $d < $lead; $d = date('Ymd', strtotime($d . ' +1 day'))) {
+            $ranges['p' . $d] = date('Ymd', strtotime($d . ' +1 day'));
+        }
+
+        for ($i = 0; $i < 3; $i++) {
+            $next = date('Ymd', strtotime($lead . ' +1 month'));
+            $ranges['p' . $lead] = $next;
+            $lead = $next;
+        }
+
+        owa_test_partition_table($t, $ranges);
+
+        $id = 0;
+        for ($d = $front; $d < date('Ym01', strtotime('first day of +1 month')); $d = date('Ymd', strtotime($d . ' +7 days'))) {
+            $db->query(sprintf('INSERT INTO %s VALUES (%d,%s)', $t, ++$id, $d));
+        }
+
+        return $t;
+    }
+
+    private function dailyCount($table)
+    {
+        $n = 0;
+
+        foreach (\OWA\Core\CoreAPI::dbSingleton()->getPartitionSpans($table) as $span) {
+            // By date, not seconds: the day the clocks go back is 25 hours.
+            if (date('Ymd', strtotime($span['start'] . ' +1 day')) === (string) $span['less_than']) { $n++; }
+        }
+
+        return $n;
+    }
+
+    /**
+     * A skip range is left exactly as it is, which is how the cube keeps the
+     * daily part of its lead.
+     *
+     * Those are ordinary one-day partitions, so every filter in
+     * repartitionTable() admits them: without this, changing granularity merges
+     * them away and rewrites live rows, and the next partition-rotate rewrites
+     * them again putting them back.
+     */
+    public function testASkipRangeKeepsItsPartitionsAtTheirOwnGranularity()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach (['monthly', 'half-month', 'quarter-month'] as $granularity) {
+
+            $t      = $this->cubeShapedTable();
+            $before = $this->dailyCount($t);
+            $rows   = (int) $db->get_row("SELECT COUNT(*) AS n FROM $t")['n'];
+
+            $this->assertGreaterThan(25, $before, "$granularity: fixture needs a daily front");
+
+            $skip = [
+                'start'     => date('Ym01'),
+                'less_than' => date('Ym01', strtotime('first day of +1 month')),
+            ];
+
+            $db->repartitionTable($t, $granularity, false, null, null, $skip);
+
+            $this->assertSame($before, $this->dailyCount($t),
+                "$granularity: the daily front must be untouched");
+            $this->assertSame($rows, (int) $db->get_row("SELECT COUNT(*) AS n FROM $t")['n'],
+                "$granularity: no row may be lost");
+        }
+    }
+
+    /** Without the skip range the daily front is merged away. */
+    public function testWithoutASkipRangeTheDailyFrontIsMergedAway()
+    {
+        $t      = $this->cubeShapedTable();
+        $before = $this->dailyCount($t);
+
+        \OWA\Core\CoreAPI::dbSingleton()->repartitionTable($t, 'monthly');
+
+        $this->assertLessThan($before, $this->dailyCount($t),
+            'this is the behaviour the skip range exists to prevent');
+    }
+
+    /**
+     * Planning is per contiguous run, so a hole is not bridged.
+     *
+     * A single target across the whole selection would merge partitions from
+     * either side of the skipped range into one, which would swallow it.
+     */
+    public function testEachContiguousRunIsPlannedOnItsOwn()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $t  = $this->cubeShapedTable();
+
+        $skip = [
+            'start'     => date('Ym01'),
+            'less_than' => date('Ym01', strtotime('first day of +1 month')),
+        ];
+
+        $plan = $db->repartitionTable($t, 'quarter-month', true, null, null, $skip);
+
+        foreach ($plan['changed'] as $change) {
+            $from = explode(' -> ', $change)[0];
+
+            foreach (explode(',', $from) as $name) {
+                $this->assertGreaterThanOrEqual($skip['less_than'], substr($name, 1),
+                    'no rewrite may take a partition from inside the skipped range');
+            }
+        }
+
+        // And the count reported is what the table would really hold: the
+        // skipped partitions kept, plus the converted run.
+        $this->assertSame(
+            $this->dailyCount($t) + 4 * (count($db->getPartitionSpans($t)) - $this->dailyCount($t)),
+            $plan['planned'],
+            'planned must count the skipped front, not report the table without it'
+        );
+    }
+
+    /**
+     * Db::createTable() really honours an entity's requested lead.
+     *
+     * The entity-level test proves the ranges are right; this proves they reach
+     * the table. A hook that is declared and never consulted would pass the
+     * first and fail here.
+     */
+    public function testCreateTableHonoursAnEntitysRequestedLead()
+    {
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.event');
+        $alias  = 'event_leadprobe_' . bin2hex(random_bytes(3));
+
+        $entity->setTableName($alias);
+        $table = $entity->getTableName();
+        $this->tables[] = $table;
+
+        $this->assertTrue((bool) $entity->createTable(), 'the probe table should be created');
+
+        $daily = 0;
+
+        foreach ($db->getPartitionSpans($table) as $span) {
+            if ((strtotime($span['less_than']) - strtotime($span['start'])) / 86400 <= 1) { $daily++; }
+        }
+
+        $this->assertGreaterThan(55, $daily,
+            'the cube is created with the daily front of its lead, not given it by a later rotate');
+
+        $this->assertSame('monthly', $db->inferPartitionGranularity($table),
+            'and it still reads as monthly, so the next rotate extends the lead monthly');
+    }
+
+    /**
+     * A table whose entity asks for nothing keeps the monthly lead.
+     *
+     * The hook is opt-in: only the cube needs a mixed lead, and every other
+     * fact table must be unaffected.
+     */
+    public function testAnEntityWithNoRequestedLeadStillGetsAMonthlyOne()
+    {
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.event_raw');
+        $alias  = 'event_raw_leadprobe_' . bin2hex(random_bytes(3));
+
+        // Asked, not inferred from whether a method exists: every partitioned
+        // entity answers this now, and raw answers zero.
+        $this->assertSame(0, $entity->getDailyLeadMonths(),
+            'raw asks for nothing -- if that changes, this test is measuring the wrong thing');
+
+        $entity->setTableName($alias);
+        $table = $entity->getTableName();
+        $this->tables[] = $table;
+
+        $this->assertTrue((bool) $entity->createTable());
+
+        foreach ($db->getPartitionSpans($table) as $span) {
+            $this->assertGreaterThan(
+                1,
+                (strtotime($span['less_than']) - strtotime($span['start'])) / 86400,
+                'no partition of an ordinary fact table is created daily'
+            );
+        }
+    }
+
+    /**
+     * Creation and maintenance read the SAME declaration.
+     *
+     * The failure this guards against is a table created in one shape and kept
+     * in another: it happened twice, once in createTable() and once in
+     * partition-reorganize, because each had its own idea of what a fact table
+     * looks like. If these two ever disagree, the first partition-rotate after
+     * a fresh install starts rewriting partitions that were correct.
+     */
+    public function testCreationAndMaintenanceAgreeOnTheLeadsShape()
+    {
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.event');
+        $alias  = 'event_agreeprobe_' . bin2hex(random_bytes(3));
+
+        $entity->setTableName($alias);
+        $table = $entity->getTableName();
+        $this->tables[] = $table;
+
+        $this->assertTrue((bool) $entity->createTable());
+
+        $spans = $db->getPartitionSpans($table);
+
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionRotateCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $p     = $class->getProperty('params');
+        $p->setValue($cli, []);
+
+        foreach (['carvePlan', 'mergeablePeriods'] as $method) {
+            $m = new ReflectionMethod($cli, $method);
+
+            $this->assertSame([], $m->invoke($cli, $spans),
+                "$method found work to do on a table that was just created correctly");
+        }
+    }
+
+    /**
+     * The operator's granularity is tracked by INFERENCE, not by the declaration.
+     *
+     * Only half the lead's shape is declared: how much of it is daily, which is
+     * the entity's and fixed. The granularity of the rest is the operator's and
+     * is recorded nowhere but the shape of the table -- inferPartitionGranularity()
+     * reads it back off the last span. So after partition-reorganize the daily
+     * front is still daily, the table now reads as the new granularity, and
+     * partition-rotate has nothing to correct.
+     */
+    public function testAChangeOfGranularityIsPickedUpFromTheTableItself()
+    {
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.event');
+        $alias  = 'event_granprobe_' . bin2hex(random_bytes(3));
+
+        $entity->setTableName($alias);
+        $table = $entity->getTableName();
+        $this->tables[] = $table;
+
+        $this->assertTrue((bool) $entity->createTable());
+        $this->assertSame('monthly', $db->inferPartitionGranularity($table),
+            'created monthly behind the front, since there was nothing to infer from');
+
+        $before = 0;
+
+        foreach ($db->getPartitionSpans($table) as $span) {
+            if ((strtotime($span['less_than']) - strtotime($span['start'])) / 86400 <= 1) { $before++; }
+        }
+
+        // What cmd=partition-reorganize does for a table with a daily front.
+        $skip = [
+            'start'     => date('Ym01'),
+            'less_than' => date('Ym01', strtotime('first day of +' . \OWA\Core\Db::CUBE_DAILY_MONTHS . ' month')),
+        ];
+
+        $db->repartitionTable($table, 'quarter-month', false, null, null, $skip);
+
+        $after = 0;
+
+        foreach ($db->getPartitionSpans($table) as $span) {
+            if ((strtotime($span['less_than']) - strtotime($span['start'])) / 86400 <= 1) { $after++; }
+        }
+
+        $this->assertSame($before, $after, 'the daily front survives the change');
+        $this->assertSame('quarter-month', $db->inferPartitionGranularity($table),
+            'and the table now reads as the granularity the operator chose');
+
+        // And rotate, which reads that inference, finds the table already right.
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionRotateCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $p     = $class->getProperty('params');
+        $p->setValue($cli, []);
+
+        $spans = $db->getPartitionSpans($table);
+
+        $merge = new ReflectionMethod($cli, 'mergeablePeriods');
+
+        $monthly = $merge->invoke($cli, $spans, 'monthly');
+        $quarter = $merge->invoke($cli, $spans, 'quarter-month');
+
+        $this->assertSame([], $monthly,
+            'no whole MONTH of the front has left the window');
+
+        /*
+         * The front starts on the 1st, its first quarter-month ends on the 8th,
+         * and a period merges only once it has left the rebuild window. So
+         * before the 15th no quarter of this month has left it either, and the
+         * honest assertion is that nothing is mergeable yet.
+         */
+        if ((int) date('j') < 8 + (int) \OWA\Core\CoreAPI::getSetting('base', 'cube_rebuild_window_days')) {
+
+            $this->assertSame([], $quarter, 'no quarter of this month has left the window yet');
+
+            return;
+        }
+
+        $this->assertNotSame([], $quarter,
+            'but a quarter has, and that is the unit the table is now on');
+
+        $group = reset($quarter);
+
+        $this->assertSame(
+            7,
+            (int) round((strtotime($group['less_than']) - strtotime($group['start'])) / 86400),
+            'the merge releases a QUARTER, not a month -- the cycle follows the inference'
+        );
+
+        // Carving is unaffected: the front is still two months deep, and what
+        // the merge releases is what the next carve claims.
+        $carve = new ReflectionMethod($cli, 'carvePlan');
+
+        $this->assertSame([], $carve->invoke($cli, $spans),
+            'two months of daily already, so nothing is carved until a merge frees room');
     }
 
     /** An explicit range may still refine the tail, for an operator who means it. */
@@ -1591,12 +2043,12 @@ final class PartitionOperationsTest extends TestCase
         ));
     }
 
-    /** What partition-init does to an unpartitioned table. */
-    private function runInit($table, $granularity = 'monthly', $history = 120, $limit = 200)
+    /** Partition an empty table with tiered ranges. */
+    private function partitionTiered($table, $granularity = 'monthly', $history = 120, $limit = 200)
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        $db->partitionTable($table, 'yyyymmdd', \OWA\Core\Db::makeTieredPartitionRanges(
+        owa_test_partition_table($table, owa_test_tiered_ranges(
             date('Ymd', strtotime(date('Ym') . "01 -$history months")),
             \OWA\Core\Db::partitionLeadBoundary(),
             $granularity,
@@ -1619,29 +2071,28 @@ final class PartitionOperationsTest extends TestCase
     }
 
     /**
-     * A freshly initialised table must already be in the shape rotation
-     * converges on.
+     * A tiered layout must already be in the shape rotation converges on.
      *
      * If the two disagree about where the coarse tail ends, every scheduled
-     * rotate rewrites what init built -- the table is reorganised on each run
+     * rotate rewrites it -- the table is reorganised on each run
      * for no change in shape, and on a large installation that is an expensive
      * no-op with writes blocked.
      */
-    public function testInitProducesTheShapeRotationWouldConvergeOn()
+    public function testATieredLayoutIsTheShapeRotationConvergesOn()
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
         foreach (['monthly', 'half-month', 'quarter-month'] as $granularity) {
 
             $t = $this->makeTable();
-            $this->runInit($t, $granularity);
+            $this->partitionTiered($t, $granularity);
 
             $before = $this->shapeOf($t);
             $plan   = $db->planPartitionCompaction($t, 200, \OWA\Core\Db::PARTITION_DETAIL_MONTHS);
 
             $this->assertEmpty(
                 $plan['operations'],
-                "$granularity: rotation should find nothing to reshape straight after init"
+                "$granularity: rotation should find nothing to reshape in a tiered layout"
             );
 
             $this->runRotate($t);
@@ -1651,26 +2102,25 @@ final class PartitionOperationsTest extends TestCase
     }
 
     /**
-     * The three commands compose in any order and settle on the same layout.
+     * Reorganise and rotate compose in any order and settle on the same layout.
      *
      * They are separate entry points onto one piece of state, so the risk is
-     * that each undoes another's work: reorganise refining the tail rotation
-     * coarsened, rotation reverting the granularity reorganise chose, init
-     * disagreeing with both.
+     * that each undoes the other's work: reorganise refining the tail rotation
+     * coarsened, rotation reverting the granularity reorganise chose.
      */
-    public function testInitReorganiseAndRotateComposeInAnyOrder()
+    public function testReorganiseAndRotateComposeInAnyOrder()
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        // init -> reorganise -> rotate
+        // tiered -> reorganise -> rotate
         $a = $this->makeTable();
-        $this->runInit($a);
+        $this->partitionTiered($a);
         $db->repartitionTable($a, 'half-month');
         $this->runRotate($a);
 
-        // init -> rotate -> reorganise -> rotate
+        // tiered -> rotate -> reorganise -> rotate
         $b = $this->makeTable();
-        $this->runInit($b);
+        $this->partitionTiered($b);
         $this->runRotate($b);
         $db->repartitionTable($b, 'half-month');
         $this->runRotate($b);
@@ -1699,7 +2149,7 @@ final class PartitionOperationsTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $t  = $this->makeTable();
 
-        $this->runInit($t, 'monthly', 96);
+        $this->partitionTiered($t, 'monthly', 96);
 
         $id = 0;
         for ($m = -96; $m <= 12; $m += 3) {
@@ -1731,5 +2181,117 @@ final class PartitionOperationsTest extends TestCase
             end($spans)['less_than'],
             'the lead must survive the sequence'
         );
+    }
+
+    /**
+     * A second connection that has read the table and not committed, which
+     * holds its metadata lock the way a running report or cube read does.
+     */
+    private function holdTable(string $table): \mysqli
+    {
+        $other = mysqli_init();
+        if (!@mysqli_real_connect($other, OWA_DB_HOST, OWA_DB_USER, OWA_DB_PASSWORD, OWA_DB_NAME, (int) OWA_DB_PORT)) {
+            $this->markTestSkipped('needs a second connection');
+        }
+
+        $other->begin_transaction();
+        $other->query(sprintf('SELECT * FROM %s LIMIT 1', $table));
+
+        return $other;
+    }
+
+    private function lockWait(): int
+    {
+        return (int) \OWA\Core\CoreAPI::dbSingleton()->get_row('SELECT @@SESSION.lock_wait_timeout AS s')['s'];
+    }
+
+    /**
+     * A partition change waits a few seconds for a table in use, then gives up
+     * and changes nothing.
+     *
+     * Waiting is what stalls ingest: every insert into the table queues behind
+     * an ALTER that is waiting for the lock. The server's limit is a year, so
+     * the session's is set to 30 seconds here -- without the bound this test
+     * fails on the time rather than hanging the suite.
+     */
+    public function testAPartitionChangeGivesUpWhileTheTableIsInUse()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $t = $this->makeTable();
+
+        $month = date('Ym') . '01';
+        $start = date('Ymd', strtotime($month . ' -3 months'));
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges($start, $start, 'monthly'));
+        $before = $this->partitionNames($t);
+
+        $found = $this->lockWait();
+        $db->query('SET SESSION lock_wait_timeout = 30');
+        $other = $this->holdTable($t);
+
+        try {
+            $began = microtime(true);
+            $dropped = $db->dropPartition($t, $before[0]);
+            // MySQL gives up after the bound; MariaDB 10.11 after twice it.
+            $this->assertLessThan(20, microtime(true) - $began, 'waited for the table');
+            $this->assertFalse((bool) $dropped);
+            $this->assertTrue($db->lastPartitionChangeWasBusy());
+
+            $extended = $db->extendPartitions($t, 'monthly', \OWA\Core\Db::partitionLeadBoundary());
+            $this->assertSame([], $extended['added']);
+            $this->assertTrue($db->lastPartitionChangeWasBusy());
+
+            $this->assertSame($before, $this->partitionNames($t), 'nothing was changed');
+            $this->assertSame(30, $this->lockWait(), 'the session keeps its own limit');
+
+        } finally {
+            $other->rollback();
+            $other->close();
+        }
+
+        try {
+            $extended = $db->extendPartitions($t, 'monthly', \OWA\Core\Db::partitionLeadBoundary());
+            $this->assertNotEmpty($extended['added'], 'free again, the change is made');
+            $this->assertFalse($db->lastPartitionChangeWasBusy());
+            $this->assertSame(30, $this->lockWait());
+        } finally {
+            $db->query(sprintf('SET SESSION lock_wait_timeout = %d', $found));
+        }
+    }
+
+    /**
+     * A session limit already shorter than the bound is the one that applies,
+     * and stays. The swap a cube build makes goes the same way: EXCHANGE
+     * PARTITION is a partition change too, held up by a long report query.
+     */
+    public function testAShorterLimitIsLeftAsItIs()
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $t = $this->makeTable();
+
+        owa_test_partition_table($t, \OWA\Core\Db::makePartitionRanges(20260101, 20260315, 'monthly'));
+
+        $staging = $t . '_x';
+        $this->tables[] = $staging;
+        $db->query(sprintf('CREATE TABLE %s LIKE %s', $staging, $t));
+        $db->query(sprintf('ALTER TABLE %s REMOVE PARTITIONING', $staging));
+
+        $found = $this->lockWait();
+        $db->query('SET SESSION lock_wait_timeout = 1');
+        $other = $this->holdTable($t);
+
+        try {
+            $began = microtime(true);
+            $this->assertFalse($db->exchangePartition($t, 'p20260101', $staging));
+            $this->assertLessThan(\OWA\Core\Db::PARTITION_CHANGE_WAIT, microtime(true) - $began, 'the shorter limit applied');
+            $this->assertTrue($db->lastPartitionChangeWasBusy());
+            $this->assertSame(1, $this->lockWait());
+        } finally {
+            $other->rollback();
+            $other->close();
+            $db->query(sprintf('SET SESSION lock_wait_timeout = %d', $found));
+        }
+
+        $this->assertTrue($db->exchangePartition($t, 'p20260101', $staging));
+        $this->assertFalse($db->lastPartitionChangeWasBusy());
     }
 }

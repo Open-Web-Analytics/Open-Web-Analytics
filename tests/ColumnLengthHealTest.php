@@ -3,23 +3,14 @@
 use PHPUnit\Framework\TestCase;
 
 /**
- * A value longer than its column is trimmed on the way in, not on the way out.
+ * A value longer than its column is trimmed on the way in, not left to the
+ * database.
  *
- * MySQL used to do this, silently, and OWA depended on it without saying so.
- * Measured on a live install, the dependency is heavy rather than incidental:
- *
- *   owa_document.url    135 / 874     15.4% sitting at exactly the limit
- *   owa_referer.url   2,429 / 25,454   9.5%
- *   owa_document.uri     52 / 874      5.9%
- *   owa_ua.ua           180 / 39,953   0.45%
- *
- * A row at exactly the limit is the fingerprint of a value that arrived longer.
- *
- * Under a permissive sql_mode that trim is a warning nobody reads. Under
- * STRICT_ALL_TABLES it is an error and the INSERT is refused outright -- so the
- * page view is not truncated, it is lost, and the write path does not surface
- * the failure, so it is lost quietly. That is why this is a correctness fix and
- * not tidying: it is the thing standing between OWA and a strict sql_mode.
+ * Under a permissive sql_mode MySQL trims it with a warning nobody reads. Under
+ * STRICT_ALL_TABLES the INSERT is refused outright -- so the page view is not
+ * truncated, it is lost, and the write path does not surface the failure. Values
+ * that arrive longer than their column are common (URLs especially), so this is
+ * what stands between OWA and a strict sql_mode.
  */
 final class ColumnLengthHealTest extends TestCase {
 
@@ -104,17 +95,32 @@ final class ColumnLengthHealTest extends TestCase {
         $c = $this->column( OWA_DTD_VARCHAR255 );
 
         $m = new ReflectionMethod( $c, 'maxLength' );
-        $m->setAccessible( true );
 
         $this->assertSame( 255, $m->invoke( $c ),
             'the declared VARCHAR255 type must resolve to its length through the constant' );
 
         $unknown = $this->column( 'SOMETHING_NO_DIALECT_DECLARES' );
         $m2 = new ReflectionMethod( $unknown, 'maxLength' );
-        $m2->setAccessible( true );
 
         $this->assertSame( 0, $m2->invoke( $unknown ),
             'an unrecognised type must report no limit rather than guessing one' );
+    }
+
+    /**
+     * The session's sql_mode, to put back afterwards. Resetting to '' instead
+     * left every later test in the process running non-strict.
+     */
+    private function sqlMode(): string {
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( 'SELECT @@SESSION.sql_mode AS m' );
+
+        return (string) ( $row['m'] ?? '' );
+    }
+
+    private function restoreSqlMode( string $mode ): void {
+
+        \OWA\Core\CoreAPI::dbSingleton()->query( sprintf( "SET SESSION sql_mode = '%s'",
+            preg_replace( '/[^A-Z_,]/', '', $mode ) ) );
     }
 
     /**
@@ -133,6 +139,7 @@ final class ColumnLengthHealTest extends TestCase {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
         $db->query( 'CREATE TEMPORARY TABLE heal_probe (id BIGINT, page_title VARCHAR(255))' );
+        $mode = $this->sqlMode();
         $db->query( "SET SESSION sql_mode = 'STRICT_ALL_TABLES'" );
 
         $c = $this->column( OWA_DTD_VARCHAR255 );
@@ -145,7 +152,7 @@ final class ColumnLengthHealTest extends TestCase {
 
         $row = $db->get_row( 'SELECT COUNT(*) AS n, CHAR_LENGTH(page_title) AS len FROM heal_probe' );
 
-        $db->query( "SET SESSION sql_mode = ''" );
+        $this->restoreSqlMode( $mode );
 
         $this->assertSame( 1, (int) $row['n'],
             'strict mode refused the row -- the value was not healed before the write' );
@@ -253,6 +260,7 @@ final class ColumnLengthHealTest extends TestCase {
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->query( 'CREATE TEMPORARY TABLE mb4_heal_probe (id BIGINT, page_title VARCHAR(255))' );
+        $mode = $this->sqlMode();
         $db->query( "SET SESSION sql_mode = 'STRICT_ALL_TABLES'" );
 
         $c = $this->column( OWA_DTD_VARCHAR255 );
@@ -262,7 +270,7 @@ final class ColumnLengthHealTest extends TestCase {
             "INSERT INTO mb4_heal_probe (id, page_title) VALUES (1, '%s')", $c->getValue() ) );
 
         $row = $db->get_row( 'SELECT COUNT(*) AS n, page_title AS t FROM mb4_heal_probe' );
-        $db->query( "SET SESSION sql_mode = ''" );
+        $this->restoreSqlMode( $mode );
 
         $this->assertSame( 1, (int) $row['n'],
             'strict mode refused the row -- the unstorable character was not removed first' );

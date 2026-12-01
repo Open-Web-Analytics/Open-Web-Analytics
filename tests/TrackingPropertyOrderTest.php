@@ -15,17 +15,11 @@ use OWA\Module\Base\Classes\TrackingEventHelpers as Helpers;
  * That only constrains the order for properties the pass itself PRODUCES --
  * ones with a callback or a default_value. A property that is merely carried
  * from the wire is already on the event before the pass starts, so nothing can
- * read it too early and its position is free. session_referer is the example:
- * three callbacks read it and three comments said "must come after
- * session_referer", but it has no callbacks and no default, so those three
- * entries can sit anywhere. The comments described a constraint that was never
- * there.
+ * read it too early and its position is free.
  *
  * Where the read value IS produced by the pass, the constraint is real and
  * silent: reorder two entries and the dependant derives from a value that has
- * not been computed yet, giving a wrong answer rather than an error. There are
- * 30 such pairs -- the date parts reading timestamp, the geo callbacks reading
- * ip_address, location_id reading city/country/state, host reading full_host.
+ * not been computed yet, giving a wrong answer rather than an error.
  *
  * The graph is derived from the callback bodies rather than hand-listed, so a
  * dependency written tomorrow is covered without anyone remembering this file.
@@ -33,17 +27,17 @@ use OWA\Module\Base\Classes\TrackingEventHelpers as Helpers;
 final class TrackingPropertyOrderTest extends TestCase
 {
     /** Scopes in the order the runtime applies them. */
-    private const SCOPES = array( 'environmental', 'regular', 'derived' );
+    private const SCOPES = [ 'environmental', 'regular', 'derived' ];
 
     /** @return array callback name => properties it reads off the event */
     private function callbackReads(): array
     {
-        $source = file_get_contents( OWA_DIR . 'modules/Base/Classes/TrackingEventHelpers.php' );
+        $source = file_get_contents( \OWA\Core\Env::root() . '/modules/Base/Classes/TrackingEventHelpers.php' );
 
         preg_match_all( '/static function (\w+)\s*\([^)]*\)\s*\{(.*?)\n    \}/s', $source, $matches,
             PREG_SET_ORDER );
 
-        $reads = array();
+        $reads = [];
 
         foreach ( $matches as $function ) {
 
@@ -64,16 +58,16 @@ final class TrackingPropertyOrderTest extends TestCase
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         $reads   = $this->callbackReads();
 
-        $order    = array();
-        $scope    = array();
-        $produced = array();
-        $deps     = array();
+        $order    = [];
+        $scope    = [];
+        $produced = [];
+        $deps     = [];
 
         foreach ( self::SCOPES as $name ) {
 
             foreach ( (array) $service->getMap( 'tracking_properties_' . $name ) as $property => $definition ) {
 
-                $callbacks = (array) ( $definition['callbacks'] ?? array() );
+                $callbacks = (array) ( $definition['callbacks'] ?? [] );
 
                 $order[ $property ] = count( $order );
                 $scope[ $property ] = $name;
@@ -91,21 +85,21 @@ final class TrackingPropertyOrderTest extends TestCase
                     if ( isset( $reads[ $short ] ) ) {
 
                         $deps[ $property ] = array_unique(
-                            array_merge( $deps[ $property ] ?? array(), $reads[ $short ] ) );
+                            array_merge( $deps[ $property ] ?? [], $reads[ $short ] ) );
                     }
                 }
             }
         }
 
-        return array( 'order' => $order, 'scope' => $scope,
-                      'produced' => $produced, 'deps' => $deps );
+        return [ 'order' => $order, 'scope' => $scope,
+                      'produced' => $produced, 'deps' => $deps ];
     }
 
     public function testNoPropertyIsReadBeforeItIsSet(): void
     {
         $r = $this->registration();
 
-        $violations = array();
+        $violations = [];
         $checked    = 0;
 
         foreach ( $r['deps'] as $property => $needs ) {
@@ -138,13 +132,17 @@ final class TrackingPropertyOrderTest extends TestCase
             }
         }
 
+        /*
+         * A floor, not the count: there are few callbacks left to order, and the
+         * ORDERING is what is asserted.
+         */
         $this->assertGreaterThan(
-            25, $checked,
+            3, $checked,
             'Far fewer dependencies than expected were found, so this test is not looking at '
             . 'what it thinks it is -- most likely the callback parser stopped matching.' );
 
         $this->assertSame(
-            array(), $violations,
+            [], $violations,
             "A property is read before it is set:\n  " . implode( "\n  ", $violations ) );
     }
 }

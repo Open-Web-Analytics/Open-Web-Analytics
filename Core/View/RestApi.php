@@ -1,89 +1,73 @@
 <?php
 namespace OWA\Core\View;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Rest API view
  *
  * This view assembles the response to REST API requests
  */
 class RestApi extends \OWA\Core\View {
-	
-	function __construct() {
-	 	
-	 	parent::__construct();
-	 	
-	 	// load templates
+    
+    public function __construct() {
+        
+        parent::__construct();
+        
+        // load templates
         $this->t->set_template('wrapper_blank.php');
         
         $this->body->set_template('restApiResponse.php');
     }
     
     /**
-	 * Used to set values of the response that we do not want the
-	 * abstract view to worry about or have ot deal with.
-	 *
-	 */
-    function pre() {
+     * JSON for a request to the REST API. Rendered for any other request, it
+     * is answered as a page.
+     *
+     * @return string|null
+     */
+    public function responseKind() {
 
-        // The response is JSON. It was optionally JSONP -- the same body wrapped
-        // in a caller-named function so it could be loaded with a <script> tag,
-        // which is a same-origin-policy bypass. The two overlays that needed it
-        // now fetch over CORS, so the wrapper only widened who could read the
-        // response.
-        $type = 'json';
+        return \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ? \OWA\Core\Response::JSON : \OWA\Core\Response::PAGE;
+    }
 
-	   // set header if the request is from the API endpoint. Could be an internal request.
-	   
-	   if ( \OWA\Core\CoreAPI::getSetting('base', 'request_mode') === 'rest_api') {
-		   
-			\OWA\Core\Lib::setContentTypeHeader( $type );
-			
-			// set cahce-control header to avid downstream caching.
-			header("Cache-Control: max-age=0");		
-			
-			// add CORS request headers
-			$this->addCorsHeaders();
-	   }
+    /**
+     * Used to set values of the response that we do not want the
+     * abstract view to worry about or have ot deal with.
+     *
+     * @return void
+     */
+    public function pre() {
 
-	   
-		// Generate GUID for response
-	    $request = \OWA\Core\CoreAPI::getRequest();
+        // The response is JSON (responseKind()), never JSONP: a body wrapped
+        // in a caller-named function is a same-origin-policy bypass. The
+        // overlays fetch over CORS.
+        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            self::addCorsHeaders();
+        }
+
+       
+        // Generate GUID for response
+        $request = \OWA\Core\CoreAPI::getRequest();
 
         $this->body->set('request_id', $request->guid );
-	    	    
-	    $error = array();
-	    
-	    // set error msgs
+                
+        $error = [];
+        
+        // set error msgs
         if ( array_key_exists( 'error_msg', $this->data ) ) {
-	        
+            
             $error[] = $this->data['error_msg'];
         }
         
         if ( array_key_exists( 'validation_errors', $this->data ) ) {
-	        
+            
             $error[] = $this->data['validation_errors'];
         }
         
-        $http_response = array(
-	        
-	        'status_code'	=> http_response_code()
-        );
+        $http_response = [
+            
+            'status_code'   => \OWA\Core\Response::current()->status()
+        ];
         
         $this->body->set('http_response', $http_response);
         $this->body->set('data', '');
@@ -91,11 +75,27 @@ class RestApi extends \OWA\Core\View {
     }
     
     /**
-	 * Sets the data payload of the response
-	 */
-    function setResponseData( $data ) {
+     * The response's data: the value of the key a controller named with restResponse().
+     *
+     * @return void
+     */
+    public function render() {
 
-	    $this->body->set( 'response_data', self::toResponseData( $data ) );
+        if ( ! empty( $this->data['response_key'] ) ) {
+
+            $this->setResponseData( $this->get( $this->data['response_key'] ) );
+        }
+    }
+
+    /**
+     * Sets the data payload of the response
+     *
+     * @param  mixed $data the payload, any type: an entity in it is reduced to its public properties
+     * @return void
+     */
+    public function setResponseData( $data ) {
+
+        $this->body->set( 'response_data', self::toResponseData( $data ) );
     }
 
     /**
@@ -120,79 +120,74 @@ class RestApi extends \OWA\Core\View {
      */
     protected static function toResponseData( $data, $depth = 0 ) {
 
-	    if ( $depth > 10 ) {
+        if ( $depth > 10 ) {
 
-		    return null;
-	    }
+            return null;
+        }
 
-	    if ( $data instanceof \OWA\Core\Entity ) {
+        if ( $data instanceof \OWA\Core\Entity ) {
 
-		    return self::toPropertyBag( $data );
-	    }
+            return self::toPropertyBag( $data );
+        }
 
-	    if ( is_array( $data ) ) {
+        if ( is_array( $data ) ) {
 
-		    $out = array();
+            $out = [];
 
-		    foreach ( $data as $k => $v ) {
+            foreach ( $data as $k => $v ) {
 
-			    $out[ $k ] = self::toResponseData( $v, $depth + 1 );
-		    }
+                $out[ $k ] = self::toResponseData( $v, $depth + 1 );
+            }
 
-		    return $out;
-	    }
+            return $out;
+        }
 
-	    return $data;
+        return $data;
     }
 
     /**
      * An entity as { properties: { <column>: { value: ... } } }.
      *
-     * This is the shape the REST API has always published, and #977 retired it
-     * without a deprecation path. It was right about the leak it found -- an
-     * entity handed to json_encode() emitted _tableProperties, wasPersisted,
-     * cache and dirty alongside the property bag -- but it fixed that by
-     * flattening the bag to bare values, which removed the leak AND the
-     * contract. Every deployed consumer reading properties.<col>.value broke,
-     * including the WordPress plugin, whose site picker collapses to a single
-     * empty option because the lookup yields null.
+     * The shape the REST API publishes: consumers, the WordPress plugin among
+     * them, read properties.<col>.value.
      *
-     * Built FROM getPublicProperties() rather than from the raw property bag,
-     * so everything #977 was actually protecting still holds by construction:
-     * internals never enter, and a private column -- a user's password -- is
-     * dropped before this sees it. The nesting is restored; the leak is not.
+     * Built FROM getPublicProperties() rather than from the raw property bag:
+     * internals (_tableProperties, wasPersisted, cache, dirty) never enter, and
+     * a private column -- a user's password -- is dropped before this sees it.
      *
-     * Only 'value' is emitted per column. The old shape carried whatever public
-     * members DbColumn happened to have, which meant schema details rode along
-     * in a public payload; consumers read .value, and that is what is promised.
+     * Only 'value' is emitted per column, so no schema detail rides along in a
+     * public payload.
+     *
+     * @return array{properties: array<string, array{value: mixed}>} a column's value is of the column's type
      */
     protected static function toPropertyBag( \OWA\Core\Entity $entity ) {
 
-	    $properties = array();
+        $properties = [];
 
-	    foreach ( (array) $entity->getPublicProperties() as $column => $value ) {
+        foreach ( (array) $entity->getPublicProperties() as $column => $value ) {
 
-		    $properties[ $column ] = array( 'value' => $value );
-	    }
+            $properties[ $column ] = [ 'value' => $value ];
+        }
 
-	    return array( 'properties' => $properties );
+        return [ 'properties' => $properties ];
     }
     
     /**
      * Decides whether an Origin belongs to one of this installation's sites.
      *
-     * Matching is on **host**, not on the stored string. Sites are commonly
-     * stored with an `http://` scheme while being served over https -- both
-     * production installs are -- so a browser sends an `https://` Origin and
-     * comparing the stored value verbatim would refuse exactly the requests
-     * this is for. Hosts are compared in full and case-insensitively; a
-     * prefix or suffix match is what lets `evil-example.com` pass as
-     * `example.com`, and a subdomain is a separate origin, not a child.
+     * The rule is the overlays' (ProfileDomains::originOf()): an http or https
+     * origin whose host is a live web Profile's domain or a subdomain of it.
+     * The heatmap launcher and the player open pages by the same rule, so a
+     * page an overlay opens on is answered here. Hosts are compared in full and
+     * case-insensitively, without a port and a leading `www.`; `evil-example.com`
+     * is not `example.com`.
      *
      * Pure: no request, no database, no headers. See tests/CorsOriginMatchTest.
      *
-     * @param    string    $origin    the request's Origin header
-     * @param    array    $sites    site rows as getSitesList() returns them
+     * @param    mixed    $origin    the request's Origin header as read: anything
+     *                               but a non-empty string is refused
+     * @param    array<mixed> $sites  site rows as getSitesList() returns them;
+     *                               an element that is not an array is skipped
      * @return    string|null    the Origin to echo back, or null to refuse
      */
     public static function matchAllowedOrigin( $origin, array $sites ) {
@@ -202,102 +197,72 @@ class RestApi extends \OWA\Core\View {
             return null;
         }
 
-        $originHost = parse_url( $origin, PHP_URL_HOST );
-        $scheme     = parse_url( $origin, PHP_URL_SCHEME );
+        $allowed = \OWA\Module\Base\Classes\ProfileDomains::originOf( $origin,
+            \OWA\Module\Base\Classes\ProfileDomains::ofSites( $sites ) );
 
-        // An Origin is a scheme and a host. Anything else -- 'null', a bare
-        // path, a javascript: URL -- is refused rather than coerced.
-        if ( ! $originHost || ! $scheme || ! in_array( strtolower( $scheme ), array( 'http', 'https' ), true ) ) {
-
-            return null;
-        }
-
-        foreach ( $sites as $site ) {
-
-            $domain = is_array( $site ) ? ( $site['domain'] ?? '' ) : '';
-
-            if ( ! is_string( $domain ) || $domain === '' ) {
-
-                continue;
-            }
-
-            /*
-             * Only WEB Profiles grant an origin.
-             *
-             * An app Profile is identified by a bundle id, not a host, and has
-             * no domain -- so it contributes nothing here and is skipped before
-             * its identifier can be parsed as one. Falsy stream_type is web:
-             * every Profile that predates the column is a website.
-             */
-            $streamType = is_array( $site ) ? ( $site['stream_type'] ?? '' ) : '';
-
-            if ( $streamType && $streamType !== 'web' ) {
-
-                continue;
-            }
-
-            /*
-             * And only LIVE ones. An archived Profile has stopped observing, so
-             * its origin should stop being allowed with it.
-             */
-            if ( ! empty( $site['archived_date'] ) ) {
-
-                continue;
-            }
-
-            // A stored domain may carry a scheme or not. Without one parse_url
-            // reads the whole value as a path, so give it something to parse --
-            // and a value with no host at all ('owa-test-site' exists on a real
-            // install) still yields nothing and is skipped.
-            $candidate = strpos( $domain, '//' ) === false ? 'http://' . $domain : $domain;
-            $siteHost  = parse_url( $candidate, PHP_URL_HOST );
-
-            if ( ! $siteHost ) {
-
-                continue;
-            }
-
-            if ( strcasecmp( $siteHost, $originHost ) === 0 ) {
-
-                // Echo what the browser actually sent, never the stored form.
-                return $origin;
-            }
-        }
-
-        return null;
+        // Echo what the browser actually sent, never the stored form.
+        return $allowed === '' ? null : $origin;
     }
 
-    function addCorsHeaders() {
+    /**
+     * The CORS headers for a request's Origin: Vary: Origin always, and
+     * Access-Control-Allow-Origin for an allowed one (matchAllowedOrigin()).
+     *
+     * No Access-Control-Allow-Credentials. The overlays fetch with
+     * credentials omitted and authenticate with their token, and an
+     * application password travels in the Authorization header; nothing reads
+     * the API cross-origin with cookies.
+     *
+     * Pure. See tests/CorsOriginMatchTest.
+     *
+     * @param  mixed        $origin the request's Origin header as read
+     * @param  array<mixed> $sites  site rows as getSitesList() returns them
+     * @return list<string> header lines, in the order sent
+     */
+    public static function corsHeaders( $origin, array $sites ) {
 
-	    $s = \OWA\Core\CoreAPI::serviceSingleton();
-	    $HTTP_ORIGIN = $s->request->getServerParam('HTTP_ORIGIN');
+        // The response body and its CORS headers depend on the Origin, so a
+        // shared cache cannot serve one site's allowed-origin header to a
+        // request from another. Sent whether or not the Origin is allowed,
+        // because the refusal is origin-dependent too.
+        $headers = [ 'Vary: Origin' ];
 
-        // Announce that the response body and its CORS headers depend on the
-        // Origin, so a shared cache cannot serve one site's allowed-origin
-        // header to a request from another. Sent whether or not the Origin is
-        // allowed, because the refusal is origin-dependent too. Varnish sits in
-        // front of this installation, which makes it a live concern rather than
-        // a formality.
-        header( 'Vary: Origin', false );
+        // No Origin: not a cross-origin request.
+        $allowed = $origin ? self::matchAllowedOrigin( $origin, $sites ) : null;
 
-	    // no Origin means this is not a cross-origin request.
-        if ( ! $HTTP_ORIGIN ) {
+        if ( $allowed !== null ) {
 
-            return;
+            $headers[] = 'Access-Control-Allow-Origin: ' . $allowed;
         }
 
-        $allowed = self::matchAllowedOrigin( $HTTP_ORIGIN, \OWA\Core\CoreAPI::getSitesList() );
+        return $headers;
+    }
 
-        if ( ! $allowed ) {
+    /**
+     * Sends corsHeaders() for the request's Origin. Every answer of this view
+     * to a REST request, and every answer of a Controller\Rest\Overlay.
+     *
+     * @return void
+     */
+    public static function addCorsHeaders() {
 
-            // Send nothing. The browser refuses the response, which is the
-            // correct outcome for an origin this installation does not serve.
-            return;
+        $origin = \OWA\Core\RequestOrigin::header();
+
+        $response = \OWA\Core\Response::current();
+
+        foreach ( self::corsHeaders( $origin, $origin ? \OWA\Core\CoreAPI::getSitesList() : [] ) as $header ) {
+
+            [ $name, $value ] = array_map( 'trim', explode( ':', $header, 2 ) );
+
+            // Vary is added to, not replaced.
+            if ( strcasecmp( $name, 'Vary' ) === 0 ) {
+
+                $response->addHeader( $name, $value );
+
+            } else {
+
+                $response->setHeader( $name, $value );
+            }
         }
-
-        header( 'Access-Control-Allow-Origin: ' . $allowed );
-
-        // needed to allow cookie content to become available to the DOM.
-        header( 'Access-Control-Allow-Credentials: true' );
     }
 }

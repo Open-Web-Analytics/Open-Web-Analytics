@@ -1,43 +1,21 @@
 <?php
 namespace OWA\Module\Base\View;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
- * Goal Funnel Report View
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.4.0
+ * Funnel Report View
  */
 
 class VisualizationFunnel extends \OWA\Core\View {
 
-    function render() {
+    /**
+     * @return void
+     */
+    public function render() {
 
         $this->body->set_template('visualization_funnel.php');
         $this->body->set('funnel', $this->get('funnel'));
         $this->body->set('funnel_json', json_encode($this->get('funnel')));
-        $this->body->set('goal_conversion_rate', $this->get('goal_conversion_rate'));
-        $this->body->set('numGoals', \OWA\Core\CoreAPI::getSetting('base', 'numGoals') );
+        $this->body->set('completion_rate', $this->get('completion_rate'));
         $this->body->set( 'visualization_id', $this->get( 'visualization_id' ) );
 
         /*
@@ -51,14 +29,19 @@ class VisualizationFunnel extends \OWA\Core\View {
         $this->body->set('funnel_scope_other',   $this->get('funnel_scope_other') );
         $this->body->set('funnel_scope_label',   $this->get('funnel_scope_label') );
         $this->body->set('funnel_segment_error', $this->get('funnel_segment_error') );
-        // A step naming a goal event the funnel cannot count against. Refused
+        // The funnel's own filter, in words: it narrows every count below. A
+        // custom dimension in it is named by its Property's label.
+        $this->body->set('funnel_saved_filter', \OWA\Module\Base\Classes\CustomReports::constraintsInWords(
+            $this->get('funnel_saved_constraints'), (string) $this->get('currentPropertyId') ) );
+        // A step the funnel cannot count: no event, or a property it cannot test. Refused
         // rather than drawn with that step ignored -- see stepPredicate().
         $this->body->set('funnel_step_error',    $this->get('funnel_step_error') );
-        $this->body->set('funnel_table_json', json_encode( $this->get('funnel_table') ) );
-        $this->body->set('funnel_filter_json', json_encode( array(
+        // Handed to owa.rowsReport.js by the template.
+        $this->body->set('funnel_table', $this->get('funnel_table') );
+        $this->body->set('funnel_filter', [
             'dimensions'  => $this->get('funnel_filter_dimensions'),
             'metrics'     => $this->get('funnel_filter_metrics'),
             'constraints' => $this->get('funnel_constraints'),
-        ) ) );
+        ] );
     }
 }

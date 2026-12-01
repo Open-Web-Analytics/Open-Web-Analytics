@@ -1,32 +1,49 @@
 {
     "title": "Transactions Overview",
-    "metrics": "visits,transactions,transactionRevenue,revenuePerVisit,revenuePerTransaction,ecommerceConversionRate",
+    "description": "Each transaction by order id, with its revenue, tax, shipping and refunds.",
+    "metrics": "transactions,transactionRevenue,netRevenue,revenuePerTransaction",
     "widgets": [
         {
             "type": "trend",
+            "plotGridRows": false,
             "id": "trend",
             "container": "trend-chart",
             "query": {
                 "dimensions": "date",
                 "sort": "date"
             },
-            "chartMetric": "transactions",
-            "headline": "There were {transactions.formatted} {transactions|transaction|transactions} generating {transactionRevenue.formatted}."
+            "chartMetric": "transactions"
+        },
+        {
+            "type": "metric-boxes",
+            "id": "costs",
+            "container": "costs-boxes",
+            "title": "Tax, shipping and refunds",
+            "query": {
+                "metrics": "taxRevenue,shippingRevenue,refunds,refundAmount"
+            }
+        },
+        {
+            "type": "metric-boxes",
+            "id": "rates",
+            "container": "rates-boxes",
+            "title": "Per session",
+            "query": {
+                "metrics": "sessions,revenuePerSession,ecommerceConversionRate"
+            }
         },
         {
             "type": "grid",
-            "id": "transactions",
-            "container": "transactions",
+            "id": "orders",
+            "container": "orders-grid",
+            "title": "Orders",
+            "compare": false,
             "query": {
-                "metrics": "transactionRevenue,shippingRevenue,taxRevenue",
-                "dimensions": "timestamp,transactionId",
-                "sort": "timestamp-",
+                "metrics": "transactionRevenue,taxRevenue,shippingRevenue",
+                "dimensions": "transactionId",
+                "sort": "transactionRevenue-",
                 "resultsPerPage": 25
-            },
-            "excludeColumns": [
-                "timestamp"
-            ],
-            "title": "Transaction Roster"
+            }
         }
     ]
 }

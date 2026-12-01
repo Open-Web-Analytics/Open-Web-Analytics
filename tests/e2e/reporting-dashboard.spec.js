@@ -1,5 +1,38 @@
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openDashboard, openReport } = require('./fixtures');
+const { fieldChooser, pickField } = require('./field-chooser.js');
+
+const { isReportQuery, queryOf, filtersOf } = require('./report-query.js');
+
+/**
+ * A visits table's Visit Start cells, asserting it is the first column after
+ * the row number.
+ */
+async function startColumn(grid) {
+    const head = (await grid.locator('.owa_gridTable thead th').allTextContents()).map((h) => h.trim());
+    expect(head.filter((h) => h !== '' && h !== 'Row')[0], JSON.stringify(head)).toBe('Visit Start');
+
+    return grid.locator(`tr.owa_gridRow td:nth-child(${head.indexOf('Visit Start') + 1})`);
+}
+
+/**
+ * The seeded custom report of metric boxes with no chart above them, found by
+ * name on the roster: its id is minted at seed time.
+ */
+async function boxesReport(page) {
+
+    await page.goto(`?owa_do=base.customReports&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
+
+    const href = await page
+        .locator(`table.owa_customReportRoster a:text-is("${FIXTURE.boxesReportName}")`)
+        .first().getAttribute('href');
+
+    const id = ((href || '').match(/reportId=(custom-[0-9]+)/) || [])[1];
+
+    expect(id, 'the standalone-boxes fixture is missing -- re-run the seeder').toBeTruthy();
+
+    return `?owa_do=base.report&owa_reportId=${id}&owa_siteId=${FIXTURE.siteId}&owa_period=last_thirty_days`;
+}
 
 /**
  * Real-browser characterization of the reporting UI.
@@ -11,13 +44,12 @@ const { FIXTURE, login, openDashboard, openReport } = require('./fixtures');
  * three vendored jQuery plugins:
  *
  *   - Flot        -> <canvas> chart tiles
- *   - jqGrid      -> .ui-jqgrid tables with data rows
+ *   - the grid    -> .owa_gridTable tables with data rows
  *   - chosen      -> .chzn-container enhanced select menus
  *
  * They also PIN jQuery 3.6.0 -- the reporting bundle is on 3.x (was 1.6.4).
- * jquery-migrate bridges the 1.x API removals; the legacy plugins
- * were replaced with jQuery-3.x-clean versions (jqGrid -> free-jqgrid, Flot ->
- * 0.8.3, jQuery-UI -> 1.13.3), so the interim $.browser compat shim was deleted.
+ * The plugins run on jQuery 3 as they are (Flot 0.8.3, chosen 1.8.7), so
+ * the bundle carries neither jquery-migrate nor a $.browser shim.
  * A future version bump fails this assertion and must be a conscious, reviewed
  * change (same discipline as the bundle-integrity test).
  *
@@ -49,76 +81,146 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
     test('the fixture user can authenticate and reach the dashboard', async ({ page }) => {
         // openDashboard already waited for a data grid row; being here means
         // login + site-access (analyst view_reports on the fixture site) worked.
-        await expect(page.locator('.ui-jqgrid').first()).toBeVisible();
+        await expect(page.locator('.owa_gridTable').first()).toBeVisible();
     });
 
     /**
-     * Two pies the same width draw the same size.
-     *
-     * flot fits its round-the-edge labels by SHRINKING: drawPie() returns false
-     * when a label div lands outside the canvas and the caller multiplies
-     * maxRadius by 0.95 and tries again. So the width of the word
-     * "organic-search" set the diameter, and Traffic Sources drew smaller than
-     * Visitor Types on an identical canvas.
-     *
-     * Fixed twice, and the first attempt is worth remembering: pinning
-     * `radius: 0.72` pinned the FRACTION, and flot computes
-     * `maxRadius * radius` -- the fraction was never what moved. It is a pixel
-     * length now, which the loop cannot reach, and the labels are a legend
-     * beside the pie rather than text around it, so there is nothing left to
-     * overflow.
-     *
-     * Measured from the CANVAS, not the container: the containers were always
-     * the same size, which is exactly why this looked like a styling problem
-     * and was not one.
+     * Under a full-width Site Metrics: Events, Visitor Types and Channels a third
+     * each on one row, then Top Content and Top Referrers a half each on the next.
+     * Measured at 1280, wide enough that a third is not promoted to a half.
      */
-    test('the two dashboard pies draw at the same size', async ({ page }) => {
-        const pies = page.locator('.owa_pieChart canvas');
+    test('the dashboard rows are three cards and then two', async ({ page }) => {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await expect(page.locator('#event-names .owa_gridTable')).toBeVisible({ timeout: 20_000 });
+        await expect(page.locator('#top-pages .owa_gridTable')).toBeVisible();
 
-        await expect.poll(async () => pies.count(), { timeout: 20_000 })
-            .toBeGreaterThanOrEqual(2);
-
-        const drawn = await pies.evaluateAll((els) => els.map((c) => {
-            const ctx = c.getContext('2d');
-            const mid = Math.floor(c.height / 2);
-            const row = ctx.getImageData(0, mid, c.width, 1).data;
-
-            let first = -1, last = -1;
-
-            for (let x = 0; x < c.width; x++) {
-                if (row[x * 4 + 3] > 10) { if (first < 0) first = x; last = x; }
+        const box = async (id) => page.locator(`#${id}`).locator('xpath=..').boundingBox();
+        const rows = [
+            ['event-names', 'visitor-types', 'visitor-mediums'],
+            ['top-pages', 'top-referers'],
+        ];
+        const tops = [];
+        for (const ids of rows) {
+            const boxes = await Promise.all(ids.map(box));
+            for (let i = 1; i < boxes.length; i++) {
+                expect(Math.abs(boxes[i].y - boxes[0].y), `${ids[i]} shares a row with ${ids[0]}`).toBeLessThan(2);
+                expect(boxes[i].x, `${ids[i]} sits right of ${ids[i - 1]}`).toBeGreaterThan(boxes[i - 1].x);
+                expect(Math.abs(boxes[i].width - boxes[0].width), `${ids[i]} is as wide as ${ids[0]}`).toBeLessThan(2);
             }
+            tops.push(boxes[0]);
+        }
+        expect(tops[1].y, 'Top Content is on the row after Events').toBeGreaterThan(tops[0].y + tops[0].height - 2);
+        expect(tops[1].width, 'a half is wider than a third').toBeGreaterThan(tops[0].width * 1.3);
+    });
 
-            return { canvas: c.width, drawn: first < 0 ? 0 : last - first + 1 };
-        }));
+    /**
+     * Most Recent Visits: the visits, newest first, Visit Start the first column
+     * after the row number. The seeded visits start at noon on their day, so a
+     * row here is a day's visits; on real traffic it is one visit.
+     */
+    test('most recent visits lists visits by start, the newest first', async ({ page }) => {
+        const grid = page.locator('#latest-visits');
 
-        // flot builds a base canvas and an empty overlay per plot; the overlay
-        // has nothing drawn on it, so only the painted ones are pies.
-        const widths = drawn.filter((d) => d.drawn > 10);
+        await expect(grid.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+        await expect(grid.locator('xpath=..').locator('.owa_reportSectionTitle')).toHaveText('Most Recent Visits');
 
-        expect(widths.length).toBe(2);
+        const starts = await (await startColumn(grid)).allTextContents();
+        expect(starts.length).toBeGreaterThan(1);
 
-        // The same, and actually drawn -- a pair of zeroes would be "equal" too.
-        expect(widths[0].drawn).toBe(widths[1].drawn);
-        expect(widths[0].drawn).toBeGreaterThan(50);
-
-        // ...and both are comfortably inside their canvas, leaving room for the
-        // legend flot places beside them.
-        for (const w of widths) {
-            expect(w.drawn).toBeLessThan(w.canvas);
+        // "Nov 10, 12:00 PM", with the year only when it is not this one. No
+        // "(not set)" row: events that carry no session start are left out.
+        for (const s of starts) {
+            expect(s.trim()).toMatch(/^[A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d{1,2}:\d{2} [AP]M$/);
         }
 
-        /*
-         * The labels are a LEGEND, not text around the circle. That is what
-         * removes the shrink loop's cause rather than working around it.
-         */
-        const legends = page.locator('.owa_pieChart .legend');
+        const when = starts.map((s) => {
+            const t = s.trim();
+            return Date.parse(/, \d{4}, /.test(t) ? t.replace(/, (\d{1,2}:)/, ' $1') : t.replace(/^(\w+ \d+),/, `$1, ${new Date().getFullYear()}`));
+        });
+        expect(when.every((t) => !Number.isNaN(t)), JSON.stringify(starts)).toBe(true);
 
-        await expect(legends).toHaveCount(2);
+        for (let i = 1; i < when.length; i++) {
+            expect(when[i], `${starts[i]} is not after ${starts[i - 1]}`).toBeLessThanOrEqual(when[i - 1]);
+        }
+    });
 
-        // ...carrying the slice name and its share, which is what the
-        // round-the-edge labels said.
-        await expect(legends.first()).toContainText('%');
+    /** Its more link is Latest Visits: the same visits in the same order. */
+    test('most recent visits opens latest visits in the same order', async ({ page }) => {
+        const grid = page.locator('#latest-visits');
+
+        await expect(grid.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+        const first = (await (await startColumn(grid)).first().textContent()).trim();
+
+        const more = grid.locator('xpath=..').locator('.owa_moreLinks a');
+        await expect(more).toHaveCount(1);
+        expect(await more.getAttribute('href')).toContain('reportId=latest-visits');
+
+        await page.goto(await more.getAttribute('href'), { waitUntil: 'networkidle' });
+
+        const report = page.locator('#dimension-grid');
+        await expect(report.locator('tr.owa_gridRow').first()).toBeVisible({ timeout: 20_000 });
+
+        const cells = await startColumn(report);
+        expect((await cells.first().textContent()).trim()).toBe(first);
+        await expect(cells.filter({ hasText: '(not set)' })).toHaveCount(0);
+    });
+
+    /**
+     * The Events card counts events by name with a link to the Events report.
+     */
+    test('the events card counts events by name and links to the events report', async ({ page }) => {
+        const names = page.locator('#event-names');
+
+        await expect(names.locator('.owa_gridTable')).toBeVisible({ timeout: 20_000 });
+
+        if (process.env.OWA_DASH_SCREENSHOT) {
+            await page.screenshot({ path: process.env.OWA_DASH_SCREENSHOT, fullPage: true });
+        }
+
+        await expect(names.locator('.owa_gridTable thead')).toContainText('Event Name');
+        await expect(names.locator('.owa_gridTable tbody')).toContainText('page_view');
+
+        await expect(names.locator('xpath=..').locator('.owa_reportSectionTitle')).toHaveText('Events');
+
+        const more = names.locator('xpath=..').locator('[data-ui="card-full-report"]');
+        await expect(more).toHaveCount(1);
+        expect(await more.getAttribute('href')).toContain('reportId=events');
+    });
+
+    /**
+     * Visitor Types and Channels are share charts: each value's share of
+     * sessions as a ranked row, its percentage printed and a bar under it
+     * against the largest. They were pies, drawn by flot onto a canvas.
+     */
+    test('the dashboard share charts are ranked bars with percentages', async ({ page }) => {
+        for (const id of ['#visitor-types', '#visitor-mediums']) {
+            const chart = page.locator(`${id} .owa_shareChart`);
+
+            await expect(chart).toBeVisible({ timeout: 20_000 });
+            await expect(page.locator(`${id} canvas`)).toHaveCount(0);
+
+            const rows = await chart.locator('.owa_shareRow').evaluateAll((lis) => lis.map((li) => ({
+                label: li.querySelector('.owa_shareLabel').textContent,
+                share: parseInt(li.querySelector('.owa_shareValue').textContent, 10),
+                text: li.querySelector('.owa_shareValue').textContent,
+                bar: parseFloat(li.querySelector('.owa_gridBarFill').style.width),
+            })));
+
+            expect(rows.length).toBeGreaterThan(1);
+            rows.forEach((r) => expect(r.text).toMatch(/^(<1|\d+)%$/));
+
+            // Ranked, the first bar the width of the row and the rest shorter.
+            expect(rows[0].bar).toBe(100);
+            for (let i = 1; i < rows.length; i++) {
+                expect(rows[i].share).toBeLessThanOrEqual(rows[i - 1].share);
+                expect(rows[i].bar).toBeLessThanOrEqual(rows[i - 1].bar);
+            }
+
+            // Every row says what it is.
+            rows.forEach((r) => expect(r.label.trim()).not.toBe(''));
+        }
+
+        await expect(page.locator('#visitor-mediums .owa_shareChart')).toContainText('Organic Search');
     });
 
     /**
@@ -134,13 +236,11 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
     });
 
     /**
-     * A trend with nothing to break out is the filled area it has always been.
-     *
-     * Sixty-one shipped trends are grouped by date alone. The fill is what
-     * makes one read as an area chart, and it is decided PER SERIES now -- so
-     * the case to protect is that a lone series still gets it.
+     * The dashboard's trend is a card: one series over date alone, drawn as a
+     * line. A card's chart is the shape behind its figures; a trend's is the
+     * filled area (the Browser Types trend below).
      */
-    test('a trend over date alone is a single filled area', async ({ page }) => {
+    test('a trend card over date alone is a single line, not filled', async ({ page }) => {
         const state = await page.evaluate(() => {
             const ac = window.siteTrend.areaChart;
             return {
@@ -153,7 +253,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
         });
 
         expect(state.count).toBe(1);
-        expect(state.fill).toBe(true);
+        expect(state.fill).toBe(false);
 
         // No legend and no legend interaction for one line: naming the only
         // series says nothing, and a control that can only turn itself off is
@@ -224,19 +324,10 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
     });
 
     /**
-     * The chosen metric survives a refetch, and the boxes do not multiply.
-     *
-     * THE BUG THIS EXISTS FOR
-     *
-     * kpiBox built its container selector as `dom_id + ' > .metricInfobox...'`
-     * with no leading '#', which is a valid CSS TYPE selector -- an element
-     * called <siteTrend-metrics> -- so it matched nothing. The remove() before
-     * each rebuild was a silent no-op and every new result set appended ANOTHER
-     * full set of boxes beneath the old ones. Every granularity change, page
-     * change and site change doubled them.
-     *
-     * It went unnoticed because nothing read the boxes; marking one of them is
-     * what made two of them visible.
+     * The chosen metric survives a refetch, and the boxes do not multiply: a
+     * container selector that matched nothing would make the remove() before
+     * each rebuild a no-op, and every new result set would append another full
+     * set of boxes beneath the old ones.
      */
     test('the metric boxes rebuild rather than accumulate', async ({ page }) => {
         const boxes = page.locator('#siteTrend-metrics .owa_metricInfobox');
@@ -245,10 +336,10 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
 
         const before = await boxes.count();
 
-        await page.locator('.owa_chartGranularity').selectOption('month');
+        await page.locator('.owa_chartGranularity').selectOption('yearMonth');
 
         await expect.poll(async () => page.evaluate(
-            () => window.siteTrend.areaChart.xDimension), { timeout: 20_000 }).toBe('month');
+            () => window.siteTrend.areaChart.xDimension), { timeout: 20_000 }).toBe('yearMonth');
 
         // The same boxes, rebuilt -- not a second set under the first.
         await expect(boxes).toHaveCount(before);
@@ -278,24 +369,17 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
 
         const underTrend = await page.evaluate(() => ({
             boxes: document.querySelectorAll('#siteTrend-metrics .owa_metricInfobox').length,
-            sparklines: document.querySelectorAll('#siteTrend-metrics .owa_metricInfobox canvas').length,
+            sparklines: document.querySelectorAll('[data-ui="widget:siteTrend"] [data-ui^="kpi:"] [data-ui="sparkline"]').length,
         }));
 
         expect(underTrend.boxes).toBeGreaterThan(1);
         expect(underTrend.sparklines).toBe(0);
 
         /*
-         * ...and a widget of boxes with no chart above them is untouched.
-         *
-         * `goals`, not `traffic`: traffic used to carry three standalone
-         * metric-boxes widgets counting visits per medium, and it has three
-         * PIES of the same splits now -- the number stated beside the shape of
-         * it was the same fact twice. The goals report's Goal Performance
-         * panel is the remaining standalone one.
+         * ...and a widget of boxes with no chart above them is untouched -- the
+         * seeded custom report's.
          */
-        await page.goto(
-            `?owa_do=base.report&owa_reportId=goals&owa_siteId=${FIXTURE.siteId}&owa_period=last_thirty_days`,
-            { waitUntil: 'networkidle' });
+        await page.goto(await boxesReport(page), { waitUntil: 'networkidle' });
 
         await expect(page.locator('.owa_metricInfobox').first()).toBeVisible({ timeout: 20_000 });
 
@@ -304,12 +388,12 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
 
             document.querySelectorAll('.owa_reportGridItem').forEach((item) => {
 
-                const boxes = item.querySelectorAll('.owa_metricInfobox');
+                const boxes = item.querySelectorAll('[data-ui^="kpi:"]');
 
                 if (boxes.length && !item.querySelector('.owa_areaChart')) {
                     rows.push({
                         boxes: boxes.length,
-                        sparklines: item.querySelectorAll('.owa_metricInfobox canvas').length,
+                        sparklines: item.querySelectorAll('[data-ui^="kpi:"] [data-ui="sparkline"]').length,
                     });
                 }
             });
@@ -325,17 +409,10 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
     });
 
     /**
-     * Every chart that draws more than one thing draws it in the same colours.
-     *
-     * A report shows traffic sources as a pie and the same sources as lines
-     * over time. Two palettes make the reader work out twice which colour is
-     * which, when the colour existed to save them that.
-     *
-     * Ten, because the pie draws up to six slices from what used to be a list
-     * of four -- so its fifth and sixth repeated its first and second -- and a
-     * trend needs seven.
+     * A trend's lines take their colours from OWA.chartColors, ten distinct
+     * colours, so a value has one colour wherever a line draws it.
      */
-    test('the pie and the trend draw from one palette', async ({ page }) => {
+    test('the trend draws from the shared palette', async ({ page }) => {
         const shared = await page.evaluate(() => ({
             palette: window.OWA.chartColors,
             trend: window.siteTrend.areaChart.options.colors,
@@ -344,13 +421,6 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
         expect(shared.palette.length).toBeGreaterThanOrEqual(10);
         expect(new Set(shared.palette).size).toBe(shared.palette.length);
         expect(shared.trend).toEqual(shared.palette);
-
-        // The pie reads the same list. Asserted on a fresh instance rather than
-        // on a rendered chart, because a pie's own options are merged down onto
-        // whatever the widget passed it.
-        const pie = await page.evaluate(() => new window.OWA.pieChart().options.colors);
-
-        expect(pie).toEqual(shared.palette);
     });
 
     /**
@@ -372,6 +442,27 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
      * question and cannot drift from it.
      */
     test('the metric boxes read in the order the query asked for', async ({ page }) => {
+
+        /*
+         * THE SERVER IS MADE TO ANSWER OUT OF ORDER. It answers in query order,
+         * so on its own this fixture would not exercise kpiBox's reordering.
+         * Reversing the aggregates on the way in puts the reordering under
+         * test.
+         */
+        await page.route(/reportQueryAjax/, async (route) => {
+            if (!isReportQuery(route.request()) || !queryOf(route.request()).metrics) {
+                return route.continue();
+            }
+            const response = await route.fetch();
+            const body = await response.json();
+            const aggregates = body && body.data && body.data.aggregates;
+            if (aggregates && typeof aggregates === 'object') {
+                body.data.aggregates = Object.fromEntries(Object.entries(aggregates).reverse());
+            }
+            return route.fulfill({ response, json: body });
+        });
+
+        await openDashboard(page);
 
         await page.waitForSelector('.owa_trendCardMetrics .owa_metricInfobox', { timeout: 20_000 });
 
@@ -408,8 +499,8 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
          * while these two differ.
          */
         expect(state.served,
-            'the server now answers in query order, so this test no longer proves anything -- '
-            + 'pick a widget whose metrics it still reorders')
+            'the served aggregates are in query order, so the reversal above did not reach '
+            + 'the widget and this test proves nothing')
             .not.toEqual(state.asked);
 
         // The consequence that matters: the charted metric is the first box.
@@ -444,12 +535,12 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
         expect(counts.every((t) => /^[\d,]+$/.test(t))).toBe(true);
 
         // A rate: stored as a fraction, labelled as a percentage.
-        const rates = await ticks('bounceRate');
+        const rates = await ticks('engagementRate');
         expect(rates.every((t) => t.endsWith('%'))).toBe(true);
 
         /*
          * ...and starting at zero. flot scales to the data, which is right
-         * until the data is flat: a bounce rate of zero all month gave an axis
+         * until the data is flat: a rate of zero all month gave an axis
          * running -100% to 100%, because a series with no range has none to
          * scale to.
          */
@@ -457,7 +548,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
         expect(rates.some((t) => t.startsWith('-'))).toBe(false);
 
         // A duration: seconds read as a duration, not as a number.
-        const durations = await ticks('visitDuration');
+        const durations = await ticks('averageEngagementTimePerSession');
         expect(durations.every((t) => /^\d+:\d{2}(:\d{2})?$/.test(t))).toBe(true);
 
         /*
@@ -468,127 +559,61 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
          * console line to say why.
          */
         const refused = await page.evaluate(
-            () => window.siteTrend.areaChart.changeMetric('visits'));
+            () => window.siteTrend.areaChart.changeMetric('sessions'));
 
         expect(refused).toBe(false);
 
         // ...and the chart is still the one it was drawing.
         expect(await page.evaluate(() => window.siteTrend.areaChart.chartedMetric()))
-            .toBe('visitDuration');
+            .toBe('averageEngagementTimePerSession');
     });
 
     test('the reporting bundle initializes jQuery 3.6.0 and the OWA namespace', async ({ page }) => {
         const jqv = await page.evaluate(() => window.jQuery && window.jQuery.fn.jquery);
         const owaType = await page.evaluate(() => typeof window.OWA);
-        // Every reporting plugin is jQuery-3.x-clean
-        // (jQuery-UI 1.13.3, Flot 0.8.3, ...), so the
-        // $.browser/$.curCSS compat shim was deleted -- jquery-migrate alone bridges.
+        // Every reporting plugin runs on jQuery 3 as it is (Flot 0.8.3,
+        // chosen 1.8.7, ...), so no compat layer is loaded.
+        const migrate = await page.evaluate(() => window.jQuery && window.jQuery.migrateVersion);
         expect(jqv).toBe('3.6.0');
+        expect(migrate).toBeUndefined();
         expect(owaType).toBe('object');
     });
 
-    test('chosen enhances the report select menus', async ({ page }) => {
-        // The site filter (and period control) are <select>s upgraded by chosen
-        // into .chosen-container widgets (chosen-js 1.8.7 renamed the prefix from
-        // .chzn-* to .chosen-*). If chosen breaks under jQuery 3.x this count
-        // drops and the menus fall back to bare <select>s.
-        const chosen = page.locator('.chosen-container');
-        expect(await chosen.count()).toBeGreaterThanOrEqual(1);
-
-        /*
-         * A VISIBLE one, not the first one.
-         *
-         * Some of these are the constraint builder's dimension picker, which
-         * lives inside a collapsed .builder panel and is hidden until the
-         * Filter control opens it -- so whether .first() happens to be visible
-         * depends on which widget the dashboard draws first. It stopped being
-         * visible when Latest Visits moved to the top: it groups by seven
-         * dimensions, which is past the dimension control's cap, so its only
-         * chosen is the hidden one in its filter.
-         *
-         * What this test is actually about is that chosen ran at all, and one
-         * visible enhanced control says that without depending on the layout.
-         */
-        await expect(chosen.locator('visible=true').first()).toBeVisible();
-    });
-
-    test('chosen widgets are actually STYLED (stylesheet matches the markup)', async ({ page }) => {
-        // Regression guard for a build-artifact clobber that shipped a WORKING but
-        // completely UNSTYLED control. chosen-js 1.8.7's JS emits .chosen-* markup,
-        // but the SOURCE chosen.css was left as the 0.9.6 .chzn-* stylesheet when the
-        // JS was swapped (commit 36fb9d0b hand-edited only the built CSS artifact).
-        // The next `cli.php cmd=build` regenerated the artifact from the stale source,
-        // so the served CSS had ZERO .chosen-* rules -- the widget rendered as a bare
-        // unstyled text list with no dropdown arrow. Existence/visibility (the test
-        // above) still PASSED because the markup was correct; only the applied CSS was
-        // wrong. So assert the stylesheet actually takes effect: the sprite-driven
-        // dropdown arrow paints a background image (the single clearest "the .chosen-*
-        // CSS is present and its sprite resolves" signal).
-        const arrowBg = await page.evaluate(() => {
-            const b = document.querySelector('.chosen-container .chosen-single div b');
-            return b ? getComputedStyle(b).backgroundImage : null;
-        });
-        expect(arrowBg).not.toBeNull();
-        expect(arrowBg).toContain('chosen-sprite');
-    });
-
-    test('the secondary-dimension picker is styled (chosen render regressions)', async ({ page }) => {
-        // The data-table's "Secondary Dimension" control (OWA.dimensionPicker ->
-        // <select.dim-list> enhanced by chosen) rendered as an unstyled text list
-        // after the chosen 0.9.6 -> 1.8.7 migration (build-artifact CSS clobber).
-        // Guard the RENDER: sprite-backed trigger arrow + a grouped, styled
-        // .chosen-drop (not a flat unstyled <select> fallback). The FUNCTIONAL
-        // behavior (pick a dimension -> grid requeries correctly) is asserted in
-        // the next test.
-        const picker = page.locator('[id$="_grid_secondDimensionChooser"] .chosen-container').first();
-        await expect(picker).toBeVisible();
-
-        const arrowBg = await picker.locator('.chosen-single div b').evaluate(
-            (b) => getComputedStyle(b).backgroundImage
-        );
-        expect(arrowBg).toContain('chosen-sprite');
-
-        await picker.click();
-        const drop = picker.locator('.chosen-drop');
-        await expect(drop).toBeVisible();
-        expect(await drop.locator('.chosen-results li.group-result').count()).toBeGreaterThanOrEqual(1);
-    });
-
-    test('jqGrid renders the seeded page rows', async ({ page }) => {
+    test('the grid renders the seeded page rows', async ({ page }) => {
         // At least one grid with exactly the seeded rows. The "top pages" grid
         // has one row per seeded page title.
-        const grids = page.locator('.ui-jqgrid');
+        const grids = page.locator('.owa_gridTable');
         expect(await grids.count()).toBeGreaterThanOrEqual(1);
 
         /*
-         * Scoped to #top-pages, not the whole page.
-         *
-         * Counting every tr.jqgrow on the dashboard only ever matched the
-         * seeded page count because the OTHER grids had nothing to draw --
-         * the fixture attributed no traffic, so #top-referers took the
-         * explorer's empty branch. Now that it has a referral to show, a
-         * page-wide count measures both grids and this read 5 for 4 pages.
+         * Scoped to #top-pages, not the whole page: a page-wide count would
+         * measure the referrers grid too.
          */
-        const rows = page.locator('#top-pages tr.jqgrow');
-        expect(await rows.count()).toBe(FIXTURE.expectedGridRows);
+        const rows = page.locator('#top-pages tr.owa_gridRow');
+        await expect(rows).toHaveCount(FIXTURE.expectedGridRows, { timeout: 20_000 });
 
         /*
-         * By PATH, not by title. Top Content is a grid-card grouped by pagePath
-         * -- one metric against one dimension, which is what a card is -- where
-         * it used to be a grid grouped by pageTitle with the path carried
-         * alongside it and hidden.
+         * By PAGE, not by title. Top Content is a grid-card grouped by
+         * pagePath -- one metric against one dimension, which is what a card
+         * is. The cell also holds the row's Actions button, which is not the
+         * value.
          */
         const cells = await page.evaluate(() =>
-            [...document.querySelectorAll('#top-pages tr.jqgrow td:first-child')]
-                .map((c) => c.innerText.trim())
+            [...document.querySelectorAll('#top-pages tr.owa_gridRow td:first-child')]
+                .map((c) => {
+                    const v = c.cloneNode(true);
+                    v.querySelectorAll('.owa_gridRowActions').forEach((b) => b.remove());
+                    return v.innerText.trim();
+                })
         );
         for (const path of FIXTURE.pagePaths) {
             expect(cells).toContain(path);
         }
         // ...and the metric column renders a figure beside each of them. The
-        // fixture's /about has exactly 2 page views.
+        // fixture's /about has exactly 2 page views. A card shows no share, so
+        // the cell is the figure alone.
         const counts = await page.evaluate(() =>
-            [...document.querySelectorAll('#top-pages tr.jqgrow td:last-child')]
+            [...document.querySelectorAll('#top-pages tr.owa_gridRow td:last-child')]
                 .map((c) => c.innerText.trim())
         );
 
@@ -598,21 +623,17 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
     });
 
     /**
-     * The referrers grid, which had nothing to draw until the fixture
-     * attributed its traffic.
+     * The referrers grid.
      *
      * One row: the grid constrains to medium==referral, and of the four seeded
      * visits exactly one is a referral -- the other three are two organic
      * searches and a direct. So the count is the constraint working.
      *
-     * It shows the referring URL. It used to show referralPageTitle and hide the
-     * url, but that title was only ever filled by fetching the referring page,
-     * which OWA no longer does -- so every row read '(not set)', including the
-     * link text. The column and its dimension are kept and simply stop being
-     * populated; nothing about the schema changed.
+     * It shows the referring URL: referralPageTitle would need the referring
+     * page fetched, which OWA does not do.
      */
-    test('jqGrid renders the seeded referring site', async ({ page }) => {
-        await expect(page.locator('#top-referers tr.jqgrow'))
+    test('the grid renders the seeded referring site', async ({ page }) => {
+        await expect(page.locator('#top-referers tr.owa_gridRow'))
             .toHaveCount(1, { timeout: 20_000 });
 
         await expect(page.locator('#top-referers'))
@@ -622,66 +643,23 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             .not.toContainText('(not set)');
     });
 
-    test('jqGrid header columns align with their data columns', async ({ page }) => {
-        // Regression guard: the jqGrid 3.6.5 -> free-jqgrid swap left
-        // the combined stylesheet's table-layout:auto rules in place. free-jqgrid
-        // sizes columns from a hidden template row and needs table-layout:fixed;
-        // under auto the header and body tables each sized to their own content,
-        // so every column's header cell rendered at a different width than its
-        // data cells. Assert they line up (within a sub-pixel rounding tolerance).
-        const geom = await page.evaluate(() => {
-            const grid = document.querySelector('.ui-jqgrid');
-            if (!grid) return null;
-            const round = (els) => [...els].map((c) => Math.round(c.getBoundingClientRect().width));
-            const hcells = round(grid.querySelectorAll('.ui-jqgrid-htable th'));
-            const brow = grid.querySelector('.ui-jqgrid-btable tr.jqgrow');
-            const bcells = brow ? round(brow.children) : [];
-            return { hcells, bcells };
-        });
-        expect(geom).not.toBeNull();
-        expect(geom.hcells.length).toBeGreaterThan(0);
-        expect(geom.bcells.length).toBe(geom.hcells.length);
-        geom.hcells.forEach((hw, i) => {
-            // 1px tolerance for sub-pixel layout rounding between the two tables.
-            expect(Math.abs(hw - geom.bcells[i])).toBeLessThanOrEqual(1);
-        });
-    });
+    test('no grid on the dashboard scrolls sideways', async ({ page }) => {
+        // A dimension's value wraps rather than widening its table, so at this
+        // width every grid fits its widget.
+        const overflow = await page.evaluate(() =>
+            [...document.querySelectorAll('.owa_gridScroll')].map((el) => el.scrollWidth - el.clientWidth));
 
-    test('jqGrid tables do not overflow their scroll container', async ({ page }) => {
-        // Regression guard: free-jqgrid sizes the grid tables to fill
-        // their scroll containers (.ui-jqgrid-bdiv / -hdiv) exactly, but the tables
-        // inherited the browser-default border-collapse:separate; border-spacing:2px.
-        // Fixed layout then adds (columns + 1) * 2px past the container, so every
-        // grid overflowed by a few pixels and showed a small horizontal scrollbar.
-        // Collapsing border-spacing to 0 removes it. Assert no grid's body or header
-        // div scrolls horizontally.
-        const overflow = await page.evaluate(() => {
-            return [...document.querySelectorAll('.ui-jqgrid')].map((grid) => {
-                const bdiv = grid.querySelector('.ui-jqgrid-bdiv');
-                const hdiv = grid.querySelector('.ui-jqgrid-hdiv');
-                return {
-                    bdiv: bdiv ? bdiv.scrollWidth - bdiv.clientWidth : 0,
-                    hdiv: hdiv ? hdiv.scrollWidth - hdiv.clientWidth : 0,
-                };
-            });
-        });
         expect(overflow.length).toBeGreaterThan(0);
-        overflow.forEach((o) => {
-            expect(o.bdiv).toBeLessThanOrEqual(0);
-            expect(o.hdiv).toBeLessThanOrEqual(0);
-        });
+        overflow.forEach((o) => expect(o).toBeLessThanOrEqual(0));
     });
 
     test('Flot paints the chart canvases', async ({ page }) => {
         // Flot draws each chart as a <canvas class="flot-base"> plus a
         // "flot-overlay" sibling inside an OWA chart container. (Flot 0.8 renamed
         // these from 0.7's bare "base"/"overlay".)
-        // Assert the area chart and at least one pie chart painted (base+overlay
-        // pair each).
+        // Assert the area chart painted (a base+overlay pair).
         const areaCanvases = page.locator('.owa_areaChart canvas');
-        const pieCanvases = page.locator('.owa_pieChart canvas');
         expect(await areaCanvases.count()).toBeGreaterThanOrEqual(2);
-        expect(await pieCanvases.count()).toBeGreaterThanOrEqual(2);
 
         // A painted Flot canvas has non-zero pixel dimensions.
         const dims = await page.evaluate(() => {
@@ -693,272 +671,174 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
         expect(dims.h).toBeGreaterThan(0);
     });
 
-    test('Flot pie is drawn centered, not collapsed into a corner wedge', async ({ page }) => {
-        // Regression guard: jQuery 3.x returns undefined (not null) from $().width()
-        // on an EMPTY set, so a Flot pie plugin that reads the legend width without
-        // a guard gets undefined -> centerLeft NaN -> the pie origin translates to
-        // (0,0) and each pie draws as a quarter wedge in the top-left corner. OWA
-        // hand-patched Flot 0.7's pie with `|| 0`; jquery.flot 0.8.3 ships that
-        // guard upstream, so this now pins the 0.8.3 behavior.
-        // Sample the base canvas: a correctly centered pie has painted
-        // (non-transparent) pixels at its center; a corner wedge leaves the center
-        // empty. Also require the corner itself NOT be the only painted region.
-        const probe = await page.evaluate(() => {
-            const c = document.querySelector('.owa_pieChart canvas.flot-base');
-            if (!c) return null;
-            const ctx = c.getContext('2d');
-            const at = (x, y) => ctx.getImageData(x, y, 1, 1).data[3]; // alpha
-            const cx = Math.floor(c.width / 2), cy = Math.floor(c.height / 2);
-            return {
-                center: at(cx, cy),
-                // A ring of points around the center; a full pie paints most of them.
-                ring: [
-                    at(cx + 30, cy), at(cx - 30, cy),
-                    at(cx, cy + 30), at(cx, cy - 30),
-                ],
-            };
-        });
-        expect(probe).not.toBeNull();
-        // Pie fills its own center.
-        expect(probe.center).toBeGreaterThan(0);
-        // And extends outward around it (not a corner sliver).
-        expect(probe.ring.filter((a) => a > 0).length).toBeGreaterThanOrEqual(3);
-    });
-
-    test('sparkline paints kpi-box canvases', async ({ page }) => {
-        // OWA renders each sparkline into <p class="sparkline">; jquery-sparkline
-        // 2.4.0 (the jQuery-3.x-clean replacement for the vendored 1.2.1) draws a
-        // <canvas> inside it. Assert at least one sparkline painted a canvas.
-        //
-        // NOT on the dashboard any more. Its only boxes are the ones under the
-        // trend, and those deliberately draw no sparkline -- the chart above
-        // them already shows the shape over time. `goals` has a metric-boxes
-        // widget with no chart above it, which is where sparklines still
-        // belong and so where the library can still be pinned. (It was
-        // `traffic`; that report's standalone boxes became pies.)
+    /**
+     * A trend of one day is drawn by hour, on a 12-hour clock, and today's
+     * line stops at the hour it is now on an axis that runs to 11pm. Today
+     * because the seeded visits are on other days: an empty day is still
+     * drawn over its hours, as zeroes.
+     */
+    test('a one-day trend is drawn by hour', async ({ page }) => {
         await page.goto(
-            `?owa_do=base.report&owa_reportId=goals&owa_siteId=${FIXTURE.siteId}&owa_period=last_thirty_days`,
+            `?owa_do=base.report&owa_reportId=dashboard&owa_siteId=${FIXTURE.siteId}&owa_period=today`,
             { waitUntil: 'networkidle' });
 
-        const sparkCanvases = page.locator('p.sparkline canvas');
+        await expect.poll(async () => page.evaluate(
+            () => !!(window.siteTrend && window.siteTrend.areaChart && window.siteTrend.areaChart.dataseries)),
+            { timeout: 20_000 }).toBe(true);
 
-        await expect(sparkCanvases.first()).toBeAttached({ timeout: 20_000 });
-        expect(await sparkCanvases.count()).toBeGreaterThanOrEqual(1);
-
-        const dims = await page.evaluate(() => {
-            const c = document.querySelector('p.sparkline canvas');
-            return c ? { w: c.width, h: c.height } : null;
+        const drawn = await page.evaluate(() => {
+            const chart = window.siteTrend.areaChart;
+            const xs = chart.dataseries[0].data.map((p) => p[0]);
+            return {
+                url: decodeURIComponent(window.siteTrend.resultSet.self),
+                x: chart.xDimension,
+                hours: xs.map((t) => new Date(t).getUTCHours()),
+                now: String(window.siteTrend.resultSet.timePeriod.currentHour),
+                axis: [chart.flotOptions.xaxis.min, chart.flotOptions.xaxis.max]
+                    .map((t) => new Date(t).getUTCHours()),
+                labels: Array.from(document.querySelectorAll('#trend-chart .flot-x-axis .flot-tick-label'))
+                    .map((l) => l.textContent.trim()),
+                options: Array.from(document.querySelectorAll('#trend-chart .owa_chartGranularity option'))
+                    .map((o) => o.value),
+            };
         });
-        expect(dims).not.toBeNull();
-        expect(dims.w).toBeGreaterThan(0);
-        expect(dims.h).toBeGreaterThan(0);
+
+        expect(drawn.x).toBe('dateHour');
+        expect(drawn.url).toContain('dimensions=dateHour');
+        expect(drawn.url).toContain('sort=dateHour');
+
+        // Midnight to the hour it is now, one point each.
+        const nowHour = Number(drawn.now.substring(8, 10));
+        expect(drawn.hours).toEqual(Array.from({ length: nowHour + 1 }, (_, h) => h));
+
+        // The axis is the whole day, whatever hour it is.
+        expect(drawn.axis).toEqual([0, 23]);
+
+        expect(drawn.labels[0]).toBe('12am');
+        expect(drawn.labels.every((l) => /^\d{1,2}(am|pm)$/.test(l))).toBe(true);
+
+        expect(drawn.options).toEqual(['dateHour', 'date', 'yearMonth']);
     });
 
-    test('jQuery-UI initializes the datepicker and button widgets', async ({ page }) => {
-        // Pins the jQuery-UI 1.13.3 widget surface so a regression in
-        // datepicker/button (the widgets OWA actually uses on the dashboard) fails
-        // loudly. The date range control is two jQuery-UI datepickers; OWA also
-        // enhances several .ui-button controls (paging, filter builder).
-        const startInput = page.locator('#owa_report-datepicker-start');
-        await expect(startInput).toHaveClass(/hasDatepicker/);
-        expect(await page.locator('.ui-button').count()).toBeGreaterThanOrEqual(1);
-    });
+    /*
+     * Each standalone box draws its metric as a line, an image named by the
+     * series' range. NOT on the dashboard: its only boxes are the ones under
+     * the trend, which draw none, so this is the seeded custom report's.
+     */
+    test('a standalone metric box draws its sparkline, named by its range', async ({ page }) => {
+        await page.goto(await boxesReport(page), { waitUntil: 'networkidle' });
 
-    test('jQuery-UI datepicker renders a calendar when the period control opens', async ({ page }) => {
-        // Init alone can pass while the widget is broken at runtime (this is how
-        // the $.curCSS regression slipped past the load probe). OWA's date range
-        // is two INLINE jQuery-UI datepickers (rendered into <div> elements) that
-        // live hidden inside #owa_reportPeriodFiltersContainer until the user
-        // clicks the period label to reveal them. Open it and assert the calendar
-        // grid actually painted -- exercising the widget's runtime render (and,
-        // incidentally, the jQote2 template that builds the period control).
-        await page.locator('#owa_reportPeriodLabelContainer').click();
-        const startCal = page.locator('#owa_report-datepicker-start');
-        await expect(startCal).toBeVisible();
-        // A rendered inline datepicker has clickable day cells.
-        expect(await startCal.locator('a.ui-state-default').count()).toBeGreaterThanOrEqual(1);
-    });
+        const line = page.locator('[data-ui^="kpi:"]').first()
+            .getByRole('img', { name: /^Trend: lowest [\d,.]+, highest [\d,.]+$/ });
 
-    test('jQuery-UI controlgroup enhances the auto-refresh control', async ({ page }) => {
-        // owa.report.createAutoRefreshControl() wraps the On/Off radios in
-        // `.autoRefreshControl > .buttons` and enhances them. The 1.8.12 -> 1.13.3
-        // upgrade replaced the deprecated buttonset() with controlgroup(): the
-        // container becomes .ui-controlgroup and each radio is enhanced (via
-        // checkboxradio) into a .ui-button. Pin the post-upgrade DOM.
-        const group = page.locator('.autoRefreshControl .buttons.ui-controlgroup');
-        await expect(group.first()).toBeVisible();
-        expect(await group.locator('.ui-button').count()).toBeGreaterThanOrEqual(2);
-        // It must render as a clean On/Off SWITCH, not radios: 1.13's checkboxradio
-        // defaults to icon:true (a radio-dot span); the source pre-enhances with
-        // icon:false so no .ui-checkboxradio-icon is present. See the report-page
-        // 'Live View toggle renders as a switch' test for the full rationale.
-        expect(await group.first().locator('.ui-checkboxradio-icon').count()).toBe(0);
-    });
+        await expect(line).toBeVisible({ timeout: 20_000 });
 
-    test('the filter builder opens as a modal with pill controls', async ({ page }) => {
-        /*
-         * The builder is a DIALOG now, not a panel inside the bar.
-         *
-         * A filter row is wider than a quarter-row widget, so every in-flow
-         * position for it was a choice about which edge of the card to
-         * overflow. A dialog has no parent to overflow. That move is also why
-         * this test can no longer look for `.constraintPickerContainer >
-         * .builder`: jQuery UI lifts the element out of that container.
-         *
-         * The operator picker is chosen, not jQuery-UI selectmenu. It was the
-         * odd one out -- a square selectmenu between a rounded chosen pill and
-         * a bare input, three shapes for three parts of one sentence.
-         */
-        const toggle = page.locator('.constraintPickerContainer > .toggle-button').first();
-        await expect(toggle).toBeVisible();
+        // The size the boxes have always drawn it at.
+        const box = await line.boundingBox();
+        expect(box && Math.round(box.width)).toBe(100);
+        expect(box && Math.round(box.height)).toBe(20);
 
-        // The toggle is an ICON, not a jQuery-UI button -- it carries no label
-        // and no dropdown triangle, because it sits beside the dimension
-        // pickers and a second labelled box there reads as another dimension.
-        await expect(toggle).toHaveClass(/owa_filterToggle/);
-        await expect(toggle).not.toHaveClass(/ui-button/);
-        await expect(toggle.locator('i.fa-filter')).toHaveCount(1);
-        await expect(toggle).toHaveText('');
-
-        /*
-         * ...at the size every other icon on the page is. It computed to 10px
-         * for a while: `.explorerTopControls .controlItem span` is (0,2,1) and
-         * the rule meant to set it was (0,2,0), so the bar's text size won and
-         * the funnel rendered at half the size of the nav's icons beside it.
-         */
-        await expect(toggle).toHaveCSS('font-size', '16px');
-
-        await toggle.click();
-
-        const dialog = page.locator('.owa_filterDialogFrame:visible').first();
-        await expect(dialog).toBeVisible();
-
-        /*
-         * INSIDE .owa, which is load-bearing rather than cosmetic. jQuery UI
-         * appends a dialog to <body> by default, and every rule styling what is
-         * in here is written `.owa .owa_...` -- a lifted dialog matches none of
-         * them, which is exactly how both report-builder modals once shipped
-         * with browser defaults.
-         */
-        await expect(dialog.locator('xpath=ancestor::*[contains(@class,"owa")][1]'))
-            .toHaveCount(1);
-
-        /*
-         * ONE action button at the foot, and a plus per row.
-         *
-         * There used to be "+ Add Filter" beside Apply, which read as a choice
-         * between two ways of finishing when only one of them finishes
-         * anything. Growing the filter is part of writing it, so the plus sits
-         * in the row it grows from.
-         */
-        await expect(dialog.locator('.add-button')).toHaveCount(0);
-        await expect(dialog.locator('.apply-button')).toBeVisible();
-        await expect(dialog.locator('li.constraintRow .constraintAddButton')).toHaveCount(1);
-
-        /*
-         * ...and Apply does not look like the pills it sits under. It was the
-         * same shape and height as the three selects above it, which made the
-         * one control that commits look like a fourth thing to pick from.
-         */
-        const applyBox = await dialog.locator('.apply-button')
-            .evaluate((el) => Math.round(el.getBoundingClientRect().height));
-        const pillBox = await dialog.locator('.constraintOperatorPicker .chosen-single')
-            .evaluate((el) => Math.round(el.getBoundingClientRect().height));
-
-        expect(applyBox).toBeGreaterThan(pillBox + 6);
-
-        // The plus grows the list, directly below the row it was pressed on.
-        await dialog.locator('li.constraintRow').first().locator('.constraintAddButton').click();
-        await expect(dialog.locator('li.constraintRow')).toHaveCount(2);
-
-        /*
-         * Both select controls are chosen, and there is no selectmenu left.
-         * A row has two: the dimension and the operator.
-         */
-        await expect(dialog.locator('.constraintRow').first().locator('.chosen-container'))
-            .toHaveCount(2);
-        await expect(dialog.locator('span.ui-selectmenu-button')).toHaveCount(0);
-
-        // The native <select> is hidden once chosen takes over -- and it stays
-        // in the DOM, which is what the apply handler reads.
-        const selectDisplay = await dialog.evaluate((d) => {
-            const sel = d.querySelector('select.operator-list');
-            return sel ? getComputedStyle(sel).display : null;
+        // A line was drawn, inside the box, in the stylesheet's colour.
+        const drawn = await line.evaluate((svg) => {
+            const path = svg.querySelector('[data-ui="sparkline-line"]');
+            const b = path.getBBox();
+            return {
+                d: path.getAttribute('d'),
+                inside: b.x >= 0 && b.y >= 0 && b.x + b.width <= 100 && b.y + b.height <= 20,
+                stroke: getComputedStyle(path).stroke,
+            };
         });
-        expect(selectDisplay).toBe('none');
+        expect(drawn.d).toMatch(/^M[\d.]+ [\d.]+( L[\d.]+ [\d.]+)+/);
+        expect(drawn.inside).toBe(true);
+        expect(drawn.stroke).toBe('rgb(0, 0, 255)');
     });
 
-    test("the filter builder's dimension picker opens at full width with a dimension list", async ({ page }) => {
-        // Regression guard (chosen 0.9.6 -> 1.8.7): the filter/constraint builder's
-        // dimension picker (OWA.dimensionPicker -> <select.dim-list> enhanced by
-        // chosen, INSIDE each constraint row) rendered as a ~2px-wide sliver -- the
-        // dimension list was there but unusable. Root cause: the builder creates its
-        // rows while its .builder is display:none, and chosen-js 1.x sizes its
-        // container from the <select>'s offsetWidth AT ENHANCEMENT TIME (0 when
-        // hidden). chosen 0.9.x read the CSS width, so this only broke on the upgrade.
-        // Fix: pass an explicit width:'150px' to .chosen(). Unlike the secondary-
-        // dimension picker (created visible), THIS one is created hidden -- so it is
-        // the specific case that regressed. Assert it opens at a real, usable width.
-        await page.locator('.constraintPickerContainer > .toggle-button').first().click();
-
-        // The builder is a dialog, so it is addressed as one -- see the modal
-        // test above.
-        const builder = page.locator('.owa_filterDialogFrame:visible').first();
-        await expect(builder).toBeVisible();
-
-        const dimChosen = builder.locator('.constraintDimensionPicker .chosen-container').first();
-        await expect(dimChosen).toBeVisible();
-        /*
-         * The enhanced container must be a real width, not the collapsed sliver.
-         *
-         * Not 150 any more: the pill is CONTENT-sized now (the filter rows share
-         * the bar's pill styling, which is `width: auto`), so it is as wide as
-         * "Select..." rather than as wide as the explicit width chosen was given.
-         * That does not bring the sliver back -- the width comes from CSS laying
-         * out the text, not from chosen measuring a hidden <select> -- but it does
-         * mean the number to assert is "wider than a caret", not a fixed size.
-         */
-        const contWidth = await dimChosen.evaluate((el) => Math.round(el.getBoundingClientRect().width));
-        expect(contWidth).toBeGreaterThanOrEqual(50);
-
-        // Open the dropdown and assert the dimension list is present, grouped, and
-        // painted at the same usable width (chosen sizes .chosen-drop off the container).
-        await dimChosen.locator('.chosen-single').click();
-        const drop = dimChosen.locator('.chosen-drop');
-        await expect(drop).toBeVisible();
-        const dropWidth = await drop.evaluate((el) => Math.round(el.getBoundingClientRect().width));
-        expect(dropWidth).toBeGreaterThanOrEqual(100);
-        expect(await drop.locator('.chosen-results li.active-result').count()).toBeGreaterThanOrEqual(2);
-        expect(await drop.locator('.chosen-results li.group-result').count()).toBeGreaterThanOrEqual(1);
+    test('the period picker opens with the presets and a calendar', async ({ page }) => {
+        // The period picker is OWA's own (owa.periodpicker.js), handed its
+        // presets by the server. Open it and check both halves drew.
+        await page.locator('.owa_periodTrigger').click();
+        const panel = page.locator('.owa_periodPanel');
+        await expect(panel).toBeVisible();
+        expect(await panel.locator('.owa_periodList button[data-act="preset"]').count()).toBeGreaterThanOrEqual(13);
+        expect(await panel.locator('.owa_periodDay').count()).toBeGreaterThan(27);
     });
 
-    test('chosen keeps the native select in sync with the selected operator', async ({ page }) => {
-        // Runtime guard (not just render): the constraint-apply path reads the
-        // chosen operator (owa.resultSetExplorer.js ~1638). Neither the old Nagel
-        // selectmenu fork nor chosen offers a "read the widget" method -- both keep
-        // the native <select> in sync, which is what the code reads with .val().
-        // The widget changed from selectmenu to chosen; this contract did not.
-        // Pin that contract: the select carries a non-empty value.
-        await page.locator('.constraintPickerContainer .toggle-button').first().click();
-        const value = await page.evaluate(() => {
-            const sel = jQuery('select.operator-list').first();
-            return sel.length ? sel.val() : null;
+    test('a preset applies through the URL and the picker reopens on it', async ({ page }) => {
+        await page.locator('.owa_periodTrigger').click();
+        await page.locator('.owa_periodList button', { hasText: 'Last 28 days' }).click();
+        await page.locator('.owa_periodFoot [data-act="apply"]').click();
+
+        await page.waitForURL(/period=last_28_days/);
+        await expect(page.locator('.owa_periodBadge')).toHaveText('Last 28 days');
+    });
+
+    test('Compare adds a comparison to the URL and to the button', async ({ page }) => {
+        await page.locator('.owa_periodTrigger').click();
+        await page.locator('.owa_periodLeft .owa_periodSwitch').click();
+        await page.locator('.owa_periodList .owa_periodCmpSelect').selectOption('previous_year');
+        await page.locator('.owa_periodFoot [data-act="apply"]').click();
+
+        await page.waitForURL(/compare=previous_year/);
+        await expect(page.locator('.owa_periodTriggerCompare')).toContainText('Compare:');
+    });
+
+    test('an old link to a retired period opens on the default period', async ({ page }) => {
+        const url = new URL(page.url());
+        url.searchParams.set('owa_period', 'same_month_last_year');
+        await page.goto(url.toString(), { waitUntil: 'networkidle' });
+
+        await expect(page.locator('.owa_periodTrigger')).toBeVisible();
+        await expect(page.locator('.owa_periodBadge')).not.toHaveCount(0);
+    });
+
+    test('a compared report puts the change under each metric box and a second line on the trend', async ({ page }) => {
+        const url = new URL(page.url());
+        url.searchParams.set('owa_compare', 'previous_period');
+        await page.goto(url.toString(), { waitUntil: 'networkidle' });
+
+        const lines = page.locator('.owa_metricInfoboxCompare');
+        await expect(lines.first()).toBeVisible();
+        // The change alone: the dates are in its title.
+        await expect(lines.first()).toHaveText(/^(▲ |▼ )?\d+\.\d%$|^—$/);
+        await expect(lines.first()).toHaveAttribute('title', /\d{4}: /);
+        expect(await lines.count()).toEqual(await page.locator('.owa_metricInfobox').count());
+        // The size of the box's label, not a footnote's.
+        expect(await lines.first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(13);
+
+        // The compared line is the same metric, so it is no entry in the legend.
+        await expect(page.locator('.owa_chartLegend').first()).not.toContainText('Compared');
+        // A key names the two periods instead: the period solid, the comparison dashed.
+        await expect(page.locator('.owa_chartKey .owa_chartKeyPeriod').first()).toBeVisible();
+        // Named as the picker names them; the dates are in the title.
+        await expect(page.locator('.owa_chartKey .owa_chartKeyCompare').first()).toHaveText('Previous period');
+        await expect(page.locator('.owa_chartKey .owa_chartKeyCompare').first()).toHaveAttribute('title', /\d{4}$/);
+
+        // A label that wraps does not push its number below the rest of the row.
+        const row = page.locator('.metricInfoboxesContainer').first();
+        await row.locator('.owa_metricInfobox').first().evaluate((box) => {
+            box.style.flex = '0 0 120px';
+            box.style.minWidth = '0';
+            box.querySelector('.owa_metricInfoboxLabel').textContent = 'A metric name long enough to wrap';
         });
-        // Default selection is the first operator ("==" Exactly Matching).
-        expect(value).not.toBeNull();
-        expect(typeof value).toBe('string');
-        expect(value.length).toBeGreaterThan(0);
+        const tops = await row.locator('.owa_metricInfobox').evaluateAll((boxes) => {
+            const firstTop = boxes[0].getBoundingClientRect().top;
+            return boxes
+                .filter((b) => Math.abs(b.getBoundingClientRect().top - firstTop) < 2)   // the first line of boxes
+                .map((b) => Math.round(b.querySelector('.owa_metricInfoboxLargeNumber').getBoundingClientRect().top));
+        });
+        expect(tops.length).toBeGreaterThan(1);
+        expect(new Set(tops).size).toBe(1);
     });
 
     test('server-rendered images resolve to public/, not the denied module tree', async ({ page }) => {
-        // Regression: makeImageLink() (owa_template.php) emits the <img> src for
-        // server-rendered images (the header logo, browser/referral/document icons,
-        // etc.). It must resolve against images_url (the public/ asset tree the build
-        // copies base/i/ into), NOT modules_url -- the deny-all .htaccess blocks the
-        // whole modules/ tree, so a modules/base/i/... src is a broken (403) image.
-        // The header logo is rendered via makeImageLink on every admin page, so it is
-        // a reliable anchor. NOTE: probing the static URLs directly (access-hardening
-        // spec) does NOT catch this -- only asserting the emitted src does.
+        // makeImageLink() emits the <img> src for server-rendered images (the header
+        // logo, browser/referral/document icons, etc.). It must resolve against
+        // images_url (the public/ asset tree the build copies base/i/ into), NOT
+        // modules_url -- the deny-all .htaccess blocks the whole modules/ tree, so a
+        // modules/base/i/... src is a broken (403) image. The header logo is rendered
+        // via makeImageLink on every admin page, so it is a reliable anchor. Probing the
+        // static URLs directly (access-hardening spec) does NOT catch this -- only
+        // asserting the emitted src does.
         const logo = page.locator('.owa_logo img').first();
         await expect(logo).toBeVisible();
 
@@ -982,11 +862,9 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
  *
  * Two things only exist here, not on the dashboard:
  *
- *  1. The jQuery-UI `tabs` widget (owa.report.createTabs -> #report-tabs.ui-tabs).
- *     The 1.8.12 -> 1.13.3 upgrade migrated tabs({show:fn}) to the `activate`
- *     event (the old `show` option was removed in 1.9) plus an explicit initial
- *     selectTab() call (activate does not fire on init the way show did), so we
- *     pin the rendered tab UI.
+ *  1. The metric-set tabs (owa.report.createTabs -> OWA.tabs). The selected
+ *     set's widgets load when the tabs are built, so we pin the rendered tab UI
+ *     and the grid that loading draws.
  *  2. A deterministic single-row grid: all 8 seeded pageviews use a Chrome UA, so
  *     the Browser Types grid is exactly ONE "Chrome" row. That determinism is what
  *     lets the FUNCTIONAL secondary-dimension / filter tests below assert real
@@ -1007,21 +885,214 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
         await openReport(page);
     });
 
-    test('jQuery-UI tabs build the tabbed report layout', async ({ page }) => {
-        // openReport already waited for #report-tabs.ui-tabs, so the widget built.
-        // Assert the full tab structure: the widget container, the generated nav
-        // list with at least one labeled tab, and the active tab panel.
-        const tabs = page.locator('#report-tabs.ui-tabs');
-        await expect(tabs).toBeVisible();
+    test('the trend draws a line for each of the top rows of the grid', async ({ page }) => {
+        // Every seeded page view is Chrome: the grid's one row, and the chart's one line over the total.
+        const legend = page.locator('.owa_chartLegend').first();
+        await expect(legend).toContainText('Total');
+        await expect(legend).toContainText('Chrome');
 
-        const navTabs = tabs.locator('.report-tabs-nav-list li a');
-        expect(await navTabs.count()).toBeGreaterThanOrEqual(1);
+        // A trend, not a card: its total is a filled area under the lines.
+        const fill = await page.evaluate(() => {
+            const trend = Object.values(window).find((o) => o && o.areaChart && o.areaChart.dom_id === 'site_usage_trend-chart');
+            return trend.areaChart.dataseries[0].lines.fill;
+        });
+        expect(fill).toBe(true);
+
+        // A title over it says so, with the day/month control across from it.
+        const head = page.locator('.owa_chartHead').first();
+        await expect(head.locator('.owa_chartTitle')).toHaveText(/^.+ by Browser over time$/);
+        await expect(head.locator('.owa_chartGranularity')).toBeVisible();
+        expect((await page.locator('.owa_areaChart').first().boundingBox()).height).toBeGreaterThanOrEqual(250);
+    });
+
+    test('the charted metric and the grid\'s sort are one choice', async ({ page }) => {
+        const boxes = page.locator('.owa_metricInfobox');
+        const grid = page.locator('.owa_gridTable').first();
+        const metrics = await grid.locator('thead th.owa_gridMetric').evaluateAll((ths) => ths.map((th) => th.dataset.column));
+        // A box the grid also has a column for, and not the one charted now.
+        const pick = await boxes.evaluateAll((els, cols) => {
+            const el = els.find((e) => !e.classList.contains('owa_metricInfoboxCharted') && cols.includes(e.dataset.metric));
+            return el ? el.dataset.metric : null;
+        }, metrics);
+        expect(pick, 'a second metric that is both a box and a grid column').toBeTruthy();
+
+        // A box sorts the grid by its metric, largest first.
+        await page.locator(`.owa_metricInfobox[data-metric="${pick}"]`).first().click();
+        await expect(grid.locator(`thead th[data-column="${pick}"]`)).toHaveAttribute('aria-sort', 'descending');
+
+        // Sorting the grid by another metric charts that one.
+        const back = metrics.find((m) => m !== pick);
+        // A heading with a description sorts from its arrow; one without, from its name.
+        const backHead = grid.locator(`thead th[data-column="${back}"]`);
+        const backArrow = backHead.getByRole('button', { name: /^Sort by / });
+        await backHead.hover();
+        await ((await backArrow.count()) ? backArrow : backHead.getByRole('button').first()).click();
+        await expect(grid.locator(`thead th[data-column="${back}"]`)).toHaveAttribute('aria-sort', 'descending');
+        await expect(page.locator(`.owa_metricInfobox[data-metric="${back}"]`).first()).toHaveClass(/owa_metricInfoboxCharted/);
+    });
+
+    test('anywhere over the plot, the nearest day is active and the tooltip follows the pointer', async ({ page }) => {
+        const area = page.locator('.owa_areaChart').first();
+        await expect(page.locator('.owa_chartLegend').first()).toContainText('Chrome');
+        const box = await area.boundingBox();
+
+        // High in the plot, away from every line.
+        await page.mouse.move(box.x + box.width * 0.5, box.y + 20);
+        const tip = page.locator('#tooltip');
+        await expect(tip).toBeVisible();
+        await expect(tip.locator('.owa_chartTip tr').first()).toContainText('Total');
+        const first = await tip.boundingBox();
+        const active = () => tip.locator('.owa_chartTipHead').textContent();
+        const dayA = await active();
+
+        // Further along: the tooltip moved with the pointer and names another day.
+        await page.mouse.move(box.x + box.width * 0.9, box.y + 20);
+        await expect.poll(active).not.toBe(dayA);
+        expect((await tip.boundingBox()).x).not.toBe(first.x);
+
+        // Out of the plot: gone.
+        await page.mouse.move(box.x + box.width * 0.5, box.y - 40);
+        await expect(tip).toHaveCount(0);
+    });
+
+    test('the tooltip of the first point is not under the side nav', async ({ page }) => {
+        const area = page.locator('.owa_areaChart').first();
+        await expect(page.locator('.owa_chartLegend').first()).toContainText('Chrome');
+
+        const at = await area.evaluate((el) => {
+            const plot = window.jQuery(el).data('plot');
+            const total = plot.getData()[0];
+            const first = total.data[0];
+            const o = plot.pointOffset({ x: first[0], y: first[1] });
+            const box = el.getBoundingClientRect();
+            return { x: box.left + o.left, y: box.top + o.top };
+        });
+        await page.mouse.move(at.x, at.y);
+
+        const tip = page.locator('#tooltip');
+        await expect(tip).toBeVisible();
+        const b = await tip.boundingBox();
+        // Right of the point, so inside the chart's own column, clear of the nav to its left.
+        expect(b.x).toBeGreaterThan(at.x);
+        // Below it.
+        expect(b.y).toBeGreaterThan(at.y);
+        expect(b.x).toBeGreaterThanOrEqual((await area.boundingBox()).x);
+    });
+
+    test('compared, the tooltip of the last point stays inside the window', async ({ page }) => {
+        const url = new URL(page.url());
+        url.searchParams.set('owa_compare', 'previous_period');
+        await page.goto(url.toString(), { waitUntil: 'networkidle' });
+
+        const area = page.locator('.owa_areaChart').first();
+        await expect(page.locator('.owa_chartLegend').first()).toContainText('Chrome');
+
+        const at = await area.evaluate((el) => {
+            const plot = window.jQuery(el).data('plot');
+            const total = plot.getData().find((s) => !s.isCompare);
+            const last = total.data[total.data.length - 1];
+            const o = plot.pointOffset({ x: last[0], y: last[1] });
+            const box = el.getBoundingClientRect();
+            return { x: box.left + o.left, y: box.top + o.top };
+        });
+        const yMax = () => area.evaluate((el) => window.jQuery(el).data('plot').getAxes().yaxis.max);
+        const before = await yMax();
+
+        await page.mouse.move(at.x, at.y);
+
+        const tip = page.locator('#tooltip');
+        await expect(tip).toBeVisible();
+        await expect(tip.locator('.owa_chartTipHead')).toContainText(' vs ');
+        // Each line's value on the compared day, beside its own.
+        await expect(tip.locator('tr').first().locator('td.owa_chartTipWas')).toHaveText(/^[\d,.]+$|^—$/);
+        const b = await tip.boundingBox();
+        const width = page.viewportSize().width;
+        expect(b.x).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width).toBeLessThanOrEqual(width);
+        // Flipped to the pointer's left, not over it.
+        expect(b.x + b.width).toBeLessThan(at.x);
+
+        // The hovered line's comparison is drawn now; the y axis was already scaled to it.
+        expect(await yMax()).toBe(before);
+    });
+
+    test('compared, each metric cell shows its change under the value', async ({ page }) => {
+        const url = new URL(page.url());
+        url.searchParams.set('owa_compare', 'previous_period');
+        await page.goto(url.toString(), { waitUntil: 'networkidle' });
+
+        const metricCells = page.locator('.owa_gridTable tbody td.owa_gridMetric, .owa_gridTable tbody tr:not(.owa_gridTotal) td[data-column]').filter({ has: page.locator('.owa_gridChange') });
+        await expect(metricCells.first()).toBeVisible();
+
+        const change = page.locator('.owa_gridTable .owa_gridChange').first();
+        await expect(change).toHaveAttribute('title', /\d{4}: /);
+        expect(await change.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12);
+    });
+
+    test('a dimension heading opens its sorts, and the field chooser on the groups', async ({ page }) => {
+        const pick = page.locator('.owa_gridDimButton').first();
+
+        await expect(pick).toHaveText('Browser');
+        await pick.click();
+
+        const pop = page.locator('.owa_gridPop');
+
+        await expect(pop).toBeVisible();
+        await expect(pick).toHaveAttribute('aria-expanded', 'true');
+        await expect(pop.getByRole('button', { name: 'Sort A to Z' })).toBeVisible();
+
+        const field = pop.locator('.owa_gridFilterField');
+
+        await expect(field).toBeFocused();
+        await expect(field).toHaveText('Browser');
+        await field.click();
+
+        const chooser = fieldChooser(page);
+
+        await expect(chooser).toBeVisible();
+        expect(await chooser.locator('[role="option"][data-key^="g:"]').count()).toBeGreaterThanOrEqual(2);
+
+        // The chooser is in the window, however near the foot of it the heading is.
+        const box = await chooser.boundingBox();
+        expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize().height);
+
+        // Escape closes the chooser, then the popover.
+        await page.keyboard.press('Escape');
+        await expect(chooser).toHaveCount(0);
+        await expect(field).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(pop).toHaveCount(0);
+        await expect(pick).toBeFocused();
+    });
+
+    test('the metric sets are tabs over the panels they show', async ({ page }) => {
+        // openReport already waited for the tab list.
+        const list = page.getByRole('tablist', { name: 'Metrics' });
+        await expect(list).toBeVisible();
+
+        const tabs = list.getByRole('tab');
+        expect(await tabs.count()).toBeGreaterThanOrEqual(2);
         // Tab labels come from OWA.report.tab config; the first is non-empty.
-        expect((await navTabs.first().innerText()).trim().length).toBeGreaterThan(0);
+        expect((await tabs.first().innerText()).trim().length).toBeGreaterThan(0);
 
-        // The active tab's panel is shown and carries the grid (createTabs' initial
-        // selectTab() calls tab.load(), which builds a result-set explorer grid).
-        await expect(page.locator('tr.jqgrow').first()).toBeVisible();
+        // The first is selected, and its panel alone is shown -- carrying the
+        // grid that selecting it loaded (tab.load() builds the explorers).
+        await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByRole('tabpanel')).toHaveCount(1);
+        await expect(page.getByRole('tabpanel').locator('[data-ui="grid-row"]').first()).toBeVisible();
+
+        // The arrow key selects the next set and shows its panel instead.
+        await tabs.first().focus();
+        await page.keyboard.press('ArrowRight');
+        await expect(tabs.nth(1)).toBeFocused();
+        await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+        await expect(tabs.first()).toHaveAttribute('aria-selected', 'false');
+        await expect(page.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', await tabs.nth(1).getAttribute('id'));
+
+        // And a click goes back.
+        await tabs.first().click();
+        await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByRole('tabpanel').locator('[data-ui="grid-row"]').first()).toBeVisible();
     });
 
     test('selecting a secondary dimension requeries and splits the grid by that dimension', async ({ page }) => {
@@ -1031,217 +1102,343 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
         // those views across FIVE distinct days (day_ago 23/16/9/4/2, see
         // seed_reporting_fixtures.php -- the day_ago 4 visit is the one that walks
         // the goal funnel in order), so adding "Date" as the secondary dimension
-        // must requery (owa.resultSetExplorer.changeDimension -> getNewResultSet
+        // must requery (dimension_list_change -> setDimensionList -> getNewResultSet
         // with owa_dimensions=browserType,date) and split the one Chrome row into
-        // exactly FIVE rows (Chrome x each day), each carrying a rendered Date value.
+        // one row per day (seven: see below), each carrying a rendered Date value.
         // This pins the real outcome: the right dimension is added AND the server
         // returns the correctly grouped result set -- catching a break anywhere in
         // pick -> event -> URL rewrite -> requery -> re-render, not just DOM width.
 
         // Baseline: single Chrome row, no Date column.
-        await expect(page.locator('tr.jqgrow')).toHaveCount(1);
-        const headsBefore = await page.locator('.ui-jqgrid-htable th').allInnerTexts();
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(1);
+        const headsBefore = await page.locator('.owa_gridTable thead th').allInnerTexts();
         expect(headsBefore.map((h) => h.trim())).not.toContain('Date');
 
         // Grouped by exactly one dimension to begin with, so the split below is
         // the plus doing something rather than a second picker already present.
-        await expect(page.locator('.owa_dimSlot')).toHaveCount(1);
+        await expect(page.locator('.owa_gridDimButton')).toHaveCount(1);
 
         /*
-         * ADD a dimension, through the real chosen click path.
-         *
-         * The bar has one picker per dimension now, so the FIRST one holds
-         * browserType and choosing in it would REPLACE rather than add. The
-         * plus is what adds, which is the action this test is about -- it
-         * appends an empty picker, and choosing in that one splits the grid.
+         * ADD a dimension. The heading's own picker holds browserType, and
+         * choosing in it would REPLACE rather than add; the plus beside it adds.
          */
-        await page.locator('.owa_dimAdd').first().click();
-
-        const picker = page.locator('[id$="_grid_secondDimensionChooser"] .chosen-container').last();
-        await picker.click();
-        await picker.locator('.chosen-results li.active-result', { hasText: /^Date$/ }).first().click();
+        await pickField(page, page.locator('.owa_gridDimAdd').first(), 'date');
 
         // The requery must add a "Date" column and split into one row per seeded day.
         await expect
-            .poll(async () => (await page.locator('.ui-jqgrid-htable th').allInnerTexts()).map((h) => h.trim()),
+            .poll(async () => (await page.locator('.owa_gridTable thead th').allInnerTexts()).map((h) => h.trim()),
                 { timeout: 15_000 })
             .toContain('Date');
-        await expect(page.locator('tr.jqgrow')).toHaveCount(5);
+        /*
+         * Seven, not five: the five seeded visits, and the sessions the click
+         * and action fixtures run in (days 5 and 6). They have no page view, and
+         * on v2 a session opens on its first event of any kind -- so they are
+         * sessions, and each is Chrome on its own date.
+         */
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(7);
 
         // Added, not swapped: Browser Type is still a column.
-        expect((await page.locator('.ui-jqgrid-htable th').allInnerTexts()).map((h) => h.trim()))
-            .toContain('Browser Type');
+        expect((await page.locator('.owa_gridTable thead th').allInnerTexts()).map((h) => h.trim()))
+            .toContain('Browser');
 
-        // Every row is still a Chrome row and now carries a YYYYMMDD date value,
+        // Every row is still a Chrome row and carries a YYYYMMDD date value,
         // and the dates are DISTINCT -- i.e. the grid really grouped by date.
-        const rowText = await page.locator('tr.jqgrow').allInnerTexts();
+        const rowText = await page.locator('tr.owa_gridRow').allInnerTexts();
         expect(rowText.every((t) => t.includes('Chrome'))).toBe(true);
         const dates = rowText.map((t) => (t.match(/\b(20\d{6})\b/) || [])[1]).filter(Boolean);
-        expect(dates).toHaveLength(5);
-        expect(new Set(dates).size).toBe(5);
+        expect(dates).toHaveLength(7);
+        expect(new Set(dates).size).toBe(7);
     });
 
-    test('applying a filter constraint requeries and filters the grid result set', async ({ page }) => {
-        // FUNCTIONAL test of the whole filter feature end-to-end: pick a dimension
-        // in the constraint builder, choose an operator, type a value, click Apply,
-        // and prove the grid actually requeried with that constraint
-        // (OWA.constraintBuilder -> constraint_change -> resultSetExplorer
-        // .changeConstraints -> getNewResultSet with owa_constraints=...).
-        // Deterministic against the fixture: the Browser Types grid is a single
-        // "Chrome" row (all seeded pageviews use a Chrome UA). So:
-        //   - browserType contains "Firefox" matches NOTHING  -> grid empties (0 rows)
-        //   - browserType contains "Chrome"  matches the row  -> grid keeps 1 row
-        // Asserting BOTH directions proves the filter genuinely discriminates on the
-        // constraint, not merely that Apply clears/reloads the grid.
-        /*
-         * The builder is a MODAL, so it is opened and addressed as one. Applying
-         * closes it -- the rows it just changed are behind it -- so each pass
-         * through this test opens it again.
-         */
-        const dialog = page.locator('.owa_filterDialogFrame:visible').first();
-        const openBuilder = async () => {
-            if (!(await dialog.isVisible().catch(() => false))) {
-                await page.locator('.constraintPickerContainer > .toggle-button').first().click();
-            }
-            await expect(dialog).toBeVisible();
-        };
-        await openBuilder();
-        await expect(page.locator('tr.jqgrow')).toHaveCount(1);
+    /*
+     * The Filter button, its dialog and its chips, end to end: a filter is
+     * added, the grid requeries with it (constraint_change ->
+     * changeConstraints -> getNewResultSet, posting it as dimensionFilters), and its chip
+     * takes it off again.
+     *
+     * Deterministic against the fixture: the Browser Types grid is a single
+     * "Chrome" row, so "contains Firefox" empties it and "contains Chrome"
+     * keeps it. Both directions, so the filter is shown to discriminate rather
+     * than merely to reload.
+     */
+    const addFilter = async (page, { field = 'browserType', op, value }) => {
+        await page.locator('.owa_gridFilterButton').click();
 
-        // Fill the single default constraint row: browserType =@ <value>.
-        const setConstraint = async (value) => {
-            await page.evaluate((val) => {
-                const frame = [ ...document.querySelectorAll('.owa_filterDialogFrame') ]
-                    .find((f) => f.offsetParent !== null);
-                const row = frame.querySelector('li.constraintRow');
-                // dimension picker is a chosen widget -> set the <select> + resync
-                jQuery(row).find('.constraintDimensionPicker select.dim-list')
-                    .val('browserType').trigger('chosen:updated');
-                // ...and so is the operator now. Same contract either way: the
-                // native <select> carries the value and the widget follows it.
-                jQuery(row).find('.constraintOperatorPicker select.operator-list')
-                    .val('=@').trigger('chosen:updated');
-                jQuery(row).find('.constraintValueField').val(val);
-            }, value);
-            await dialog.locator('.apply-button').click();
-        };
+        const pop = page.locator('.owa_gridPop');
 
-        // Non-matching value -> the grid must empty out.
-        await setConstraint('Firefox');
-        await expect(page.locator('tr.jqgrow')).toHaveCount(0, { timeout: 15_000 });
+        await expect(pop).toBeVisible();
+        await pickField(page, pop.locator('.owa_gridFilterField'), field);
 
-        // Matching value -> the Chrome row must come back (proves it filtered on the
-        // constraint, not just wiped the grid). Re-open the dialog: applying closed
-        // it, and a requery rebuilds it.
-        await openBuilder();
-        await setConstraint('Chrome');
-        await expect(page.locator('tr.jqgrow')).toHaveCount(1, { timeout: 15_000 });
-        await expect(page.locator('tr.jqgrow').first()).toContainText('Chrome');
-    });
+        if (op) {
+            await pop.locator(`.owa_gridFilterOps input[value="${op}"]`).check();
+        }
 
-    test('the Live View toggle renders as a switch, not radio buttons', async ({ page }) => {
-        // Regression guard (jQuery-UI 1.8.12 -> 1.13.3): the "Live View" On/Off
-        // control (owa.report.showAutoRefreshControl) is a controlgroup of two
-        // radios enhanced into a two-segment button switch. 1.8.12's buttonset()
-        // produced clean segments; 1.13's controlgroup enhances the radios via
-        // checkboxradio, which DEFAULTS to icon:true and prepends a blank radio-dot
-        // span (.ui-checkboxradio-icon) to each label -- so the switch rendered WITH
-        // radio dots (looked like plain radio buttons). Fix pre-enhances the radios
-        // with checkboxradio({icon:false}) before controlgroup(). Assert the switch
-        // shape (2 enhanced .ui-button segments, native radios visually hidden) AND
-        // that the radio-dot icon is gone.
-        const control = page.locator('.autoRefreshControl').first();
-        await expect(control).toBeVisible();
+        if (value !== undefined) {
+            await pop.getByLabel('Value', { exact: true }).fill(value);
+        }
 
-        // Two segments, both real jQuery-UI buttons inside a controlgroup.
-        await expect(control.locator('.buttons.ui-controlgroup')).toBeVisible();
-        expect(await control.locator('label.ui-button').count()).toBe(2);
+        const request = page.waitForRequest((r) => isReportQuery(r) && filtersOf(queryOf(r)) !== '');
 
-        // The native radios are enhanced + visually hidden (accessibility-hidden,
-        // 1px clipped) -- not shown as bare radios.
-        const radio = control.locator('input[type=radio]').first();
-        await expect(radio).toHaveClass(/ui-helper-hidden-accessible/);
-        const radioW = await radio.evaluate((el) => Math.round(el.getBoundingClientRect().width));
-        expect(radioW).toBeLessThanOrEqual(2);
+        await pop.locator('.owa_gridPrimary').click();
 
-        // The regression signature: NO checkboxradio radio-dot icon on the labels.
-        expect(await control.locator('.ui-checkboxradio-icon').count()).toBe(0);
+        return filtersOf(queryOf(await request));
+    };
+
+    test('a filter requeries the grid, and its chip takes it off', async ({ page }) => {
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(1);
+
+        const url = await addFilter(page, { value: 'Firefox' });
+
+        expect(url).toContain('browserType=@Firefox');
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(0, { timeout: 15_000 });
+        await expect(page.locator('.owa_gridEmpty')).toHaveText('No data matches these filters.');
+
+        const chip = page.locator('.owa_gridChip');
+
+        await expect(chip).toHaveCount(1);
+        await expect(chip).toContainText('Browser contains Firefox');
+
+        await chip.locator('.owa_gridChipRemove').click();
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(1, { timeout: 15_000 });
+        await expect(page.locator('.owa_gridChip')).toHaveCount(0);
+
+        await addFilter(page, { value: 'Chrome' });
+        await expect(page.locator('.owa_gridChip')).toContainText('Browser contains Chrome');
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(1, { timeout: 15_000 });
+        await expect(page.locator('tr.owa_gridRow').first()).toContainText('Chrome');
     });
 
     /**
-     * The Live View switch is the same kind of control as the metric-set tabs
-     * -- two segments, one of which is the one you are in -- and it sits on the
-     * same reports. Its selected segment carries the same blue for the same
-     * reason: jQuery-UI's base theme paints an active widget #007fff, which is
-     * a different blue from the one the chart above it draws its total in.
+     * "Has a value" / "Is not set" filter on emptiness, with no value typed.
      *
-     * Asserted on the OFF segment, which is checked at render. Clicking On
-     * would be the same assertion plus a polling timer.
+     * Every seeded row has a browser, so Is not set empties the grid and Has a
+     * value keeps its one row. The requery carries `browserType==(not set)` --
+     * the server reads that as "is empty", not as a comparison with the label.
      */
-    test('the selected Live View segment carries the trend blue', async ({ page }) => {
-        const control = page.locator('.autoRefreshControl').first();
-        await expect(control).toBeVisible();
+    test('the empty-test filters requery on whether the dimension has a value', async ({ page }) => {
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(1);
 
-        const selected = control.locator('label.ui-button.ui-state-active');
-        await expect(selected).toHaveCount(1);
-        await expect(selected).toHaveText('Off');
+        const notSet = await addFilter(page, { op: '==(not set)' });
 
-        const bg = await selected.evaluate(el => getComputedStyle(el).backgroundColor);
-        expect(bg).toBe('rgb(24, 116, 205)');
+        expect(notSet).toContain('browserType==(not set)');
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(0, { timeout: 15_000 });
+        await expect(page.locator('.owa_gridChip')).toContainText('Browser is not set');
+
+        await page.locator('.owa_gridChipRemove').click();
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(1, { timeout: 15_000 });
+
+        const isSet = await addFilter(page, { op: '!=(not set)' });
+
+        expect(isSet).toContain('browserType!=(not set)');
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(1, { timeout: 15_000 });
     });
 
-    test('turning Live View on polls for fresh data and off stops it', async ({ page }) => {
-        // FUNCTIONAL test of what the switch is FOR: flipping it On must start the
-        // report auto-refresh (owa.report.startAutoRefresh -> each active-tab
-        // resultSetExplorer.enableAutoRefresh -> setInterval(getNewResultSet)), which
-        // re-queries the REST reports API on a timer; flipping it Off must clear the
-        // timers so polling stops. We shorten the per-explorer interval, then COUNT
-        // real network hits to the reports API (do=reports json) in each state:
-        //   Off (baseline) -> no polling; On -> repeated polls; Off again -> stops.
-        //
-        // Both spellings are matched. The reporting bundle builds this URL from
-        // the app namespace, which is empty, so it reads 'do=reports' -- but an
-        // older cached bundle still sends 'owa_do='. Matching only the prefixed
-        // form made this count ZERO polls and read as 'Live View is broken'.
-        const isPoll = (u) => u.includes('/api/index.php') && /[?&](owa_)?do=reports/.test(u);
-        const polls = [];
-        page.on('request', (r) => { if (isPoll(r.url())) polls.push(r.url()); });
+    test('Rows per page and the pager requery the grid', async ({ page }) => {
+        // Split by date first, so there is more than a page of rows to page through.
+        await pickField(page, page.locator('.owa_gridDimAdd').first(), 'date');
+        await expect(page.locator('tr.owa_gridRow')).toHaveCount(7, { timeout: 15_000 });
 
-        // Shorten the auto-refresh interval on the active tab's explorers so the test
-        // observes several polls quickly instead of waiting the 10s default.
-        await page.evaluate(() => {
-            let rep = null;
-            for (const k in OWA.items) {
-                const it = OWA.items[k];
-                if (it && it.tabs && it.activeTab) { rep = it; break; }
-            }
-            const tab = rep.tabs[rep.activeTab];
-            for (const n in tab.resultSetExplorers) {
-                tab.resultSetExplorers[n].autoRefreshInterval = 600;
-            }
-        });
+        let request = page.waitForRequest((r) => isReportQuery(r) && queryOf(r).resultsPerPage === '10');
+        await page.locator('.owa_gridPageSize').selectOption('10');
+        await request;
 
-        // Baseline: switch defaults to Off -> no polling happens on its own.
-        const b0 = polls.length;
-        await page.waitForTimeout(1500);
-        expect(polls.length - b0).toBe(0);
-
-        // On -> polling starts (both active-tab explorers re-query on the timer).
-        await page.locator('label[for=autorefresh-on-button]').first().click();
-        const bOn = polls.length;
-        await page.waitForTimeout(2000);
-        expect(polls.length - bOn).toBeGreaterThanOrEqual(2);
-
-        // Off -> timers cleared, polling stops. Let any in-flight interval settle
-        // first, then assert no further polls arrive.
-        await page.locator('label[for=autorefresh-off-button]').first().click();
-        await page.waitForTimeout(400);
-        const bOff = polls.length;
-        await page.waitForTimeout(1800);
-        expect(polls.length - bOff).toBe(0);
+        await expect(page.locator('.owa_gridRange')).toHaveText('1–7 of 7');
+        await expect(page.locator('.owa_gridNext')).toBeDisabled();
+        await expect(page.locator('.owa_gridPrev')).toBeDisabled();
     });
 
     test('the dimension report loads without uncaught page errors', async ({ page }) => {
         expect(page.__owaErrors).toEqual([]);
+    });
+});
+
+/**
+ * "Data as of" in the header: when the numbers were built, for a period that
+ * reaches into days a build has not settled. Widgets read the reporting cube,
+ * which moves only when a build runs, so nothing re-polls on a timer.
+ */
+test.describe('report freshness', () => {
+
+    test.beforeEach(async ({ page }) => {
+        await login(page);
+    });
+
+    test('the header says when the numbers were built, and there is no Live View', async ({ page }) => {
+        await openDashboard(page);
+
+        const asOf = page.locator('#owa_reportAsOf');
+        await expect(asOf).toBeVisible();
+
+        // A widget's result arrived and filled the time in -- the placeholder
+        // is an ellipsis, so "any text" would pass before anything came back.
+        await expect(asOf).toHaveClass(/owa_reportAsOfKnown/);
+        await expect(asOf.locator('.owa_reportAsOfTime')).toHaveText(/\d{4}/);
+        await expect(asOf).toContainText('Data as of');
+
+        await expect(page.locator('#liveViewSwitch, .autoRefreshControl')).toHaveCount(0);
+    });
+
+    test('a closed period has no as-of line', async ({ page }) => {
+        // A fixed week long past. last_month reaches yesterday on the 1st of
+        // every month, and then the line is rightly there.
+        await page.goto(
+            `?owa_do=base.report&owa_reportId=dashboard&owa_siteId=${FIXTURE.siteId}`
+            + '&owa_period=date_range&owa_startDate=20100104&owa_endDate=20100110',
+            { waitUntil: 'networkidle' });
+
+        await expect(page.locator('.owa_reportTitle')).toBeVisible();
+        await expect(page.locator('#owa_reportAsOf')).toHaveCount(0);
+    });
+
+    test('nothing polls: a loaded report makes no further data requests', async ({ page }) => {
+        const requests = [];
+        page.on('request', (r) => {
+            if (isReportQuery(r)) {
+                requests.push(r.postData());
+            }
+        });
+
+        await openDashboard(page);
+
+        const loaded = requests.length;
+        expect(loaded, 'the dashboard fetches its widgets').toBeGreaterThan(0);
+
+        // Longer than any widget refresh interval would be.
+        await page.waitForTimeout(16_000);
+
+        expect(requests.length, 'no widget refreshed itself').toBe(loaded);
+    });
+});
+
+/**
+ * A card grows by a step of rows from the bar under them, and its full-report
+ * link is at its foot. The fixture has fewer pages than a card's ten rows, so
+ * the Top Content card is asked for one at a time.
+ */
+test.describe('a dashboard card shows more rows from the bar under them', () => {
+
+    test('each press adds a step; the last one leaves a line saying so', async ({ page }) => {
+        await login(page);
+
+        await page.route(/reportQueryAjax/, (route) => {
+            const body = isReportQuery(route.request()) ? queryOf(route.request()) : {};
+
+            if (body.dimensions === 'pagePath' && body.resultsPerPage === '10') {
+                return route.continue({ postData: JSON.stringify(Object.assign(body, { resultsPerPage: '1' })) });
+            }
+
+            return route.continue();
+        });
+
+        await openDashboard(page);
+
+        const card = page.locator('#top-pages');
+        const rows = card.locator('tr.owa_gridRow');
+        const more = card.getByRole('button', { name: /^Show \d+ more rows?$/ });
+
+        await expect(rows).toHaveCount(1, { timeout: 20_000 });
+        await expect(more, 'the fixture has too few pages for a second step').toHaveCount(1);
+        await expect(more).toHaveAttribute('data-ui', 'grid-show-more');
+        await expect(card.locator('.owa_gridPager')).toHaveCount(0);
+
+        // The full-report link is under the bar.
+        const link = card.locator('xpath=..').locator('[data-ui="card-full-report"]');
+        await expect(link).toHaveAttribute('href', /reportId=pages(&|$)/);
+        const bar = await more.boundingBox();
+        expect((await link.boundingBox()).y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+
+        // The same query from the first row, one more row, the sort kept.
+        const asked = page.waitForRequest((r) => isReportQuery(r) && queryOf(r).resultsPerPage === '2'
+            && queryOf(r).page === '1' && /^pageViews-/.test(queryOf(r).sort || ''));
+        await more.focus();
+        await page.keyboard.press('Enter');
+        await asked;
+
+        await expect(rows).toHaveCount(2, { timeout: 15_000 });
+        await expect(more, 'the fixture has too few pages for a third step').toHaveCount(1);
+        await expect(card.locator('[data-ui="grid-status"]')).toHaveText(/^Showing 2 of \d+ rows$/);
+
+        // The bar keeps the focus while there is more; pressed until there is not.
+        for (let i = 0; i < 20 && await more.count(); i++) {
+            await expect(more).toBeFocused();
+            await expect(more).not.toHaveAttribute('aria-busy', 'true');
+            await page.keyboard.press('Enter');
+            await expect(card.locator('[data-ui="grid-show-more"][aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
+        }
+
+        const n = await rows.count();
+
+        // Every row is showing: no bar, and the focus is on the link.
+        await expect(more).toHaveCount(0);
+        await expect(card.locator('[data-ui="grid-status"]')).toHaveText(`Showing ${n} of ${n} rows`);
+        await expect(link).toBeFocused();
+    });
+});
+
+/*
+ * A compared card lists the rows of both periods (ReportQueryRunner): a period with
+ * nothing in it shows the comparison's rows, each a count of 0 down 100%.
+ */
+test.describe('a compared dashboard card', () => {
+
+    test('a period with no data lists the comparison\'s rows, and its total is 0', async ({ page }) => {
+        await login(page);
+
+        const day = (ago) => {
+            const d = new Date(Date.now() - ago * 86400000);
+            return d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+        };
+
+        // Eight years before the fixture, against the fixture's own month.
+        await page.goto(`?owa_do=base.report&owa_reportId=dashboard&owa_siteId=${FIXTURE.siteId}`
+            + `&owa_period=date_range&owa_startDate=${day(2950)}&owa_endDate=${day(2921)}`
+            + `&owa_compare=date_range&owa_compareStartDate=${day(29)}&owa_compareEndDate=${day(0)}`,
+            { waitUntil: 'networkidle' });
+
+        const card = page.locator('[data-ui="widget:topContent"]');
+        const rows = card.locator('[data-ui="grid-row"]');
+
+        await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+        await expect(card.locator('[data-ui="grid-empty"]')).toHaveCount(0);
+        await expect(card.locator('[data-ui="card-total"] .owa_cardTotalNumber')).toHaveText('0');
+        await expect(card.locator('[data-ui="card-total"] .owa_gridChange')).toHaveText('▼ 100.0%');
+
+        const first = rows.first().locator('[data-ui="grid-metric"]').first();
+        await expect(first).toContainText(/^0/);
+        await expect(first.locator('[data-ui="grid-change"]')).toHaveText('▼ 100.0%');
+        await expect(first.locator('[data-ui="grid-change"]')).toHaveAttribute('title', /\d{4}: [1-9]/);
+    });
+});
+
+/*
+ * A value in a full grid is set as a card's is: one size, weight and colour,
+ * so a number reads the same wherever the dashboard shows it.
+ */
+test.describe('grid values', () => {
+
+    test('a full grid\'s values look like a card\'s', async ({ page }) => {
+        await login(page);
+        await openDashboard(page);
+
+        const grids = page.locator('[data-ui="grid"]');
+        await expect(grids.locator('[data-ui="grid-row"]').first()).toBeVisible({ timeout: 20_000 });
+
+        const looks = await grids.evaluateAll((all) => all.map((grid) => {
+            const cell = grid.querySelector('[data-ui="grid-row"] [data-ui="grid-metric"]');
+            if (!cell) {
+                return null;
+            }
+            const cs = getComputedStyle(cell);
+            return {
+                card: !!grid.querySelector('[data-ui="card-summary"]'),
+                look: [cs.fontSize, cs.fontWeight, cs.color].join(' '),
+            };
+        }).filter(Boolean));
+
+        const card = looks.find((l) => l.card);
+        const full = looks.find((l) => !l.card);
+        expect(card, JSON.stringify(looks)).toBeTruthy();
+        expect(full, JSON.stringify(looks)).toBeTruthy();
+        expect(full.look).toBe(card.look);
     });
 });

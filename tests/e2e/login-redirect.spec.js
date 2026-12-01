@@ -110,12 +110,41 @@ test.describe('post-login redirect destination', () => {
 });
 
 /**
+ * No admin page may be stored by a cache between the browser and OWA.
+ *
+ * Every page index.php answers belongs to whoever is signed in (#892). With no
+ * Cache-Control a host's page cache could keep one user's page and serve it to
+ * the next request for the same URL.
+ */
+test.describe('admin pages are not cacheable', () => {
+
+    test('the login page and a signed-in report both say private, no-store', async ({ page, request }) => {
+        const login = await request.get('index.php?owa_do=base.loginForm');
+
+        expect(login.headers()['cache-control']).toBe('private, no-store');
+
+        await adminLogin(page);
+
+        const report = await page.goto(
+            `index.php?owa_do=base.report&owa_reportId=dashboard&owa_siteId=${FIXTURE.siteId}`);
+
+        expect(report.headers()['cache-control']).toBe('private, no-store');
+    });
+
+    test('no other site may frame an admin page', async ({ request }) => {
+        const login = await request.get('index.php?owa_do=base.loginForm');
+
+        expect(login.headers()['content-security-policy']).toBe("frame-ancestors 'self'");
+        expect(login.headers()['x-frame-options']).toBe('SAMEORIGIN');
+    });
+});
+
+/**
  * A session cookie that no longer signs anyone in does not lock the browser
  * out of the login form.
  *
- * The form refused the stale cookie by redirecting to the login form -- to
- * itself -- nesting go= in go= until the URL was too long to serve: a 500 for
- * anyone whose cookie had gone stale, on every screen.
+ * Refusing the stale cookie by redirecting to the login form -- to itself --
+ * would nest go= in go= until the URL was too long to serve.
  */
 test.describe('a stale session cookie', () => {
 
@@ -155,5 +184,28 @@ test.describe('a stale session cookie', () => {
 
         expect(response.status()).toBe(200);
         expect(await onLoginForm(page)).toBe(0);
+    });
+});
+
+/**
+ * The sign-in cookies are HttpOnly. owa_p proves who you are until the password
+ * changes, and nothing in the browser reads either cookie, so a script injected
+ * into any OWA page could have taken the account with them.
+ */
+test.describe('the sign-in cookies', () => {
+
+    test('are out of reach of the page\'s scripts', async ({ page, context }) => {
+        await adminLogin(page);
+
+        const cookies = await context.cookies();
+
+        for (const name of ['owa_u', 'owa_p']) {
+            const cookie = cookies.find((c) => c.name === name);
+            expect(cookie, `${name} is set`).toBeDefined();
+            expect(cookie.httpOnly, `${name} is HttpOnly`).toBe(true);
+        }
+
+        const visible = await page.evaluate(() => document.cookie);
+        expect(visible).not.toMatch(/(^|;\s*)owa_[up]=/);
     });
 });

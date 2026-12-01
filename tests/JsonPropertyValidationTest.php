@@ -24,17 +24,17 @@ final class JsonPropertyValidationTest extends TestCase
 
     public static function valid(): array
     {
-        return array(
-            'object'  => array( '{"a":1}', '{"a":1}' ),
-            'array'   => array( '[1,2]',   '[1,2]' ),
-            'string'  => array( '"str"',   '"str"' ),
+        return [
+            'object'  => [ '{"a":1}', '{"a":1}' ],
+            'array'   => [ '[1,2]',   '[1,2]' ],
+            'string'  => [ '"str"',   '"str"' ],
             // The literal "null" IS valid JSON, which is why the rejection test
             // cannot simply be "did this decode to null".
-            'null'    => array( 'null',    'null' ),
+            'null'    => [ 'null',    'null' ],
             // Valid JSON, and falsy in PHP. A truthiness guard rejected these.
-            'zero'    => array( '0',       '0' ),
-            'false'   => array( 'false',   'false' ),
-        );
+            'zero'    => [ '0',       '0' ],
+            'false'   => [ 'false',   'false' ],
+        ];
     }
 
     /** @dataProvider malformed */
@@ -49,12 +49,12 @@ final class JsonPropertyValidationTest extends TestCase
 
     public static function malformed(): array
     {
-        return array(
-            'prose'      => array( 'not json at all' ),
-            'truncated'  => array( '{"a":' ),
-            'bare word'  => array( 'undefined' ),
-            'html'       => array( '<script>alert(1)</script>' ),
-        );
+        return [
+            'prose'      => [ 'not json at all' ],
+            'truncated'  => [ '{"a":' ],
+            'bare word'  => [ 'undefined' ],
+            'html'       => [ '<script>alert(1)</script>' ],
+        ];
     }
 
     /** Absence stays absence. */
@@ -62,16 +62,42 @@ final class JsonPropertyValidationTest extends TestCase
     {
         $this->assertNull( Sanitize::cleanJson( '' ) );
         $this->assertNull( Sanitize::cleanJson( null ) );
+        $this->assertNull( Sanitize::cleanJson( [] ) );
     }
 
     /**
-     * The one property declared as JSON today, so the rule is not abstract.
+     * The tracker sends line items as bracketed keys (o_items[0][item_id]=…),
+     * which PHP parses into an array, not JSON text. json_decode() threw a
+     * TypeError on it, so a purchase or refund with items was never stored.
      */
-    public function testTheAttributionStackIsTheJsonProperty(): void
+    public function testLineItemsSentAsBracketedKeysAreEncoded(): void
     {
-        $client = Helpers::clientProperties();
+        // What PHP makes of o_items[0][item_id]=SKU-1&o_items[0][price]=19.99&
+        // o_items[0][quantity]=2&o_items[1][item_name]=Blue mug
+        $parsed = [
+            0 => [ 'item_id' => 'SKU-1', 'price' => '19.99', 'quantity' => '2' ],
+            1 => [ 'item_name' => 'Blue mug' ],
+        ];
 
-        $this->assertArrayHasKey( 'attribs', $client );
-        $this->assertSame( 'json', $client['attribs']['data_type'] );
+        $out = Helpers::setDataType( $parsed, 'json' );
+
+        $this->assertSame( $parsed, json_decode( $out, true ) );
+        $this->assertStringStartsWith( '[', $out, 'items must encode as a JSON list' );
+    }
+
+    /** Items with a gap in their indexes still encode as a list. */
+    public function testIntegerKeysWithAGapEncodeAsAList(): void
+    {
+        $out = Sanitize::cleanJson( [ 1 => [ 'item_id' => 'A' ], 3 => [ 'item_id' => 'B' ] ] );
+
+        $this->assertSame( [ [ 'item_id' => 'A' ], [ 'item_id' => 'B' ] ], json_decode( $out, true ) );
+    }
+
+    /** A value in the array is tracking text: control characters go, invalid UTF-8 is read. */
+    public function testArrayValuesAreCleanedAsTrackingText(): void
+    {
+        $out = Sanitize::cleanJson( [ [ 'item_name' => "Mug\x01", 'item_brand' => "Caf\xE9" ] ] );
+
+        $this->assertSame( [ [ 'item_name' => 'Mug', 'item_brand' => 'Café' ] ], json_decode( $out, true ) );
     }
 }

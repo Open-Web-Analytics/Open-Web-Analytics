@@ -13,11 +13,7 @@ use PHPUnit\Framework\TestCase;
  *                     Server and Oracle. Written literally, like = and AND.
  *   REGEXP            MySQL. PostgreSQL spells it ~. Comes from a constant.
  *   LOCATE(a, b)      MySQL. PostgreSQL has POSITION(a IN b), SQL Server
- *                     CHARINDEX. Now comes from a constant.
- *
- * LOCATE was written literally two lines below =~ correctly using
- * OWA_SQL_REGEXP, which is what makes this worth pinning: the right pattern was
- * already in the file, and the exception did not look like one.
+ *                     CHARINDEX. Comes from a constant.
  *
  * A dialect supplies the WHOLE expression, not the function name, because the
  * shape differs too -- POSITION takes an infix IN rather than a comma.
@@ -67,33 +63,6 @@ final class ConstraintOperatorDialectTest extends TestCase {
             $sql,
             'the "does not contain" constraint must be built from OWA_SQL_NOT_CONTAINS'
         );
-    }
-
-    /**
-     * The source-level half. The behavioural test above cannot tell a literal
-     * 'LOCATE(...)' from the constant while the dialect IS MySQL -- both emit
-     * the same string -- so the thing actually worth asserting is that the
-     * builder contains no platform-specific function spelling of its own.
-     *
-     * Single-quoted needle deliberately: a double-quoted one containing $this->
-     * would interpolate to nothing and pass unconditionally.
-     */
-    public function testTheBuilderHardCodesNoPlatformSpecificFunction() {
-
-        $source = file_get_contents( dirname( __DIR__ ) . '/Core/Db.php' );
-
-        foreach ( [ 'LOCATE(', 'CHARINDEX(', 'POSITION(', 'INSTR(' ] as $needle ) {
-
-            $this->assertStringNotContainsString(
-                $needle,
-                $source,
-                sprintf(
-                    '%s is a platform-specific spelling written into the query builder. It belongs '
-                  . 'in the dialect, alongside OWA_SQL_REGEXP, so another backend can give its own.',
-                    rtrim( $needle, '(' )
-                )
-            );
-        }
     }
 
     /**

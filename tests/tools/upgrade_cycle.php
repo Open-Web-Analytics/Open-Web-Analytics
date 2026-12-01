@@ -12,17 +12,14 @@
  * self-hosted e2e harness. applyUpdates() walks `$seq > $current_schema_version`,
  * which is never true. The update path is dead code under test.
  *
- * Two production failures came out of that hole in one week, and they are the
- * same bug wearing different clothes: a value that means two things, which can
- * only be told apart against a database that already has some history.
+ * The ambiguities this finds are values that mean two things, which can only
+ * be told apart against a database that already has some history:
  *
  *   - addColumn() answers false for "could not" AND for "already there". On a
  *     fresh table the column is never already there, so the ambiguity reads as
- *     success. Update023 stopped a live upgrade dead.
- *   - DbColumn::getDefinition() returned a string valid inside CREATE TABLE and
- *     invalid inside ALTER TABLE. createTable() was its only caller in any test,
- *     so it was only ever used in the context that made it correct. Update026
- *     stopped the same upgrade one update later.
+ *     success.
+ *   - a column definition that is valid inside CREATE TABLE and invalid inside
+ *     ALTER TABLE is only ever exercised by createTable() on a fresh install.
  *
  * A fresh database has no history, so both ambiguities collapse to the harmless
  * reading. This makes a database with a history.
@@ -53,31 +50,57 @@
  * scratch one; --force overrides, and should not be used.
  *
  * RUN IN PHASES, in separate processes, because the middle one has to be the
- * REAL command. `php cli.php cmd=update` is what an operator types and what
- * failed on the live site; reimplementing the walk here would be testing this
+ * REAL command. `php cli.php cmd=core-update-schema` is what an operator types;
+ * reimplementing the walk here would be testing this
  * file's idea of an upgrade instead of the one that ships. Separate processes
  * also mean the verify phase reads the schema version off a cold boot rather
  * than out of the config cache that just wrote it.
  *
- * Usage:  bash tests/tools/upgrade_cycle_run.sh      <- provisions, runs all three
+ * THE SECOND PASS: TABLES CREATED FIRST
+ * --------------------------------------
+ * cmd=core-install on an installed system creates every missing table from the
+ * current entities (Module::createMissingTables()) and then applies the pending
+ * updates, so an update can find its table already there. Each update has to
+ * give the same result either way. After the first pass:
+ *
+ *   6. snapshot every owa_ table: SHOW CREATE TABLE (AUTO_INCREMENT values
+ *      removed), its row count, and a hash of each row
+ *   7. rewind again, the same way, without the per-update measurements
+ *   8. create the missing tables, as cmd=core-install does, recording no
+ *      schema version
+ *   9. upgrade with cli.php cmd=core-update-schema
+ *  10. snapshot again: it must MATCH step 6, table for table and row for row
+ *
+ * The down phase seeds a goal event definition and its condition first, so the
+ * tables Update076 renames have rows to lose. Columns named for a time (_at,
+ * _date, _time, _timestamp) are not compared: an update that deletes a row and
+ * puts it back stamps it again.
+ *
+ * Usage:  bash tests/tools/upgrade_cycle_run.sh      <- provisions, runs both passes
  *
  *         php tests/tools/upgrade_cycle.php down   [--force] [--verbose]
- *         php cli.php cmd=update
+ *         php cli.php cmd=core-update-schema
  *         php tests/tools/upgrade_cycle.php verify [--force] [--verbose]
+ *
+ *         php tests/tools/upgrade_cycle.php snapshot       [--force]
+ *         php tests/tools/upgrade_cycle.php rewind         [--force]
+ *         php tests/tools/upgrade_cycle.php create-missing [--force]
+ *         php cli.php cmd=core-update-schema
+ *         php tests/tools/upgrade_cycle.php compare        [--force]
  */
 
 require_once dirname( __DIR__, 2 ) . '/owa.php';
 
-$owa = new owa( array( 'instance_role' => 'cli' ) );
+$owa = new owa( [ 'request_type' => 'cli' ] );
 
 $phase   = isset( $argv[1] ) && $argv[1][0] !== '-' ? $argv[1] : '';
 $force   = in_array( '--force', $argv, true );
 $verbose = in_array( '--verbose', $argv, true );
 
-if ( ! in_array( $phase, array( 'down', 'verify' ), true ) ) {
+if ( ! in_array( $phase, [ 'down', 'verify', 'snapshot', 'rewind', 'create-missing', 'compare' ], true ) ) {
 
-    fwrite( STDERR, "usage: upgrade_cycle.php down|verify [--force] [--verbose]\n"
-        . "(or run tests/tools/upgrade_cycle_run.sh, which drives all three steps)\n" );
+    fwrite( STDERR, "usage: upgrade_cycle.php down|verify|snapshot|rewind|create-missing|compare [--force] [--verbose]\n"
+        . "(or run tests/tools/upgrade_cycle_run.sh, which drives both passes)\n" );
 
     exit( 2 );
 }
@@ -85,16 +108,18 @@ if ( ! in_array( $phase, array( 'down', 'verify' ), true ) ) {
 /**
  * What the down phase hands to the verify phase.
  *
- * A file rather than a return value because `php cli.php cmd=update` runs
+ * A file rather than a return value because `php cli.php cmd=core-update-schema` runs
  * between them, in its own process, deliberately.
  */
 define( 'OWA_UPGRADE_CYCLE_STATE', sys_get_temp_dir() . '/owa_upgrade_cycle.json' );
 
-$db     = owa_coreAPI::dbSingleton();
-$dbName = (string) owa_coreAPI::getSetting( 'base', 'db_name' );
+/** The snapshot phase's record of the first pass's end state, which the compare phase reads. */
+define( 'OWA_UPGRADE_CYCLE_SNAPSHOT', sys_get_temp_dir() . '/owa_upgrade_cycle_snapshot.json' );
+
+$db     = \OWA\Core\CoreAPI::dbSingleton();
+$dbName = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'db_name' );
 
 require_once __DIR__ . '/scratch_guard.php';
-require_once __DIR__ . '/upgrade_cycle_fixture.php';
 
 owa_upgrade_cycle_guard( $dbName, $force );
 
@@ -105,15 +130,25 @@ owa_upgrade_cycle_guard( $dbName, $force );
  * only fails the run when that gets WORSE. Coverage shrinking is silent
  * otherwise: a new update written with `down() { return false; }` satisfies the
  * guard test, raises the floor, and quietly removes every update below it from
- * this sweep. Update022 and below refuse by design (020 rewrites every site's
- * name; there is no honest undo), so 22 is the floor today.
+ * this sweep. v2's chain starts at 34 -- an installation upgrades from 1.14.0,
+ * schema 33 -- so 33 is the floor.
  */
-const OWA_UPGRADE_CYCLE_FLOOR = 22;
+const OWA_UPGRADE_CYCLE_FLOOR = 33;
 
-$fail = array();
+/** The Property whose cube the cycle creates when the install has none. */
+const OWA_UPGRADE_CYCLE_PROPERTY = 7787000000000001;
+
+/** The goal event definition the down phase seeds, and its condition. */
+const OWA_UPGRADE_CYCLE_GOAL      = '7787000000000002';
+const OWA_UPGRADE_CYCLE_CONDITION = '7787000000000003';
+
+/** Rows hashed one by one, per table, so a difference names its row. A larger table is compared by count and checksum. */
+const OWA_UPGRADE_CYCLE_ROWS = 5000;
+
+$fail = [];
 $note = static function ( $line ) { fwrite( STDOUT, $line . "\n" ); };
 
-$fail = array();
+$fail = [];
 
 /* ======================================================================
  * PHASE 1: down
@@ -121,7 +156,7 @@ $fail = array();
 
 if ( $phase === 'down' ) {
 
-    $installed = (int) owa_coreAPI::getSetting( 'base', 'schema_version' );
+    $installed = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'schema_version' );
 
     $note( "--- schema as installed: $installed ---" );
 
@@ -132,24 +167,50 @@ if ( $phase === 'down' ) {
     }
 
     /*
-     * The legacy DATA, before anything is rewound.
+     * A CUBE, or no cube update runs on anything.
      *
-     * Without it the cycle round-trips an empty database and every data
-     * migration runs against nothing -- which is how Update025's read path
-     * stayed unexecuted by any test while reporting "Migrated 0 goal(s)"
-     * as though that were a result.
+     * Cubes are created only by a scheduled build, and a scratch install has
+     * no Property that has seen data, so without this every CubeColumn loop
+     * would walk zero tables, and a cube down() that drops with a plain DROP --
+     * 1731 at the next swap -- would pass.
      */
-    $seeded = owa_upgrade_cycle_seed();
+    if ( ! \OWA\Module\Base\Classes\Cube\Cubes::allTables() ) {
 
-    $note( sprintf( 'seeded 1.x goals on profile %s (property %s)',
-        $seeded['profile'], $seeded['property'] ) );
+        $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+        $property->setProperties( [
+            'id'            => OWA_UPGRADE_CYCLE_PROPERTY,
+            'name'          => 'Upgrade cycle',
+            'domain'        => 'example.test',
+            'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
+            'creation_date' => time(),
+        ] );
+
+        if ( ! $property->create() || ! \OWA\Module\Base\Classes\Cube\Cubes::create( OWA_UPGRADE_CYCLE_PROPERTY ) ) {
+
+            fwrite( STDERR, "refusing: could not create a cube for the cube updates to act on.\n" );
+            exit( 2 );
+        }
+
+        $note( 'created ' . \OWA\Module\Base\Classes\Cube\Cubes::tableFor( OWA_UPGRADE_CYCLE_PROPERTY ) );
+    }
+
+    /*
+     * Rows in the tables an update renames, so a pass that loses them shows.
+     * Written in the current vocabulary, which every down() and up() after
+     * it accepts.
+     */
+    if ( ! owa_upgrade_cycle_seed() ) {
+
+        fwrite( STDERR, "refusing: could not seed a goal event definition for Update076 to move.\n" );
+        exit( 2 );
+    }
 
     $before = owa_schema_fingerprint( $db, $dbName );
 
     $note( sprintf( 'fingerprint: %d columns, %d indexes over %d tables',
         count( $before['columns'] ), count( $before['indexes'] ), count( $before['tables'] ) ) );
 
-    $rolled = array();
+    $rolled = [];
 
     /*
      * What each down() actually CHANGED, per version.
@@ -165,8 +226,8 @@ if ( $phase === 'down' ) {
      * for each up(), and the pair is what gets asserted: an up() that changes
      * the schema must have a down() that changes it back.
      */
-    $down_changed = array();
-    $up_changed   = array();
+    $down_changed = [];
+    $up_changed   = [];
 
     for ( $v = $installed; $v >= 1; $v-- ) {
 
@@ -228,20 +289,19 @@ if ( $phase === 'down' ) {
             $up_changed[ $v ]   ? ' (up changes schema)' : '' ) );
     }
 
-    $floor = (int) owa_coreAPI::getSetting( 'base', 'schema_version' );
+    $floor = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'schema_version' );
 
     $note( sprintf( '--- rolled back %d update(s), down to schema %d ---',
         count( $rolled ), $floor ) );
 
-    file_put_contents( OWA_UPGRADE_CYCLE_STATE, json_encode( array(
+    file_put_contents( OWA_UPGRADE_CYCLE_STATE, json_encode( [
         'installed' => $installed,
         'floor'     => $floor,
         'rolled'    => $rolled,
         'before'    => $before,
-        'seeded'    => $seeded,
         'down'      => $down_changed,
         'up'        => $up_changed,
-    ) ) );
+    ] ) );
 
     if ( ! $rolled ) {
 
@@ -253,7 +313,111 @@ if ( $phase === 'down' ) {
 }
 
 /* ======================================================================
- * PHASE 2: verify -- `php cli.php cmd=update` has run in between
+ * THE SECOND PASS: snapshot, rewind, create-missing, then compare --
+ * `php cli.php cmd=core-update-schema` runs between the last two
+ * ==================================================================== */
+
+if ( $phase === 'snapshot' ) {
+
+    $snapshot = owa_state_snapshot( $db, $dbName );
+
+    if ( file_put_contents( OWA_UPGRADE_CYCLE_SNAPSHOT, json_encode( $snapshot ) ) === false ) {
+
+        fwrite( STDERR, 'could not write ' . OWA_UPGRADE_CYCLE_SNAPSHOT . "\n" );
+        exit( 2 );
+    }
+
+    $note( sprintf( 'snapshot: %d tables, %d rows, at schema %d', count( $snapshot['tables'] ),
+        array_sum( array_column( $snapshot['tables'], 'count' ) ), $snapshot['schema'] ) );
+
+    exit( 0 );
+}
+
+if ( $phase === 'rewind' ) {
+
+    $installed = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'schema_version' );
+
+    for ( $v = $installed; $v >= 1; $v-- ) {
+
+        $update = owa_update_for( $v );
+
+        if ( ! $update || ! $update->rollback() ) {
+
+            break;
+        }
+    }
+
+    $floor = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'schema_version' );
+
+    $note( sprintf( '--- rolled back from %d to schema %d ---', $installed, $floor ) );
+
+    if ( $floor > OWA_UPGRADE_CYCLE_FLOOR ) {
+
+        fwrite( STDERR, sprintf( "The second rewind stopped at schema %d, above %d: a down() refused or failed.\n",
+            $floor, OWA_UPGRADE_CYCLE_FLOOR ) );
+        exit( 1 );
+    }
+
+    exit( 0 );
+}
+
+if ( $phase === 'create-missing' ) {
+
+    // What cmd=core-install runs before the updates: every active module's missing tables, no schema version recorded.
+    $tables = ( new \OWA\Module\Base\Classes\InstallManager() )->createMissingTables();
+
+    if ( $tables['problem'] !== null || $tables['failed'] ) {
+
+        fwrite( STDERR, sprintf( "Creating the missing tables failed: %s\n",
+            $tables['problem'] ?? implode( ', ', $tables['failed'] ) ) );
+        exit( 1 );
+    }
+
+    $note( sprintf( '--- created %d missing table(s) at schema %d: %s ---', count( $tables['created'] ),
+        (int) \OWA\Core\CoreAPI::getSetting( 'base', 'schema_version' ),
+        $tables['created'] ? implode( ', ', $tables['created'] ) : 'none' ) );
+
+    exit( 0 );
+}
+
+if ( $phase === 'compare' ) {
+
+    $plain = @json_decode( (string) @file_get_contents( OWA_UPGRADE_CYCLE_SNAPSHOT ), true );
+
+    if ( ! is_array( $plain ) || ! isset( $plain['tables'] ) ) {
+
+        fwrite( STDERR, "no snapshot of the first pass -- run `upgrade_cycle.php snapshot` first.\n" );
+        exit( 2 );
+    }
+
+    $differences = owa_state_diff( $plain, owa_state_snapshot( $db, $dbName ) );
+
+    @unlink( OWA_UPGRADE_CYCLE_SNAPSHOT );
+
+    if ( $differences ) {
+
+        fwrite( STDERR, "\n=== the upgrade path is broken when the missing tables are created first ===\n\n" );
+        fwrite( STDERR, "The upgrade after cmd=core-install's create-missing-tables step ended somewhere other\n"
+            . "than the plain upgrade. An update depends on its table not existing yet.\n\n" );
+        fwrite( STDERR, 'First difference: ' . $differences[0] . "\n" );
+
+        if ( count( $differences ) > 1 ) {
+
+            fwrite( STDERR, sprintf( "\n%d more:\n  %s\n", count( $differences ) - 1,
+                implode( "\n  ", array_slice( $differences, 1, 20 ) ) ) );
+        }
+
+        exit( 1 );
+    }
+
+    $note( sprintf( "\nOK: with the missing tables created first, the upgrade ends where the plain one did:\n"
+        . '%d tables, their definitions and their rows identical.', count( $plain['tables'] ) ) );
+
+    exit( 0 );
+}
+
+/* ======================================================================
+ * PHASE 2: verify -- `php cli.php cmd=core-update-schema` has run in between
  * ==================================================================== */
 
 $state = @json_decode( (string) @file_get_contents( OWA_UPGRADE_CYCLE_STATE ), true );
@@ -268,12 +432,11 @@ $installed = (int) $state['installed'];
 $floor     = (int) $state['floor'];
 $rolled    = (array) $state['rolled'];
 $before    = $state['before'];
-$seeded    = (array) ( $state['seeded'] ?? array() );
 
 // Read from a cold boot: this process did not write the version, so a value
 // that only exists in someone's config cache cannot be mistaken for a
 // persisted one.
-$reached = (int) owa_coreAPI::getSetting( 'base', 'schema_version' );
+$reached = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'schema_version' );
 
 $note( sprintf( '--- rolled to %d, upgrade reached %d, installed at %d ---',
     $floor, $reached, $installed ) );
@@ -303,8 +466,8 @@ if ( $floor > OWA_UPGRADE_CYCLE_FLOOR ) {
  * must have a down() that changes it back.
  *
  * A data-only update legitimately changes no schema in either direction and is
- * not caught by this, correctly -- Update031 rewrites column VALUES and its
- * down() is deliberately a no-op.
+ * not caught by this, correctly -- one that rewrites column VALUES may have a
+ * down() that is deliberately a no-op.
  */
 foreach ( (array) $rolled as $v ) {
 
@@ -331,7 +494,7 @@ foreach ( (array) $rolled as $v ) {
           . "  Usually this means down() reads its column definitions off the entity --\n"
           . "  which describes the CURRENT schema, and so no longer holds what the older\n"
           . "  one needs. An update that drops a column has to carry the definitions\n"
-          . "  itself; see Update033.",
+          . "  itself; see Update046.",
             $v );
 
         continue;
@@ -348,7 +511,7 @@ foreach ( (array) $rolled as $v ) {
     }
 }
 
-foreach ( (array) ( $state['up'] ?? array() ) as $v => $up_changed ) {
+foreach ( (array) ( $state['up'] ?? [] ) as $v => $up_changed ) {
 
     if ( $up_changed === null ) {
 
@@ -364,7 +527,7 @@ if ( $reached !== $installed ) {
 
     $fail[] = sprintf(
         "The upgrade stopped at schema %d instead of %d.\n"
-      . "  THIS IS THE LIVE FAILURE, REPRODUCED. Read the `cli.php cmd=update` output\n"
+      . "  THIS IS THE LIVE FAILURE, REPRODUCED. Read the `cli.php cmd=core-update-schema` output\n"
       . "  above for the update that stopped and the statement it was refused on. An\n"
       . "  install left here refuses every request with \"OWA Updates required\".",
         $reached, $installed );
@@ -377,15 +540,6 @@ $after = owa_schema_fingerprint( $db, $dbName );
 foreach ( owa_fingerprint_diff( $before, $after ) as $problem ) {
 
     $fail[] = $problem;
-}
-
-/* ---- the DATA has to have come across too ---------------------------------- */
-
-$note( '--- checking what the data migrations produced ---' );
-
-foreach ( owa_upgrade_cycle_expect( $seeded ) as $problem ) {
-
-    $fail[] = "A DATA migration lost or mangled what it was carrying across.\n  " . $problem;
 }
 
 /* ---- and applying them again must not be a failure ------------------------ */
@@ -425,16 +579,41 @@ foreach ( owa_fingerprint_diff( $after, $final, 're-application' ) as $problem )
 }
 
 /*
- * And the DATA is still exactly what it was.
+ * Every cube still takes a build.
  *
- * A migration re-run must UPDATE the rows it made, not make them again --
- * which is what the content-derived ids in Update025 are for. This is the
- * assertion that notices when that derivation stops being deterministic:
- * the count doubles and nothing else changes.
+ * The fingerprint compares columns and indexes, and an instant column changes
+ * neither -- it is row-format metadata, and EXCHANGE PARTITION refuses the
+ * swap over it (1731). So each cube is asked, and then built.
  */
-foreach ( owa_upgrade_cycle_expect( $seeded ) as $problem ) {
+$note( '--- and every cube still swaps a build ---' );
 
-    $fail[] = "Re-running the migrations changed the migrated data.\n  " . $problem;
+foreach ( \OWA\Module\Base\Classes\Cube\Cubes::allTables() as $table ) {
+
+    if ( $db->hasInstantColumns( $table ) === true ) {
+
+        $fail[] = sprintf( "%s has instant-column history after the cycle. Every build of it\n"
+          . "  will fail with 1731 until ALTER TABLE %s FORCE. A cube update ALTERed it\n"
+          . "  without rebuilding.", $table, $table );
+
+        continue;
+    }
+
+    $property_id = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table );
+
+    if ( $property_id === '' ) {
+
+        continue;
+    }
+
+    $builder = new \OWA\Module\Base\Classes\Cube\Builder( $property_id );
+    $spans   = $builder->partitions( (int) date( 'Ymd' ), (int) date( 'Ymd' ) );
+    $result  = $spans ? $builder->rebuild( $spans[0] ) : [ 'ok' => false, 'error' => 'no partition for today' ];
+
+    if ( empty( $result['ok'] ) ) {
+
+        $fail[] = sprintf( "A build of %s failed after the cycle: %s (the server said: %s)",
+            $table, $result['error'], $db->lastQueryError() );
+    }
 }
 
 /* ---- verdict -------------------------------------------------------------- */
@@ -458,7 +637,7 @@ if ( $fail ) {
     exit( 1 );
 }
 
-$note( sprintf( "\nOK: %d update(s) rolled back, re-applied by cli.php cmd=update, and\n"
+$note( sprintf( "\nOK: %d update(s) rolled back, re-applied by cli.php cmd=core-update-schema, and\n"
     . 'applied again on top of themselves. The schema is identical to the install.',
     count( $rolled ) ) );
 
@@ -482,29 +661,13 @@ function owa_update_for( $v ) {
         return null;
     }
 
-    $update = owa_coreAPI::updateFactory( 'base', $class );
+    $update = \OWA\Core\CoreAPI::updateFactory( 'base', $class );
 
     $update->schema_version = (int) $v;
 
     return $update;
 }
 
-/**
- * What the schema IS, in the terms that matter.
- *
- * Deliberately NOT a SHOW CREATE TABLE diff. Two things legitimately differ
- * between a table that was CREATEd complete and one an ALTER filled in, and
- * neither means anything:
- *
- *   - COLUMN ORDER. ALTER ... ADD puts the column last; CREATE TABLE puts it in
- *     declaration order. Same schema, different ordinal positions.
- *   - INDEX NAMES. createTable() writes `INDEX (col)`, which MySQL names after
- *     the column; addIndex() names it idx_col so a re-run is recognisable. An
- *     index's identity here is the columns it covers, not what it is called.
- *
- * Everything else is compared: which columns exist, their types, their
- * nullability, and which column sets are indexed.
- */
 /**
  * Does this update do SCHEMA work, as opposed to data work?
  *
@@ -523,7 +686,7 @@ function owa_update_for( $v ) {
  */
 function owa_update_declares_schema_work( $v ) {
 
-    $file = sprintf( '%smodules/Base/Update/Update%03d.php', OWA_DIR, $v );
+    $file = sprintf( '%smodules/Base/Update/Update%03d.php', \OWA\Core\Env::root() . '/', $v );
 
     if ( ! is_readable( $file ) ) {
 
@@ -532,9 +695,9 @@ function owa_update_declares_schema_work( $v ) {
 
     $src = (string) file_get_contents( $file );
 
-    foreach ( array( 'addColumnIfMissing', 'dropColumnIfPresent', 'addColumn',
+    foreach ( [ 'addColumnIfMissing', 'dropColumnIfPresent', 'addColumn',
                      'dropColumn', 'createTable', 'dropTable', 'addIndex',
-                     'dropIndex' ) as $needle ) {
+                     'dropIndex' ] as $needle ) {
 
         if ( strpos( $src, $needle ) !== false ) {
 
@@ -545,10 +708,26 @@ function owa_update_declares_schema_work( $v ) {
     return false;
 }
 
+/**
+ * What the schema IS, in the terms that matter.
+ *
+ * Deliberately NOT a SHOW CREATE TABLE diff. Two things legitimately differ
+ * between a table that was CREATEd complete and one an ALTER filled in, and
+ * neither means anything:
+ *
+ *   - COLUMN ORDER. ALTER ... ADD puts the column last; CREATE TABLE puts it in
+ *     declaration order. Same schema, different ordinal positions.
+ *   - INDEX NAMES. createTable() writes `INDEX (col)`, which MySQL names after
+ *     the column; addIndex() names it idx_col so a re-run is recognisable. An
+ *     index's identity here is the columns it covers, not what it is called.
+ *
+ * Everything else is compared: which columns exist, their types, their
+ * nullability, and which column sets are indexed.
+ */
 function owa_schema_fingerprint( $db, $dbName ) {
 
-    $columns = array();
-    $tables  = array();
+    $columns = [];
+    $tables  = [];
 
     $rows = (array) $db->get_results( sprintf(
         "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE
@@ -565,7 +744,7 @@ function owa_schema_fingerprint( $db, $dbName ) {
             $r['COLUMN_TYPE'], $r['IS_NULLABLE'] === 'YES' ? 'NULL' : 'NOT NULL' );
     }
 
-    $byIndex = array();
+    $byIndex = [];
 
     $rows = (array) $db->get_results( sprintf(
         "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME
@@ -581,11 +760,11 @@ function owa_schema_fingerprint( $db, $dbName ) {
 
         if ( ! isset( $byIndex[ $key ] ) ) {
 
-            $byIndex[ $key ] = array(
+            $byIndex[ $key ] = [
                 'table'  => $r['TABLE_NAME'],
                 'unique' => ! (int) $r['NON_UNIQUE'],
-                'cols'   => array(),
-            );
+                'cols'   => [],
+            ];
         }
 
         $byIndex[ $key ]['cols'][] = $r['COLUMN_NAME'];
@@ -594,7 +773,7 @@ function owa_schema_fingerprint( $db, $dbName ) {
     // Named by their column set, so the same index found under two names is one
     // index -- and a DUPLICATE of an existing one collapses onto it rather than
     // reading as a difference.
-    $indexes = array();
+    $indexes = [];
 
     foreach ( $byIndex as $ix ) {
 
@@ -610,20 +789,20 @@ function owa_schema_fingerprint( $db, $dbName ) {
 
     ksort( $tables );
 
-    return array( 'columns' => $columns, 'indexes' => $indexes,
-                  'tables'  => array_keys( $tables ) );
+    return [ 'columns' => $columns, 'indexes' => $indexes,
+                  'tables'  => array_keys( $tables ) ];
 }
 
 /** @return array<string> human-readable differences, empty when identical */
 function owa_fingerprint_diff( $before, $after, $what = 'a down-and-up cycle' ) {
 
-    $out = array();
+    $out = [];
 
-    $pairs = array(
-        'table'  => array( $before['tables'],  $after['tables'] ),
-        'column' => array( $before['columns'], $after['columns'] ),
-        'index'  => array( $before['indexes'], $after['indexes'] ),
-    );
+    $pairs = [
+        'table'  => [ $before['tables'],  $after['tables'] ],
+        'column' => [ $before['columns'], $after['columns'] ],
+        'index'  => [ $before['indexes'], $after['indexes'] ],
+    ];
 
     foreach ( $pairs as $kind => $pair ) {
 
@@ -651,4 +830,227 @@ function owa_fingerprint_diff( $before, $after, $what = 'a down-and-up cycle' ) 
     }
 
     return $out;
+}
+
+/**
+ * A goal event definition and its condition, under the names they have now,
+ * unless they are there already.
+ *
+ * @return bool
+ */
+function owa_upgrade_cycle_seed() {
+
+    $definition = \OWA\Core\CoreAPI::entityFactory( 'base.goal_event_definition' );
+    $definition->load( OWA_UPGRADE_CYCLE_GOAL );
+
+    if ( $definition->wasPersisted() ) {
+
+        return true;
+    }
+
+    $definition->setProperties( [
+        'id'                 => OWA_UPGRADE_CYCLE_GOAL,
+        'property_id'        => OWA_UPGRADE_CYCLE_PROPERTY,
+        'name'               => 'upgrade_cycle_signup',
+        'trigger_event_type' => 'page_view',
+        'count_mode'         => \OWA\Module\Base\Entity\GoalEventDefinition::COUNT_PER_SESSION,
+        'condition_match'    => 'all',
+        'is_active'          => 1,
+        'creation_date'      => time(),
+    ] );
+
+    $condition = \OWA\Core\CoreAPI::entityFactory( 'base.goal_event_definition_condition' );
+    $condition->setProperties( [
+        'id'                       => OWA_UPGRADE_CYCLE_CONDITION,
+        'goal_event_definition_id' => OWA_UPGRADE_CYCLE_GOAL,
+        'sort_order'               => 1,
+        'condition_property'       => 'page_path',
+        'condition_operator'       => 'exact',
+        'condition_value'          => '/signup/done',
+        'creation_date'            => time(),
+    ] );
+
+    return (bool) $definition->create() && (bool) $condition->create();
+}
+
+/**
+ * Whether a column is named for a time, and so is not compared: an update that
+ * deletes a row and puts it back stamps it again.
+ *
+ * @param  string $column
+ * @return bool
+ */
+function owa_state_column_is_time( $column ) {
+
+    return (bool) preg_match( '/(^|_)(at|date|time|timestamp)$/', (string) $column );
+}
+
+/**
+ * Every owa_ table as it is: SHOW CREATE TABLE with its AUTO_INCREMENT value
+ * removed, its row count, a checksum of its rows, and each row's hash by
+ * primary key while the table holds at most OWA_UPGRADE_CYCLE_ROWS.
+ *
+ * @return array{schema: int, tables: array<string, array{create: string, count: int, checksum: string, rows: array<string, array{h: string, c: array<string, string>, p: array<string, string>}>|null}>}
+ */
+function owa_state_snapshot( $db, $dbName ) {
+
+    $out = [ 'schema' => (int) \OWA\Core\CoreAPI::getSetting( 'base', 'schema_version' ), 'tables' => [] ];
+
+    $names = (array) $db->get_results( sprintf(
+        "SELECT TABLE_NAME FROM information_schema.TABLES
+          WHERE TABLE_SCHEMA = '%s' AND TABLE_NAME LIKE 'owa\\_%%' ORDER BY TABLE_NAME", $dbName ) );
+
+    foreach ( $names as $r ) {
+
+        $table  = (string) ( (array) $r )['TABLE_NAME'];
+        $create = array_values( (array) $db->get_row( sprintf( 'SHOW CREATE TABLE `%s`', $table ) ) )[1] ?? '';
+
+        $pk = array_map( static fn ( $k ) => (string) ( (array) $k )['COLUMN_NAME'], (array) $db->get_results( sprintf(
+            "SELECT COLUMN_NAME FROM information_schema.STATISTICS
+              WHERE TABLE_SCHEMA = '%s' AND TABLE_NAME = '%s' AND INDEX_NAME = 'PRIMARY'
+              ORDER BY SEQ_IN_INDEX", $dbName, $table ) ) );
+
+        $rows = [];
+
+        foreach ( (array) $db->get_results( sprintf( 'SELECT * FROM `%s`', $table ) ) as $row ) {
+
+            $row = (array) $row;
+
+            foreach ( array_keys( $row ) as $column ) {
+
+                if ( owa_state_column_is_time( $column ) ) {
+
+                    unset( $row[ $column ] );
+                }
+            }
+
+            ksort( $row );
+
+            $hashes   = array_map( static fn ( $v ) => md5( serialize( $v ) ), $row );
+            $previews = array_map( static fn ( $v ) => $v === null ? 'NULL'
+                : var_export( mb_strimwidth( mb_scrub( (string) $v, 'UTF-8' ), 0, 80, '...' ), true ), $row );
+
+            $key = $pk
+                ? implode( '|', array_map( static fn ( $c ) => (string) ( $row[ $c ] ?? '' ), $pk ) )
+                : md5( serialize( $row ) );
+
+            $rows[ $key ] = [ 'h' => md5( serialize( $hashes ) ), 'c' => $hashes, 'p' => $previews ];
+        }
+
+        ksort( $rows, SORT_STRING );
+
+        $out['tables'][ $table ] = [
+            'create'   => (string) preg_replace( '/ AUTO_INCREMENT=\d+/', '', (string) $create ),
+            'count'    => count( $rows ),
+            'checksum' => md5( serialize( array_column( $rows, 'h' ) ) . serialize( array_keys( $rows ) ) ),
+            'rows'     => count( $rows ) <= OWA_UPGRADE_CYCLE_ROWS ? $rows : null,
+        ];
+    }
+
+    return $out;
+}
+
+/**
+ * How two snapshots differ, table by table in name order: the plain pass's
+ * ($plain) against the pass with the missing tables created first ($first).
+ *
+ * @return list<string> one line or block per difference, the first difference first
+ */
+function owa_state_diff( array $plain, array $first ) {
+
+    $out = [];
+
+    if ( (int) $plain['schema'] !== (int) $first['schema'] ) {
+
+        $out[] = sprintf( 'the schema version is %d after the plain upgrade and %d with the tables created first.',
+            $plain['schema'], $first['schema'] );
+    }
+
+    $names = array_unique( array_merge( array_keys( $plain['tables'] ), array_keys( $first['tables'] ) ) );
+    sort( $names );
+
+    foreach ( $names as $table ) {
+
+        $a = $plain['tables'][ $table ] ?? null;
+        $b = $first['tables'][ $table ] ?? null;
+
+        if ( $a === null || $b === null ) {
+
+            $out[] = sprintf( '%s exists only %s.', $table,
+                $a === null ? 'with the tables created first' : 'after the plain upgrade' );
+
+            continue;
+        }
+
+        if ( $a['create'] !== $b['create'] ) {
+
+            $was = explode( "\n", $a['create'] );
+            $is  = explode( "\n", $b['create'] );
+            $at  = 0;
+
+            while ( $at < max( count( $was ), count( $is ) ) && ( $was[ $at ] ?? null ) === ( $is[ $at ] ?? null ) ) {
+
+                $at++;
+            }
+
+            $out[] = sprintf( "%s: SHOW CREATE TABLE differs at line %d.\n    plain upgrade:        %s\n    tables created first: %s",
+                $table, $at + 1, trim( $was[ $at ] ?? '(no line)' ), trim( $is[ $at ] ?? '(no line)' ) );
+        }
+
+        if ( $a['count'] !== $b['count'] || $a['checksum'] !== $b['checksum'] ) {
+
+            $out[] = sprintf( '%s: %d rows after the plain upgrade, %d with the tables created first%s',
+                $table, $a['count'], $b['count'], owa_state_row_diff( $a['rows'], $b['rows'] ) );
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * The first row two tables' rows differ in, said: a row only one has, or the
+ * columns that differ, with their values. Empty when either was too large to
+ * keep its rows.
+ *
+ * @param  array<string, array{h: string, c: array<string, string>, p: array<string, string>}>|null $a
+ * @param  array<string, array{h: string, c: array<string, string>, p: array<string, string>}>|null $b
+ * @return string
+ */
+function owa_state_row_diff( $a, $b ) {
+
+    if ( $a === null || $b === null ) {
+
+        return '; the rows differ (too many to compare one by one).';
+    }
+
+    foreach ( array_unique( array_merge( array_keys( $a ), array_keys( $b ) ) ) as $key ) {
+
+        if ( ! isset( $a[ $key ] ) || ! isset( $b[ $key ] ) ) {
+
+            $row = $a[ $key ] ?? $b[ $key ];
+
+            return sprintf( ".\n    row %s is only %s: %s", $key,
+                isset( $a[ $key ] ) ? 'after the plain upgrade' : 'with the tables created first',
+                implode( ', ', array_map( static fn ( $c, $v ) => "$c=$v", array_keys( $row['p'] ), $row['p'] ) ) );
+        }
+
+        if ( $a[ $key ]['h'] === $b[ $key ]['h'] ) {
+
+            continue;
+        }
+
+        $columns = [];
+
+        foreach ( array_unique( array_merge( array_keys( $a[ $key ]['c'] ), array_keys( $b[ $key ]['c'] ) ) ) as $c ) {
+
+            if ( ( $a[ $key ]['c'][ $c ] ?? null ) !== ( $b[ $key ]['c'][ $c ] ?? null ) ) {
+
+                $columns[] = sprintf( '%s: %s, not %s', $c, $b[ $key ]['p'][ $c ] ?? '(no column)', $a[ $key ]['p'][ $c ] ?? '(no column)' );
+            }
+        }
+
+        return sprintf( ".\n    row %s differs with the tables created first: %s", $key, implode( '; ', $columns ) );
+    }
+
+    return '.';
 }

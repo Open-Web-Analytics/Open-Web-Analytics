@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/CliControllerTestCase.php');
+require_once(__DIR__ . '/fixtures/TestFixtureModule.php');
 
 /**
  * Contract + behavior tests for the documented OWA CLI commands
@@ -20,13 +21,16 @@ require_once(__DIR__ . '/CliControllerTestCase.php');
  *                safe and IS covered below.)
  *
  * Everything else is either safe to fully round-trip (add-site, change-password,
- * flush-cache, the module activate/deactivate/install commands against the
- * schema-less 'hello' sample module, and the crawl/queue maintenance commands
+ * the module activate/deactivate/install commands against the
+ * schema-less test fixture module, and the crawl/queue maintenance commands
  * which no-op on an empty working set) or is asserted at the contract level
  * (command is registered + capability gate + argument validation).
  */
 final class CliCommandsTest extends CliControllerTestCase
 {
+    /** The module the lifecycle commands are driven against. */
+    private const MODULE = \OWA\Module\TestFixture\Module::NAME;
+
     // =================================================================
     // Registry: every documented command resolves to a controller class.
     // This is the wiki-to-code completeness check -- if a command is
@@ -43,6 +47,29 @@ final class CliCommandsTest extends CliControllerTestCase
     }
 
     /**
+     * 1.x's names for the renamed commands are free, so cli.php can say what
+     * they are now; each new name is one a module registers, active here or
+     * not (geoip-update-db is MaxmindGeoip's).
+     */
+    public function testTheRenamedCommandsPointAtRegisteredOnes(): void
+    {
+        $s = \OWA\Core\CoreAPI::serviceSingleton();
+        $s->loadCliCommands();
+
+        $sources = '';
+
+        foreach (array_merge(glob(\OWA\Core\Env::root() . '/modules/*/config/cli_commands.php'), glob(\OWA\Core\Env::root() . '/modules/*/Module.php')) as $file) {
+            $sources .= file_get_contents($file);
+        }
+
+        foreach (\OWA\Core\Controller\Cli::RENAMED as $old => $new) {
+            $this->assertEmpty($s->getCliCommandClass($old), "$old is still a command");
+            $this->assertMatchesRegularExpression('/[\'"]' . preg_quote($new, '/') . '[\'"]\s*(=>|,)/', $sources, "no module registers $new");
+            $this->assertDoesNotMatchRegularExpression('/[\'"]' . preg_quote($old, '/') . '[\'"]\s*(=>|,)/', $sources, "a module still registers $old");
+        }
+    }
+
+    /**
      * cmd name => module.class string it must map to (module.php:537-552).
      *
      * @return array<string, array{0:string,1:string}>
@@ -50,19 +77,19 @@ final class CliCommandsTest extends CliControllerTestCase
     public static function commandRegistryProvider(): array
     {
         return [
-            'update'                     => ['update',                     'base.updatesApplyCli'],
-            'flush-cache'                => ['flush-cache',                'base.flushCacheCli'],
-            'processEventQueue'          => ['processEventQueue',          'base.processEventQueue'],
-            'install'                    => ['install',                    'base.installCli'],
+            'core-update-schema'         => ['core-update-schema',         'base.coreUpdateSchemaCli'],
+            'drain-tracker-ingest'       => ['drain-tracker-ingest',       'base.drainTrackerIngestCli'],
+            'tracker-ingest-replay'      => ['tracker-ingest-replay',      'base.trackerIngestReplayCli'],
+            'tracker-ingest-provision'   => ['tracker-ingest-provision',   'base.trackerIngestProvisionCli'],
+            'core-install'               => ['core-install',               'base.coreInstallCli'],
             'activate'                   => ['activate',                   'base.moduleActivateCli'],
             'deactivate'                 => ['deactivate',                 'base.moduleDeactivateCli'],
-            'install-module'             => ['install-module',             'base.moduleInstallCli'],
             'add-site'                   => ['add-site',                   'base.sitesAddCli'],
-            'flush-processed-events'     => ['flush-processed-events',     'base.flushProcessedEventsCli'],
+            'property'                   => ['property',                   'base.propertyCli'],
             'prune-event-queue-archives' => ['prune-event-queue-archives', 'base.pruneEventQueueArchivesCli'],
             'change-password'            => ['change-password',            'base.changeUserPasswordCli'],
-            'update-document'            => ['update-document',            'base.crawlDocumentCli'],
             'reset-secrets'              => ['reset-secrets',              'base.resetSecretsCli'],
+            'v1-drop'                    => ['v1-drop',                    'base.v1DropCli'],
         ];
     }
 
@@ -72,19 +99,20 @@ final class CliCommandsTest extends CliControllerTestCase
 
     public function testAddSiteCreatesSite(): void
     {
-        $domain = 'https://owatest-cli-add-' . $this->tok . '.example.com';
+        $domain = 'owatest-cli-add-' . $this->tok . '.example.com';
 
         $result = $this->runCommand(
             \OWA\Module\Base\Controller\SitesAddCli::class,
             'sitesAddCli.php',
-            ['domain' => $domain, 'name' => 'CLI add ' . $this->tok]
+            ['domain' => 'https://' . $domain, 'name' => 'CLI add ' . $this->tok]
         );
 
-        $this->assertSame('base.sitesAddCli', $result['view'],
-            'A valid add-site should route to the sitesAddCli success view.');
+        $this->assertNull($result['view'], 'add-site prints through notice(), not a view.');
+        $this->assertNotEmpty($result['data']['site']['site_id'] ?? null, 'add-site should report the new Profile.');
 
-        // Verify the row landed, then schedule it for cleanup.
-        $site = owa_coreAPI::entityFactory('base.site');
+        // Verify the row landed, stored without the scheme it was typed with,
+        // then schedule it for cleanup.
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
         $site->load($domain, 'domain');
         $this->assertNotEmpty($site->get('id'),
             'add-site should have persisted a site row keyed by domain.');
@@ -118,23 +146,27 @@ final class CliCommandsTest extends CliControllerTestCase
             ['name' => 'no domain ' . $this->tok]
         );
 
-        // sitesAddCli overrides errorAction() to the base.cli view.
-        $this->assertSame('base.cli', $result['view'],
-            'add-site without a domain should fail validation and route to the cli error view.');
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code,
+            'add-site without a domain should fail validation.');
         $this->assertArrayHasKey('validation_errors', $result['data']);
     }
 
-    public function testAddSiteRejectsDomainWithoutProtocol(): void
+    public function testAddSiteRejectsAStreamTypeItDoesNotKnow(): void
     {
-        // The 'http' substring-position validation requires a protocol prefix.
-        $result = $this->runCommand(
+        $domain = 'owatest-cli-streamtype-' . $this->tok . '.example.com';
+
+        $this->runCommand(
             \OWA\Module\Base\Controller\SitesAddCli::class,
             'sitesAddCli.php',
-            ['domain' => 'owatest-cli-noproto-' . $this->tok . '.example.com']
+            ['domain' => 'https://' . $domain, 'name' => 'CLI stream type ' . $this->tok, 'streamType' => 'App']
         );
 
-        $this->assertSame('base.cli', $result['view'],
-            'add-site should reject a domain missing the http(s):// protocol.');
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code,
+            'add-site takes streamType=web or streamType=app.');
+
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $site->load($domain, 'domain');
+        $this->assertEmpty($site->get('id'), 'nothing was created');
     }
 
     public function testAddSiteRejectsUnprivilegedUser(): void
@@ -147,11 +179,11 @@ final class CliCommandsTest extends CliControllerTestCase
             ['domain' => 'https://owatest-cli-denied-' . $this->tok . '.example.com']
         );
 
-        $this->assertNotCapable($result, 'add-site requires edit_sites.');
+        $this->assertNotCapable($result, 'add-site making a Property requires create_properties.');
 
-        // And nothing was written.
-        $site = owa_coreAPI::entityFactory('base.site');
-        $site->load('https://owatest-cli-denied-' . $this->tok . '.example.com', 'domain');
+        // And nothing was written: a domain is stored without its scheme.
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $site->load('owatest-cli-denied-' . $this->tok . '.example.com', 'domain');
         $this->assertEmpty($site->get('id'),
             'A denied add-site must not create a site row.');
     }
@@ -164,7 +196,7 @@ final class CliCommandsTest extends CliControllerTestCase
     {
         $user = $this->makeUser('viewer', 'pw', 'oldpass' . $this->tok);
 
-        $before = owa_coreAPI::entityFactory('base.user');
+        $before = \OWA\Core\CoreAPI::entityFactory('base.user');
         $before->load($user['user_id'], 'user_id');
         $oldHash = $before->get('password');
 
@@ -177,7 +209,7 @@ final class CliCommandsTest extends CliControllerTestCase
         $this->assertNull($result['view'],
             'A successful change-password runs the action with no error view.');
 
-        $after = owa_coreAPI::entityFactory('base.user');
+        $after = \OWA\Core\CoreAPI::entityFactory('base.user');
         $after->load($user['user_id'], 'user_id');
         $this->assertNotSame($oldHash, $after->get('password'),
             'change-password should have rotated the stored password hash.');
@@ -193,7 +225,7 @@ final class CliCommandsTest extends CliControllerTestCase
             ['password' => 'newpass' . $this->tok]
         );
 
-        $this->assertSame('base.changeUserPasswordCli', $result['view'],
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code,
             'change-password without a user should fail validation.');
     }
 
@@ -204,7 +236,7 @@ final class CliCommandsTest extends CliControllerTestCase
         // non-empty password through; assert a 5-char password is now rejected.
         $user = $this->makeUser('viewer', 'pwshort', 'oldpass' . $this->tok);
 
-        $before = owa_coreAPI::entityFactory('base.user');
+        $before = \OWA\Core\CoreAPI::entityFactory('base.user');
         $before->load($user['user_id'], 'user_id');
         $oldHash = $before->get('password');
 
@@ -214,10 +246,10 @@ final class CliCommandsTest extends CliControllerTestCase
             ['user' => $user['user_id'], 'password' => 'short']
         );
 
-        $this->assertSame('base.changeUserPasswordCli', $result['view'],
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code,
             'A password shorter than 6 characters should fail validation.');
 
-        $after = owa_coreAPI::entityFactory('base.user');
+        $after = \OWA\Core\CoreAPI::entityFactory('base.user');
         $after->load($user['user_id'], 'user_id');
         $this->assertSame($oldHash, $after->get('password'),
             'A rejected short password must not rotate the stored hash.');
@@ -238,67 +270,48 @@ final class CliCommandsTest extends CliControllerTestCase
     }
 
     // =================================================================
-    // flush-cache  (owa_flushCacheCliController, no capability -- maintenance)
+    // Module lifecycle: activate / deactivate
+    // (cap: edit_modules) -- exercised against the schema-less test fixture
+    // module (tests/fixtures/TestFixtureModule.php) so there are no tables to
+    // create/drop. Each test deletes the fixture's stored rows afterward.
     // =================================================================
 
-    public function testFlushCacheRuns(): void
+    public function testActivateModuleActivatesTheModule(): void
     {
-        // flush-cache takes no args and has no side effect worth asserting on a
-        // fresh cache; the contract is simply that it runs without error and
-        // does not route to an error/redirect view.
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\FlushCacheCli::class,
-            'flushCacheCli.php',
-            []
-        );
-
-        $this->assertNull($result['view'],
-            'flush-cache should run cleanly with no error view.');
-    }
-
-    // =================================================================
-    // Module lifecycle: activate / deactivate / install-module
-    // (cap: edit_modules) -- exercised against the schema-less 'hello'
-    // sample module so there are no tables to create/drop. Each test
-    // snapshots hello's is_active and restores it afterward.
-    // =================================================================
-
-    public function testActivateModuleActivatesHello(): void
-    {
-        $restore = $this->snapshotHelloActive();
+        $restore = $this->forgetFixtureAfter();
         try {
             // Start from deactivated so activation is observable.
-            owa_coreAPI::deactivateModule('hello');
+            \OWA\Core\CoreAPI::deactivateModule(self::MODULE);
 
             $result = $this->runCommand(
                 \OWA\Module\Base\Controller\ModuleActivateCli::class,
                 'moduleActivateCli.php',
-                ['module' => 'hello']
+                ['module' => self::MODULE]
             );
 
             $this->assertNull($result['view'], 'activate should run cleanly.');
-            $this->assertTrue((bool) owa_coreAPI::getSetting('hello', 'is_active'),
-                "activate module=hello should set hello's is_active to true.");
+            $this->assertTrue((bool) \OWA\Core\CoreAPI::getSetting(self::MODULE, 'is_active'),
+                "activate should set the module's is_active to true.");
         } finally {
             $restore();
         }
     }
 
-    public function testDeactivateModuleDeactivatesHello(): void
+    public function testDeactivateModuleDeactivatesTheModule(): void
     {
-        $restore = $this->snapshotHelloActive();
+        $restore = $this->forgetFixtureAfter();
         try {
-            owa_coreAPI::activateModule('hello');
+            \OWA\Core\CoreAPI::installModule(self::MODULE);
 
             $result = $this->runCommand(
                 \OWA\Module\Base\Controller\ModuleDeactivateCli::class,
                 'moduleDeactivateCli.php',
-                ['module' => 'hello']
+                ['module' => self::MODULE]
             );
 
             $this->assertNull($result['view'], 'deactivate should run cleanly.');
-            $this->assertFalse((bool) owa_coreAPI::getSetting('hello', 'is_active'),
-                "deactivate module=hello should set hello's is_active to false.");
+            $this->assertFalse((bool) \OWA\Core\CoreAPI::getSetting(self::MODULE, 'is_active'),
+                "deactivate should set the module's is_active to false.");
         } finally {
             $restore();
         }
@@ -306,49 +319,28 @@ final class CliCommandsTest extends CliControllerTestCase
 
     public function testDeactivateModuleWorksForNotBootLoadedModule(): void
     {
-        // Regression: deactivateModule() resolved the module through
-        // service::getModule(), which only returns boot-loaded (active)
-        // modules and returned false otherwise -- so deactivating an already
-        // inactive module fataled with deactivate()-on-bool. It now loads a
-        // fresh instance via moduleClassFactory() like activate/install do.
-        // 'fileCache' ships inactive, so this is a harmless no-op to drive.
-        $module = 'fileCache';
-        if ((bool) owa_coreAPI::getSetting($module, 'is_active')) {
-            $this->markTestSkipped("Expected {$module} to be inactive for this regression.");
-        }
+        // deactivateModule() loads a fresh instance via moduleClassFactory(), like
+        // activate/install do: service::getModule() returns only boot-loaded (active)
+        // modules, so an inactive module would be false.
+        // The fixture, made inactive first: a harmless no-op to drive.
+        $module  = self::MODULE;
+        $restore = $this->forgetFixtureAfter();
+        \OWA\Core\CoreAPI::deactivateModule($module);
 
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\ModuleDeactivateCli::class,
-            'moduleDeactivateCli.php',
-            ['module' => $module]
-        );
-
-        $this->assertNull($result['view'],
-            'Deactivating a not-boot-loaded module should run cleanly, not fatal.');
-        $this->assertFalse((bool) owa_coreAPI::getSetting($module, 'is_active'),
-            "{$module} should remain inactive after a no-op deactivate.");
-    }
-
-    public function testInstallModuleActivatesHello(): void
-    {
-        $restore = $this->snapshotHelloActive();
         try {
-            owa_coreAPI::deactivateModule('hello');
-
-            // hello has no entities, so install-module just persists the schema
-            // version and activates -- no tables are created.
             $result = $this->runCommand(
-                \OWA\Module\Base\Controller\ModuleInstallCli::class,
-                'moduleInstallCli.php',
-                ['module' => 'hello']
+                \OWA\Module\Base\Controller\ModuleDeactivateCli::class,
+                'moduleDeactivateCli.php',
+                ['module' => $module]
             );
-
-            $this->assertNull($result['view'], 'install-module should run cleanly.');
-            $this->assertTrue((bool) owa_coreAPI::getSetting('hello', 'is_active'),
-                'install-module module=hello should leave hello active.');
+            $active = (bool) \OWA\Core\CoreAPI::getSetting($module, 'is_active');
         } finally {
             $restore();
         }
+
+        $this->assertNull($result['view'],
+            'Deactivating a not-boot-loaded module should run cleanly, not fatal.');
+        $this->assertFalse($active, "{$module} should remain inactive after a no-op deactivate.");
     }
 
     public function testActivateModuleRejectsUnprivilegedUser(): void
@@ -358,7 +350,7 @@ final class CliCommandsTest extends CliControllerTestCase
         $result = $this->runCommand(
             \OWA\Module\Base\Controller\ModuleActivateCli::class,
             'moduleActivateCli.php',
-            ['module' => 'hello']
+            ['module' => self::MODULE]
         );
 
         $this->assertNotCapable($result, 'activate requires edit_modules.');
@@ -371,85 +363,10 @@ final class CliCommandsTest extends CliControllerTestCase
         $result = $this->runCommand(
             \OWA\Module\Base\Controller\ModuleDeactivateCli::class,
             'moduleDeactivateCli.php',
-            ['module' => 'hello']
+            ['module' => self::MODULE]
         );
 
         $this->assertNotCapable($result, 'deactivate requires edit_modules.');
-    }
-
-    public function testInstallModuleRejectsUnprivilegedUser(): void
-    {
-        $this->authenticateAs('viewer');
-
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\ModuleInstallCli::class,
-            'moduleInstallCli.php',
-            ['module' => 'hello']
-        );
-
-        $this->assertNotCapable($result, 'install-module requires edit_modules.');
-    }
-
-    // =================================================================
-    // Crawl maintenance: update-document (cap: edit_settings).
-    // Contract-only: with no id this crawls EVERY stored document over the
-    // network (crawlDocument() does a live HTTP fetch), and with a
-    // non-existent id it loads a blank row and fatals. Neither is safe to run
-    // in a test, so we assert only the capability gate, which runs before any
-    // crawling.
-    //
-    // update-referral was the same shape and is gone: OWA no longer fetches
-    // referring pages at all. See RefererCrawlRemovedTest.
-    // =================================================================
-
-    public function testUpdateDocumentRejectsUnprivilegedUser(): void
-    {
-        $this->authenticateAs('viewer');
-
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\CrawlDocumentCli::class,
-            'crawlDocumentCli.php',
-            ['doc' => '0']
-        );
-
-        $this->assertNotCapable($result, 'update-document requires edit_settings.');
-    }
-
-
-    // =================================================================
-    // Event-queue maintenance: processEventQueue / flush-processed-events /
-    // prune-event-queue-archives (cap: edit_modules).
-    // =================================================================
-
-    public function testFlushProcessedEventsRunsForAdmin(): void
-    {
-        // Regression guard: this command used to fatal on every invocation
-        // (owa_eventDispatch::getAsyncEventQueue() does not exist). It now
-        // resolves the 'processing' database queue, connects, and deletes
-        // handled rows. On an empty queue that is a clean no-op.
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\FlushProcessedEventsCli::class,
-            'flushProcessedEventsCli.php',
-            []
-        );
-
-        $this->assertNull($result['view'],
-            'flush-processed-events should run cleanly for an admin.');
-    }
-
-    public function testFlushProcessedEventsRejectsUnprivilegedUser(): void
-    {
-        // Regression guard: this command previously set NO required capability,
-        // so any authenticated user could run it. It now requires edit_modules.
-        $this->authenticateAs('viewer');
-
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\FlushProcessedEventsCli::class,
-            'flushProcessedEventsCli.php',
-            []
-        );
-
-        $this->assertNotCapable($result, 'flush-processed-events requires edit_modules.');
     }
 
     public function testPruneEventQueueArchivesRejectsUnprivilegedUser(): void
@@ -465,53 +382,105 @@ final class CliCommandsTest extends CliControllerTestCase
         $this->assertNotCapable($result, 'prune-event-queue-archives requires edit_modules.');
     }
 
-    public function testProcessEventQueueRejectsUnprivilegedUser(): void
-    {
-        $this->authenticateAs('viewer');
-
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\ProcessEventQueue::class,
-            'processEventQueue.php',
-            []
-        );
-
-        $this->assertNotCapable($result, 'processEventQueue requires edit_modules.');
-    }
-
-    public function testProcessEventQueueRunsForAdmin(): void
-    {
-        // Target the registered 'processing' queue explicitly. Draining an
-        // empty queue is a clean no-op -- the contract is that the command
-        // connects and returns without error, not that it processes events.
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\ProcessEventQueue::class,
-            'processEventQueue.php',
-            ['queues' => 'processing']
-        );
-
-        $this->assertNull($result['view'],
-            'processEventQueue should drain the queue and run cleanly for an admin.');
-    }
-
+    /** Against a scratch intake: the install's own archive is not this test's to prune. */
     public function testPruneEventQueueArchivesRunsForAdmin(): void
     {
-        // pruneArchive() is a no-op stub for the database queue, so this is
-        // safe to run for real; assert the command connects and completes.
-        $result = $this->runCommand(
-            \OWA\Module\Base\Controller\PruneEventQueueArchivesCli::class,
-            'pruneEventQueueArchivesCli.php',
-            ['queues' => 'processing']
-        );
+        $dir = sys_get_temp_dir() . '/owa-prune-' . bin2hex(random_bytes(4)) . '/';
+        $q   = new \OWA\Module\Base\Classes\FileEventQueue(['path' => $dir]);
+        $q->provision();
+        file_put_contents($dir . 'archive/old.txt', "x\n");
+        touch($dir . 'archive/old.txt', time() - 2 * 86400);
+        \OWA\Module\Base\Classes\TrackerIngest::$queue = $q;
 
-        $this->assertNull($result['view'],
-            'prune-event-queue-archives should run cleanly for an admin.');
+        try {
+            $result = $this->runCommand(
+                \OWA\Module\Base\Controller\PruneEventQueueArchivesCli::class,
+                'pruneEventQueueArchivesCli.php',
+                ['queues' => 'tracker-ingest']
+            );
+
+            $this->assertNull($result['view'], 'prune-event-queue-archives should run cleanly for an admin.');
+            $this->assertFileDoesNotExist($dir . 'archive/old.txt');
+        } finally {
+            \OWA\Module\Base\Classes\TrackerIngest::$queue = null;
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    }
+
+    /**
+     * Run the scheduled prune against a scratch intake holding archives of two
+     * ages in the main queue and an old one in its dead-letter queue, with
+     * raw_retention_months as given.
+     *
+     * @return string the scratch directory, for the caller to inspect and remove
+     */
+    private function scheduledPrune($months, array $params = []): string
+    {
+        $dir = sys_get_temp_dir() . '/owa-prune-' . bin2hex(random_bytes(4)) . '/';
+        $q   = new \OWA\Module\Base\Classes\FileEventQueue(['path' => $dir]);
+        $q->provision();
+
+        foreach (['archive/old.txt' => 730, 'archive/recent.txt' => 7, 'dead-letter/archive/old.txt' => 730] as $f => $days) {
+            file_put_contents($dir . $f, "x\n");
+            touch($dir . $f, time() - $days * 86400);
+        }
+
+        $before = \OWA\Core\CoreAPI::getSetting('base', 'raw_retention_months');
+        \OWA\Core\CoreAPI::setSetting('base', 'raw_retention_months', $months);
+        \OWA\Module\Base\Classes\TrackerIngest::$queue = $q;
+
+        try {
+            $result = $this->runCommand(
+                \OWA\Module\Base\Controller\PruneEventQueueArchivesCli::class,
+                'pruneEventQueueArchivesCli.php',
+                ['queues' => 'tracker-ingest', 'scheduled' => 1] + $params
+            );
+
+            $this->assertNull($result['view']);
+        } finally {
+            \OWA\Module\Base\Classes\TrackerIngest::$queue = null;
+            \OWA\Core\CoreAPI::setSetting('base', 'raw_retention_months', $before);
+        }
+
+        return $dir;
+    }
+
+    /** Scheduled, with raw_retention_months unset: every archive stays, whatever interval= says. */
+    public function testTheScheduledPruneKeepsEverythingWithoutARetentionWindow(): void
+    {
+        $dir = $this->scheduledPrune(null, ['interval' => 60]);
+
+        try {
+            $this->assertFileExists($dir . 'archive/old.txt');
+            $this->assertFileExists($dir . 'archive/recent.txt');
+            $this->assertFileExists($dir . 'dead-letter/archive/old.txt');
+        } finally {
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    }
+
+    /**
+     * Scheduled, with a 12-month window: archives older than it go, in both queues; newer ones stay.
+     *
+     * @covers-setting base.raw_retention_months
+     */
+    public function testTheScheduledPruneDeletesArchivesOlderThanTheRetentionWindow(): void
+    {
+        $dir = $this->scheduledPrune(12);
+
+        try {
+            $this->assertFileDoesNotExist($dir . 'archive/old.txt');
+            $this->assertFileDoesNotExist($dir . 'dead-letter/archive/old.txt');
+            $this->assertFileExists($dir . 'archive/recent.txt');
+        } finally {
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
     }
 
     // =================================================================
     // reset-secrets  (owa_resetSecretsCliController, cap: edit_settings)
-    // Contract-only: actually running it rewrites owa-config.php (rotating
-    // OWA_AUTH_KEY etc.), which would break this live install. We assert the
-    // capability gate, which runs before any file mutation.
+    // Only the capability gate here: running it rewrites owa-config.php.
+    // ConfigSecretsTest runs it on scratch config files.
     // =================================================================
 
     public function testResetSecretsRejectsUnprivilegedUser(): void
@@ -537,9 +506,9 @@ final class CliCommandsTest extends CliControllerTestCase
     public function testUpdateListPendingRunsReadOnly(): void
     {
         $result = $this->runCommand(
-            \OWA\Module\Base\Controller\UpdatesApplyCli::class,
+            \OWA\Module\Base\Controller\CoreUpdateSchemaCli::class,
             'updatesApplyCli.php',
-            ['listpending' => '']
+            ['listpending' => true]
         );
 
         // listpending returns its own data payload and never mutates schema;
@@ -553,21 +522,15 @@ final class CliCommandsTest extends CliControllerTestCase
     // ---------------------------------------------------------------------
 
     /**
-     * Snapshot the hello module's is_active flag and return a restorer that
-     * persists it back, so module-lifecycle tests never leak state.
+     * A restorer that deletes the fixture module's stored rows, so
+     * module-lifecycle tests never leak state.
      *
      * @return callable():void
      */
-    private function snapshotHelloActive(): callable
+    private function forgetFixtureAfter(): callable
     {
-        $wasActive = (bool) owa_coreAPI::getSetting('hello', 'is_active');
-
-        return function () use ($wasActive): void {
-            if ($wasActive) {
-                owa_coreAPI::activateModule('hello');
-            } else {
-                owa_coreAPI::deactivateModule('hello');
-            }
+        return static function (): void {
+            \OWA\Module\TestFixture\Module::forget();
         };
     }
 }

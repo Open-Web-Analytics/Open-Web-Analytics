@@ -1,95 +1,92 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * OWA Core API
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * @phpstan-import-type Row from \OWA\Core\Db
+ * @phpstan-import-type Bindings from \OWA\Core\Db
+ * @phpstan-import-type RestRoute from \OWA\Module\Base\Classes\Service
+ * @phpstan-import-type MetricDefinition from \OWA\Module\Base\Classes\Service
+ * @phpstan-import-type DimensionEntry from \OWA\Module\Base\Classes\DimensionRegistry
+ * @phpstan-type Scope array{type: string, id: string}
+ * @phpstan-type SettingRows array{effective: array<string, mixed>, own: array<string, mixed>}
  */
 
 class CoreAPI {
 
-    /** @var array  site id => is it registered. See isSiteRegistered(). */
-    protected static $registered_sites = array();
+    /** @var array<string, bool>  site id => is it registered. See isSiteRegistered(). */
+    protected static $registered_sites = [];
 
-    /** @var array  "scope:id:module:name" => resolved value, null for no row. */
-    protected static $setting_row_cache = array();
+    /** @var array<string, SettingRows>  chain key => {effective, own} maps. See settingRowsForChain(). */
+    protected static $setting_row_cache = [];
 
-    /** @var array  "scope:id" => the scope chain to walk. */
-    protected static $setting_chain_cache = array();
+    /** @var array<string, array<string, mixed>>  "scope:id" => that scope's OWN rows, keyed module|name. */
+    protected static $setting_scope_cache = [];
 
-
-
-    // @depricated
-    // @todo remove
-    public static function singleton($params = array()) {
-
-        static $api;
-
-        if(!isset($api)):
-            $api = new \OWA\Core\CoreAPI();
-        endif;
-
-        if(!empty($params)):
-            $api->params = $params;
-        endif;
-
-        return $api;
-    }
+    /** @var array<string, list<Scope>>  "scope:id" => the scope chain to walk. */
+    protected static $setting_chain_cache = [];
 
     /**
-     * Load the DB driver class for a given database type.
+     * How the scopes outrank each other.
      *
-     * THIRD-PARTY DB-DRIVER SEAM
-     * --------------------------
-     * OWA's bundled drivers (e.g. "mysql") live in the OWA\Core\Db namespace
-     * and autoload via Composer; their legacy `owa_db_<type>` names resolve
-     * through the compat bridge (owa_compat_aliases.php). A third party can add
-     * support for another database WITHOUT patching OWA core: drop a class file
-     * at `plugins/db/owa_db_<type>.php` declaring `class owa_db_<type> extends
-     * \owa_db`, then set the `db_type` config to `<type>`.
+     * A fixed order, not a per-setting one, and deliberately NOT a column on
+     * owa_setting: the rank is a property of the scope, and the scope is
+     * already in the row -- storing it again would be a second copy written on
+     * every insert that never varies. Which scopes may hold a row at all DOES
+     * vary per setting, and that is enforced at write, not here.
      *
-     * The `plugins/` directory is NOT shipped in the repo — it is a convention
-     * location that a driver author creates in their own install. Because this
-     * method `require`s the file by its constructed path (below), the driver
-     * does NOT need to be Composer-classmap-discoverable to load; and because
-     * the file is untracked by OWA's git, a `git pull` upgrade never removes it.
+     * @var array<string, int>
      */
+    protected static $setting_scope_rank = [
+        'install'      => 1,
+        'organization' => 2,
+        'property'     => 3,
+        'profile'      => 4,
+    ];
+
+    /*
+     * The per-process singletons and memos. forgetSingletons() clears them.
+     */
+
+    /** @var \OWA\Core\Db|null dbSingleton() */
+    private static $db = null;
+
+    /** @var \OWA\Module\Base\Classes\Settings|null configSingleton() */
+    private static $config = null;
+
+    /** @var \OWA\Module\Base\Classes\Error|null errorSingleton() */
+    private static $error = null;
+
+    /** @var \OWA\Module\Base\Classes\Service|null serviceSingleton() */
+    private static $service = null;
+
+    /** @var \OWA\Module\Base\Classes\Cache|null cacheSingleton() */
+    private static $cache = null;
+
+    /** @var \OWA\Core\RequestContainer|null requestContainerSingleton() */
+    private static $request = null;
+
+    /** @var bool whether handleRequest() has logged the request's param names */
+    private static $request_logged = false;
+
+    /** @var array<string, object> queue name => the queue getEventQueue() built */
+    private static $event_queues = [];
+
+    /** @var array<string, string[]>|null scheme => its defined SALT_CONSTANTS' values, read by getSalt() */
+    private static $salts = null;
+
+    /** @var array<string, true> module directories getPresentModules() has warned about */
+    private static $warned_modules = [];
+
     /**
      * The driver name to actually load for a configured db_type.
      *
-     * Every existing install has db_type = 'mysql', which historically meant the
-     * mysqli driver. It now means "MySQL", and PDO is used to reach it wherever
-     * pdo_mysql is available -- so installs get bound parameters without editing
-     * owa-config.php, and a host that has mysqli but NOT pdo_mysql keeps working
-     * instead of being left broken by an upgrade. That combination is unusual on
-     * distro-packaged PHP, where one package ships both, but it is entirely
-     * possible in containers and hand-built PHP, where extensions are enabled
-     * one at a time.
+     * db_type = 'mysql' means "MySQL", and PDO is used to reach it wherever
+     * pdo_mysql is available, else mysqli -- so a host that has mysqli but NOT
+     * pdo_mysql keeps working. That happens in containers and hand-built PHP,
+     * where extensions are enabled one at a time.
      *
      * Anything explicit is honoured as written:
      *
@@ -99,10 +96,10 @@ class CoreAPI {
      *   'pdo'        friendly alias for pdo_mysql
      *   'pdo_pgsql'  Postgres over PDO, once a PgsqlDialect exists
      *
-     * A third-party owa_db_<type> from the plugins/ seam is passed through
-     * untouched.
+     * A third-party driver's type is passed through untouched.
      *
-     * @param string $type
+     * @param string    $type
+     * @param bool|null $pdo_available whether pdo_mysql is loaded; null asks PHP
      * @return string
      */
     public static function resolveDbDriver($type, $pdo_available = null) {
@@ -133,10 +130,8 @@ class CoreAPI {
 
         /*
          * 'pdo' is a CONFIGURATION alias for the PDO driver, whose token is
-         * pdo_mysql. Normalised here rather than left to be turned into the
-         * class owa_db_pdo and resolved through the compatibility bridge --
-         * a config value someone may set is not a legacy class name, and the
-         * bridge is not where an installation's accepted spellings belong.
+         * pdo_mysql. Normalised here rather than left to be turned into a
+         * class owa_db_pdo that does not exist.
          */
         if ( $type === 'pdo' ) {
 
@@ -146,81 +141,79 @@ class CoreAPI {
         return $type;
     }
 
+    /**
+     * Load the DB driver class for a given database type.
+     *
+     * THIRD-PARTY DB-DRIVER SEAM
+     * --------------------------
+     * OWA's bundled drivers (e.g. "mysql") live in the OWA\Core\Db namespace
+     * and autoload via Composer. A third party can add support for another
+     * database WITHOUT patching OWA core: a class `owa_db_<type>` extending
+     * \OWA\Core\Db that an autoloader can load (a module's composer.json
+     * `autoload`, merged by `composer install`), then `db_type` set to `<type>`.
+     *
+     * @param  string $type a db_type, as resolveDbDriver() takes it
+     * @return bool false when no driver class is loadable
+     */
     public static function setupStorageEngine($type) {
 
         $type = self::resolveDbDriver($type);
 
 
 
-		if ( $type ) {
-        	$connection_class = "owa_db_" . $type;
+        if ( $type ) {
+            $connection_class = "owa_db_" . $type;
 
-            // NAMESPACE-FIRST: a bundled driver (owa_db_mysql) maps to a PSR-4
-            // class (OWA\Core\Db\Mysql) that Composer autoloads -- referencing
-            // it triggers the file's define() of the OWA_DTD_* column-type
-            // constants. resolveNamespacedClass() returns null for a
-            // third-party owa_db_<type>, which falls through to the plugins/
-            // seam below. class_exists() on the resolved name forces autoload.
             /*
-             * Convention first, bridge second. A bundled driver's class name
-             * follows from its token -- pdo_mysql -> OWA\Core\Db\PdoMysql --
-             * so it needs no entry in a compatibility map, which is a file for
-             * names third parties once called, not a lookup table OWA reads to
-             * find its own classes.
+             * A bundled driver's class follows from its token -- pdo_mysql ->
+             * OWA\Core\Db\PdoMysql -- and Composer autoloads it, which runs the
+             * file's define() of the OWA_DTD_* column-type constants.
              */
             $nsClass = self::namespacedClass( 'OWA\\Core\\Db', $type );
 
-            if ( $nsClass === null ) {
-
-                $nsClass = \OWA\Core\Lib::resolveNamespacedClass( $connection_class );
-            }
-
+            // A third-party driver is a class owa_db_<type> that an
+            // autoloader can load, such as one a module's composer.json
+            // declares.
             if ( $nsClass === null && ! class_exists( $connection_class ) ) {
 
-                // Third-party driver seam: load a custom owa_db_<type> dropped
-                // in at plugins/db/. Guarded above so bundled (autoloadable)
-                // drivers never reach this fallback.
-                $connection_class_path = OWA_PLUGIN_DIR.'db/' . $connection_class . ".php";
+                \OWA\Core\CoreAPI::error( sprintf( 'No database driver for %s: no class %s is loadable.', $type, $connection_class ) );
 
-				if ( file_exists( $connection_class_path ) ) {
-					
-	                 if ( ! require_once( $connection_class_path ) ) {
-	                     
-	                     \OWA\Core\CoreAPI::error(sprintf('Cannot locate proper db class at %s.', $connection_class_path));
-	                     
-	                     return false;
-	                }
-	                
-				} else {
-					
-					\OWA\Core\CoreAPI::error("$type database connection class file not found.");
-				}
-			}
+                return false;
+            }
 
         } else {
-	        
-	        \OWA\Core\CoreAPI::error("$type is not a supported database.");
+            
+            \OWA\Core\CoreAPI::error("$type is not a supported database.");
+
+            return false;
         }
 
-         return true;
+        return true;
 
     }
     /**
-     * @return \owa_db
+     * @return \OWA\Core\Db
      */
     public static function dbSingleton() {
 
-        static $db;
+        if (!isset(self::$db)) {
 
-        if (!isset($db)) {
-
-            $db = \OWA\Core\CoreAPI::dbFactory();
+            self::$db = \OWA\Core\CoreAPI::dbFactory();
         }
 
-        return $db;
+        return self::$db;
     }
 
-    public static function dbFactory() {
+    /**
+     * A new connection object, connected on first use. dbSingleton() is the
+     * one OWA shares; a caller that needs a connection of its own (cmd=backup
+     * streams rows on one) asks here, with $persistent false so PDO does not
+     * hand back the shared persistent connection.
+     *
+     * @param  bool|null $persistent null: the db_make_persistant_connections setting
+     * @return \OWA\Core\Db|void nothing when the storage engine could not be set up
+     */
+    public static function dbFactory( $persistent = null ) {
 
         $db_type = \OWA\Core\CoreAPI::getSetting('base', 'db_type');
         $ret = \OWA\Core\CoreAPI::setupStorageEngine($db_type);
@@ -230,13 +223,11 @@ class CoreAPI {
              return;
         } else {
             /*
-             * CONVENTION FIRST, then the map, then the legacy name.
+             * CONVENTION FIRST, then the plugin's name.
              *
              * A bundled driver's class follows from its token -- pdo_mysql ->
-             * OWA\Core\Db\PdoMysql -- so it needs nothing registered. The map
-             * is still consulted for anything that does not follow the
-             * convention, and a third-party owa_db_<type> from the plugins/
-             * seam keeps its legacy name (setupStorageEngine required it in).
+             * OWA\Core\Db\PdoMysql -- so it needs nothing registered. A
+             * third-party driver keeps its own name, owa_db_<type>.
              *
              * The same resolution as setupStorageEngine(), which runs first and
              * is what loaded the class. The two must agree: if this one picked
@@ -246,7 +237,6 @@ class CoreAPI {
             $driver = self::resolveDbDriver($db_type);
             $connection_class = 'owa_db_'.$driver;
             $connection_class = self::namespacedClass('OWA\\Core\\Db', $driver)
-                ?? \OWA\Core\Lib::resolveNamespacedClass($connection_class)
                 ?? $connection_class;
             $db = new $connection_class(
                 \OWA\Core\CoreAPI::getSetting('base','db_host'),
@@ -254,8 +244,8 @@ class CoreAPI {
                 \OWA\Core\CoreAPI::getSetting('base','db_name'),
                 \OWA\Core\CoreAPI::getSetting('base','db_user'),
                 \OWA\Core\CoreAPI::getSetting('base','db_password'),
-                \OWA\Core\CoreAPI::getSetting('base','db_force_new_connections'),
-                \OWA\Core\CoreAPI::getSetting('base','db_make_persistant_connections')
+                true, // open_new_connection: no driver reads it
+                $persistent ?? \OWA\Core\CoreAPI::getSetting('base','db_make_persistant_connections')
             );
 
             return $db;
@@ -263,33 +253,32 @@ class CoreAPI {
     }
 
     /**
-     * @return \owa_settings
+     * @return \OWA\Module\Base\Classes\Settings
      */
     public static function configSingleton() {
 
-        static $config;
-
-        if( ! isset( $config ) ) {
+        if( ! isset( self::$config ) ) {
 
 
-            $config = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'settings' );
+            self::$config = new \OWA\Module\Base\Classes\Settings();
         }
 
-        return $config;
+        return self::$config;
     }
 
+    /**
+     * @return \OWA\Module\Base\Classes\Error
+     */
     public static function errorSingleton() {
 
-        static $e;
-
-        if( ! $e ) {
+        if( ! self::$error ) {
 
 
-            $e = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'error' );
+            self::$error = new \OWA\Module\Base\Classes\Error();
 
         }
 
-        return $e;
+        return self::$error;
     }
 
     /**
@@ -326,40 +315,334 @@ class CoreAPI {
      */
     public static function getSetting($module, $name, $scopeType = '', $scopeId = '', $inherit = true) {
 
-        if ( ! $scopeType || ! $scopeId ) {
+        $s = \OWA\Core\CoreAPI::configSingleton();
 
-            $s = \OWA\Core\CoreAPI::configSingleton();
+        // A server without a database (a collector) holds no scoped settings,
+        // so every scope answers the install's.
+        if ( ! $scopeType || ! $scopeId || ! \OWA\Core\ServerRole::current()->hasDatabase() ) {
+
             return $s->get($module, $name);
         }
 
-        foreach ( \OWA\Core\CoreAPI::settingScopeChain( $scopeType, $scopeId ) as $scope ) {
+        /*
+         * A Profile resolves in one query rather than three -- the walk to its
+         * Property and Organization and the settings themselves come back
+         * together. Every other scope takes the generic path; only the Profile
+         * has a hierarchy to walk.
+         */
+        $resolved = $scopeType === 'profile'
+            && ! isset( self::$setting_chain_cache[ 'profile:' . $scopeId ] )
+                ? \OWA\Core\CoreAPI::resolveProfileChain( $scopeId )
+                : null;
 
-            $row = \OWA\Core\CoreAPI::getScopedSettingRow(
-                $scope['type'], $scope['id'], $module, $name );
+        if ( $resolved ) {
 
-            if ( $row !== null ) {
+            $chain = $resolved['chain'];
+            $rows  = $resolved['rows'];
 
-                return $row;
-            }
+        } else {
 
-            if ( ! $inherit ) {
-
-                /*
-                 * One level, and it had nothing. Returning null rather than
-                 * falling through is the point: the caller is asking whether
-                 * this scope owns a value, not what the effective value is.
-                 */
-                return null;
-            }
+            $chain = \OWA\Core\CoreAPI::settingScopeChain( $scopeType, $scopeId );
+            $rows  = \OWA\Core\CoreAPI::settingRowsForChain( $chain );
         }
+
+        $key = $module . '|' . $name;
 
         if ( ! $inherit ) {
 
-            return null;
+            /*
+             * One level, and null when it holds nothing rather than falling
+             * through: the caller is asking whether this scope OWNS a value,
+             * not what the effective value is.
+             */
+            $own = $scopeType . '|' . $key;
+
+            return array_key_exists( $own, $rows['own'] ) ? $rows['own'][ $own ] : null;
+        }
+
+        if ( array_key_exists( $key, $rows['effective'] ) ) {
+
+            return $rows['effective'][ $key ];
         }
 
         $s = \OWA\Core\CoreAPI::configSingleton();
         return $s->get($module, $name);
+    }
+
+    /**
+     * An entity's table name.
+     *
+     * One place rather than a factory call at each use. entityFactory() builds
+     * a class name at runtime, so static analysis cannot know what comes back
+     * and every caller is an unresolvable method call on an unknown class --
+     * which is noise wherever it appears and would be repeated per query
+     * otherwise.
+     *
+     * @param  string $entity e.g. base.setting
+     * @return string
+     */
+    protected static function tableOf( $entity ) {
+
+        return \OWA\Core\CoreAPI::entityFactory( $entity )->getTableName();
+    }
+
+    /**
+     * Rows for a statement, as arrays.
+     *
+     * get_results() lives on the driver rather than on Db, so the same applies
+     * here: one call site instead of one per query.
+     *
+     * @param  string   $sql
+     * @param  Bindings $params
+     * @return array<Row>
+     */
+    protected static function rowsFor( $sql, array $params = [] ) {
+
+        return (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( $sql, $params );
+    }
+
+    /**
+     * Every stored setting for a scope chain, in ONE query.
+     *
+     * Returns both answers the chain can be asked for:
+     *
+     *   effective  module|name        => the winning value
+     *   own        scope|module|name  => the value that scope itself holds
+     *
+     * The winner is decided by the ORDER BY, and the first row seen for a
+     * module|name is it. Written as a CASE rather than MySQL's FIELD() because
+     * FIELD() does not exist in SQLite or Postgres -- see the dialect layer.
+     *
+     * One query for the whole chain, rather than one per key per level: a
+     * report screen reads a dozen settings for the same Profile, and the
+     * previous shape charged an entity load for each of them at each of up to
+     * three levels.
+     *
+     * @param  list<Scope> $chain from settingScopeChain()
+     * @return SettingRows
+     */
+    public static function settingRowsForChain( $chain ) {
+
+        $cache_key = '';
+
+        foreach ( $chain as $scope ) {
+
+            $cache_key .= $scope['type'] . ':' . $scope['id'] . '|';
+        }
+
+        if ( isset( self::$setting_row_cache[ $cache_key ] ) ) {
+
+            return self::$setting_row_cache[ $cache_key ];
+        }
+
+        $predicates = [];
+        $ranks      = [];
+        $params     = [];
+
+        foreach ( $chain as $scope ) {
+
+            $type = (string) $scope['type'];
+
+            $predicates[] = '( scope_type = ? AND scope_id = ? )';
+            $params[]     = $type;
+            $params[]     = (string) $scope['id'];
+
+            $ranks[ $type ] = isset( self::$setting_scope_rank[ $type ] )
+                ? self::$setting_scope_rank[ $type ] : 0;
+        }
+
+        $when = '';
+
+        foreach ( $ranks as $type => $rank ) {
+
+            $when    .= sprintf( ' WHEN ? THEN %d', $rank );
+            $params[] = (string) $type;
+        }
+
+        $sql = sprintf(
+            'SELECT scope_type, module, name, value FROM %s WHERE %s'
+          . ' ORDER BY CASE scope_type%s ELSE 0 END DESC',
+            self::tableOf( 'base.setting' ),
+            implode( ' OR ', $predicates ),
+            $when );
+
+        return self::$setting_row_cache[ $cache_key ] =
+            self::indexSettingRows( $chain, self::rowsFor( $sql, $params ) );
+    }
+
+    /**
+     * Turn rows into the two answers a chain can be asked for, and fill the
+     * caches.
+     *
+     * Shared by the generic chain query and the joined Profile one, so the two
+     * cannot disagree about what a row means or which caches it populates.
+     * Rows must arrive ordered by scope rank, narrowest first: the first row
+     * seen for a module|name is the effective one.
+     *
+     * @param  list<Scope> $chain from settingScopeChain()
+     * @param  array<Row>  $rows  scope_type, module, name, value
+     * @return SettingRows
+     */
+    protected static function indexSettingRows( $chain, $rows ) {
+
+        $result = [ 'effective' => [], 'own' => [] ];
+
+        /*
+         * Seeded empty for every scope in the chain, before any row is seen. A
+         * scope that turns out to hold nothing has still been ASKED, and
+         * getScopedSettingRow() has to be able to tell that from "not looked at
+         * yet" or it will go and ask again for each key.
+         */
+        foreach ( $chain as $scope ) {
+
+            $scope_key = $scope['type'] . ':' . $scope['id'];
+
+            if ( ! isset( self::$setting_scope_cache[ $scope_key ] ) ) {
+
+                self::$setting_scope_cache[ $scope_key ] = [];
+            }
+        }
+
+        foreach ( $rows as $row ) {
+
+            if ( ! isset( $row['name'] ) ) {
+
+                // A LEFT JOIN row for a Profile with no settings at all.
+                continue;
+            }
+
+
+            $key = $row['module'] . '|' . $row['name'];
+
+            /*
+             * allowed_classes false for the same reason the install rows are
+             * read that way: a row holds a scalar or an array of them, and a
+             * tampered-with one must not be able to instantiate a class.
+             */
+            $value = unserialize( (string) $row['value'], [ 'allowed_classes' => false ] );
+
+            $result['own'][ $row['scope_type'] . '|' . $key ] = $value;
+
+            foreach ( $chain as $scope ) {
+
+                if ( $scope['type'] === $row['scope_type'] ) {
+
+                    self::$setting_scope_cache[ $scope['type'] . ':' . $scope['id'] ][ $key ] = $value;
+                }
+            }
+
+            if ( ! array_key_exists( $key, $result['effective'] ) ) {
+
+                $result['effective'][ $key ] = $value;
+            }
+        }
+
+        return $result;
+    }
+
+
+    /**
+     * A Profile's whole chain AND its settings, in ONE query.
+     *
+     * settingScopeChain() finds the parents by loading the site row and then
+     * the property row -- two queries to fetch two foreign keys -- and
+     * settingRowsForChain() then makes a third for the settings themselves.
+     * Three queries on the first scoped read of every request that touches a
+     * site, which is every tracking hit and every report.
+     *
+     * The join does the walk and the fetch together. LEFT JOINs throughout, so
+     * a Profile with no Property, no Organization or no stored settings still
+     * comes back with its chain -- an unparented Profile is a real thing, and
+     * treating one as an error would be worse than the query being longer.
+     *
+     * Falls back to the generic path if the site is not found, because then
+     * there is no chain to build and the caller should see the same answer it
+     * saw before.
+     *
+     * @param  string $siteId
+     * @return array{chain: list<Scope>, rows: SettingRows}|null null when the site is unknown
+     */
+    protected static function resolveProfileChain( $siteId ) {
+
+        $rank   = 'CASE st.scope_type';
+        $params = [ (string) $siteId ];
+
+        foreach ( self::$setting_scope_rank as $type => $value ) {
+
+            $rank    .= sprintf( ' WHEN ? THEN %d', $value );
+            $params[] = (string) $type;
+        }
+
+        $rank .= ' ELSE 0 END';
+
+        $sql = sprintf(
+            'SELECT s.property_id, p.organization_id,'
+          . ' st.scope_type, st.module, st.name, st.value'
+          . ' FROM %s s'
+          . ' LEFT JOIN %s p ON p.id = s.property_id'
+          . ' LEFT JOIN %s st ON ('
+          . "     ( st.scope_type = 'profile'      AND st.scope_id = s.site_id )"
+          . "  OR ( st.scope_type = 'property'     AND st.scope_id = s.property_id )"
+          . "  OR ( st.scope_type = 'organization' AND st.scope_id = p.organization_id ) )"
+          . ' WHERE s.site_id = ?'
+          . ' ORDER BY %s DESC',
+            self::tableOf( 'base.site' ),
+            self::tableOf( 'base.property' ),
+            self::tableOf( 'base.setting' ),
+            $rank );
+
+        $rows = self::rowsFor( $sql, $params );
+
+        if ( ! $rows ) {
+
+            /*
+             * No Profile row, so no Property and no Organization either -- the
+             * foreign key lives on the Profile. The chain is therefore known
+             * already, and memoizing it here stops the fallback re-asking for a
+             * site that is not there.
+             *
+             * The fallback still runs, because settings stored against a
+             * site_id whose Profile has since been deleted are unreachable from
+             * a join that starts at the Profile, and the generic query reads
+             * them directly. Returning an empty result here instead would
+             * change what those installs see.
+             */
+            self::$setting_chain_cache[ 'profile:' . $siteId ] =
+                [ [ 'type' => 'profile', 'id' => (string) $siteId ] ];
+
+            return null;
+        }
+
+        $chain = [ [ 'type' => 'profile', 'id' => (string) $siteId ] ];
+
+        $propertyId = (string) ( $rows[0]['property_id'] ?? '' );
+
+        if ( $propertyId !== '' ) {
+
+            $chain[] = [ 'type' => 'property', 'id' => $propertyId ];
+
+            $organizationId = (string) ( $rows[0]['organization_id'] ?? '' );
+
+            if ( $organizationId !== '' ) {
+
+                $chain[] = [ 'type' => 'organization', 'id' => $organizationId ];
+            }
+        }
+
+        $cache_key = '';
+
+        foreach ( $chain as $scope ) {
+
+            $cache_key .= $scope['type'] . ':' . $scope['id'] . '|';
+        }
+
+        self::$setting_chain_cache[ 'profile:' . $siteId ] = $chain;
+
+        return [
+            'chain' => $chain,
+            'rows'  => self::$setting_row_cache[ $cache_key ]
+                = self::indexSettingRows( $chain, $rows ),
+        ];
     }
 
     /**
@@ -370,12 +653,14 @@ class CoreAPI {
      * that assigns no Property -- so the walk has to tolerate gaps rather than
      * assume every Profile has a Property and every Property an Organization.
      *
-     * @return array of array{type: string, id: string}
+     * @param  string $scopeType organization, property or profile
+     * @param  string $scopeId
+     * @return list<Scope>
      */
     public static function settingScopeChain( $scopeType, $scopeId ) {
 
         /*
-         * Memoized because the tracking path now reads several scoped settings
+         * Memoized because the tracking path reads several scoped settings
          * per event, and each read would otherwise re-walk the hierarchy --
          * loading a site row and a property row every time. A request cannot
          * see the hierarchy change under it, so caching for its lifetime is
@@ -388,12 +673,11 @@ class CoreAPI {
             return self::$setting_chain_cache[ $key ];
         }
 
-        $chain = array( array( 'type' => $scopeType, 'id' => $scopeId ) );
+        $chain = [ [ 'type' => $scopeType, 'id' => $scopeId ] ];
 
         if ( $scopeType === 'profile' ) {
 
-            $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
-            $site->getByColumn( 'site_id', $scopeId );
+            $site = \OWA\Module\Base\Entity\Site::forSiteId( $scopeId );
 
             $scopeId   = $site->get( 'property_id' );
             $scopeType = 'property';
@@ -404,7 +688,7 @@ class CoreAPI {
                 return $chain;
             }
 
-            $chain[] = array( 'type' => 'property', 'id' => $scopeId );
+            $chain[] = [ 'type' => 'property', 'id' => $scopeId ];
         }
 
         if ( $scopeType === 'property' ) {
@@ -416,7 +700,7 @@ class CoreAPI {
 
             if ( $organizationId ) {
 
-                $chain[] = array( 'type' => 'organization', 'id' => $organizationId );
+                $chain[] = [ 'type' => 'organization', 'id' => $organizationId ];
             }
         }
 
@@ -430,45 +714,57 @@ class CoreAPI {
      *
      * null means NO ROW. A stored false comes back as false, which is the
      * distinction the blob could not make.
+     *
+     * Reads one scope, so it asks for a chain of one. The result is cached and
+     * shared with the chain walk, which means a screen that has already
+     * resolved a Profile's effective settings answers this from memory.
+     *
+     * @param  string $scopeType
+     * @param  string $scopeId
+     * @param  string $module
+     * @param  string $name
+     * @return mixed
      */
     public static function getScopedSettingRow( $scopeType, $scopeId, $module, $name ) {
 
-        $id = $scopeType . ':' . $scopeId . ':' . $module . ':' . $name;
+        $scope_key = $scopeType . ':' . $scopeId;
+
+        if ( ! isset( self::$setting_scope_cache[ $scope_key ] ) ) {
+
+            \OWA\Core\CoreAPI::settingRowsForChain(
+                [ [ 'type' => $scopeType, 'id' => $scopeId ] ] );
+        }
+
+        $key = $module . '|' . $name;
 
         /*
          * array_key_exists, not isset: a stored null and a missing row are
-         * different answers here and isset() cannot tell them apart. A MISS is
-         * cached too -- on the tracking path most lookups miss all the way up
-         * the chain, and re-querying for a row known not to exist is the cost
-         * worth avoiding.
+         * different answers here and isset() cannot tell them apart.
          */
-        if ( array_key_exists( $id, self::$setting_row_cache ) ) {
+        $own = isset( self::$setting_scope_cache[ $scope_key ] )
+            ? self::$setting_scope_cache[ $scope_key ]
+            : [];
 
-            return self::$setting_row_cache[ $id ];
-        }
-
-        $setting = \OWA\Core\CoreAPI::entityFactory( 'base.setting' );
-        $setting->load( $setting->makeId( $scopeType, $scopeId, $module, $name ) );
-
-        if ( ! $setting->wasPersisted() ) {
-
-            return self::$setting_row_cache[ $id ] = null;
-        }
-
-        return self::$setting_row_cache[ $id ] = unserialize( $setting->get( 'value' ) );
+        return array_key_exists( $key, $own ) ? $own[ $key ] : null;
     }
 
     /**
-     * Drop the scoped-setting caches.
+     * Drop the scoped-setting caches, and the tracking memos built from them
+     * (TrackingEventHelpers::forget()).
      *
      * Called on every scoped write. Blunt on purpose: a write is rare and a
      * stale read is a wrong answer, so the whole map goes rather than trying
      * to reason about which inheriting scopes an edit could have changed.
+     *
+     * @return void
      */
     public static function settingCacheFlush() {
 
-        self::$setting_row_cache   = array();
-        self::$setting_chain_cache = array();
+        self::$setting_row_cache   = [];
+        self::$setting_scope_cache = [];
+        self::$setting_chain_cache = [];
+
+        \OWA\Module\Base\Classes\TrackingEventHelpers::forget();
     }
 
     /**
@@ -480,8 +776,50 @@ class CoreAPI {
      * wrong and silently so: a Profile set to false, where false is also the
      * code default, would have its row dropped and would then INHERIT whatever
      * its Property says -- so the override would appear to save and not take.
+     *
+     * @param  string $scopeType
+     * @param  string $scopeId
+     * @param  string $module
+     * @param  string $name
+     * @param  mixed  $value
+     * @return bool false when the setting may not be stored at that scope
      */
     public static function setScopedSetting( $scopeType, $scopeId, $module, $name, $value ) {
+
+        /*
+         * A setting is stored at the levels it declared, and nowhere else.
+         *
+         * Refused at the WRITE rather than filtered at the read, because a row
+         * that exists at a scope nothing should inherit from is a value that
+         * looks saved and never takes effect -- and because the read path has
+         * no business knowing which levels are legitimate.
+         *
+         * A setting no module declares is refused at every scope, as
+         * persistSetting() refuses it install-wide.
+         */
+        if ( ! \OWA\Core\CoreAPI::configSingleton()->mayWriteAtScope( $module, $name, $scopeType ) ) {
+
+            $scopes = \OWA\Core\CoreAPI::configSingleton()->scopesFor( $module, $name );
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                'Refusing to store %s.%s at %s scope: %s.',
+                $module, $name, $scopeType,
+                $scopes === null ? 'no module declares it' : 'it is declared for ' . implode( ', ', $scopes ) ) );
+
+            return false;
+        }
+
+        $problem = \OWA\Core\CoreAPI::configSingleton()->valueProblem( $module, $name, $value );
+
+        if ( $problem !== null ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf(
+                'Refusing to store %s.%s at %s scope: %s', $module, $name, $scopeType, $problem ) );
+
+            return false;
+        }
+
+        $value = \OWA\Core\CoreAPI::configSingleton()->normalizedValue( $module, $name, $value );
 
         $setting = \OWA\Core\CoreAPI::entityFactory( 'base.setting' );
         $id      = $setting->makeId( $scopeType, $scopeId, $module, $name );
@@ -504,6 +842,13 @@ class CoreAPI {
         $setting->set( 'id', $id );
         $setting->set( 'creation_date', \OWA\Core\CoreAPI::getRequestTimestamp() );
 
+        /*
+         * 1, as an install row is written and as the column defaults. Left
+         * unset, the entity writes 0, and Update043's rollback and re-apply,
+         * which drops the column and adds it back, turns the row into 1.
+         */
+        $setting->set( 'autoload', 1 );
+
         \OWA\Core\CoreAPI::settingCacheFlush();
 
         return $setting->create();
@@ -515,6 +860,12 @@ class CoreAPI {
      * The counterpart to setScopedSetting: without a way to REMOVE a row there
      * is no way back to inheriting once a value has been set here, and the
      * screens could only ever add overrides.
+     *
+     * @param  string $scopeType
+     * @param  string $scopeId
+     * @param  string $module
+     * @param  string $name
+     * @return bool
      */
     public static function clearScopedSetting( $scopeType, $scopeId, $module, $name ) {
 
@@ -526,20 +877,12 @@ class CoreAPI {
     }
 
     /**
-     * The namespace to EMIT on OWA's own admin/reporting URLs and form fields.
-     *
-     * Empty: OWA owns its whole query string there and has nothing to collide
-     * with. Distinct from the WIRE namespace ('ns'), which still prefixes
-     * cookie names and the params OWA reads off a TRACKED page's URL, where the
-     * query string belongs to someone else.
-     *
-     * @return string
+     * @param  string $module
+     * @param  string $name
+     * @param  mixed  $value
+     * @param  bool   $persist store it, not only set it for this request
+     * @return void
      */
-    public static function appNs() {
-
-        return (string) \OWA\Core\CoreAPI::getSetting('base', 'app_ns');
-    }
-
     public static function setSetting($module, $name, $value, $persist = false) {
 
         $s = \OWA\Core\CoreAPI::configSingleton();
@@ -552,13 +895,23 @@ class CoreAPI {
 
     }
 
+    /**
+     * @param  string $module
+     * @param  string $name
+     * @param  mixed  $value
+     * @return bool true when the value is now the setting's; false when it is
+     *              refused (Settings::persistSetting())
+     */
     public static function persistSetting($module, $name, $value) {
 
-        $s = \OWA\Core\CoreAPI::configSingleton();
-        $s->persistSetting($module, $name, $value);
-
+        return (bool) \OWA\Core\CoreAPI::configSingleton()->persistSetting($module, $name, $value);
     }
 
+    /**
+     * @param  string $site_id
+     * @param  string $name a base setting
+     * @return mixed nothing for no site id or a site that does not exist
+     */
     public static function getSiteSetting($site_id, $name) {
 
         // No site id means there is no row to look up. load() would reach
@@ -570,8 +923,7 @@ class CoreAPI {
             return;
         }
 
-        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
-        $site->load( $site->generateId( $site_id ) );
+        $site = \OWA\Module\Base\Entity\Site::forSiteId( $site_id );
 
         /*
          * A site id that names no site still answers "no setting", not the
@@ -585,17 +937,10 @@ class CoreAPI {
         }
 
         /*
-         * Reads the scoped store, NOT owa_site.settings.
+         * Reads the scoped store, NOT owa_site.settings: the screens write there.
          *
-         * Update022 copied the blob into profile-scoped rows, and the screens
-         * write there now. Leaving this reader on the blob would have meant
-         * two sources of truth: an edit saved on the Profile screen would not
-         * be visible to any caller of this function.
-         *
-         * It also inherits, which the blob could not: a Profile with no value
-         * of its own now takes its Property's, then its Organization's, then
-         * the install's. That is the point of the tier -- and it makes the
-         * install-wide controls for these settings mean what they say.
+         * It inherits: a Profile with no value of its own takes its Property's, then
+         * its Organization's, then the install's.
          */
         return \OWA\Core\CoreAPI::getSetting( 'base', $name, 'profile', $site_id );
     }
@@ -603,17 +948,11 @@ class CoreAPI {
     /**
      * Is this site id one this installation actually knows about?
      *
-     * Tracking accepts a site id from the request and has never checked it, so
-     * an event naming a site that does not exist is recorded in full: fact rows,
-     * sessions, the lot. Nothing ever reads them, because reporting is entered
-     * through a site that cannot be selected, and nothing ever removes them. Two
-     * real installations carry 165 and 15,173 such rows.
-     *
-     * The values are not hypothetical either. Observed in production data:
-     * 'yoursiteidgoeshere' and 'your_site_id' (the documentation placeholder,
-     * pasted into live tracking code), 'No options are available.' (a select-box
-     * label submitted as a value), and one real site id truncated at six
-     * different lengths.
+     * Tracking takes a site id from the request. An event naming a site that
+     * does not exist would be recorded and never read, since reporting is
+     * entered through a site -- and such ids occur: the documentation
+     * placeholder pasted into live tracking code, a select-box label, a site id
+     * truncated.
      *
      * MEMOISED, because a queue worker processes many events per process and the
      * answer cannot change within one. A single request pays one lookup at most.
@@ -623,17 +962,45 @@ class CoreAPI {
      */
     public static function isSiteRegistered( $site_id ) {
 
+        return self::siteRegistration( $site_id ) === true;
+    }
+
+    /**
+     * Whether a site id is registered: true, false, or null when the database
+     * could not answer.
+     *
+     * A lookup that fails would read as no row, and an outage would make every
+     * site look unregistered. Null is not
+     * memoised: the next beacon asks again.
+     *
+     * @param string $site_id
+     * @return bool|null
+     */
+    public static function siteRegistration( $site_id ) {
+
         $site_id = (string) $site_id;
 
-        if ( $site_id === '' ) {
+        // An id no site could have is not looked up, or remembered.
+        if ( ! self::isSiteIdShaped( $site_id ) ) {
 
             return false;
         }
 
+        // A server without a database (a collector) has none to ask, and the
+        // ingest that drains its queue checks the site.
+        if ( ! \OWA\Core\ServerRole::current()->hasDatabase() ) {
+
+            return null;
+        }
+
         if ( ! array_key_exists( $site_id, self::$registered_sites ) ) {
 
-            $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
-            $site->load( $site->generateId( $site_id ) );
+            $site = \OWA\Module\Base\Entity\Site::forSiteId( $site_id );
+
+            if ( ! $site->wasPersisted() && ! self::databaseAnswers() ) {
+
+                return null;
+            }
 
             /*
              * An ARCHIVED Profile is not registered.
@@ -652,6 +1019,50 @@ class CoreAPI {
         return self::$registered_sites[ $site_id ];
     }
 
+    /** The longest site id: the width of the site_id column. */
+    const SITE_ID_MAX_LENGTH = 255;
+
+    /**
+     * Whether a string could be a site id: 1 to SITE_ID_MAX_LENGTH bytes, with
+     * no whitespace or control characters.
+     *
+     * @param string $site_id
+     * @return bool
+     */
+    public static function isSiteIdShaped( $site_id ) {
+
+        return is_string( $site_id )
+            && strlen( $site_id ) <= self::SITE_ID_MAX_LENGTH
+            && preg_match( '/^[^\x00-\x20\x7F]+$/', $site_id ) === 1;
+    }
+
+    /**
+     * A site id as written to a log line: at most 64 characters, with anything
+     * other than printable ASCII shown as "?".
+     *
+     * @param mixed $site_id
+     * @return string
+     */
+    public static function siteIdForLog( $site_id ) {
+
+        $id  = is_scalar( $site_id ) ? (string) $site_id : gettype( $site_id );
+        $out = preg_replace( '/[^\x21-\x7E]/', '?', substr( $id, 0, 64 ) );
+
+        return strlen( $id ) > 64 ? $out . '...' : $out;
+    }
+
+    /**
+     * Whether the database is reachable and runs a query.
+     *
+     * @return bool
+     */
+    private static function databaseAnswers() {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        return $db && $db->isConnectionEstablished() && $db->query( 'SELECT 1' ) !== false;
+    }
+
     /**
      * Test seam: forget which site ids have been checked.
      *
@@ -659,110 +1070,143 @@ class CoreAPI {
      */
     public static function forgetRegisteredSites() {
 
-        self::$registered_sites = array();
-    }
-
-    public static function getRegisteredDomain( $full_domain ) {
-
-        static $psl;
-
-        if ( ! $psl ) {
-            $psl = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'pslReader' );
-        }
-
-        return $psl->getRegisteredDomain( $full_domain );
+        self::$registered_sites = [];
     }
 
     /**
-     * Store one setting on a Profile.
+     * Drop every per-process singleton and memo, so the next call builds it
+     * again: the singletons here, the setting caches, and the memos of the
+     * classes below.
      *
-     * Writes a scoped row rather than merging into owa_site.settings. The blob
-     * could not hold a false -- Settings::persistSetting prunes a value equal
-     * to the code default -- and could not be inherited from. A row can do
-     * both, so a Profile can now say "off" against a Property that says "on".
+     * For tests, and for a long-running process that has to see changed
+     * config files or stored state. Nothing on a request path calls it: within
+     * one, each accessor answers the same instance.
+     *
+     * All at once, because they depend on each other: the service's modules
+     * attach their handlers to the event dispatcher, and TrackingEventHelpers
+     * records which filters it has attached there. Dropping one of the three
+     * without the others would attach handlers twice, or not at all.
+     *
+     * What it leaves is unbooted: a fresh configSingleton() holds the config
+     * file and the defaults, and a fresh serviceSingleton() has no modules
+     * loaded. The caller boots again (new \owa()) before handling anything.
+     *
+     * @return void
      */
-    public static function persistSiteSetting($site_id, $name, $value) {
+    public static function forgetSingletons() {
 
-        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
-        $site->load( $site->generateId( $site_id ) );
+        self::$db             = null;
+        self::$config         = null;
+        self::$error          = null;
+        self::$service        = null;
+        self::$cache          = null;
+        self::$request        = null;
+        self::$request_logged = false;
+        self::$event_queues   = [];
+        self::$salts          = null;
+        self::$warned_modules = [];
+        \OWA\Core\Extensions::forget();
 
-        if ( $site->wasPersisted() ) {
+        self::settingCacheFlush();
+        self::forgetRegisteredSites();
 
-            return \OWA\Core\CoreAPI::setScopedSetting(
-                'profile', $site_id, 'base', $name, $value );
-        }
-    }
-
-    public static function getSiteSettings($site_id) {
-
-        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
-        $site->load( $site->generateId( $site_id ) );
-        if ( $site->wasPersisted() ) {
-
-            $settings = $site->get('settings');
-
-            if ( $settings ) {
-                return $settings;
-            } else {
-                return array();
-            }
-        }
-
+        \OWA\Core\Auth::forgetInstance();
+        \OWA\Core\Module::forgetSettingsRegistry();
+        \OWA\Core\Template::forgetAssetsBuilt();
+        \OWA\Module\Base\Classes\EventDispatch::forgetInstance();
+        \OWA\Module\Base\Classes\TrackingEventHelpers::forgetAll();
+        \OWA\Module\Base\Classes\GoalVocabulary::forgetDescriptions();
+        \OWA\Module\Base\Classes\TrackerDefaults::forget();
+        \OWA\Module\Base\Classes\Beacon\Compat::forget();
+        \OWA\Module\Base\Classes\Cube\Dimensions::forgetCapacity();
+        \OWA\Module\Base\Classes\Cube\Cubes::forgetExistence();
+        \OWA\Module\Base\Entity\GoalEventDefinition::forgetProperties();
     }
 
     /**
-     * Every setting a scope answers with, most specific value winning.
+     * Test seam: answer for a site id without asking the database.
      *
-     * The settings FORMS need this: they render whatever key they render and
-     * cannot ask for values one at a time without the controller keeping a
-     * hardcoded list in step with the template. Built bottom-up so a Profile
-     * row overwrites its Property's, which overwrites the install's.
+     * @param  string $site_id
+     * @param  bool   $registered
+     * @return void
      */
-    public static function getEffectiveSettings( $scopeType, $scopeId, $module = 'base' ) {
+    public static function rememberSiteRegistration( $site_id, $registered ) {
 
-        // start from the install-wide map for this module
-        $s      = \OWA\Core\CoreAPI::configSingleton();
-        $values = $s->getModuleSettings( $module );
-
-        $setting = \OWA\Core\CoreAPI::entityFactory( 'base.setting' );
-
-        // least specific first, so the nearer scope overwrites
-        foreach ( array_reverse(
-                      \OWA\Core\CoreAPI::settingScopeChain( $scopeType, $scopeId ) ) as $scope ) {
-
-            $db = \OWA\Core\CoreAPI::dbSingleton();
-            $db->selectFrom( $setting->getTableName() );
-            $db->selectColumn( 'name, value' );
-            $db->where( 'scope_type', $scope['type'] );
-            $db->where( 'scope_id', $scope['id'] );
-            $db->where( 'module', $module );
-
-            foreach ( (array) $db->getAllRows() as $row ) {
-
-                $values[ $row['name'] ] = unserialize( $row['value'] );
-            }
-        }
-
-        return $values;
+        self::$registered_sites[ (string) $site_id ] = (bool) $registered;
     }
 
+    /**
+     * @return list<int|string>
+     */
     public static function getAllRoles() {
 
         $caps = \OWA\Core\CoreAPI::getSetting('base', 'capabilities');
         return array_keys($caps);
     }
 
+    /**
+     * The roles a user account may have: every role but 'everyone', which is
+     * the role of a visitor who is not signed in (ServiceUser).
+     *
+     * @return list<int|string>
+     */
+    public static function getAssignableRoles() {
+
+        return array_values( array_diff( \OWA\Core\CoreAPI::getAllRoles(), [ 'everyone' ] ) );
+    }
+
+    /**
+     * The assignable role with the fewest capabilities, the last of them
+     * when several tie, as the capabilities setting lists admin first: what
+     * the Add user form starts at.
+     *
+     * @return string '' when no role can be assigned
+     */
+    public static function leastPrivilegedRole() {
+
+        $least = '';
+        $count = PHP_INT_MAX;
+
+        foreach ( self::getAssignableRoles() as $role ) {
+
+            $n = count( (array) self::getCapabilities( $role ) );
+
+            if ( $n <= $count ) {
+
+                $least = (string) $role;
+                $count = $n;
+            }
+        }
+
+        return $least;
+    }
+
+    /**
+     * Capabilities OWA no longer has. A role configuration that still names
+     * one is not an error: getCapabilities() leaves the name out.
+     * view_reports_ecommerce: view_reports covers the e-commerce reports.
+     */
+    const RETIRED_CAPABILITIES = [ 'view_reports_ecommerce' ];
+
+    /**
+     * @param  mixed $role
+     * @return mixed the role's entry in the capabilities setting, less any
+     *               RETIRED_CAPABILITIES; array() for a role it does not name
+     */
     public static function getCapabilities($role) {
         $caps = \OWA\Core\CoreAPI::getSetting('base', 'capabilities');
-        if (array_key_exists($role, $caps)) {
-            return $caps[$role];
+        // A null role (no user) names no entry; as a key, null is deprecated.
+        if ($role !== null && array_key_exists($role, $caps)) {
+            return is_array( $caps[ $role ] )
+                ? array_values( array_diff( $caps[ $role ], self::RETIRED_CAPABILITIES ) )
+                : $caps[ $role ];
         } else {
-            return array();
+            return [];
         }
     }
 
     /**
-     * @return \owa_serviceUser
+     * @return \OWA\Module\Base\Classes\ServiceUser
      */
     public static function getCurrentUser() {
         $s = \OWA\Core\CoreAPI::serviceSingleton();
@@ -770,147 +1214,114 @@ class CoreAPI {
     }
 
     /**
-     * check to see if the current user has a capability
-     * always returns a bool
+     * Whether the current user's role holds a capability (ServiceUser::isCapable()).
+     *
+     * @param  string $capability
      * @return boolean
      */
-    public static function isCurrentUserCapable($capability, $site_id = null) {
+    public static function isCurrentUserCapable($capability) {
 
         $cu = \OWA\Core\CoreAPI::getCurrentUser();
         \OWA\Core\CoreAPI::debug("Current User Role: ".$cu->getRole());
         \OWA\Core\CoreAPI::debug("Current User Authentication: ".$cu->isAuthenticated());
-        $ret = $cu->isCapable($capability, $site_id);
+        $ret = $cu->isCapable($capability);
         \OWA\Core\CoreAPI::debug("Is current User capable: ".$ret);
         return $ret;
     }
 
+    /**
+     * @return bool
+     */
     public static function isCurrentUserAuthenticated() {
 
         $cu = \OWA\Core\CoreAPI::getCurrentUser();
         return $cu->isAuthenticated();
     }
     
-    public static function getCurrentUserApiKey() {
-
-        $cu = \OWA\Core\CoreAPI::getCurrentUser();
-        return $cu->getApiKey();
-    }
-    
     /**
-     * @return \owa_service
+     * @return \OWA\Module\Base\Classes\Service
      */
     public static function serviceSingleton() {
 
-        static $s;
-
-        if(empty($s)) {
+        if(empty(self::$service)) {
 
 
-            $s = \OWA\Core\CoreAPI::supportClassFactory('base', 'service');
+            self::$service = new \OWA\Module\Base\Classes\Service();
 
         }
 
-        return $s;
+        return self::$service;
     }
 
-    public static function cacheSingleton( $params = [] ) {
+    /**
+     * @return \OWA\Module\Base\Classes\Cache
+     */
+    public static function cacheSingleton() {
 
-        static $cache;
+        if ( empty ( self::$cache ) ) {
 
-        if ( empty ( $cache ) ) {
-	        
-            $cache = \OWA\Core\Lib::simpleFactory( 'owa_cache', OWA_BASE_CLASS_DIR.'cache.php', $params );
+            self::$cache = new \OWA\Module\Base\Classes\Cache();
         }
 
-        return $cache;
+        return self::$cache;
     }
     
-    public static function implementationFactory( $group, $implementation_name ) {
-      
-        // get implementation
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-    
-        $mapValue = $s->getMapValue( $group, $implementation_name );
-		
-        if ( $mapValue && is_array( $mapValue ) ) {
-	        
-	        // new style map format
-	        if ( array_key_exists('class_name', $mapValue ) ) {
-		        
-		        $class_name = $mapValue['class_name'];
-		       		            
-		        if ( array_key_exists('file', $mapValue ) ) {
-			        
-			        $file = $mapValue['file'];
-		        }
-		        
-		        if ( array_key_exists('params', $mapValue ) ) {
-			        
-			        $params = $mapValue['params'];
-		        }
-		        
-	        } else {
-				// old style compatability
-	        	list( $class_name, $file, $params ) = $mapValue;
-            }
 
-            //owa_coreAPI::debug(print_r($implementation, true));
-            return \OWA\Core\Lib::simpleFactory( $class_name, $file, $params );
-
-        } else {
-
-            throw new \Exception("No implementation by the name $implementation_name found in group $group.");
-        }
-        
-    }
-
-
+    /**
+     * @return \OWA\Core\RequestContainer
+     */
     public static function requestContainerSingleton() {
 
-        static $request;
-
-        if(!isset($request)):
+        if(!isset(self::$request)):
 
 
-            $request = \OWA\Core\Lib::factory(OWA_DIR, '', 'owa_requestContainer');
+            self::$request = new \OWA\Core\RequestContainer();
 
         endif;
 
-        return $request;
+        return self::$request;
 
     }
 
-    public static function moduleRequireOnce($module, $class_dir, $file) {
+    /**
+     * @param  string      $modulefile   <module>.<name>
+     * @param  string|null $class_suffix the sub-namespace: Controller, View
+     * @param  mixed       $params       the constructor's argument
+     * @return object
+     */
+    public static function moduleFactory($modulefile, $class_suffix = null, $params = '') {
 
-        if (!empty($class_dir)) {
+        $class = self::moduleClass( $modulefile, $class_suffix );
 
-            $class_dir .= '/';
+        if ( $class === null ) {
 
+            throw self::noModuleClass( $modulefile, $class_suffix );
         }
 
-        // runtime module name is lowercase; on-disk dir is PascalCase (PSR-4)
-        $full_file_path = OWA_BASE_DIR.'/modules/'.\OWA\Core\Lib::moduleDirName($module).'/'.$class_dir.$file.'.php';
+        $obj = new $class( $params );
+        $obj->module = explode( '.', (string) $modulefile )[0];
 
-        if (file_exists($full_file_path)) {
-            return require_once($full_file_path);
-        } else {
-            \OWA\Core\CoreAPI::debug("moduleRequireOnce says no file found at: $full_file_path");
-            return false;
-        }
+        return $obj;
     }
 
-    public static function moduleFactory($modulefile, $class_suffix = null, $params = '', $class_ns = 'owa_') {
+    /**
+     * The class a <module>.<name> resolves to with this suffix -- the module's
+     * own OWA\Module\<Module>\<Suffix>\<Name>, or for Base one of Core's -- or
+     * null when there is none.
+     *
+     * @param  string      $modulefile   <module>.<name>
+     * @param  string|null $class_suffix the sub-namespace: Controller, View
+     * @return string|null
+     * @throws \OWA\Core\Exception\InvalidAction when either half is not a bare identifier
+     */
+    public static function moduleClass( $modulefile, $class_suffix ) {
         /*
-         * Both halves are used to build a filesystem path -- moduleRequireOnce()
-         * builds modules/<dir>/<file>.php and Lib::factory() builds
-         * <dir>/owa_<file><suffix>.php -- and both then require_once() it. This
-         * is the legacy resolution path, reached when an action is not in the
-         * action registry (i.e. third-party modules). The value is request
-         * supplied, so it is validated here rather than trusted.
+         * Both halves name a class -- OWA\Module\<Module>\<Suffix>\<Action> --
+         * and class_exists() hands that name to the autoloader, which maps it
+         * onto a file path, so the name is validated here rather than trusted.
          *
          * RequestContainer sanitizes params through Sanitize::cleanInput(), but
          * that is HTML/encoding oriented and does not constrain a path.
-         * Sanitize::cleanFilename() does, but has never been wired to anything.
          *
          * Require a bare identifier for each half. A module or action name has
          * never legitimately contained a separator, and a positive match is used
@@ -927,9 +1338,10 @@ class CoreAPI {
 
         list( $module, $file ) = $segments;
 
-        foreach ( array( 'module' => $module, 'action' => $file ) as $part => $value ) {
+        foreach ( [ 'module' => $module, 'action' => $file ] as $part => $value ) {
 
-            if ( ! preg_match( '/^[a-zA-Z0-9_]+$/', $value ) ) {
+            // D: without it $ also matches before a trailing newline.
+            if ( ! preg_match( '/^[a-zA-Z0-9_]+$/D', $value ) ) {
 
                 \OWA\Core\CoreAPI::notice(
                     sprintf( 'Refusing to resolve action: %s segment is not a bare identifier.', $part )
@@ -939,73 +1351,115 @@ class CoreAPI {
             }
         }
 
-        $class = $class_ns.$file.$class_suffix;
-        //print $class;
-        // Require class file if class does not already exist
-        if(!class_exists($class)):
-            \OWA\Core\CoreAPI::moduleRequireOnce($module, '', $file);
-        endif;
+        if ( ! $class_suffix ) {
 
-        /*
-         * PSR-4 FIRST, then the compat map.
-         *
-         * This used to run second, so that adding it could not re-point any
-         * name that already resolved. That was the right way to LAND it and the
-         * wrong way to leave it, because of what this factory builds:
-         *
-         *     $class = $class_ns . $file . $class_suffix;
-         *
-         * The MODULE is not in there. It picks the directory and nothing else,
-         * so base.report and acme.report both synthesize owa_reportController
-         * -- which the map sends to OWA\Core\ReportController, OWA's own base
-         * class, rather than to the caller's controller.
-         *
-         * OWA never meets that: base.report is a REGISTERED action and never
-         * reaches this legacy path. The only callers who can are unregistered
-         * ones -- third-party modules, exactly who the cautious ordering was
-         * meant to protect, and exactly who it was wrong for.
-         *
-         * Measured across the whole map: owa_reportController is the ONLY name
-         * the two orders disagree about. Everywhere else this is a no-op.
-         */
-        $psr4 = '\\OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $module )
-              . '\\' . $class_suffix . '\\' . ucfirst( $file );
-
-        if ( $class_suffix && class_exists( $psr4 ) ) {
-
-            $obj = new $psr4( $params );
-            $obj->module = $module;
-
-            return $obj;
+            return null;
         }
 
-        $obj = \OWA\Core\Lib::factory(OWA_BASE_DIR.'/modules/'.\OWA\Core\Lib::moduleDirName($module), '', $class, $params);
+        $psr4 = '\\' . \OWA\Core\Env::moduleNamespace( $module )
+              . '\\' . $class_suffix . '\\' . ucfirst( $file );
 
-        //if (isset($obj->module)):
-            $obj->module = $module;
-        //endif;
+        if ( class_exists( $psr4 ) ) {
 
-        return $obj;
+            return $psr4;
+        }
+
+        /*
+         * Base's views that live in Core -- restApi, adminPage, mail, cli are
+         * OWA\Core\View\RestApi and the rest. Base only: another module naming
+         * one of these means its own.
+         */
+        $core = '\\OWA\\Core\\' . $class_suffix . '\\' . ucfirst( $file );
+
+        if ( $module === 'base' && class_exists( $core ) ) {
+
+            return $core;
+        }
+
+        return null;
     }
 
-    public static function moduleGenericFactory($module, $sub_directory, $file, $class_suffix = null, $params = '', $class_ns = 'owa_') {
+    /**
+     * @param  string      $modulefile
+     * @param  string|null $class_suffix
+     * @return \Exception
+     */
+    private static function noModuleClass( $modulefile, $class_suffix ) {
 
-        $class = $class_ns.$file.$class_suffix;
+        list( $module, $file ) = explode( '.', (string) $modulefile );
 
-        // Require class file if class does not already exist
-        if(!class_exists($class)):
-            \OWA\Core\CoreAPI::moduleRequireOnce($module, $sub_directory, $file);
-        endif;
+        return new \Exception( sprintf(
+            'No %s class for %s.%s. A class must be PSR-4 autoloadable; the pre-PSR-4 '
+          . 'owa_* file convention was removed in v2.0 (UPGRADING.md).', $class_suffix, $module, $file ) );
+    }
 
-        $obj = \OWA\Core\Lib::factory(OWA_DIR.'modules'.'/'.\OWA\Core\Lib::moduleDirName($module).'/'.$sub_directory, '', $class, $params);
+    /**
+     * The view named $name: its module's View class, or -- when the module
+     * ships none and the controller declared a template for the name
+     * (Controller::setView(), setSubview()) -- a plain View that renders it.
+     *
+     * @param string $name  <module>.<view>
+     * @param array<mixed> $data  the controller's data
+     * @return \OWA\Core\View
+     */
+    public static function viewFactory( $name, $data = [] ) {
 
-        return $obj;
+        $class = self::moduleClass( $name, 'View' );
+
+        if ( $class === null ) {
+
+            if ( empty( $data['templates'][ $name ] ) ) {
+
+                throw self::noModuleClass( $name, 'View' );
+            }
+
+            $class = \OWA\Core\View::class;
+        }
+
+        $view = new $class();
+        $view->module = explode( '.', (string) $name )[0];
+        $view->name   = (string) $name;
+
+        return $view;
+    }
+
+    /**
+     * @param  string      $module
+     * @param  string      $sub_directory
+     * @param  string      $file
+     * @param  string|null $class_suffix
+     * @param  mixed       $params the constructor's argument
+     * @return object
+     */
+    public static function moduleGenericFactory($module, $sub_directory, $file, $class_suffix = null, $params = '') {
+
+        /*
+         * By convention first. Handlers and filters are registered with the
+         * lowercase directory names -- 'handlers', 'classes' -- so those are
+         * read as their PSR-4 directories.
+         */
+        $dirs = [ 'handlers' => 'Handler', 'classes' => 'Classes', 'filters' => 'Filter' ];
+        $dir  = $dirs[ strtolower( (string) $sub_directory ) ] ?? $sub_directory;
+
+        $nsClass = \OWA\Core\Lib::conventionalClass(
+            \OWA\Core\Env::moduleDir( $module ) . $dir,
+            '', $file, (string) $class_suffix );
+
+        if ( $nsClass !== null ) {
+
+            return new $nsClass( $params );
+        }
+
+        throw new \Exception( sprintf(
+            'No class %s in module %s (%s). A class must be PSR-4 autoloadable; the pre-PSR-4 '
+          . 'owa_* file convention was removed in v2.0 (UPGRADING.md).', $file, $module, $dir ) );
     }
 
     /**
      * Produces Module Classes (module.php)
      *
      * @return Object module class object
+     * @param  string $module
      */
     public static function moduleClassFactory($module) {
 
@@ -1014,45 +1468,39 @@ class CoreAPI {
         // directory scan). moduleDirName() is idempotent on its own output, so
         // it normalises both to the PascalCase PSR-4 segment, from which the
         // module class FQCN (OWA\Module\<Seg>\Module) is directly derivable.
-        $seg   = \OWA\Core\Lib::moduleDirName( $module );
-        $class = 'OWA\\Module\\' . $seg . '\\Module';
+        $class = \OWA\Core\Env::moduleNamespace( $module ) . '\\Module';
 
         if ( class_exists( $class ) ) {
-            return \OWA\Core\Lib::factory( OWA_BASE_CLASSES_DIR . $seg, '', $class );
+
+            // A module is known by its NAME, read before it is built.
+            if ( ! \OWA\Core\Module::declaresName( $class ) ) {
+
+                throw new \Exception( \OWA\Core\Module::undeclaredNameProblem( $class ) );
+            }
+
+            return new $class( [] );
         }
 
-        // BACKWARDS COMPAT (third-party modules): a pre-PSR-4 module ships its
-        // registry class the old way -- a global-namespace `owa_<name>Module`
-        // declared in modules/<dir>/module.php, not an autoloadable
-        // OWA\Module\<Seg>\Module. Fall back to the legacy require + instantiate
-        // so such a module still loads through a full major-version deprecation
-        // window. OWA's own modules never reach here (their PSR-4 class exists).
-        \OWA\Core\CoreAPI::notice(
-            "Module '{$module}' loaded via the DEPRECATED pre-PSR-4 path "
-            . "(modules/{$seg}/module.php declaring owa_{$module}Module). Migrate it "
-            . "to a PascalCase directory with an OWA\\Module\\" . \OWA\Core\Lib::moduleDirName( $module )
-            . "\\Module class; the legacy layout will be removed in a future major version."
-        );
-
-        $legacy_file  = OWA_MODULES_DIR . $seg . '/module.php';
-        $legacy_class = 'owa_' . $module . 'Module';
-
-        if ( ! class_exists( $legacy_class ) && file_exists( $legacy_file ) ) {
-            require_once( $legacy_file );
-        }
-
-        return \OWA\Core\Lib::factory( OWA_MODULES_DIR . $seg, 'owa_', $module . 'Module' );
+        throw new \Exception( sprintf(
+            'Module %s has no %s class. A module is a PascalCase directory with a PSR-4 '
+          . 'Module class; the pre-PSR-4 layout (a lowercase directory and module.php) was '
+          . 'removed in v2.0 (UPGRADING.md).', $module, $class ) );
     }
 
 
-    public static function updateFactory($module, $filename, $class_ns = 'owa_') {
+    /**
+     * @param  string     $module
+     * @param  string|int $filename an update's class basename (Update017) or its sequence (17)
+     * @return \OWA\Core\Update
+     */
+    public static function updateFactory($module, $filename) {
 
         // NAMESPACE-FIRST. Update classes are PSR-4: UpdateNNN.php declares
         // OWA\Module\<Module>\Update\UpdateNNN, which Composer autoloads with no
         // require. The legacy name built below ('owa_base_Update011_update')
         // has not existed since the PSR-4 relocation, so resolving it first is
         // what makes updates loadable at all.
-        // Callers name the update two different ways. Module::getUpdates()
+        // Callers name the update two different ways. Module::update()
         // passes the PSR-4 class basename it just read off disk ('Update017'),
         // while the updatesApply CLI's apply=/rollback= arguments are written
         // by a human as 'base.17' and arrive here as a bare sequence. Only the
@@ -1063,57 +1511,62 @@ class CoreAPI {
             ? sprintf( 'Update%03d', (int) $filename )
             : $filename;
 
-        $namespaced = '\\OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $module )
+        $namespaced = '\\' . \OWA\Core\Env::moduleNamespace( $module )
                     . '\\Update\\' . $basename;
 
-        if ( class_exists( $namespaced ) ) {
+        if ( ! class_exists( $namespaced ) ) {
 
-            $obj = new $namespaced();
-
-        } else {
-
-            // Legacy fallback: a pre-PSR-4 third-party module shipping
-            // updates/<seq>.php with an owa_*_update class.
-            $class = $class_ns.$module.'_'.$filename.'_update';
-
-            // Require class file if class does not already exist
-            if(!class_exists($class)):
-                \OWA\Core\CoreAPI::moduleRequireOnce($module, 'updates', $filename);
-            endif;
-
-            $obj = \OWA\Core\Lib::factory(OWA_DIR.'modules'.'/'.\OWA\Core\Lib::moduleDirName($module).'/'.'Update', '', $class);
+            throw new \Exception( sprintf(
+                'No update %s in module %s. An update is a PSR-4 class; the pre-PSR-4 '
+              . 'updates/<seq>.php convention was removed in v2.0 (UPGRADING.md).', $basename, $module ) );
         }
+
+        $obj = new $namespaced();
 
         $obj->module_name = $module;
         if (!$obj->schema_version) {
-            // Derive the sequence from the filename for updates that do not
-            // declare one (Update003 and Update004 still rely on this).
-            //
-            // Legacy files were named '<seq>.php', so assigning $filename gave
-            // the right number. PSR-4 files are 'UpdateNNN.php', so the same
-            // assignment yielded the string 'Update004' -- which casts to 0 and
-            // makes apply()/rollback() sequence checks compare against zero.
-            // Take the digits, whichever naming form was passed.
+            // Derive the sequence from the filename for updates that do not declare
+            // one. OWA's own all do; a module's may not. Take the digits, so
+            // 'Update004.php' and '4.php' both give 4.
             $obj->schema_version = (int) preg_replace( '/\D/', '', (string) $filename );
         }
         return $obj;
     }
 
-    public static function subViewFactory($subview, $params = array()) {
+    /**
+     * @param  string       $subview <module>.<view>
+     * @param  array<mixed> $data    the controller's data
+     * @return \OWA\Core\View
+     */
+    public static function subViewFactory( $subview, $data = [] ) {
 
-        list($module, $class) = explode(".", $subview);
-        //print_r($module.' ' . $class);
-
-        $subview =  \OWA\Core\CoreAPI::moduleFactory($subview, 'View', $params);
+        $subview = self::viewFactory( $subview, $data );
         $subview->is_subview = true;
 
         return $subview;
     }
 
-    public static function supportClassFactory($module, $class, $params = array(),$class_ns = 'owa_') {
+    /**
+     * @param  string       $module
+     * @param  string       $class
+     * @param  array<mixed> $params the constructor's argument
+     * @param  string       $class_ns
+     * @return object
+     */
+    public static function supportClassFactory($module, $class, $params = [],$class_ns = 'owa_') {
 
-        $obj = \OWA\Core\Lib::factory(OWA_BASE_DIR.'/'.'modules'.'/'.\OWA\Core\Lib::moduleDirName($module).'/'.'Classes'.'/', $class_ns, $class, $params);
-        //$obj->module = $module;
+        // Base's support classes that live in Core -- 'template' is
+        // OWA\Core\Template. Base only: another module naming one means its own.
+        $core = 'OWA\\Core\\' . ucfirst( (string) $class );
+
+        if ( $module === 'base' && preg_match( '/^[A-Za-z0-9_]+$/', (string) $class )
+             && ! class_exists( 'OWA\\Module\\Base\\Classes\\' . ucfirst( (string) $class ) )
+             && class_exists( $core ) ) {
+
+            return new $core( $params );
+        }
+
+        $obj = \OWA\Core\Lib::factory(\OWA\Core\Env::moduleDir($module) . 'Classes/', $class_ns, $class, $params);
 
         return $obj;
     }
@@ -1122,7 +1575,7 @@ class CoreAPI {
      * Convienence method for generating entities
      *
      * @param mixed $entity_name
-     * @return unknown
+     * @return \OWA\Core\Entity
      */
     public static function entityFactory($entity_name) {
 
@@ -1130,41 +1583,21 @@ class CoreAPI {
 
         // Must be called before any entities are created
 
+        // The driver defines the OWA_DTD_* column types. OWA_DB_TYPE
+        // defaults to mysql, as db_type does: a server without database
+        // settings (a collector) still builds entities.
         if (!defined('OWA_DTD_INT')) {
-            if (defined('OWA_DB_TYPE')) {
-                \OWA\Core\CoreAPI::setupStorageEngine(OWA_DB_TYPE);
-            } else {
-                //owa_coreAPI::setupStorageEngine('mysql');
-                self::error("OWA_DB_TYPE constant has not been set for some reason.");
-            }
-
+            \OWA\Core\CoreAPI::setupStorageEngine(defined('OWA_DB_TYPE') && OWA_DB_TYPE ? OWA_DB_TYPE : 'mysql');
         }
 
 
 
 
         /*
-         * PSR-4 FIRST, by convention, so a new entity needs nothing registered.
-         *
-         * Without this an entity name is turned into a legacy `owa_*` class
-         * name by moduleSpecificFactory() and resolved through
-         * owa_compat_class_map() -- which means OWA's OWN entity resolution
-         * depends on the compatibility bridge, a file whose stated purpose is
-         * third-party callers of the old names and which is removed at 2.0.
-         * Every entity added since the PSR-4 migration has had to be listed
-         * there, and the failure when it is not is
-         *
-         *     Class File modules/entities/Base/owa_<name>.php not existend!
-         *
-         * naming a directory layout that has not existed since the migration.
-         *
-         * The convention is the same one moduleDirName() uses for module
+         * BY CONVENTION, so a new entity needs nothing registered. The
+         * convention is the same one moduleDirName() uses for module
          * directories: snake_case to PascalCase, under the module's own Entity
          * namespace. base.custom_report -> OWA\Module\Base\Entity\CustomReport.
-         *
-         * Tried FIRST rather than as a fallback, so a mapped entity and an
-         * unmapped one resolve by the same route -- if the two disagreed, the
-         * map would quietly win for some entities and not others.
          */
         $nsClass = self::namespacedEntityClass($entity_name);
 
@@ -1176,16 +1609,9 @@ class CoreAPI {
             return $entity;
         }
 
-        /*
-         * LEGACY FALLBACK: the compat map, and then a pre-PSR-4 file on disk.
-         * Reached now only by an entity that does not follow the convention --
-         * third-party code, or one whose class name genuinely differs from its
-         * registered name.
-         */
-        $entity = \OWA\Core\CoreAPI::moduleSpecificFactory($entity_name, 'entities', '', '', false);
-        $entity->name = $entity_name;
-        return $entity;
-        //return owa_coreAPI::supportClassFactory('base', 'entityManager', $entity_name);
+        throw new \Exception( sprintf(
+            'No entity class for %s. An entity is OWA\\Module\\<Module>\\Entity\\<Name>; the '
+          . 'pre-PSR-4 owa_* file convention was removed in v2.0 (UPGRADING.md).', $entity_name ) );
 
     }
 
@@ -1199,12 +1625,9 @@ class CoreAPI {
      * @return string|null         e.g. 'OWA\Module\Base\Entity\CustomReport'
      */
     /*
-     * Public because resolution is now needed without instantiation.
-     * Entity::setProperties() asks which dimension a foreign key points at for
-     * every column of every fact row it writes; building an entity to answer
-     * that would mean constructing a dozen throwaway objects per event. Pure
-     * name-to-class lookup, no side effects, and entityFactory() is public
-     * already.
+     * Public: a name-to-class lookup with no side effects, for a caller that
+     * needs the class without building the entity. In core, entityFactory()
+     * is the only caller.
      */
     public static function namespacedEntityClass($entity_name) {
 
@@ -1242,7 +1665,7 @@ class CoreAPI {
         }
 
         return self::namespacedClass(
-            'OWA\\Module\\' . \OWA\Core\Lib::moduleDirName($module) . '\\' . $kind,
+            \OWA\Core\Env::moduleNamespace($module) . '\\' . $kind,
             $name );
     }
 
@@ -1277,140 +1700,54 @@ class CoreAPI {
     }
 
     /**
-     * Convienence method for generating entities
-     *
-     * @param mixed $entity_name
-     * @return unknown
-     * @depricated
-     * @todo REMOVE
-     */
-    public static function rawEntityFactory($entity_name) {
-
-        return \OWA\Core\CoreAPI::entityFactory($entity_name);
-
-    }
-
-    /**
-     * Factory for generating module specific classes
-     *
-     * @param string $modulefile
-     * @param string $class_dir
-     * @param string $class_suffix
-     * @param mixed $params
-     * @return mixed
-     */
-    public static function moduleSpecificFactory($modulefile, $class_dir, $class_suffix = null, $params = '', $add_module_name = true, $class_ns = 'owa_') {
-
-        list($module, $file) = explode(".", $modulefile);
-        $class = $class_ns.$file.$class_suffix;
-
-        // Require class file if class does not already exist
-        if(!class_exists($class)):
-            \OWA\Core\CoreAPI::moduleRequireOnce($module, $class_dir, $file);
-        endif;
-
-        $obj = \OWA\Core\Lib::factory(OWA_BASE_DIR.'/'.'modules'.'/'.$class_dir.'/'.\OWA\Core\Lib::moduleDirName($module), '', $class, $params);
-
-        if ($add_module_name == true):
-            $obj->module = $module;
-        endif;
-
-        return $obj;
-
-
-    }
-
-    public static function executeApiCommand($map) {
-		
-		// carve out for REST API backwards compatability during migration
-		if ( array_key_exists('version', $map) ) {
-			
-			$route = self::lookupRestRoute( $map['request_method'], $map['module'], $map['version'], $map['do']);
-			
-			if ( $route ) {
-				
-				//$params['rest_route'] = $route;
-				\OWA\Core\CoreAPI::debug('API params: ');
-				\OWA\Core\CoreAPI::debug($map);
-				\OWA\Core\CoreAPI::debug('API route: ');
-				\OWA\Core\CoreAPI::debug($route);
-				$controller = \OWA\Core\Lib::simpleFactory( $route['class_name'], $route['file'], $map );					
-				$response = self::runController( $controller );
-				
-				$response = json_decode($response);
-				
-				return $response->data;
-			}
-		}
-		
-        if (!array_key_exists('do', $map)) {
-            echo ("API Command missing from request.");
-            \OWA\Core\CoreAPI::debug('API Command missing from request. Aborting.');
-            exit;
-        } else {
-            // load service
-            $s = \OWA\Core\CoreAPI::serviceSingleton();
-            // lookup method class
-            $do = $s->getApiMethodClass($map['do']);
-
-        }
-
-        // if exists, pass to OWA as a request
-        if ($do) {
-
-            if (array_key_exists('args', $do)) {
-
-                $passed_args = array();
-
-                foreach ($do['args'] as $arg) {
-
-                    if (isset($map[$arg])) {
-                        $passed_args[] = $map[$arg];
-                    } else {
-                        $passed_args[] = '';
-                    }
-                }
-
-                if (!empty($do['file'])) {
-
-                    if (!class_exists($do['callback'][0])) {
-                        require_once($file);
-                    }
-                }
-
-                $something = call_user_func_array($do['callback'], $passed_args);
-            }
-
-            return $something;
-        } else {
-            echo "No API Method Found.";
-        }
-
-    }
-
-    /**
      * Convienence method for generating metrics
      *
-     * @param string $metric_name
-     * @param array $params
+     * A name without a dot is a registered metric (pageViews): its class and
+     * declared params, with $params over them. Registered more than once, the
+     * last registration is the one built, as ResultSetManager::loadMetric()
+     * keeps the last.
+     *
+     * @param string $metric_name a class id (base.configurableMetric) or a registered metric name
+     * @param array<mixed> $params
      * @return mixed
      */
-    public static function metricFactory($metric_name, $params = array()) {
+    public static function metricFactory($metric_name, $params = []) {
 
-        if (!strpos($metric_name, '.')) {
-            $s = \OWA\Core\CoreAPI::serviceSingleton();
-            $metric_name = $s->getMetricClasses($metric_name);
+        if ( strpos( $metric_name, '.' ) === false ) {
+
+            $registered = \OWA\Core\CoreAPI::serviceSingleton()->getMetricClasses( $metric_name ) ?: [];
+            $definition = end( $registered );
+
+            if ( ! is_array( $definition ) || empty( $definition['class'] ) ) {
+
+                throw new \Exception( sprintf( 'No metric is registered as %s.', $metric_name ) );
+            }
+
+            $metric_name = $definition['class'];
+            $params      = array_merge( $definition['params'] ?? [], $params );
         }
 
 
-        return \OWA\Core\CoreAPI::moduleSpecificFactory($metric_name, 'metrics', '', $params, false);
+        // By convention first, as entities are: base.configurableMetric is
+        // OWA\Module\Base\Metric\ConfigurableMetric.
+        $parts = explode( '.', (string) $metric_name );
+
+        if ( count( $parts ) === 2 && preg_match( '/^[A-Za-z0-9_]+$/', $parts[1] ) ) {
+
+            $nsClass = \OWA\Core\Env::moduleNamespace( $parts[0] )
+                     . '\\Metric\\' . ucfirst( $parts[1] );
+
+            if ( class_exists( $nsClass ) ) {
+
+                return new $nsClass( $params );
+            }
+        }
+
+        throw new \Exception( sprintf(
+            'No metric class for %s. A metric is OWA\\Module\\<Module>\\Metric\\<Name>; the '
+          . 'pre-PSR-4 owa_* file convention was removed in v2.0 (UPGRADING.md).', $metric_name ) );
     }
 
-    /**
-     * Returns a consolidated list of admin/options panels from all active modules
-     *
-     * @return array
-     */
     /**
      * The registered title for a settings screen, or '' if it has none.
      *
@@ -1441,9 +1778,14 @@ class CoreAPI {
         return '';
     }
 
+    /**
+     * Returns a consolidated list of admin/options panels from all active modules
+     *
+     * @return array<mixed> group => its panels, through the nav_settings filter
+     */
     public static function getAdminPanels() {
 
-        $panels = array();
+        $panels = [];
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
 
@@ -1458,27 +1800,19 @@ class CoreAPI {
             }
         }
 
-        return $panels;
+        // nav_settings: every module's panels, grouped, before anything renders them.
+        return (array) \OWA\Core\CoreAPI::filter( 'nav_settings', $panels );
     }
 
     /**
-     * Returns a consolidated list of nav links from all active modules for a particular view
-     * and named navigation element.
-     *
-     * @param string $view
-     * @param string $nav_name the name of the navigation element that you want links for
-     * @param string $sortby the array value to sort the navigation array by
-     * @return array|false
-     */
-    /**
      * The report registry, built on first use.
      *
-     * Lazy on purpose, exactly as getNavigation() is: Module::__construct()
+     * Lazy on purpose, as the report nav is (getGroupNavigation()): Module::__construct()
      * runs on every request including every tracker beacon, so registration
      * must not live there. The guard makes it idempotent -- a request that
      * renders two reports registers once.
      *
-     * @return array<string, array> definitions keyed by report id
+     * @return array<mixed> definitions keyed by report id
      */
     public static function getReportRegistry() {
 
@@ -1495,14 +1829,14 @@ class CoreAPI {
 
         $map = $service->getMap( 'reports' );
 
-        return is_array( $map ) ? $map : array();
+        return is_array( $map ) ? $map : [];
     }
 
     /**
      * One report's definition, or false.
      *
      * @param  string $id
-     * @return array|false
+     * @return mixed|false
      */
     public static function getReportDefinition( $id ) {
 
@@ -1515,50 +1849,14 @@ class CoreAPI {
         return $registry[ $id ] ?? false;
     }
 
-    public static function getNavigation($view, $nav_name, $sortby ='order') {
-
-        $links = array();
-
-        $service = \OWA\Core\CoreAPI::serviceSingleton();
-
-        foreach ($service->modules as $k => $v) {
-
-            // If the module does not have nav links, register them. needed in case this function is called twice on
-            // same view.
-            if (empty($v->nav_links)):
-                $v->registerNavigation();
-            endif;
-
-            $module_nav = $v->getNavigationLinks();
-
-
-            if (!empty($module_nav)) {
-                // assemble the navigation for a specific view's named navigation element'
-                foreach ($module_nav as $key => $value) {
-
-                    $links[$value['view']][$value['nav_name']][] = $value;
-                }
-            }
-
-        }
-
-        //print_r($links[$view][$nav_name]);
-        if (!empty($links[$view][$nav_name])):
-               // sort the array
-               usort($links[$view][$nav_name], function($a, $b) use ($sortby) {
-                return strnatcmp($a[$sortby], $b[$sortby]);
-            });
-
-            return $links[$view][$nav_name];
-        else:
-            return false;
-        endif;
-
-    }
-
+    /**
+     * @param  string $group_name
+     * @param  string $sortby the key to sort entries by
+     * @return mixed the group's entries, sorted, through the nav_reports filter; null when no module registered the group
+     */
     public static function getGroupNavigation($group_name, $sortby ='order') {
 
-        $links = array();
+        $links = [];
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
 
@@ -1585,14 +1883,25 @@ class CoreAPI {
 
                             // check to see if subgroup is already present in the main array
                             if ( array_key_exists( $subgroup, $links[ $group ] ) ) {
-                                // merge various elements?? not now.
 
-                                //check to see if there is an existing set of subgroup links
-                                if ( array_key_exists( 'subgroup', $links[ $group ][ $subgroup ] ) ) {
-                                    // if so, merge the subgroups
-                                    $links[ $group ][ $subgroup ][ 'subgroup' ] = array_merge( $links[ $group ][ $subgroup ][ 'subgroup' ], $link[ 'subgroup' ] );
-                                } else {
+                                $existing = $links[ $group ][ $subgroup ];
 
+                                /*
+                                 * A module that only adds a link to another
+                                 * module's subgroup contributes 'subgroup' and
+                                 * nothing else. Whichever module is loaded
+                                 * first, the entry keeps the defining module's
+                                 * label, link and order, and gains the links.
+                                 */
+                                $merged = array_merge(
+                                    (array) ( $existing['subgroup'] ?? [] ),
+                                    (array) ( $link['subgroup'] ?? [] ) );
+
+                                $links[ $group ][ $subgroup ] = $existing + (array) $link;
+
+                                if ( $merged ) {
+
+                                    $links[ $group ][ $subgroup ]['subgroup'] = $merged;
                                 }
                             } else {
                                 // else populate the link
@@ -1608,21 +1917,69 @@ class CoreAPI {
             }
         }
 
-        if ( isset( $links[$group_name] ) ) {
-
-            return $links[$group_name];
-        }
+        /*
+         * nav_reports: the merged nav for this group, after every module has
+         * contributed, so a filter can also remove or reorder another module's
+         * entries. Sorted first, so a filter that reorders has the last word.
+         */
+        return \OWA\Core\CoreAPI::filter( 'nav_reports',
+            isset( $links[ $group_name ] ) ? self::sortNavigation( $links[ $group_name ] ) : null, $group_name );
     }
 
     /**
-     * @Todo REMOVE
+     * A nav group's entries by their `order`, and each entry's links by theirs.
+     *
+     * STABLE: equal orders keep registration order. An entry registered with
+     * no order follows the ordered ones, also in registration order, so a
+     * module that never said where its entry goes does not jump to the top.
+     *
+     * @param  array<mixed> $entries name => link struct, or a list of link structs
+     * @return array<mixed>
      */
-    public static function getNavSort($a, $b) {
+    public static function sortNavigation( array $entries ) {
 
-        return strnatcmp($a['order'], $b['order']);
+        $keyed = [];
+        $i     = 0;
+
+        foreach ( $entries as $key => $entry ) {
+
+            if ( is_array( $entry ) && isset( $entry['subgroup'] ) && is_array( $entry['subgroup'] ) ) {
+
+                $entry['subgroup'] = self::sortNavigation( $entry['subgroup'] );
+            }
+
+            $order = is_array( $entry ) && isset( $entry['order'] ) && is_numeric( $entry['order'] )
+                ? (float) $entry['order'] : INF;
+
+            $keyed[] = [ $order, $i++, $key, $entry ];
+        }
+
+        usort( $keyed, function ( $a, $b ) {
+
+            return $a[0] <=> $b[0] ?: $a[1] <=> $b[1];
+        } );
+
+        $sorted = [];
+        $list   = array_keys( $entries ) === range( 0, count( $entries ) - 1 );
+
+        foreach ( $keyed as $row ) {
+
+            if ( $list ) {
+
+                $sorted[] = $row[3];
+
+            } else {
+
+                $sorted[ $row[2] ] = $row[3];
+            }
+        }
+
+        return $sorted;
     }
 
-
+    /**
+     * @return list<int|string>
+     */
     public static function getActiveModules() {
 
         $c = \OWA\Core\CoreAPI::configSingleton();
@@ -1630,7 +1987,7 @@ class CoreAPI {
         $config = $c->config->get('settings');
 
 
-        $active_modules = array();
+        $active_modules = [];
 
         foreach ($config as $k => $module) {
 
@@ -1643,22 +2000,97 @@ class CoreAPI {
 
     }
     
+    /**
+     * The module directories: each one under modules/ that holds a PSR-4
+     * OWA\Module\<Dir>\Module class that declares its own NAME, then each
+     * under extensions/ that holds an OWA\Extension\<Dir>\Module that does.
+     *
+     * Anything else there is skipped with a notice naming it, once per
+     * process: a module class without its own NAME (Module::declaresName()),
+     * and a module still in the pre-PSR-4 layout (a lowercase directory and
+     * module.php), which loads nothing since v2.0. The notice is how an
+     * administrator learns why it vanished. An extension with the directory
+     * or the NAME of one of OWA's modules is refused (Core\Extensions).
+     *
+     * @return string[] directory names
+     */
     public static function getPresentModules() {
-	    $path = OWA_DIR.'modules';
-	    // Check directory exists or not
-		if( file_exists($path) && is_dir($path)) {
-        	// Scan the files in this directory
-			$result = scandir($path);
-        
-			// Filter out the current (.) and parent (..) directories
-			$files = array_diff($result, array('.', '..', 'index.php'));
-			\OWA\Core\CoreAPI::debug('Modules present are: ');
-			\OWA\Core\CoreAPI::debug( $files );
-			
-			return $files;
-		}
+
+        $modules = [];
+        $names   = [];
+
+        foreach ( \OWA\Core\Env::moduleRoots() as $prefix => $root ) {
+
+            $path      = rtrim( $root, '/' );
+            $extension = $prefix === \OWA\Core\Extensions::PREFIX;
+            $where     = $extension ? 'extensions' : 'modules';
+
+            if ( ! is_dir( $path ) ) {
+
+                continue;
+            }
+
+            foreach ( scandir( $path ) as $dir ) {
+
+                if ( $dir[0] === '.' || ! is_dir( $path . '/' . $dir ) ) {
+
+                    continue;
+                }
+
+                $class = $prefix . $dir . '\\Module';
+
+                if ( preg_match( '/^[A-Za-z0-9_]+$/', $dir ) && class_exists( $class ) ) {
+
+                    if ( ! \OWA\Core\Module::declaresName( $class ) ) {
+
+                        if ( ! isset( self::$warned_modules[ "$where/$dir" ] ) ) {
+
+                            self::$warned_modules[ "$where/$dir" ] = true;
+
+                            \OWA\Core\CoreAPI::notice( \OWA\Core\Module::undeclaredNameProblem( $class ) );
+                        }
+
+                        continue;
+                    }
+
+                    if ( $extension && in_array( $dir, $modules, true ) ) {
+
+                        \OWA\Core\Extensions::refuse( $dir, sprintf( \OWA\Core\CoreAPI::t( 'extensions/%1$s is not loaded: OWA has a module of that name, modules/%1$s. Rename the extension.' ), $dir ) );
+
+                        continue;
+                    }
+
+                    if ( $extension && isset( $names[ (string) $class::NAME ] ) ) {
+
+                        \OWA\Core\Extensions::refuse( $dir, sprintf( \OWA\Core\CoreAPI::t( 'extensions/%1$s is not loaded: its %2$s %3$s is registered already, by the module %4$s. Rename it in the extension.' ),
+                            $dir, \OWA\Core\CoreAPI::t( 'name' ), (string) $class::NAME, (string) $class::NAME ) );
+
+                        continue;
+                    }
+
+                    $modules[]                      = $dir;
+                    $names[ (string) $class::NAME ] = (string) $class::NAME;
+
+                } elseif ( ! isset( self::$warned_modules[ "$where/$dir" ] ) ) {
+
+                    self::$warned_modules[ "$where/$dir" ] = true;
+
+                    \OWA\Core\CoreAPI::notice( sprintf(
+                        '%s/%s is not loaded: a module is a PascalCase directory with an '
+                      . '%s<Dir>\\Module class. The pre-PSR-4 layout was removed in v2.0 '
+                      . '(UPGRADING.md).', $where, $dir, $prefix ) );
+                }
+            }
+        }
+
+        \OWA\Core\CoreAPI::debug( 'Modules present: ' . implode( ', ', $modules ) );
+
+        return $modules;
     }
 
+    /**
+     * @return list<string>
+     */
     public static function getModulesNeedingUpdates() {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
@@ -1669,49 +2101,64 @@ class CoreAPI {
     /**
      * Invokes controller to perform controller
      *
-     * @param $action string
-     *
+     * @param  mixed        $action <module>.<action>, as the request named it
+     * @param  array<mixed> $params the controller's params
+     * @return mixed what runController() answers; actionNotResolved()'s page when no action is registered under the name
      */
-    public static function performAction( $action, $params = array() ) {
+    public static function performAction( $action, $params = [] ) {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
-			
-		// Load action controller from service map which uses the 'module.action' convention	
-		$action_map = $service->getMapValue('actions', $action );
-			
-		// create the controller object
-        if ( $action_map ) {
-	    
-            $controller = \OWA\Core\Lib::simpleFactory( $action_map['class_name'], $action_map['file'], $params );
-        
-        } else {
-        
-            // attempt to use old style convention
-            //
-            // This is the fallback for third-party modules that predate the
-            // action registry, and it is the only resolution path a request can
-            // reach with a name nothing answers to. Both ways it can fail --
-            // a name that is not a bare <module>.<action>, and one that is but
-            // names no controller -- raise, and until this was caught they left
-            // the request as an uncaught exception: a 500 and a PHP fatal for
-            // what is a missing page.
-            try {
+            
+        /*
+         * The action registry is the only way in. A name no module registered
+         * is answered as a missing page, and never turned into a class name, so
+         * no class under a module's Controller/ directory is reachable unless
+         * registered.
+         *
+         * Malformed (not <module>.<action>, each a bare identifier) is a 400,
+         * since it was never a route anywhere; well-formed but unregistered is
+         * a 404.
+         */
+        $action_map = is_string( $action ) && $action !== '' ? $service->getMapValue( 'actions', $action ) : null;
 
-                $controller = \OWA\Core\CoreAPI::moduleFactory($action, 'Controller', $params);
+        if ( ! $action_map ) {
 
-            } catch ( \OWA\Core\Exception\InvalidAction $e ) {
-
-                return self::actionNotResolved( $action, 400, $e );
-
-            } catch ( \Exception $e ) {
-
-                return self::actionNotResolved( $action, 404, $e );
-            }
+            return self::actionNotResolved( $action, self::isActionName( $action ) ? 404 : 400 );
         }
-		
-		return \OWA\Core\CoreAPI::runController( $controller );
+
+        $controller = \OWA\Core\Lib::simpleFactory( $action_map['class_name'], '', $params );
+
+        return \OWA\Core\CoreAPI::runController( $controller );
     }
     
+    /**
+     * Whether an action's controller is run only in-process, by performAction()
+     * from a handler or another controller (Controller::IN_PROCESS_ONLY).
+     *
+     * @param mixed $action
+     * @return bool
+     */
+    public static function isInProcessOnlyAction( $action ) {
+
+        $map   = is_string( $action ) && $action !== '' ? \OWA\Core\CoreAPI::serviceSingleton()->getMapValue( 'actions', $action ) : null;
+        $class = is_array( $map ) ? (string) ( $map['class_name'] ?? '' ) : '';
+
+        return $class !== '' && class_exists( $class ) && defined( $class . '::IN_PROCESS_ONLY' )
+            && constant( $class . '::IN_PROCESS_ONLY' ) === true;
+    }
+
+    /**
+     * Whether a name has an action name's shape: <module>.<action>, each a bare
+     * identifier.
+     *
+     * @param mixed $action
+     * @return bool
+     */
+    public static function isActionName( $action ) {
+
+        return is_string( $action ) && (bool) preg_match( '/^[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+$/D', $action );
+    }
+
     /**
      * Answer a request whose action resolves to nothing.
      *
@@ -1734,7 +2181,8 @@ class CoreAPI {
 
         self::notice( sprintf(
             'No controller for action "%s" (%d): %s',
-            $action,
+            // As it arrived, but always a string: ?owa_do[]=x is an array.
+            is_scalar( $action ) ? (string) $action : gettype( $action ),
             $code,
             $exception ? $exception->getMessage() : 'not registered'
         ) );
@@ -1746,20 +2194,21 @@ class CoreAPI {
             return null;
         }
 
-        if ( ! headers_sent() ) {
-
-            http_response_code( $code );
-        }
+        \OWA\Core\Response::current()->setStatus( $code );
 
         return self::displayView(
-            array( 'error_msg' => 'The page you requested could not be found.' ),
+            [ 'error_msg' => \OWA\Core\CoreAPI::t( 'The page could not be found.' ) ],
             'base.error'
         );
     }
 
+    /**
+     * @param  mixed $controller
+     * @return mixed the rendered page or the redirect's answer; nothing when there is no view to show
+     */
     public static function runController( $controller ) {
-	    
-	    if ( ! $controller || ! method_exists( $controller, 'doAction' ) ) {
+        
+        if ( ! $controller || ! method_exists( $controller, 'doAction' ) ) {
 
             \OWA\Core\CoreAPI::debug("Class is not a controller. no doAction method found.");
             return;
@@ -1769,6 +2218,13 @@ class CoreAPI {
         // inherited by all other controller classes
         $data = $controller->doAction();
 
+        // A page the controller rendered itself, as base.report's not-found
+        // and cannot-be-drawn answers are (actionNotResolved()), is the response.
+        if ( is_string( $data ) ) {
+
+            return $data;
+        }
+
         // Display view if controller calls for one.
         if ( ! empty( $data['view'] ) || ! empty( $data['action'] ) ) {
 
@@ -1776,11 +2232,6 @@ class CoreAPI {
             if ( $data['view_method'] == 'redirect' ) {
 
                 return \OWA\Core\Lib::redirectToView( $data );
-
-            // return an image . Will output headers and binary data.
-            } elseif ( $data['view_method'] == 'image' ) {
-
-                return \OWA\Core\CoreAPI::displayImage( $data );
 
             } else {
 
@@ -1794,194 +2245,355 @@ class CoreAPI {
     }
 
     /**
+     * The event types something has registered to process.
+     *
+     * READ OFF THE ROUTER, not a list. A module that processes a tracking event
+     * registers for tracking.<name> (Module::addTrackingEventProcessor()), Base
+     * for each event its property registry declares, so this is every name the
+     * installation handles as its own -- and nothing that is not active.
+     *
+     * THIS IS ALSO THE RESERVED SET. A custom event may not take one of these
+     * names: reusing one would put a site's own counts into a report measuring
+     * something else. See isTrackingEventType().
+     *
+     * @return list<string> current names, without the tracking. prefix
+     */
+    public static function trackingEventTypes() {
+
+        $names  = [];
+        $prefix = self::TRACKING_DISPATCH_NAMESPACE . '.';
+        $map    = (array) \OWA\Core\CoreAPI::serviceSingleton()->getMap( 'event_processors' );
+
+        foreach ( array_keys( $map ) as $dispatch_name ) {
+
+            $dispatch_name = (string) $dispatch_name;
+
+            if ( strncmp( $dispatch_name, $prefix, strlen( $prefix ) ) === 0
+                 && $dispatch_name !== self::anyTrackingEvent() ) {
+
+                $names[] = substr( $dispatch_name, strlen( $prefix ) );
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The dispatch name a tracking event of this type is sent under.
+     *
+     * @param  string $event_type a current name
+     * @return string tracking.<event_type>
+     */
+    public static function trackingDispatchName( $event_type ) {
+
+        return self::TRACKING_DISPATCH_NAMESPACE . '.' . (string) $event_type;
+    }
+
+    /**
+     * The namespace every tracking event is dispatched under.
+     *
+     * Not stored anywhere. owa_event_raw.event_type holds the name the TRACKER
+     * set -- page_view, my_site_signup -- because that is the data and the
+     * eventName dimension reads it.
+     */
+    const TRACKING_DISPATCH_NAMESPACE = 'tracking';
+
+    /**
+     * Every tracking event, for a handler that cannot enumerate them.
+     *
+     * @return string
+     */
+    public static function anyTrackingEvent() {
+
+        return self::TRACKING_DISPATCH_NAMESPACE
+            . \OWA\Module\Base\Classes\EventDispatch::NAMESPACE_WILDCARD;
+    }
+
+    /**
+     * Whether an event type may be accepted from a tracker at all.
+     *
+     * TWO WAYS IN. A first-class name is one the property registry declares --
+     * trackingEventTypes() derives that set, so the vocabulary and the gate cannot
+     * drift. Anything else is admitted if it is a legal CUSTOM event name, because
+     * the tracker can emit one with any name (trackCustomEvent) and a site's own
+     * events have to reach the pipeline.
+     *
+     * A name starts with a letter, uses only letters, numbers and underscores,
+     * and is at most 40 characters, case-sensitive. That is the same pattern a
+     * custom PROPERTY name must match, so it is stated once.
+     *
+     * A CASE VARIANT OF ONE OF OWA'S NAMES IS REFUSED (eventNameDifferingInCase()).
+     * event_type compares case-blind in the database, so a site's Purchase would
+     * be counted as a purchase by every report that counts them.
+     *
+     * ADMISSION ONLY. This says nothing about routing: an internal event called
+     * install_complete would pass the second test, which is exactly why the
+     * dispatch key is set by logEvent() rather than inferred from a name.
+     *
+     * @param  string $event_type
+     * @return bool
+     */
+    public static function isTrackingEventType( $event_type ) {
+
+        $event_type = (string) $event_type;
+
+        /*
+         * A MATERIALIZED NAME IS NEVER ACCEPTED FROM A TRACKER. session_start and
+         * first_visit are built at ingest from flags on the event that carried
+         * them; a beacon naming one would be stored beside the real one, a
+         * second session start with no session behind it. They also match the
+         * custom-name pattern below, so the refusal has to come first.
+         */
+        if ( \OWA\Module\Base\Classes\TrackingEventHelpers::isMaterialized( $event_type ) ) {
+
+            return false;
+        }
+
+        // A name something registered to process: Base's own, or a module's.
+        if ( in_array( $event_type, \OWA\Core\CoreAPI::trackingEventTypes(), true ) ) {
+
+            return true;
+        }
+
+        $owas = \OWA\Core\CoreAPI::eventNameDifferingInCase( $event_type );
+
+        if ( $owas !== null ) {
+
+            // Debug, as the edge's other refusals: any anonymous request can send one.
+            \OWA\Core\CoreAPI::debug( sprintf( 'Not logging event: %s differs from the event %s only in case.',
+                $event_type, $owas ) );
+
+            return false;
+        }
+
+        /*
+         * NO `owa_` PREFIX CHECK HERE, deliberately. The tracker refuses that
+         * prefix, and the server does not need to: a tracking event dispatches as
+         * tracking.<name>, so a site's owa_x cannot collide with OWA's own
+         * routing -- the namespace already separates them. Enforcing it here would
+         * only add a way to LOSE a site's data, and it would fall hardest on a
+         * tracker cached from before the rule existed.
+         */
+        return (bool) preg_match(
+            \OWA\Module\Base\Classes\TrackingEventHelpers::CUSTOM_NAME_PATTERN,
+            $event_type );
+    }
+
+    /**
+     * The event name of OWA's, or of an active module's, that a name differs
+     * from only in case: purchase for Purchase. Null when the name is one of
+     * them exactly, or matches none.
+     *
+     * OWA's names are the ones config/tracking_events.php declares, materialized
+     * ones included, and every name something registered to process
+     * (trackingEventTypes()).
+     *
+     * @param  string $event_type
+     * @return string|null
+     */
+    public static function eventNameDifferingInCase( $event_type ) {
+
+        $event_type = (string) $event_type;
+        $lower      = strtolower( $event_type );
+
+        foreach ( array_merge( \OWA\Module\Base\Classes\TrackingEventHelpers::eventNames(),
+                \OWA\Core\CoreAPI::trackingEventTypes() ) as $name ) {
+
+            $name = (string) $name;
+
+            if ( $name !== $event_type && strtolower( $name ) === $lower ) {
+
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Logs a tracking event to the event queue
      *
      * take an owa_event object as a message.
      *
+     * The answer does not say whether a row was stored. Written directly, the
+     * event is dropped without a false when its id is already stored (the id
+     * is a hash of site, visitor, session, ts, name and event_seq, so the same
+     * event logged twice in one second with no event_seq is one row), when its
+     * visitor or session id is missing or not a positive integer, or when its
+     * spam score reaches the threshold. A queued event is written later, by
+     * the drain job.
+     *
      * @param string $event_type
-     * @param object|string $message
-     * @return boolean
+     * @param \OWA\Module\Base\Classes\Event|array<string, mixed>|string $message an event, or the properties to build one from
+     * @return mixed false when it is not a tracking event, is marked do_not_log, comes from an excluded IP address or names an unregistered site; TrackerIngest's answer when it is queued; performAction()'s otherwise
      */
-    /**
-     * Every event type this installation accepts from a tracker.
-     *
-     * The union of v1's list and v2's. Two lists rather than one because they
-     * have different lifetimes -- v1's whole side is retired at cutover, and a
-     * merged list would have to be untangled then -- but every check that asks
-     * "is this a tracking event" has to ask about both, or a v2 event is
-     * refused at the door.
-     *
-     * @return array
-     */
-    public static function trackingEventTypes() {
-
-        return array_merge(
-            (array) \OWA\Core\CoreAPI::getSetting( 'base', 'tracking_event_types' ),
-            (array) \OWA\Core\CoreAPI::getSetting( 'base', 'v2_event_types' ) );
-    }
-
     public static function logEvent( $event_type, $message = '') {
 
         \OWA\Core\CoreAPI::debug("Logging new event $event_type");
-		
-        // Check to ensure that the event is in fact a tracking event
-        if ( ! in_array( $event_type, \OWA\Core\CoreAPI::trackingEventTypes() ) ) {
-            
-            \OWA\Core\CoreAPI::debug("Not logging. Event with $event_type is not a tracking event.");
-            return false;
-        }
-        
-		// backwards compatibility with old style messages
-		// @todo is this needed anymore?
+
+        // backwards compatibility with old style messages
+        // @todo is this needed anymore?
         $class = \OWA\Module\Base\Classes\Event::class;
 
         if ( ! ( $message instanceof $class ) ) {
-	        
-            $event = \OWA\Core\CoreAPI::supportClassFactory( 'base', 'event' );
+            
+            $event = new \OWA\Module\Base\Classes\Event();
             $event->setProperties( $message );
             $event->setEventType( $event_type );
             
         } else {
-	        
+            
             $event = $message;
         }
-        
-        /*
-         * Named-user logging is a per-Profile decision, so this check runs
-         * AFTER the event is built: it needs a site_id, and before this point
-         * there is only $message, which may still be a raw array.
-         *
-         * It used to sit above that construction, reading the install-wide
-         * value. Moving it down keeps it an early bail -- nothing is stored
-         * between the two points -- while letting one Profile log named users
-         * and another not.
-         */
-        // Check to see if named users should be logged
-        if ( \OWA\Core\CoreAPI::getSetting(
-                 'base', 'log_named_users', 'profile', $event->get('site_id') ) != true ) {
-            $cu = \OWA\Core\CoreAPI::getCurrentUser();
-            $cu_user_id = $cu->getUserData('user_id');
 
-            if( ! empty( $cu_user_id ) ) {
-				\OWA\Core\CoreAPI::debug("Not logging named user.");
-                return false;
-            }
+        /*
+         * AN OLDER TRACKER'S SPELLINGS BECOME CURRENT HERE, first. The gate, the
+         * dispatch name, the processor router and every handler after this see
+         * only current names; the old ones are listed in conf/beacon_compat.php
+         * and nowhere else.
+         */
+        \OWA\Module\Base\Classes\Beacon\Compat::apply( $event );
+        $event_type = $event->getEventType();
+
+        // Check to ensure that the event is in fact a tracking event
+        if ( ! \OWA\Core\CoreAPI::isTrackingEventType( $event_type ) ) {
+            
+            \OWA\Core\CoreAPI::debug("Not logging. Event with $event_type is not a tracking event.");
+            return false;
         }
+
+        /*
+         * NAME THE DISPATCH KEY, here and nowhere else.
+         *
+         * This is the only entry point that knows a tracker sent this, so it is
+         * the only place that can say so -- and saying it once means nothing
+         * downstream has to derive it. A handler that wants every tracking event
+         * registers for the `tracking.` namespace, which is the only shape that
+         * covers a site's own event names as well as OWA's.
+         *
+         * The name is already current (Compat::apply() above), so the dispatch
+         * key is tracking.<current name> for every beacon, whatever tracker sent
+         * it.
+         */
+        $event->setDispatchName( \OWA\Core\CoreAPI::trackingDispatchName( $event_type ) );
         
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         
         // Tracking Event processing STAGE 1
         // sets any necessary environmental properties from SERVER global
-        $teh = \OWA\Core\CoreAPI::getInstance( 'owa_trackingEventHelpers', OWA_BASE_CLASS_DIR.'trackingEventHelpers.php');
+        $teh = \OWA\Module\Base\Classes\TrackingEventHelpers::getInstance();
+        $event = \OWA\Module\Base\Classes\Ingest::at(
+            \OWA\Module\Base\Classes\Ingest::EDGE_PRE, $event );
+
         $environmentals = $service->getMap( 'tracking_properties_environmental' );
         $teh->setTrackerProperties( $event, $environmentals );
-		
+
         // do not log if the do not log property is set on the event.
         if ($event->get('do_not_log')) {
             return false;
         }
-        
-        // do not log if the request is robotic
-        \OWA\Core\CoreAPI::debug("Testing to see if event was generated by a robot");
-        \OWA\Core\CoreAPI::debug("User Agent: ". $event->get('HTTP_USER_AGENT') );
 
-        $bcap = $service->getBrowscap( $event->get('HTTP_USER_AGENT') );
-       
-        if ( ! \OWA\Core\CoreAPI::getSetting('base', 'log_robots') ) {
+        /*
+         * NO ROBOT CHECK HERE. A robot is a spam score now, decided after the
+         * property stage (Classes\Spam\Score, from Handler\EventRawHandlers),
+         * where geolocation and the parsed agent exist and a queued beacon is
+         * judged with the headers stamped on it above. The exclusions below stay
+         * at the edge: they are not spam signals, and refusing here keeps what
+         * they refuse out of the queue.
+         */
 
-            if ( $bcap->robotCheck() ) {
-	            
-                \OWA\Core\CoreAPI::debug("ABORTING: request appears to be from a robot");
-                \OWA\Core\CoreAPI::setRequestParam('is_robot', true);
+        /*
+         * Excluded IPs: matched against the address the request came from,
+         * before anonymize_ips masked it, since an exclusion names a full
+         * address; and against the stored one, so a list written with masked
+         * addresses still matches. The full address is read here and not kept.
+         */
+        $addresses = array_unique( array_filter( [
+            \OWA\Module\Base\Classes\TrackingEventHelpers::requestIp(),
+            (string) $event->get( 'ip_address' ),
+        ], static fn ( $address ) => $address !== '' ) );
+
+        foreach ( $addresses as $ip_address ) {
+
+            if ( \OWA\Core\CoreAPI::isIpAddressExcluded( $ip_address, $event->get('site_id') ) ) {
+
+                \OWA\Core\CoreAPI::debug("Not logging event. IP address found in exclusion list.");
 
                 return false;
             }
         }
 
-        // check to see if IP should be excluded
-        if ( \OWA\Core\CoreAPI::isIpAddressExcluded( $event->get('ip_address'), $event->get('site_id') ) ) {
-	        
-            \OWA\Core\CoreAPI::debug("Not logging event. IP address found in exclusion list.");
-            
-            return false;
-        }
-
         // Refuse an event for a site this installation does not have.
         //
-        // The site id arrives in the request and, until now, was written to
-        // every fact row without ever being checked. Such rows are unreachable
-        // by design -- reporting is entered through a site, and the site does
-        // not exist -- so they are recorded, never read, and never removed.
+        // Such rows would be unreachable -- reporting is entered through a site, and
+        // the site does not exist -- and tracking would be an unauthenticated write:
+        // anyone could post events naming any site id and add rows indefinitely.
         //
-        // That also made tracking an unauthenticated write: anyone could post
-        // events naming any site id and add rows indefinitely, invisible in
-        // every report while consuming partitions and open-file budget.
-        //
-        // Placed after the robot and IP gates so a rejected request costs no
-        // lookup, and before queueing so bad events cannot fill the queue.
-        // Nothing on this path creates sites -- they come only from the admin
-        // UI, cmd=add-site and install -- so nothing legitimate is being
-        // refused.
-        $site_id = $event->getSiteId();
+        // Placed after the IP gate so a rejected request costs no lookup, and before
+        // queueing so bad events cannot fill the queue. Nothing on this path creates
+        // sites -- they come only from the admin UI, cmd=add-site and install.
+        $site_id    = $event->getSiteId();
+        $registered = \OWA\Core\CoreAPI::siteRegistration( $site_id );
 
-        if ( ! \OWA\Core\CoreAPI::isSiteRegistered( $site_id ) ) {
+        if ( $registered === false ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            // Debug, not notice: any anonymous request can name any id, and
+            // each would add a line to the error log.
+            \OWA\Core\CoreAPI::debug( sprintf(
                 'Not logging event: site id "%s" is not registered on this installation. '
               . 'Check the site id in your tracking code against cmd=add-site or the Sites admin page.',
-                (string) $site_id
+                \OWA\Core\CoreAPI::siteIdForLog( $site_id )
             ) );
 
             return false;
         }
         
-        // queue for later or process event straight away
-        if ( \OWA\Core\CoreAPI::getSetting( 'base', 'queue_events' ) ||
-             \OWA\Core\CoreAPI::getSetting( 'base', 'queue_incoming_tracking_events' ) ) {
+        /*
+         * The last point that can see the request. Everything after this either
+         * goes to a file queue -- drained later, possibly elsewhere, with
+         * $_SERVER long gone -- or straight to the processor.
+         */
+        $event = \OWA\Module\Base\Classes\Ingest::at(
+            \OWA\Module\Base\Classes\Ingest::EDGE_POST, $event );
 
-            $q = \OWA\Core\CoreAPI::getEventQueue( 'incoming_tracking_events' );
-            \OWA\Core\CoreAPI::debug( 'Queuing ' . $event->getEventType() . ' event with properties: ' . implode( ', ', array_keys( (array) $event->getProperties() ) ) );
-            $q->sendMessage( $event );
+        // Queued: the drain ingests it.
+        if ( \OWA\Module\Base\Classes\TrackerIngest::isQueued() ) {
 
-        } else {
+            \OWA\Core\CoreAPI::debug( 'Queuing', $event );
 
-            // lookup which event processor to use to process this event type
-            $processor_action = \OWA\Core\CoreAPI::getEventProcessor( $event->getEventType() );
-           
-			\OWA\Core\CoreAPI::debug('About to perform action: '.$processor_action);
-			\OWA\Core\CoreAPI::debug($event);
-			
-			return \OWA\Core\CoreAPI::performAction( $processor_action, array( 'event' => $event ) );
-        }
-    }
-
-    public static function getInstance( $class, $path ) {
-
-        if ( ! class_exists( $class ) ) {
-
-            require_once( $path );
+            return \OWA\Module\Base\Classes\TrackerIngest::send( $event );
         }
 
-        return $class::getInstance();
+        // Direct: ingested now; a beacon whose write failed is queued to retry a minute later.
+        $processor_action = \OWA\Core\CoreAPI::getEventProcessor( $event );
+
+        \OWA\Core\CoreAPI::debug('About to perform action: '.$processor_action);
+        \OWA\Core\CoreAPI::debug( 'With', $event );
+
+        // As it arrived: processing rewrites the properties, and the retry processes it again.
+        $arrived = \OWA\Module\Base\Classes\TrackerIngest::envelope( $event );
+
+        // The database could not say whether the site exists: retry a minute
+        // later, when the drain asks again, rather than refuse it as unknown.
+        if ( $registered === null ) {
+
+            return \OWA\Module\Base\Classes\TrackerIngest::retryLater( $event, $arrived );
+        }
+
+        $result = \OWA\Core\CoreAPI::performAction( $processor_action, [ 'event' => $event ] );
+
+        if ( $event->getStatus() === \OWA\Module\Base\Classes\Event::failed ) {
+
+            \OWA\Module\Base\Classes\TrackerIngest::retryLater( $event, $arrived );
+        }
+
+        return $result;
     }
-
-    public static function displayImage($data) {
-
-        header('Content-type: image/gif');
-        header('P3P: CP="'.\OWA\Core\CoreAPI::getSetting('base', 'p3p_policy').'"');
-        header('Expires: Sat, 22 Apr 1978 02:19:00 GMT');
-        header('Last-Modified: ' . gmdate('D, d M Y H:i:s') . ' GMT');
-        header('Cache-Control: no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-
-        echo \OWA\Core\CoreAPI::displayView($data);
-    }
-
 
     /**
      * Displays a View without user authentication. Takes array of data as input
      *
-     * @param array $data
+     * @param array<mixed> $data
      * @param string $viewfile a specific view file to use
      * @return string
      *
@@ -1992,71 +2604,17 @@ class CoreAPI {
             $viewfile = $data['view'];
         endif;
 
-        $view = \OWA\Core\CoreAPI::moduleFactory($viewfile, 'View');
-      
+        $view = self::viewFactory( $viewfile, $data );
+
         $view->setData($data);
         return $view->assembleView($data);
 
     }
 
-    public static function displaySubView($data, $viewfile = '') {
-
-        if (empty($viewfile)):
-            $viewfile = $data['view'];
-        endif;
-
-        $view =  \OWA\Core\CoreAPI::subViewFactory($viewfile);
-
-        return $view->assembleView($data);
-
-    }
-
     /**
-     * Strip a URL of certain GET params
-     * @depricated
-     * @return string
-     * @todo REMOVE
+     * @param  string $name
+     * @return mixed as the request holds it; false when absent
      */
-    function stripDocumentUrl($url) {
-
-        if (\OWA\Core\CoreAPI::getSetting('base', 'clean_query_string')):
-
-            if (\OWA\Core\CoreAPI::getSetting('base', 'query_string_filters')):
-                $filters = str_replace(' ', '', (string) \OWA\Core\CoreAPI::getSetting('base', 'query_string_filters'));
-                $filters = explode(',', $filters);
-            else:
-                $filters = array();
-            endif;
-
-            // OWA specific params to filter
-            array_push($filters, \OWA\Core\CoreAPI::getSetting('base', 'source_param'));
-            array_push($filters, \OWA\Core\CoreAPI::getSetting('base', 'ns').\OWA\Core\CoreAPI::getSetting('base', 'feed_subscription_param'));
-
-            //print_r($filters);
-
-            foreach ($filters as $filter => $value) {
-
-              $url = preg_replace(
-                '#\?' .
-                $value .
-                '=.*$|&' .
-                $value .
-                '=.*$|' .
-                $value .
-                '=.*&#msiU',
-                '',
-                $url
-              );
-
-            }
-
-        endif;
-         //print $url;
-
-         return $url;
-
-    }
-
     public static function getRequestParam($name) {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
@@ -2065,11 +2623,22 @@ class CoreAPI {
 
     }
 
+    /**
+     * @return \OWA\Core\RequestContainer|null
+     */
     public static function getRequest() {
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         return $service->request;
     }
 
+    /**
+     * Set a parameter on the current request. Nothing in OWA calls it; tests
+     * use it to stage a request.
+     *
+     * @param  string $name
+     * @param  mixed  $value
+     * @return true
+     */
     public static function setRequestParam($name, $value) {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
@@ -2077,9 +2646,14 @@ class CoreAPI {
 
     }
 
-    public static function makeTimePeriod($time_period, $params = array()) {
+    /**
+     * @param  string               $time_period
+     * @param  array<string, mixed> $params
+     * @return \OWA\Module\Base\Classes\TimePeriod
+     */
+    public static function makeTimePeriod($time_period, $params = []) {
 
-        $period = \OWA\Core\CoreAPI::supportClassFactory('base', 'timePeriod');
+        $period = new \OWA\Module\Base\Classes\TimePeriod();
 
         if ( ! array_key_exists('period', $params)) {
             $params['period'] = $time_period;
@@ -2092,21 +2666,43 @@ class CoreAPI {
      * Factory method for producing validation objects
      *
      * @return Object
+     * @param  string       $class_file
+     * @param  array<mixed> $conf
      */
-    public static function validationFactory($class_file, $conf = array()) {
+    public static function validationFactory($class_file, $conf = []) {
 
+        // OWA's own validators by convention: 'required' is
+        // OWA\Core\Validation\Required. Otherwise a class
+        // owa_<name>Validation that an autoloader can load.
+        $nsClass = 'OWA\\Core\\Validation\\' . ucfirst( (string) $class_file );
 
-        return \OWA\Core\Lib::factory(OWA_PLUGIN_DIR.'validations', 'owa_', $class_file, $conf, 'Validation');
+        if ( preg_match( '/^[A-Za-z0-9_]+$/', (string) $class_file ) && class_exists( $nsClass ) ) {
+
+            return new $nsClass( $conf );
+        }
+
+        return \OWA\Core\Lib::factory( '', 'owa_', $class_file, $conf, 'Validation' );
 
     }
 
-    public static function debug($msg) {
+    /**
+     * @param mixed  $msg      a string, or a value Lib::forLog() formats
+     * @param mixed  $context  a value to append as one line; only formatted
+     *                         when debug logging is on -- never print_r() it
+     *                         into $msg, which builds it on every install
+     * @return null
+     */
+    public static function debug( $msg, $context = null ) {
 
         $e = \OWA\Core\CoreAPI::errorSingleton();
-        $e->debug($msg);
-        return;
+        $e->debug( $msg, $context );
+        return null;
     }
 
+    /**
+     * @param  mixed $msg a string, or a value Lib::forLog() formats
+     * @return void
+     */
     public static function error($msg) {
 
         $e = \OWA\Core\CoreAPI::errorSingleton();
@@ -2114,127 +2710,416 @@ class CoreAPI {
         return;
     }
 
+    /**
+     * @param  mixed $msg a string, or a value Lib::forLog() formats
+     * @return null
+     */
     public static function notice($msg) {
 
         $e = \OWA\Core\CoreAPI::errorSingleton();
         $e->notice($msg);
+
+        return null;
     }
 
-    public static function createCookie($cookie_name, $cookie_value, $expires = 0, $path = '/; samesite=Lax', $domain = '', $secure = false) {
+    /**
+     * @param string $cookie_name
+     * @param mixed  $cookie_value an array is written as a=>b|||c=>d
+     * @param int    $expires
+     * @param string $path     The path the cookie is sent for. Default /.
+     * @param string $domain
+     * @param bool   $secure   true marks the cookie Secure. False leaves it
+     *                         to the request: Secure on HTTPS (Lib::isHttps()),
+     *                         as every cookie OWA sets has been.
+     * @param bool $httponly Out of reach of the page's scripts. The sign-in
+     *                       cookies are; state the reporting UI reads in the
+     *                       browser cannot be.
+     * @return void
+     */
+    public static function createCookie($cookie_name, $cookie_value, $expires = 0, $path = '/', $domain = '', $secure = false, $httponly = false) {
 
         if ( $domain ) {
             // sanitizes the domain
             $domain = \OWA\Core\Lib::sanitizeCookieDomain( $domain );
             
         } else {
-	        
+            
             $domain = \OWA\Core\CoreAPI::getSetting('base', 'cookie_domain');
         }
+
+        self::setNamespacedCookie( $cookie_name, $cookie_value, $expires, $path, (string) $domain, $secure, $httponly );
+    }
+
+    /**
+     * A sign-in cookie (Auth's u and p, the login form's): host-only, on the
+     * install's own path (signInCookiePath()), so another host under
+     * cookie_domain, or another application on this one, is not sent it.
+     * HttpOnly unless asked otherwise; Secure as createCookie() decides.
+     *
+     * Each write first expires the cookie of that name where createCookie()
+     * puts one, at cookie_domain and /: a browser that holds one there sends
+     * both, and with the same path the older first, which PHP reads. First,
+     * not after: cookie_domain is usually this host, and a browser takes a
+     * cookie with the same name, domain and path as the same cookie, so an
+     * expiry sent after the new cookie would remove it.
+     *
+     * @param  string $cookie_name
+     * @param  string $cookie_value '' deletes it
+     * @param  int    $expires
+     * @param  bool   $secure
+     * @param  bool   $httponly
+     * @return void
+     */
+    public static function createSignInCookie( $cookie_name, $cookie_value, $expires, $secure = false, $httponly = true ) {
+
+        $path   = self::signInCookiePath();
+        $domain = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'cookie_domain' );
+
+        if ( $domain !== '' || $path !== '/' ) {
+
+            self::setNamespacedCookie( $cookie_name, '', time() - 86400, '/', $domain, $secure, $httponly );
+        }
+
+        self::setNamespacedCookie( $cookie_name, $cookie_value, $expires, $path, '', $secure, $httponly );
+    }
+
+    /**
+     * The path of the install's public URL, ending in /: what a sign-in cookie
+     * is sent for. / when there is none.
+     *
+     * @return string
+     */
+    public static function signInCookiePath() {
+
+        $path = trim( (string) parse_url( (string) \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' ), PHP_URL_PATH ), '/' );
+
+        return $path === '' ? '/' : '/' . $path . '/';
+    }
+
+    /**
+     * @param string $cookie_name before the namespace
+     * @param mixed  $cookie_value
+     * @param int    $expires
+     * @param string $path
+     * @param string $domain '' for a host-only cookie
+     * @param bool   $secure
+     * @param bool   $httponly
+     * @return void
+     */
+    private static function setNamespacedCookie( $cookie_name, $cookie_value, $expires, $path, $domain, $secure, $httponly ) {
+
         if (is_array($cookie_value)) {
 
             $cookie_value = \OWA\Core\Lib::implode_assoc('=>', '|||', $cookie_value);
         }
 
+        $logged_value = self::cookieValueForLog( $cookie_name, $cookie_value );
+
         // add namespace
-        $cookie_name = sprintf('%s%s', \OWA\Core\CoreAPI::getSetting('base', 'ns'), $cookie_name);
+        $cookie_name = self::NS . $cookie_name;
 
         // debug
-        \OWA\Core\CoreAPI::debug(sprintf('Setting cookie %s with values: %s under domain: %s', $cookie_name, $cookie_value, $domain));
+        \OWA\Core\CoreAPI::debug(sprintf('Setting cookie %s with values: %s under domain: %s', $cookie_name, $logged_value, $domain));
 
         // makes cookie to session cookie only
         if (!\OWA\Core\CoreAPI::getSetting('base', 'cookie_persistence')) {
-	        
+            
             $expires = 0;
         }
-		
-		$secure = \OWA\Core\Lib::isHttps();
-	
-        // PHP 7.3 has a different function signature.
-        // @todo refactor usage to clean up once php 7.3 is min requirment.
-        if (PHP_VERSION_ID < 70300) {
-	        
-	        setcookie($cookie_name, $cookie_value, $expires, $path, $domain, $secure);
-	        
-	    } else {
-		    	
-			$options = [
-		        
-		        'expires' 	=> $expires,
-                'path' 		=> '/',
-                'samesite' 	=> 'Lax',
-                'domain' 	=> $domain,
-                'secure' 	=> $secure
-	        ];
-	        
-	        setcookie($cookie_name, $cookie_value, $options);
-	    }
+        
+        \OWA\Core\Response::current()->setCookie($cookie_name, $cookie_value,
+            self::cookieOptions($expires, $path, $domain, self::cookieIsSecure($secure), $httponly));
     }
 
+    /**
+     * Whether createCookie() marks a cookie Secure: when asked to, and on any
+     * HTTPS request whatever it was asked.
+     *
+     * $secure can add Secure and never removes it. Callers pass false
+     * positionally to reach $httponly, so false cannot mean "not Secure"
+     * without taking Secure off cookies on HTTPS installs.
+     *
+     * @param  bool $secure
+     * @return bool
+     */
+    public static function cookieIsSecure($secure) {
+
+        return (bool) $secure || (bool) \OWA\Core\Lib::isHttps();
+    }
+
+    /**
+     * The prefix on OWA's cookie names and on the URL parameters it reads from
+     * tracked pages, such as owa_source and owa_state.
+     */
+    const NS = 'owa_';
+
+    /** The sign-in cookies, by name before the namespace: their values are credentials. */
+    const CREDENTIAL_COOKIES = [ 'u', 'p' ];
+
+    /**
+     * A cookie's value as written to the debug log: [redacted] for a CREDENTIAL_COOKIES one.
+     *
+     * @param  string $cookie_name
+     * @param  mixed  $cookie_value
+     * @return string
+     */
+    public static function cookieValueForLog( $cookie_name, $cookie_value ) {
+
+        return in_array( (string) $cookie_name, self::CREDENTIAL_COOKIES, true ) ? '[redacted]' : (string) $cookie_value;
+    }
+
+    /**
+     * setcookie()'s options for createCookie().
+     *
+     * SameSite is Lax, as an option of its own. A path written with it on the
+     * end ('/; samesite=Lax', 1.x's default) is read up to the ;.
+     *
+     * @param int    $expires
+     * @param string $path      '' or a path ending at a ; reads as /
+     * @param string $domain
+     * @param bool   $secure
+     * @param bool   $httponly
+     * @return array{expires: int, path: string, samesite: string, domain: string, secure: bool, httponly: bool}
+     */
+    public static function cookieOptions($expires, $path, $domain, $secure, $httponly) {
+
+        $path = trim(explode(';', (string) $path)[0]);
+
+        return [
+            'expires'  => (int) $expires,
+            'path'     => $path !== '' ? $path : '/',
+            'samesite' => 'Lax',
+            'domain'   => (string) $domain,
+            'secure'   => (bool) $secure,
+            'httponly' => (bool) $httponly,
+        ];
+    }
+
+    /**
+     * @param  string $cookie_name
+     * @param  string $path
+     * @param  string $domain
+     * @return null
+     */
     public static function deleteCookie($cookie_name, $path = '/', $domain = '') {
 
-        return \OWA\Core\CoreAPI::createCookie($cookie_name, false, time()-3600*25, $path, $domain);
+        \OWA\Core\CoreAPI::createCookie($cookie_name, false, time()-3600*25, $path, $domain);
+
+        return null;
     }
 
+    /**
+     * @param  string $name
+     * @param  mixed  $expiration
+     * @param  mixed  $length
+     * @param  mixed  $format
+     * @param  mixed  $type
+     * @param  mixed  $cdh_required
+     * @return null
+     */
     public static function registerStateStore($name, $expiration, $length = '', $format = '', $type = 'cookie', $cdh_required = '') {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         return $service->request->state->registerStore( $name, $expiration, $length, $format, $type, $cdh_required );
     }
 
+    /**
+     * @param  string $store
+     * @param  string $name
+     * @param  mixed  $value
+     * @param  string $store_type
+     * @param  bool|string $is_perminent only logged
+     * @return null
+     */
     public static function setState($store, $name, $value, $store_type = '', $is_perminent = '') {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         return $service->request->state->set($store, $name, $value, $store_type, $is_perminent);
     }
 
+    /**
+     * @param  string $store
+     * @param  string $name
+     * @return mixed the value, or the store; false when there is none
+     */
     public static function getState($store, $name = '') {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         return $service->request->state->get($store, $name);
     }
 
-    // depricated
+    /**
+     * @param  string $store
+     * @param  string $name
+     * @return mixed
+     * @deprecated
+     */
     public static function getStateParam($store, $name = '') {
 
         return \OWA\Core\CoreAPI::getState($store, $name);
     }
 
+    /**
+     * @param  string $name
+     * @return mixed as $_SERVER holds it; false when absent
+     */
     public static function getServerParam($name = '') {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         return $service->request->getServerParam($name);
     }
 
+    /** @var list<callable(): void> what afterResponse() was given, not yet run */
+    private static $after_response = [];
+
+    /**
+     * Run $fn once the response has gone to the browser: after
+     * fastcgi_finish_request() where PHP-FPM serves the request, otherwise at
+     * shutdown, which the browser still waits for. For work whose time must
+     * not show in the reply's, such as mail sent only for a known address.
+     *
+     * @param  callable(): void $fn
+     * @return void
+     */
+    public static function afterResponse( callable $fn ) {
+
+        if ( ! self::$after_response ) {
+
+            register_shutdown_function( [ self::class, 'runAfterResponse' ] );
+        }
+
+        self::$after_response[] = $fn;
+    }
+
+    /**
+     * What afterResponse() was given, run now. The shutdown function's; a
+     * test's to run them itself.
+     *
+     * @return void
+     */
+    public static function runAfterResponse() {
+
+        $fns = self::$after_response;
+        self::$after_response = [];
+
+        if ( ! $fns ) {
+
+            return;
+        }
+
+        if ( function_exists( 'fastcgi_finish_request' ) ) {
+
+            fastcgi_finish_request();
+        }
+
+        foreach ( $fns as $fn ) {
+
+            try {
+
+                $fn();
+
+            } catch ( \Throwable $e ) {
+
+                self::error( 'After the response: ' . $e->getMessage() );
+            }
+        }
+    }
+
+    /**
+     * @param  string $store
+     * @param  string $name
+     * @return null
+     */
     public static function clearState($store, $name = '') {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         $service->request->state->clear($store, $name);
 
+        return null;
     }
 
-    public static function getEventProcessor($event_type) {
+    /**
+     * @param object|string $event  an event, preferably; a bare type cannot say
+     *                              whether it is a tracking event, so a string
+     *                              resolves only by its own name
+     * @return mixed the processor action; nothing when none is registered
+     */
+    public static function getEventProcessor($event) {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
-        $processor = $service->getMapValue('event_processors', $event_type);
+
+        // Registered under the DISPATCH name, like the listeners.
+        $dispatch_name = is_object( $event )
+            ? $event->getDispatchName() : (string) $event;
+
+        $processor = $service->getMapValue( 'event_processors', $dispatch_name );
+
+        if ( ! $processor ) {
+
+            /*
+             * The namespace, walked outside in, the way notify() resolves
+             * listeners -- so `tracking.*` answers for every tracking event and a
+             * custom name needs no registration of its own.
+             */
+            $processor = self::namespacedProcessor( $service, $dispatch_name );
+        }
 
         if ( $processor ) {
 
             return $processor;
-        
-        } else {
-            
-            \OWA\Core\CoreAPI::debug("no event processor found for $event_type");
         }
+
+        \OWA\Core\CoreAPI::debug("no event processor found for $dispatch_name");
+    }
+
+    /**
+     * A processor registered for a namespace the dispatch name falls under.
+     *
+     * The same walk EventDispatch::listenersFor() does, for the same reason: a
+     * custom event's name belongs to the site, so nothing can register for it, and
+     * a flat map keyed by exact name leaves it with no processor at all --
+     * performAction(null) then does nothing and the event is accepted and
+     * discarded without an error.
+     *
+     * @param  object $service
+     * @param  string $dispatch_name
+     * @return mixed  the processor, or null
+     */
+    private static function namespacedProcessor( $service, $dispatch_name ) {
+
+        $segments = explode( '.', (string) $dispatch_name );
+
+        // A name is not its own namespace.
+        array_pop( $segments );
+
+        $prefix = '';
+
+        foreach ( $segments as $segment ) {
+
+            $prefix .= $segment;
+
+            $processor = $service->getMapValue( 'event_processors',
+                $prefix . \OWA\Module\Base\Classes\EventDispatch::NAMESPACE_WILDCARD );
+
+            if ( $processor ) {
+
+                return $processor;
+            }
+
+            $prefix .= '.';
+        }
+
+        return null;
     }
 
     /**
      * Handles OWA internal page/action requests
      *
+     * @param  array<mixed>|null $caller_params params that override the request's
+     * @param  string            $action        the request's action or do when empty
      * @return mixed
      */
     public static function handleRequest($caller_params = null, $action = '') {
-
-        static $init;
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         // Override request parsms with those passed by caller
@@ -2244,22 +3129,10 @@ class CoreAPI {
 
         $params = $service->request->getAllOwaParams();
 
-        if ($init != true) {
-            \OWA\Core\CoreAPI::debug( 'Handling request with params: ' . implode( ', ', array_keys( (array) $params ) ) );
+        if ( ! self::$request_logged ) {
+            // Names only: the values are whatever a form posted, a password among them.
+        \OWA\Core\CoreAPI::debug( 'Handling request with params: ' . implode( ', ', array_keys( (array) $params ) ) );
         }
-
-        /*
-         * The old-style 'view' request scheme was removed here.
-         *
-         * It let a request name a view to render directly. Nothing in the
-         * codebase ever constructed such a URL -- this branch was its only
-         * consumer, with no writer in Core/, modules/, templates or JS -- so it
-         * was dead weight carried since the early releases.
-         *
-         * displayView() itself is unchanged and stays: it is still used
-         * internally to render an already-resolved view, and by View\Mail for
-         * alternate bodies.
-         */
 
         if (empty($action)) {
             $action = \OWA\Core\CoreAPI::getRequestParam('action');
@@ -2272,8 +3145,15 @@ class CoreAPI {
                 }
             }
         }
-		
-        $init = true;
+        
+        self::$request_logged = true;
+
+        // A request does not reach an action only code runs (Controller::IN_PROCESS_ONLY).
+        if ( self::isInProcessOnlyAction( $action ) ) {
+
+            return self::actionNotResolved( $action, 404 );
+        }
+
         \OWA\Core\CoreAPI::debug('About to perform action: '.$action);
         return \OWA\Core\CoreAPI::performAction($action, $params);
 
@@ -2290,21 +3170,24 @@ class CoreAPI {
         
         $params = $service->request->getAllOwaParams();
         
+        // Names only: the values may carry credentials.
         \OWA\Core\CoreAPI::debug( 'Handling REST request with params: ' . implode( ', ', array_keys( (array) $params ) ) );
         
         $action = \OWA\Core\CoreAPI::getRequestParam('do');
 
         // REST API Requests
         // Lookup controller for REST API route.
-        if ( \OWA\Core\CoreAPI::getSetting( 'base', 'request_mode' ) === 'rest_api' ) {
+        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
 
             // get request method
             $request_method = $service->request->getRequestType();
 
-            // check to see if this is a CORS pre-flight Request
+            /*
+             * A CORS preflight, built by class.
+             */
             if ($request_method == 'OPTIONS') {
 
-                $controller = \OWA\Core\Lib::simpleFactory( 'owa_corsPreflightController', 'controllers/corsPreflightController.php', [] );
+                $controller = new \OWA\Module\Base\Controller\CorsPreflight( [] );
                 return \OWA\Core\CoreAPI::runController( $controller );
             }
 
@@ -2319,7 +3202,7 @@ class CoreAPI {
 
                 $rest_params = explode('/', $rest_params);
                 self::debug( 'exploding raw REST params:');
-                self::debug( $rest_params );
+                self::debug( 'REST params: ' . implode( ', ', array_keys( (array) $rest_params ) ) );
 
                 if ( count( $rest_params ) >= 3 ) {
 
@@ -2345,25 +3228,29 @@ class CoreAPI {
             
             if ( \OWA\Core\Lib::keyExistsNotEmpty( 'module', $params ) && \OWA\Core\Lib::keyExistsNotEmpty( 'version', $params ) ) {
             
-                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action );
-                
-                if ( $route ) {
-                    
-                    // set the remainer of the rewritten rest params
-                    
-                    if ( $rest_params ) {
-                        
-                        // slice off the first three params which have already been set
-                        $rest_params = array_slice($rest_params, 3);
-                        
-                        foreach ( $rest_params as $k => $v) {
-                            
-                            $params[ $route['conf'][ 'params_order' ][$k] ] = $rest_params[ $k ];
-                        }
-                    }
-                    
+                // The path after module/version/route; <route>/<id>/<child> is the route <route>/<child>.
+                $segments = $rest_params ? array_slice( $rest_params, 3 ) : [];
+                $child    = self::restChildRoute( $request_method, $params['module'], $params['version'], $action, $segments );
+
+                if ( $child !== null ) {
+
+                    $action = $params['do'] = $child;
+                    array_splice( $segments, 1, 1 );
+                }
+
+                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action )
+                    ?: self::restRouteOfAnotherMethod( $params['module'], $params['version'], $action );
+
+                // Named by the route's params_order.
+                $path_params = $route && $rest_params
+                    ? self::restPathParams( $segments, $route['conf']['params_order'] ?? [] )
+                    : [];
+
+                if ( $route && $path_params !== null ) {
+
+                    $params = array_merge( $params, $path_params );
                     $params['rest_route'] = $route;
-                    $controller = \OWA\Core\Lib::simpleFactory( $route['class_name'], $route['file'], $params );					
+                    $controller = \OWA\Core\Lib::simpleFactory( $route['class_name'], '', $params );
                     return \OWA\Core\CoreAPI::runController( $controller );
                 
                 } else {
@@ -2372,8 +3259,9 @@ class CoreAPI {
                     // same reason: this runs before the controller authenticates, so
                     // a distinct "no such route" reply would let an anonymous caller
                     // enumerate the API by watching which names answer differently.
+                    // A path with more segments than the route names is no route either.
                     \OWA\Core\CoreAPI::debug('No REST API route found');
-                    return self::restError( 401 );
+                    return self::restError( 401, (string) $params['version'] );
                 }
 
             } else {
@@ -2389,54 +3277,185 @@ class CoreAPI {
     }
     
     /**
-     * Renders a REST error through the standard response envelope.
-     *
-     * Returned instead of the empty 200 these paths used to produce, which was
-     * indistinguishable from a successful call that carried no data.
+     * Renders a REST error through the standard response envelope, so it
+     * cannot be mistaken for a successful call that carried no data.
      *
      * These run BEFORE the controller authenticates, so the reply is readable by
      * anyone and says nothing a caller could not already supply: no route names,
      * no hint of whether a route exists, no suggestions. 401 reuses the wording
-     * of a genuine auth failure so the two cannot be told apart.
+     * of a genuine auth failure for the same credentials, so the two cannot be
+     * told apart.
      *
-     * @param  int    $code  400 for a malformed request, 401 otherwise.
-     * @return string        The rendered response body.
+     * A v2 or overlay request is answered in their envelope (Controller\Rest\V2,
+     * Controller\Rest\Overlay), so an unknown route answers as a route of its
+     * version does a request without credentials; an overlay's, with the CORS
+     * headers.
+     *
+     * @param  int    $code     400 for a malformed request, 401 otherwise.
+     * @param  string $version  the version the request names
+     * @return string           The rendered response body.
      */
-    private static function restError( $code ) {
+    private static function restError( $code, $version = '' ) {
 
-        $messages = array(
-            400 => array(
-                'headline'  => 'Bad request.',
-                'msg'       => 'The request did not name a route to call.'
-            ),
-            401 => array(
-                'headline'  => 'Not authenticated.',
-                'msg'       => 'Check API credentials or permissions for this user.'
-            ),
-        );
+        $messages = [
+            400 => [
+                'headline'  => \OWA\Core\CoreAPI::t( 'Bad request.' ),
+                'msg'       => \OWA\Core\CoreAPI::t( 'The request names no route.' )
+            ],
+            401 => [
+                'headline'  => \OWA\Core\CoreAPI::t( 'Not authenticated.' ),
+                // As Controller::notAuthenticatedAction() answers the same request.
+                'msg'       => \OWA\Core\Auth::get_instance()->carriesAppPassword()
+                    ? \OWA\Core\Controller::refusedAppPasswordMessage()
+                    : \OWA\Core\Controller::notAuthenticatedMessage()
+            ],
+        ];
 
         $error_msg = isset( $messages[ $code ] ) ? $messages[ $code ] : $messages[ 400 ];
 
-        http_response_code( $code );
+        \OWA\Core\Response::current()->setStatus( $code );
 
-        return self::displayView( array( 'error_msg' => $error_msg ), 'base.restApi' );
+        if ( $version === \OWA\Core\Controller\Rest\Overlay::VERSION ) {
+
+            \OWA\Core\View\RestApi::addCorsHeaders();
+        }
+
+        if ( $version === 'v2' || $version === \OWA\Core\Controller\Rest\Overlay::VERSION ) {
+
+            return self::displayView( [ 'ajax_error' => $error_msg['msg'], 'ajax_data' => null ], 'base.ajax' );
+        }
+
+        return self::displayView( [ 'error_msg' => $error_msg ], 'base.restApi' );
     }
 
+    /**
+     * The route <route>/<child> when the path after the route is <id>/<child>
+     * and that route is registered, for any method; null otherwise.
+     *
+     * @param  string       $request_method
+     * @param  string       $module
+     * @param  string       $version
+     * @param  string       $route
+     * @param  list<string> $segments the path after module/version/route
+     * @return string|null
+     */
+    public static function restChildRoute( $request_method, $module, $version, $route, array $segments ) {
+
+        if ( count( $segments ) < 2 || $segments[0] === '' || $segments[1] === '' ) {
+
+            return null;
+        }
+
+        $child = $route . '/' . $segments[1];
+
+        return self::lookupRestRoute( $request_method, $module, $version, $child )
+            || self::restRouteOfAnotherMethod( $module, $version, $child ) ? $child : null;
+    }
+
+    /**
+     * The path segments after module/version/route, named by the route's
+     * params_order: the first segment is the first name's value, and so on.
+     * Empty segments at the end (a trailing slash) name nothing.
+     *
+     * @param  list<string> $segments
+     * @param  mixed        $params_order the route's list of names; anything else names none
+     * @return array<string, string>|null null when there are more segments than names
+     */
+    public static function restPathParams( array $segments, $params_order ) {
+
+        while ( $segments && end( $segments ) === '' ) {
+
+            array_pop( $segments );
+        }
+
+        $names = is_array( $params_order ) ? array_values( $params_order ) : [];
+
+        if ( count( $segments ) > count( $names ) ) {
+
+            return null;
+        }
+
+        $params = [];
+
+        foreach ( array_values( $segments ) as $i => $value ) {
+
+            $params[ (string) $names[ $i ] ] = $value;
+        }
+
+        return $params;
+    }
+
+    /**
+     * A HEAD request takes the GET route when the route registers no HEAD of
+     * its own: the same controller, and the server sends no body.
+     *
+     * @param  string $request_method
+     * @param  string $module
+     * @param  string $version
+     * @param  string $do
+     * @return RestRoute|void nothing when an argument is empty or no route is registered
+     */
     public static function lookupRestRoute( $request_method, $module, $version, $do ) {
-	    
-	    if ( ! empty( $request_method )
-	    	&& ! empty( $version )
-	    	&& ! empty( $do )
-	    	&& ! empty( $module )
-	    ){
-		    
-		    $service = \OWA\Core\CoreAPI::serviceSingleton();
-		    $route = $service->getRestApiRoute($module, $version, $do, $request_method );
-			\OWA\Core\CoreAPI::debug($route);
-		    return $route;
-	    }
+
+        if ( ! empty( $request_method )
+            && ! empty( $version )
+            && ! empty( $do )
+            && ! empty( $module )
+        ){
+
+            $service = \OWA\Core\CoreAPI::serviceSingleton();
+            $route = $service->getRestApiRoute($module, $version, $do, $request_method );
+
+            if ( ! $route && $request_method === 'HEAD' ) {
+
+                $route = $service->getRestApiRoute( $module, $version, $do, 'GET' );
+            }
+
+            \OWA\Core\CoreAPI::debug($route);
+            return $route;
+        }
     }
 
+    /**
+     * For a method a route does not register: the route's first registration
+     * whose controller is a Controller\Rest. That controller signs the caller
+     * in and then answers with a 405 (Rest::allowedMethods()), so an anonymous
+     * caller cannot tell which methods a route has. A route not yet on
+     * Controller\Rest gives none, and the request is answered as no route is.
+     *
+     * @param  string $module
+     * @param  string $version
+     * @param  string $do
+     * @return RestRoute|null
+     */
+    public static function restRouteOfAnotherMethod( $module, $version, $do ) {
+
+        $routes = \OWA\Core\CoreAPI::serviceSingleton()->getAllRestApiRoutes();
+
+        foreach ( (array) ( $routes[ $module ][ $version ][ $do ] ?? [] ) as $route ) {
+
+            if ( is_subclass_of( (string) ( $route['class_name'] ?? '' ), \OWA\Core\Controller\Rest::class ) ) {
+
+                return $route;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A module's schema is behind (Service::isSchemaUpdateRequired()).
+     *
+     * @return bool
+     */
+    public static function isSchemaUpdateRequired() {
+
+        return \OWA\Core\CoreAPI::serviceSingleton()->isSchemaUpdateRequired();
+    }
+
+    /**
+     * @return bool
+     */
     public static function isUpdateRequired() {
 
         $service = \OWA\Core\CoreAPI::serviceSingleton();
@@ -2444,31 +3463,24 @@ class CoreAPI {
     }
 
     /**
-     * @return array
+     * @return list<Row>
      */
     public static function getSitesList() {
         $db = \OWA\Core\CoreAPI::dbSingleton();
-        $db->selectFrom('owa_site');
+        $db->selectFrom( \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName() );
         $db->selectColumn('*');
         $sites = $db->getAllRows();
 
         if ( ! $sites ) {
-            $sites = array();
+            $sites = [];
         }
         return $sites;
     }
-	
-	
-    public static function profile($that = '', $function = '', $line = '', $msg = '') {
-
-        return;
-    }
-
-    public static function profileDisplay() {
-        
-		return;
-    }
-
+    
+    
+    /**
+     * @return \OWA\Module\Base\Classes\EventDispatch
+     */
     public static function getEventDispatch() {
 
 
@@ -2476,12 +3488,14 @@ class CoreAPI {
 
     }
 
+    /**
+     * @param  string $name
+     * @return object
+     */
     public static function getEventQueue( $name ) {
 
-        static $queues;
-
         // make queue if needed
-        if ( ! isset( $queues[ $name ] ) ) {
+        if ( ! isset( self::$event_queues[ $name ] ) ) {
 
             // get queue config
             $s = \OWA\Core\CoreAPI::serviceSingleton();
@@ -2495,8 +3509,8 @@ class CoreAPI {
                      && isset( $implementation[0] )
                      && isset( $implementation[1] )
                 ) {
-                    \OWA\Core\CoreAPI::debug(print_r($implementation, true));
-                    $queues[ $name ] = \OWA\Core\Lib::simpleFactory( $implementation[0], $implementation[1], $map );
+                    \OWA\Core\CoreAPI::debug( 'Queue implementation:', $implementation );
+                    self::$event_queues[ $name ] = \OWA\Core\Lib::simpleFactory( $implementation[0], '', $map );
 
                 } else {
 
@@ -2509,15 +3523,23 @@ class CoreAPI {
             }
         }
             // return queue
-        return $queues[ $name ];
+        return self::$event_queues[ $name ];
     }
 
+    /**
+     * @param  string $command
+     * @return mixed the class that runs it; false when none does
+     */
     public static function getCliCommandClass($command) {
 
         $s = \OWA\Core\CoreAPI::serviceSingleton();
         return $s->getCliCommandClass($command);
     }
 
+    /**
+     * @param  string|null $ip_address
+     * @return \OWA\Module\Base\Classes\Geolocation|null
+     */
     public static function getGeolocationFromIpAddress($ip_address) {
 
         $s = \OWA\Core\CoreAPI::serviceSingleton();
@@ -2525,14 +3547,37 @@ class CoreAPI {
         return $s->geolocation;
     }
 
+    /** The nonce window, in seconds, when nonce_expiration_period is not a positive number. */
+    const NONCE_EXPIRATION_PERIOD = 7200;
+
+    /**
+     * The current nonce window: time() in windows of nonce_expiration_period
+     * seconds, rounded up. A period of 0 or less, or not a number, is
+     * NONCE_EXPIRATION_PERIOD.
+     *
+     * @return float
+     */
     public static function getNonceTimeInterval() {
 
-        return  ceil( time() / \OWA\Core\CoreAPI::getSetting( 'base', 'nonce_expiration_period') );
+        $period = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'nonce_expiration_period' );
+
+        return ceil( time() / ( $period > 0 ? $period : self::NONCE_EXPIRATION_PERIOD ) );
     }
 
-    public static function createNonce($action) {
+    /**
+     * A nonce for $action, the current user and a time window.
+     *
+     * $tick defaults to the current window. verifyNonce() also passes the one
+     * before it: windows are fixed buckets of the epoch, so a form rendered a
+     * second before a boundary would otherwise be refused a second after it.
+     *
+     * @param  string         $action
+     * @param  int|float|null $tick
+     * @return string
+     */
+    public static function createNonce($action, $tick = null) {
 
-        $time = \OWA\Core\CoreAPI::getNonceTimeInterval();
+        $time = $tick ?? \OWA\Core\CoreAPI::getNonceTimeInterval();
         $cu = \OWA\Core\CoreAPI::getCurrentUser();
         $user_id = $cu->getUserData( 'user_id' );
 
@@ -2543,11 +3588,12 @@ class CoreAPI {
         return $nonce;
     }
     
-    public static function createRestApiNonce( $version, $module, $do ) {
-        
-        return self::createNonce( $version . $module . $do );
-    }
-
+    /**
+     * @param  string $data
+     * @param  string $scheme    NONCE or AUTH, any case
+     * @param  string $hash_type
+     * @return string
+     */
     public static function saltedHash( $data, $scheme, $hash_type = 'md5' ) {
 
         $salt = \OWA\Core\CoreAPI::getSalt( $scheme );
@@ -2556,50 +3602,51 @@ class CoreAPI {
 
 
 
+    /**
+     * The constants each salt scheme is read from: its key, then its salt.
+     * They are Requirements::SECRET_CONSTANTS, which owa-config.php must define.
+     */
+    const SALT_CONSTANTS = [
+        'NONCE' => [ 'OWA_NONCE_KEY', 'OWA_NONCE_SALT' ],
+        'AUTH'  => [ 'OWA_AUTH_KEY', 'OWA_AUTH_SALT' ],
+    ];
+
+    /**
+     * The scheme's key and salt constants, concatenated. A constant that is
+     * not defined, or a scheme not in SALT_CONSTANTS, adds nothing.
+     *
+     * @param  string $scheme NONCE or AUTH, any case
+     * @return string
+     */
     public static function getSalt( $scheme ) {
 
-        static $cached_salts;
+        $scheme = strtoupper( (string) $scheme );
 
-        $scheme = strtoupper($scheme);
+        if ( ! self::$salts ) {
 
-        if ( ! $cached_salts ) {
+            self::$salts = [];
 
-            $cached_salts = array();
-            $ns = strtoupper( (string) \OWA\Core\CoreAPI::getSetting('base', 'ns') );
+            foreach ( self::SALT_CONSTANTS as $name => $constants ) {
 
-            foreach (array('NONCE', 'SECRET', 'AUTH') as $f ) {
+                foreach ( $constants as $const ) {
 
-                foreach (array('KEY', 'SALT') as $s ) {
+                    if ( defined( $const ) ) {
 
-                    $const = sprintf("%s%s_%s", $ns, $f, $s);
-
-                    if ( ! defined ( "$const" ) ) {
-                        continue;
-                    } else {
-
-                        $cached_salts[ $f.'_'.$s ] = constant("$const");
+                        self::$salts[ $name ][] = (string) constant( $const );
                     }
                 }
             }
         }
 
-
-        $key = '';
-        $salt = '';
-
-        if (array_key_exists( $scheme.'_KEY', $cached_salts ) ) {
-
-            $key = $cached_salts[ $scheme.'_KEY' ];
-        }
-
-        if (array_key_exists( $scheme.'_SALT', $cached_salts ) ) {
-
-            $salt = $cached_salts[ $scheme.'_SALT' ];
-        }
-
-        return $key . $salt;
+        return implode( '', self::$salts[ $scheme ] ?? [] );
     }
 
+    /**
+     * @param  int  $length
+     * @param  bool $special_chars
+     * @param  bool $more_special_chars
+     * @return string
+     */
     public static function secureRandomString( $length, $special_chars = true, $more_special_chars = true ) {
 
         $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -2616,9 +3663,15 @@ class CoreAPI {
         return $password;
     }
 
+    /**
+     * @param  int $min
+     * @param  int $max
+     * @return int
+     */
     public static function random($min, $max) {
 
-        static $rnd_value;
+        // A string from the start: strlen() of null is deprecated on PHP 8.1+.
+        static $rnd_value = '';
 
         if ( strlen($rnd_value) < 8 ) {
 
@@ -2647,7 +3700,6 @@ class CoreAPI {
 
             }
 
-            //$seed = md5($seed . $rnd_value);
         }
         // Take the first 8 digits for our value
         $value = substr($rnd_value, 0, 8);
@@ -2657,8 +3709,7 @@ class CoreAPI {
 
         $value = abs(hexdec($value));
 
-        // Some misconfigured 32bit environments (Entropy PHP, for example) truncate integers larger than PHP_INT_MAX to PHP_INT_MAX rather than overflowing them to floats.
-        $max_random_number = 3000000000 === 2147483647 ? (float) "4294967295" : 4294967295; // 4294967295 = 0xffffffff
+        $max_random_number = 4294967295; // 0xffffffff
 
         // Reduce the value to be within the min - max range
         if ( $max != 0 )
@@ -2667,122 +3718,127 @@ class CoreAPI {
         return abs(intval($value));
     }
 
-    public static function summarize($map) {
+    /**
+     * Queue a CLI command to run once, from the scheduler.
+     *
+     * @param  string      $command  a registered CLI command
+     * @param  array<mixed> $params  its arguments
+     * @param  string|null $key      at most one pending job per key
+     * @param  int         $delay    seconds before it may run
+     * @param  array<string, mixed>|null $retry  this job's retry policy (Classes\RetryPolicy);
+     *                             null for its command's, else the one-off default
+     * @return string|false  the job's id
+     */
+    public static function enqueueJob( $command, array $params = [], $key = null, $delay = 0, $retry = null ) {
 
-        $entity = \OWA\Core\CoreAPI::entityFactory($map['entity']);
-        $db = \OWA\Core\CoreAPI::dbSingleton();
-        $db->selectFrom($entity->getTableName(), $entity->getTableAlias());
-
-        foreach ($map['columns'] as $col => $action) {
-
-            switch ($action) {
-
-                case 'sum':
-                    $col_def = sprintf("SUM(%s)", $col);
-                    $name = $col.'_sum';
-                    break;
-                case 'count':
-                    $col_def = sprintf("COUNT(%s)", $col);
-                    $name = $col.'_count';
-                    break;
-                case 'count_distinct':
-                    $col_def = sprintf("COUNT(distinct %s)", $col);
-                    $name = $col.'_dcount';
-                    break;
-                case 'max':
-                    $col_def = sprintf("MAX(%s)", $col);
-                    $name = $col.'_max';
-                    break;
-            }
-
-            $db->selectColumn($col_def, $name);
-        }
-
-        foreach ($map['constraints'] as $con_col => $con_value) {
-
-            if ( is_array( $con_value ) ) {
-                $db->where($con_col, $con_value['value'], $con_value['operator']);
-            } else {
-                $db->where($con_col, $con_value);
-            }
-        }
-
-        $ret = $db->getOneRow();
-        return $ret;
+        return \OWA\Module\Base\Classes\JobQueue::enqueue( $command, $params, $key, $delay, $retry );
     }
 
-    public static function getJsTrackerTag( $site_id, $options = array() ) {
+    /**
+     * @param  string       $site_id
+     * @param  array<mixed> $options
+     * @return string
+     */
+    public static function getJsTrackerTag( $site_id, $options = [] ) {
 
 
         $t = new \OWA\Core\Template();
 
         $t->set( 'site_id', $site_id );
-        $cmds = \OWA\Core\CoreAPI::filter( 'tracker_tag_cmds', array() );
+        // The Profile's own commands, from its tag settings.
+        $t->set( 'profile_cmds', \OWA\Module\Base\Classes\TrackerBundle::commandLines( $site_id ) );
+        // And any a third-party module still adds the old way.
+        $cmds = \OWA\Core\CoreAPI::filter( 'tracker_tag_cmds', [] );
         $t->set( 'cmds', $cmds );
         $t->set('options', $options);
         $t->set_template('js_log_tag.php');
         return $t->fetch();
     }
 
-    public static function activateModule( $module_name ) {
+    /**
+     * The tag that loads a Profile's tracking bundle: one script,
+     * configured on the server, so it never needs pasting again.
+     *
+     * @param  string $site_id
+     * @return string
+     */
+    public static function getJsTrackerBundleTag( $site_id ) {
 
-        if ( $module_name ) {
+        $t = new \OWA\Core\Template();
 
-            $m = \OWA\Core\CoreAPI::moduleClassFactory($module_name);
-            return $m->activate();
-        }
+        $t->set( 'site_id', $site_id );
+        $t->set( 'bundle_url', \OWA\Module\Base\Classes\TrackerBundle::url( $site_id ) );
+        $t->set_template( 'js_bundle_tag.php' );
+
+        return $t->fetch();
     }
 
+    /**
+     * @param  string $module_name
+     * @return bool|void nothing for no module name
+     */
     public static function deactivateModule( $module_name ) {
 
         if ( $module_name ) {
 
-            // Load a fresh module instance, symmetric with activateModule() and
-            // installModule(). deactivate() only flips the persisted is_active
-            // setting on $this->name, so a boot-loaded instance is not needed --
-            // and getModule() returned false (then fataled on false->deactivate())
-            // for any module that was not already in the active/boot-loaded set.
+            // Load a fresh module instance, symmetric with installModule() and
+            // installModule(). deactivate() only flips the persisted is_active setting on
+            // $this->name, so a boot-loaded instance is not needed, and a module outside
+            // the boot-loaded set can still be deactivated.
             $m = \OWA\Core\CoreAPI::moduleClassFactory($module_name);
             return $m->deactivate();
         }
     }
 
-    public static function installModule( $module_name ) {
+    /**
+     * @param  string      $module_name
+     * @param  string|null $problem     set to why it failed (Module::$install_problem), '' when it did not
+     * @return bool|void nothing for no module name
+     */
+    public static function installModule( $module_name, &$problem = null ) {
 
         if ($module_name) {
 
             $m = \OWA\Core\CoreAPI::moduleClassFactory($module_name);
             $status = $m->install();
+            $problem = (string) $m->install_problem;
             return $status;
         }
     }
 
+    /** What the private-file hash is the HMAC of (privateFilesHash()). */
+    const PRIVATE_FILES_HMAC_DATA = 'owa-private-files';
+
+    /**
+     * This install's private-file hash (Core\PrivateFiles::name()):
+     * privateFilesHash() of OWA_SECRET, or of '' when it is not defined.
+     *
+     * @return string 32 hex characters
+     */
     public static function generateInstanceSpecificHash() {
 
-        if ( defined( 'OWA_SECRET' ) ) {
-            $salt = OWA_SECRET;
-        } else {
-            $salt = '';
-        }
-
-        if ( defined( 'OWA_DB_USER' ) ) {
-            $salt .= OWA_DB_USER;
-        }
-
-        if ( defined( 'OWA_DB_PASSWORD' ) ) {
-            $salt .= OWA_DB_PASSWORD;
-        }
-
-        return md5( $salt );
+        return self::privateFilesHash( defined( 'OWA_SECRET' ) ? (string) OWA_SECRET : '' );
     }
 
     /**
-     * Every registered dimension, one entry per name.
+     * HMAC-SHA256 of PRIVATE_FILES_HMAC_DATA keyed with $secret, cut to its
+     * first 32 hex characters.
      *
-     * Both registries are keyed name => entity => registration, and this
-     * flattens them to name => registration by letting the last entity win --
-     * which is what this method has always returned, and what its callers (the
-     * report picker and its validation among them) are written against.
+     * @param  string $secret
+     * @return string 32 hex characters
+     */
+    public static function privateFilesHash( $secret ) {
+
+        return substr( hash_hmac( 'sha256', self::PRIVATE_FILES_HMAC_DATA, (string) $secret ), 0, 32 );
+    }
+
+    /**
+     * Every dimension, one entry per name: the modules' registrations and, when
+     * a Property is named, its applied custom dimensions.
+     *
+     * Classes\DimensionRegistry::forProperty()->all(), which says how the
+     * entity-keyed registries are flattened and why the custom dimensions are
+     * per Property. Without a Property this is the modules' vocabulary alone.
      *
      * Pass $entities to scope the answer to a set of entities: a dimension is
      * offered only if it is defined on one of them, and a name defined on none
@@ -2791,62 +3847,61 @@ class CoreAPI {
      * scope decides, so the wrong generation is not filtered out downstream, it
      * is never in the answer.
      *
-     * Called without a scope the behaviour is unchanged.
-     *
-     * @param array|null $entities entity names to restrict the answer to
+     * @param string[]|null   $entities    entity names to restrict the answer to
+     * @param int|string|null $property_id the Property whose custom dimensions to include
+     * @return array<string, DimensionEntry> name => entry
      */
-    public static function getAllDimensions( $entities = null ) {
+    public static function getAllDimensions( $entities = null, $property_id = null ) {
 
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-
-        $dims = array();
-
-        /*
-         * Normalized first, then denormalized, because a name carried by both
-         * has always resolved to the denormalized definition and callers depend
-         * on that precedence.
-         */
-        foreach ( array( $s->dimensions, $s->denormalizedDimensions ) as $registry ) {
-
-            foreach ( $registry as $k => $entity_dims ) {
-
-                foreach ( $entity_dims as $entity => $dim ) {
-
-                    if ( $entities !== null && ! in_array( $entity, (array) $entities, true ) ) {
-
-                        continue;
-                    }
-
-                    $dims[$k] = $dim;
-                }
-            }
-        }
-
-        return $dims;
+        return \OWA\Module\Base\Classes\DimensionRegistry::forProperty( $property_id )->all( $entities );
     }
 
+    /**
+     * @return array<string, list<MetricDefinition>>
+     */
     public static function getAllMetrics() {
 
         $s = \OWA\Core\CoreAPI::serviceSingleton();
         return $s->metrics;
     }
 
-    public static function getGoalManager( $siteId ) {
+    /**
+     * A user-facing string in the locale in use, keyed by its English.
+     *
+     * See Core\Strings. Write the English at the call site; the catalogue is
+     * generated from these calls by `cli.php cmd=strings-extract`.
+     *
+     * @param  string $text     the English, as a string literal
+     * @param  string $context  optional, to tell two meanings of the same English apart
+     * @return string
+     */
+    public static function t( $text, $context = '' ) {
 
-        static $gm;
-
-        if ( ! $gm ) {
-
-            $gm = array();
-        }
-
-        if ( ! isset( $gm[$siteId] ) )  {
-            $gm[ $siteId ] = \OWA\Core\CoreAPI::supportClassFactory('base', 'goalManager', $siteId);
-        }
-
-        return $gm[$siteId];
+        return \OWA\Core\Strings::translate( $text, $context );
     }
 
+    /**
+     * A counted message in the locale in use: the form for $n. Fill in the
+     * count with sprintf():
+     *
+     *   sprintf( \OWA\Core\CoreAPI::tn( '%d report', '%d reports', $n ), $n )
+     *
+     * See Core\Strings.
+     *
+     * @param  string    $singular the English for one, as a string literal
+     * @param  string    $plural   the English for any other count, as a string literal
+     * @param  int|float $n        the count
+     * @param  string    $context  optional, as t()'s
+     * @return string
+     */
+    public static function tn( $singular, $plural, $n, $context = '' ) {
+
+        return \OWA\Core\Strings::translatePlural( $singular, $plural, $n, $context );
+    }
+
+    /**
+     * @return int
+     */
     public static function getRequestTimestamp() {
 
         $r = \OWA\Core\CoreAPI::requestContainerSingleton();
@@ -2865,6 +3920,10 @@ class CoreAPI {
         return $r->getTimestampMicroseconds();
     }
 
+    /**
+     * @param  string $capability
+     * @return bool
+     */
     public static function isEveryoneCapable( $capability ) {
 
         $caps = \OWA\Core\CoreAPI::getCapabilities('everyone');
@@ -2876,8 +3935,11 @@ class CoreAPI {
         }
     }
 
+    /**
+     * @return string|null
+     */
     public static function getCurrentUrl() {
-	    
+        
         $r = \OWA\Core\CoreAPI::requestContainerSingleton();
         return $r->getCurrentUrl();
     }
@@ -2885,8 +3947,11 @@ class CoreAPI {
     /**
      * $siteId is a Profile id. Passing it lets one Profile exclude an
      * office IP that another Profile still wants to record; omitting it
-     * falls back to the install-wide list, which is what every existing
-     * caller got before the setting became scopeable.
+     * falls back to the install-wide list.
+     *
+     * @param  string $ip_address
+     * @param  string $siteId
+     * @return true|void nothing when the address is not excluded
      */
     public static function isIpAddressExcluded( $ip_address, $siteId = '' ) {
 
@@ -2894,15 +3959,15 @@ class CoreAPI {
         $ips = \OWA\Core\CoreAPI::getSetting( 'base', 'excluded_ips', 'profile', $siteId );
         
         if ( $ips ) {
-	        
-	        \OWA\Core\CoreAPI::debug('Excluded ip address list: '.$ips);
+            
+            \OWA\Core\CoreAPI::debug('Excluded ip address list: '.$ips);
 
             $ips = trim( $ips );
 
             if ( strpos( $ips, ',' ) ) {
                 $ips = explode( ',', $ips );
             } else {
-                $ips = array( $ips );
+                $ips = [ $ips ];
             }
 
             foreach( $ips as $ip ) {
@@ -2915,34 +3980,41 @@ class CoreAPI {
         }
     }
     
-    static function loadConf( $file_name, $filter_name = '' ) {
-	    
-	    $conf_file = OWA_CONF_DIR . $file_name;
-	    
-	    if ( file_exists( $conf_file ) ) {
-	    
-	    	$conf = include( $conf_file);
-	    }
-	    
-	    $sup_file = OWA_DATA_DIR .  $file_name;
-	    
-	    if ( file_exists( $sup_file ) ) {
-		    
-		    $sup_conf = include( $sup_file );
-		    
-		    if ( is_array( $sup_conf) ) {
-		    
-		    	$conf = array_merge( $conf, $sup_conf );
-		    }
-	    }
-	    
-	    // see generic filter name for filtering the final conf array
-	    if ( ! $filter_name ) {
-		    
-		    $filter_name = 'conf.' . $file_name;
-	    }
-	    
-	    return \OWA\Core\CoreAPI::filter( $filter_name, $conf );
+    /**
+     * @param  string $file_name   under conf/, merged with its override in the
+     *                             data directory's conf/ (Overrides), when OWA may run that
+     * @param  string $filter_name 'conf.'.$file_name when empty
+     * @return mixed the conf array, through the filter
+     */
+    public static function loadConf( $file_name, $filter_name = '' ) {
+        
+        $conf = [];
+        $conf_file = \OWA\Core\Env::confDir() . $file_name;
+        
+        if ( file_exists( $conf_file ) ) {
+        
+            $conf = include( $conf_file);
+        }
+        
+        $sup_file = \OWA\Core\Overrides::file( $file_name );
+
+        if ( $sup_file !== null ) {
+
+            $sup_conf = include( $sup_file );
+            
+            if ( is_array( $sup_conf) ) {
+            
+                $conf = array_merge( $conf, $sup_conf );
+            }
+        }
+        
+        // see generic filter name for filtering the final conf array
+        if ( ! $filter_name ) {
+            
+            $filter_name = 'conf.' . $file_name;
+        }
+        
+        return \OWA\Core\CoreAPI::filter( $filter_name, $conf );
     }
 
     /**
@@ -2959,41 +4031,45 @@ class CoreAPI {
         $ed->attachFilter($filter_name, $callback, $priority);
     }
 
-    public static function filter( $filter_name, $value ) {
+    /**
+     * Run a filter, passing any further arguments to each listener as context.
+     *
+     * VARIADIC, because EventDispatch::filter() hands every argument after the
+     * first to each listener, chaining only the first.
+     *
+     * @param  string $filter_name
+     * @param  mixed  $value    chained through the listeners
+     * @param  mixed  ...$context  passed to every listener, unchanged
+     * @return mixed
+     */
+    public static function filter( $filter_name, $value, ...$context ) {
 
         $ed = \OWA\Core\CoreAPI::getEventDispatch();
-        return $ed->filter( $filter_name, $value );
+
+        return $ed->filter( $filter_name, $value, ...$context );
     }
     
+    /**
+     * @param  iterable<array<mixed>>|null $items
+     * @param  string                     $entity_name
+     * @return list<\OWA\Core\Entity>
+     */
     public static function loadEntitiesFromArray( $items, $entity_name ) {
-	    
-	    $set = [];
-	    
-	    if ( $items ) {
-		    
-		    foreach ($items as $item ) {
-			    
-			    $entity = \OWA\Core\CoreAPI::entityFactory( $entity_name );
-			    $entity->setProperties( $item );
-			    $set[] = $entity;
-			    
-		    }
-	    }
-	    
-	    return $set;
+        
+        $set = [];
+        
+        if ( $items ) {
+            
+            foreach ($items as $item ) {
+                
+                $entity = \OWA\Core\CoreAPI::entityFactory( $entity_name );
+                $entity->setProperties( $item );
+                $set[] = $entity;
+                
+            }
+        }
+        
+        return $set;
     }
     
-    public static function signRequestUrl( $url, $apiKey ) {
-	    
-	    $auth = \OWA\Core\Auth::get_instance();
-	    
-	    $signature = $auth->generateSignature( $url, $apiKey );
-	    
-	    $url .= '&owa_signature=' . $signature;
-	    
-	    return $url;
     }
-
-}
-
-?>

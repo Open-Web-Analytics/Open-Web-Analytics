@@ -40,27 +40,27 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      */
     public static function everyPeriodProvider(): array
     {
-        $extra = array(
-            'date_range' => array( 'startDate' => '20260801', 'endDate' => '20260815' ),
-            'time_range' => array( 'startTime' => 1787000000, 'endTime' => 1787200000 ),
+        $extra = [
+            'date_range' => [ 'startDate' => '20260801', 'endDate' => '20260815' ],
+            'time_range' => [ 'startTime' => 1787000000, 'endTime' => 1787200000 ],
             // 'day' reads startDate, not separate parts -- an easy thing to get
             // wrong, and getting it wrong here is what surfaced the missing
             // guard on that read.
-            'day'        => array( 'startDate' => '20260815' ),
-        );
+            'day'        => [ 'startDate' => '20260815' ],
+        ];
 
-        $types = array(
+        $types = [
             'today', 'yesterday', 'this_week', 'this_month', 'this_year',
             'last_week', 'last_month', 'last_year', 'last_seven_days',
-            'last_thirty_days', 'same_day_last_week', 'same_week_last_year',
-            'same_month_last_year', 'last_24_hours', 'last_hour',
+            'last_28_days', 'last_thirty_days', 'last_90_days', 'quarter_to_date',
+            'last_24_hours', 'last_hour',
             'last_half_hour', 'date_range', 'time_range', 'day',
-        );
+        ];
 
-        $cases = array();
+        $cases = [];
 
         foreach ( $types as $t ) {
-            $cases[ $t ] = array( $t, $extra[ $t ] ?? array() );
+            $cases[ $t ] = [ $t, $extra[ $t ] ?? [] ];
         }
 
         return $cases;
@@ -120,8 +120,8 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      */
     public function testImplementedButUnofferedPeriodsSilentlyBecomeTheDefault(): void
     {
-        $refused = array( 'last_24_hours', 'last_hour', 'last_half_hour',
-                          'time_range', 'day' );
+        $refused = [ 'last_24_hours', 'last_hour', 'last_half_hour',
+                          'time_range', 'day' ];
 
         $default = $this->period()->getDefaultReportingPeriod();
 
@@ -130,7 +130,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
             $this->assertFalse( $this->period()->isValid( $type ),
                 "$type is now accepted -- if that is intended, this test should say so" );
 
-            $p = $this->fromMap( array( 'period' => $type ) );
+            $p = $this->fromMap( [ 'period' => $type ] );
 
             $this->assertSame( $default, $p->get(),
                 "$type should currently fall back to the default period" );
@@ -138,30 +138,25 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
     }
 
     /**
-     * all_time is gone, implementation and all.
+     * There is no all_time period, implementation and all.
      *
-     * It set the start to 1 January 1969 and the end to now: a scan of every
-     * partition of every fact table, by construction, since a range that wide
-     * prunes to nothing. It was already unreachable through the normal path,
-     * which is why nobody noticed the visitor roster linking to it -- that link
-     * had been quietly serving the default period instead of the visitor's full
-     * history.
-     *
-     * Removing the case as well as the acceptance is what stops set(), which
-     * has no guard, from still being able to ask for it.
+     * It would set the start to 1 January 1969 and the end to now: a scan of
+     * every partition of every fact table, by construction, since a range that
+     * wide prunes to nothing. Removing the case as well as the acceptance is what
+     * stops set(), which has no guard, from asking for it.
      */
     public function testAllTimeIsGoneEntirely(): void
     {
         $this->assertFalse( $this->period()->isValid( 'all_time' ) );
 
         $source = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Classes/TimePeriod.php' );
+            \OWA\Core\Env::root() . '/modules/Base/Classes/TimePeriod.php' );
 
         $this->assertStringNotContainsString( 'case "all_time"', $source,
             'the implementation must go too, or set() can still reach it' );
 
-        // ...and nothing links to it any more.
-        foreach ( glob( OWA_DIR . 'modules/Base/templates/*.php' ) as $tpl ) {
+        // ...and nothing links to it.
+        foreach ( glob( \OWA\Core\Env::root() . '/modules/Base/templates/*.php' ) as $tpl ) {
 
             $this->assertStringNotContainsString( "'all_time'", (string) file_get_contents( $tpl ),
                 basename( $tpl ) . ' still asks for a period that no longer exists' );
@@ -172,7 +167,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      * The web and the API validate against the same list.
      *
      * They did not: this class accepted the picker's labels plus date_range,
-     * while ReportsRest built its own from the labels alone -- so
+     * while the REST route built its own from the labels alone -- so
      * `period=date_range` was valid over the web and rejected over the API, and
      * a custom range could only be requested by omitting the parameter.
      *
@@ -192,14 +187,33 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
                 "the picker offers \"$offered\" but it is not accepted" );
         }
 
-        // The REST controller must read that list rather than build a second one.
-        $rest = (string) file_get_contents(
-            OWA_DIR . 'modules/Base/Controller/ReportsRest.php' );
+        // The REST controller accepts exactly that list.
+        foreach ( $valid as $period ) {
+            $this->assertNotContains( 'period', $this->restRefuses( $period ),
+                "POST v2/reports refuses \"$period\", which the web accepts" );
+        }
 
-        $this->assertStringContainsString( 'getValidPeriods()', $rest,
-            'ReportsRest must validate against the shared list' );
-        $this->assertStringNotContainsString( 'getPeriodLabels()', $rest,
-            'building a second list from the dropdown labels is how these drifted apart' );
+        foreach ( [ 'all_time', 'not_a_period' ] as $period ) {
+            $this->assertContains( 'period', $this->restRefuses( $period ), "POST v2/reports accepts \"$period\"" );
+        }
+    }
+
+    /**
+     * @return list<string> the fields POST v2/reports refuses for a resultset of this period: by its
+     *                      declared parameters, then its validation
+     */
+    private function restRefuses( string $period ): array
+    {
+        $params = [ 'metrics' => 'pageViews', 'period' => $period, 'startDate' => '20260801', 'endDate' => '20260815' ];
+
+        $rest = new \OWA\Module\Base\Controller\ReportQueryRestV2( $params );
+        $rest->validate();
+
+        $v = ( new \ReflectionProperty( \OWA\Core\Controller::class, 'v' ) )->getValue( $rest );
+        $v->doValidations();
+
+        return array_merge( array_keys( \OWA\Core\Params::problems( \OWA\Module\Base\Controller\ReportQueryRestV2::params(), $params ) ),
+            array_keys( (array) $v->getErrorMsgs() ) );
     }
 
     /**
@@ -207,7 +221,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      */
     public function testTwoDatesAloneAreStillEnough(): void
     {
-        $p = $this->fromMap( array( 'startDate' => '20260801', 'endDate' => '20260815' ) );
+        $p = $this->fromMap( [ 'startDate' => '20260801', 'endDate' => '20260815' ] );
 
         $this->assertSame( 'date_range', $p->get() );
         $this->assertSame( 20260801, (int) $p->getStartDate()->get( 'yyyymmdd' ) );
@@ -215,7 +229,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
 
     public function testAnArbitraryValueFallsBackRatherThanReachingTheDateArithmetic(): void
     {
-        $p = $this->fromMap( array( 'period' => 'nonsense; drop table' ) );
+        $p = $this->fromMap( [ 'period' => 'nonsense; drop table' ] );
 
         $this->assertSame( $this->period()->getDefaultReportingPeriod(), $p->get() );
         $this->assertIsObject( $p->getStartDate() );
@@ -240,10 +254,11 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
         $user->setRole( 'admin' );
         $user->setAuthStatus( true );
 
-        foreach ( array( 'garbage', 'all_time', 'last_hour' ) as $bad ) {
+        // gar"bage: the message quotes the value as sent; the banner escapes it.
+        foreach ( [ 'garbage', 'all_time', 'last_hour', 'gar"bage' ] as $bad ) {
 
             $data = (array) ( new \OWA\Module\Base\Controller\Report(
-                array( 'reportId' => 'pages', 'period' => $bad ) ) )->doAction();
+                [ 'reportId' => 'pages', 'period' => $bad ] ) )->doAction();
 
             $this->assertSame( 'base.error', $data['view'] ?? null,
                 "period=$bad was accepted and quietly replaced" );
@@ -254,6 +269,85 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
             $this->assertStringContainsString( $bad, (string) ( $data['error_msg'] ?? '' ),
                 'the message must name the value that was refused' );
         }
+    }
+
+    /**
+     * An old link to a retired period ("Same Month Last Year") opens the report
+     * on the default period. Comparison replaced those periods, and a bookmark
+     * should not become an error page.
+     */
+    public function testARetiredPeriodRendersTheDefaultInsteadOfRefusing(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable; rendering loads the site list.' );
+        }
+
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+        $user->setRole( 'admin' );
+        $user->setAuthStatus( true );
+
+        foreach ( \OWA\Module\Base\Classes\TimePeriod::RETIRED_PERIODS as $retired ) {
+
+            $data = (array) ( new \OWA\Module\Base\Controller\Report(
+                [ 'reportId' => 'pages', 'period' => $retired ] ) )->doAction();
+
+            $this->assertSame( 'base.report', $data['view'] ?? null, "period=$retired was refused" );
+            $this->assertSame( $this->period()->getDefaultReportingPeriod(), $data['period_picker']['period'] ?? null,
+                "period=$retired should open on the default period" );
+        }
+    }
+
+    /**
+     * The picker is drawn from the config the page hands it. The view once
+     * dropped it, the page passed {} and the picker threw on its missing
+     * dates, so no report showed a period at all.
+     */
+    public function testTheRenderedReportHandsThePickerItsConfig(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable; rendering loads the site list.' );
+        }
+
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+        $user->setRole( 'admin' );
+        $user->setAuthStatus( true );
+
+        $html = (string) \OWA\Core\CoreAPI::displayView( (array) ( new \OWA\Module\Base\Controller\Report(
+            [ 'reportId' => 'pages', 'period' => 'last_28_days', 'compare' => 'previous_year' ] ) )->doAction() );
+
+        $this->assertSame( 1, preg_match( '~<script type="application/json" data-ui="report:controls">(.*?)</script>~s', $html, $m ),
+            'the report hands over no controls' );
+
+        $config = json_decode( $m[1], true )['periodPicker'] ?? null;
+
+        $this->assertIsArray( $config, 'the report does not start the picker' );
+
+        $this->assertSame( 'last_28_days', $config['period'] ?? null, 'the picker was handed no config' );
+        $this->assertSame( 'previous_year', $config['compare'] ?? null );
+        $this->assertCount( count( $this->period()->getPeriodLabels() ), $config['presets'] ?? [] );
+    }
+
+    public function testAnInvalidComparisonIsRefused(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable; rendering loads the site list.' );
+        }
+
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+        $user->setRole( 'admin' );
+        $user->setAuthStatus( true );
+
+        $data = (array) ( new \OWA\Module\Base\Controller\Report(
+            [ 'reportId' => 'pages', 'compare' => 'same_month_last_year' ] ) )->doAction();
+
+        $this->assertSame( 'base.error', $data['view'] ?? null );
+        $this->assertStringContainsString( 'same_month_last_year', (string) ( $data['error_msg'] ?? '' ) );
+
+        $data = (array) ( new \OWA\Module\Base\Controller\Report(
+            [ 'reportId' => 'pages', 'compare' => 'previous_year' ] ) )->doAction();
+
+        $this->assertSame( 'base.report', $data['view'] ?? null );
+        $this->assertSame( 'previous_year', $data['period_picker']['compare'] ?? null );
     }
 
     public function testAValidPeriodAndNoPeriodBothStillRender(): void
@@ -267,12 +361,12 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
         $user->setRole( 'admin' );
         $user->setAuthStatus( true );
 
-        foreach ( array( array(), array( 'period' => 'today' ),
-                         array( 'period' => 'date_range', 'startDate' => '20260801',
-                                'endDate' => '20260815' ) ) as $params ) {
+        foreach ( [ [], [ 'period' => 'today' ],
+                         [ 'period' => 'date_range', 'startDate' => '20260801',
+                                'endDate' => '20260815' ] ] as $params ) {
 
             $data = (array) ( new \OWA\Module\Base\Controller\Report(
-                $params + array( 'reportId' => 'pages' ) ) )->doAction();
+                $params + [ 'reportId' => 'pages' ] ) )->doAction();
 
             $this->assertSame( 'base.report', $data['view'] ?? null,
                 'a legitimate request must still render: ' . json_encode( $params ) );
@@ -281,7 +375,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
 
     public function testNoPeriodAtAllYieldsTheConfiguredDefault(): void
     {
-        $p = $this->fromMap( array() );
+        $p = $this->fromMap( [] );
 
         $this->assertSame(
             \OWA\Core\CoreAPI::getSetting( 'base', 'default_reporting_period' ),
@@ -298,17 +392,17 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      */
     public function testAChosenPeriodIsNotMarkedAsDefault(): void
     {
-        $this->assertFalse( $this->fromMap( array( 'period' => 'today' ) )->isDefaultPeriod() );
+        $this->assertFalse( $this->fromMap( [ 'period' => 'today' ] )->isDefaultPeriod() );
 
         // ...and an invalid choice, which falls back to the default VALUE,
         // still counts as chosen. Recorded because it is surprising: the value
         // is the default but the flag says otherwise.
-        $this->assertFalse( $this->fromMap( array( 'period' => 'garbage' ) )->isDefaultPeriod() );
+        $this->assertFalse( $this->fromMap( [ 'period' => 'garbage' ] )->isDefaultPeriod() );
     }
 
     public function testDatesWithoutAPeriodBecomeACustomRange(): void
     {
-        $p = $this->fromMap( array( 'startDate' => '20260801', 'endDate' => '20260815' ) );
+        $p = $this->fromMap( [ 'startDate' => '20260801', 'endDate' => '20260815' ] );
 
         $this->assertSame( 'date_range', $p->get(),
             'the custom range the calendar produces is how two dates arrive' );
@@ -319,11 +413,11 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
 
     public function testAnExplicitPeriodBeatsSuppliedDates(): void
     {
-        $p = $this->fromMap( array(
+        $p = $this->fromMap( [
             'period'    => 'today',
             'startDate' => '20200101',
             'endDate'   => '20200102',
-        ) );
+        ] );
 
         $this->assertSame( 'today', $p->get(),
             'a named period and a date range both present -- the named one wins' );
@@ -335,7 +429,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
      */
     public function testAStartDateAloneDoesNotSilentlyBecomeARange(): void
     {
-        $p = $this->fromMap( array( 'startDate' => '20260801' ) );
+        $p = $this->fromMap( [ 'startDate' => '20260801' ] );
 
         $this->assertIsObject( $p->getStartDate() );
         $this->assertIsObject( $p->getEndDate() );
@@ -345,29 +439,23 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
     }
 
     /**
-     * There is no default site, and the code that would have supplied one is
-     * commented out at its only call site.
+     * The constructor does not choose a site.
      *
-     * Pinned as it stands rather than changed: making reports pick a site on
-     * the user's behalf is a product decision, not a refactor. This exists so
-     * the conversion does not accidentally introduce one, or accidentally
-     * remove the dead method under the impression it is live.
+     * A default is resolved in pre(), and it is a PROPERTY
+     * (ReportController::resolvePropertyId()): pre() runs once the user is
+     * loaded, so it can only land on one the reader may see. The constructor
+     * runs before that, so a siteId chosen there would be chosen blind.
      */
-    public function testAReportWithNoSiteIdDoesNotInventOne(): void
+    public function testTheConstructorDoesNotInventASite(): void
     {
         // Any ReportController would do; this is the one every configured
-        // report now runs on, and ReportPages is no longer a class.
-        $controller = new \OWA\Core\ConfiguredReport( array() );
+        // report runs on.
+        $controller = new \OWA\Core\ConfiguredReport( [] );
 
         $this->assertEmpty( $controller->getParam( 'siteId' ),
-            'a report with no siteId must not choose a site silently' );
-
-        $source = (string) file_get_contents( OWA_DIR . 'Core/ReportController.php' );
-
-        $this->assertMatchesRegularExpression(
-            '#//\s*\$siteId\s*=\s*\$this->getDefaultSiteId\(\);#', $source,
-            'the default-site call is commented out; if it is restored, the '
-            . 'assertion above should change with it rather than be deleted' );
+            'a report with no siteId must not choose a site before the user is loaded' );
+        $this->assertEmpty( $controller->getParam( 'propertyId' ),
+            'nor a Property' );
     }
 
     public function testSiteIdIsAcceptedFromEitherSpelling(): void
@@ -375,8 +463,8 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
         // Links in the wild carry both. Reports read siteId; the tracker and
         // some older links use site_id, and a report reached from one of those
         // must still know which site it is showing.
-        $camel = new \OWA\Core\ConfiguredReport( array( 'siteId' => 'abc' ) );
-        $snake = new \OWA\Core\ConfiguredReport( array( 'site_id' => 'abc' ) );
+        $camel = new \OWA\Core\ConfiguredReport( [ 'siteId' => 'abc' ] );
+        $snake = new \OWA\Core\ConfiguredReport( [ 'site_id' => 'abc' ] );
 
         $this->assertSame( 'abc', $camel->getParam( 'siteId' ) );
         $this->assertSame( 'abc', $snake->getParam( 'siteId' ) );
@@ -403,7 +491,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
         $user->setAuthStatus( true );
 
         $data = (array) ( new \OWA\Module\Base\Controller\Report(
-                $params + array( 'reportId' => 'pages' ) ) )->doAction();
+                $params + [ 'reportId' => 'pages' ] ) )->doAction();
 
         $this->assertSame( 'base.error', $data['view'] ?? null,
             'an unusable range was accepted: ' . json_encode( $params ) );
@@ -417,13 +505,13 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
 
     public static function unusableWebRangeProvider(): array
     {
-        return array(
-            'end date alone'      => array( array( 'endDate' => '20260810' ), 'needs a start date' ),
-            'start date alone'    => array( array( 'startDate' => '20260801' ), 'needs an end date' ),
-            'range with no dates' => array( array( 'period' => 'date_range' ), 'needs a start date and an end date' ),
-            'inverted range'      => array( array( 'startDate' => '20260810', 'endDate' => '20260801' ), 'is after the end date' ),
-            'malformed bound'     => array( array( 'startDate' => 'yesterday', 'endDate' => '20260810' ), 'is not a date' ),
-        );
+        return [
+            'end date alone'      => [ [ 'endDate' => '20260810' ], 'needs a start date' ],
+            'start date alone'    => [ [ 'startDate' => '20260801' ], 'needs an end date' ],
+            'range with no dates' => [ [ 'period' => 'date_range' ], 'needs a start date and an end date' ],
+            'inverted range'      => [ [ 'startDate' => '20260810', 'endDate' => '20260801' ], 'is after the end date' ],
+            'malformed bound'     => [ [ 'startDate' => 'yesterday', 'endDate' => '20260810' ], 'is not a date' ],
+        ];
     }
 
     /**
@@ -443,7 +531,7 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
         $user->setAuthStatus( true );
 
         $data = (array) ( new \OWA\Module\Base\Controller\Report(
-                $params + array( 'reportId' => 'pages' ) ) )->doAction();
+                $params + [ 'reportId' => 'pages' ] ) )->doAction();
 
         $this->assertNotSame( 'base.error', $data['view'] ?? null,
             'a legitimate range was refused: ' . json_encode( $params ) );
@@ -451,12 +539,12 @@ final class ReportPeriodAndSiteDefaultsTest extends TestCase
 
     public static function usableWebRangeProvider(): array
     {
-        return array(
-            'ordered range'      => array( array( 'startDate' => '20260801', 'endDate' => '20260810' ) ),
-            'named date_range'   => array( array( 'period' => 'date_range', 'startDate' => '20260801', 'endDate' => '20260810' ) ),
-            'single day'         => array( array( 'period' => 'date_range', 'startDate' => '20260801', 'endDate' => '20260801' ) ),
-            'a relative period'  => array( array( 'period' => 'today' ) ),
-            'nothing at all'     => array( array() ),
-        );
+        return [
+            'ordered range'      => [ [ 'startDate' => '20260801', 'endDate' => '20260810' ] ],
+            'named date_range'   => [ [ 'period' => 'date_range', 'startDate' => '20260801', 'endDate' => '20260810' ] ],
+            'single day'         => [ [ 'period' => 'date_range', 'startDate' => '20260801', 'endDate' => '20260801' ] ],
+            'a relative period'  => [ [ 'period' => 'today' ] ],
+            'nothing at all'     => [ [] ],
+        ];
     }
 }

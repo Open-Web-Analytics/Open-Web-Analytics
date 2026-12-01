@@ -1,56 +1,59 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
- * Module Deactivation Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ * Module Deactivation Controller: deactivates an active module
+ * (CoreAPI::deactivateModule()), as cmd=deactivate does.
  */
 
 class ModuleDeactivate extends \OWA\Core\AdminController {
 
-    function __construct($params) {
+    public function __construct($params) {
 
         $this->setRequiredCapability('edit_modules');
         $this->setNonceRequired();
 
-        return parent::__construct($params);
+        parent::__construct($params);
 
     }
 
-    function action() {
+    public function action() {
 
-        $s = \OWA\Core\CoreAPI::serviceSingleton();
-        $m = $s->getModule($this->getParam('module'));
-        $m->deactivate();
+        $module = $this->getParam('module');
+
+        if ( ! is_string( $module ) || $module === '' ) {
+
+            return OptionsModules::refuse( $this->params, 3033, [] );
+        }
+
+        if ( ! OptionsModules::isPresent( $module ) ) {
+
+            return OptionsModules::refuse( $this->params, 3031, [ $module ] );
+        }
+
+        $module = \OWA\Core\CoreAPI::moduleClassFactory( $module )->name;
+
+        if ( ! in_array( $module, \OWA\Core\CoreAPI::getActiveModules(), true ) ) {
+
+            return OptionsModules::refuse( $this->params, 3032, [ $module ] );
+        }
+
+        if ( $module === 'base' ) {
+
+            return OptionsModules::refuse( $this->params, 3034, [] );
+        }
+
         $this->setRedirectAction('base.optionsModules');
-        $this->setStatusCode(2502);
+        $this->setStatusCode( $this->deactivate( $module ) === false ? 3014 : 2502 );
+    }
+
+    /**
+     * @param  string $module
+     * @return bool|void CoreAPI::deactivateModule()'s answer
+     */
+    protected function deactivate( $module ) {
+
+        return \OWA\Core\CoreAPI::deactivateModule( $module );
     }
 
 }
-
-?>

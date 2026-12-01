@@ -3,28 +3,25 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Where reporting starts: the last Profile you were looking at.
+ * Where reporting starts: the last Property you were looking at.
  *
- * This replaces base.sites, which was a flat roster of every tracked site with
- * a thumbnail, trend metrics and five management links per row. Its navigation
- * job belongs to the site control now, and its five links belong to the tier
- * nav -- it was the last screen still offering the old flat route to them.
- *
- * Landing straight on a report is the honest version of what it was for: you
- * came here to look at something, and the roster was a step in the way.
- *
- * The Profile is remembered in a cookie, written by ReportController when a
+ * The Property is remembered in a cookie, written by ReportController when a
  * report renders. Not a user column, because it is a per-browser convenience
  * rather than a property of the account -- two people sharing an account on two
  * machines should not fight over it, and it must not need a write to the user
  * table on every report view.
  */
-class ReportingHome extends \OWA\Core\Controller {
+class ReportingHome extends \OWA\Core\AdminController {
 
-    /** The cookie ReportController writes. Short, like auth's 'u' and 'p'. */
-    const LAST_PROFILE_COOKIE = 'lp';
+    /**
+     * The cookie ReportController writes. Short, like auth's 'u' and 'p'.
+     *
+     * Not 'lp', which holds a Profile's site id on older installs: no Property
+     * id equals one, so it would only ever be ignored.
+     */
+    const LAST_PROPERTY_COOKIE = 'lpr';
 
-    function __construct( $params ) {
+    public function __construct( $params ) {
 
         parent::__construct( $params );
 
@@ -37,25 +34,35 @@ class ReportingHome extends \OWA\Core\Controller {
         $this->setRequiredCapability( 'view_site_list' );
     }
 
-    function action() {
+    public function action() {
 
-        $allowed = (array) $this->getSitesAllowedForCurrentUser();
+        $allowed = [];
 
-        $siteId = \OWA\Core\CoreAPI::getStateParam( self::LAST_PROFILE_COOKIE );
+        foreach ( (array) $this->getSitesAllowedForCurrentUser() as $site ) {
+
+            $propertyId = (string) $site->get( 'property_id' );
+
+            if ( $propertyId !== '' && $propertyId !== '0' ) {
+
+                $allowed[] = $propertyId;
+            }
+        }
+
+        $propertyId = (string) \OWA\Core\CoreAPI::getStateParam( self::LAST_PROPERTY_COOKIE );
 
         /*
          * Checked against what this user may see, not just for presence. A
-         * remembered Profile can have been deleted, or its grant revoked, or
+         * remembered Property can have been deleted, or its grant revoked, or
          * the cookie can belong to whoever used this browser last -- and
-         * redirecting to a Profile the viewer cannot open would answer a
+         * redirecting to a Property the viewer cannot open would answer a
          * capability failure instead of a report.
          */
-        if ( ! $siteId || ! array_key_exists( $siteId, $allowed ) ) {
+        if ( $propertyId === '' || ! in_array( $propertyId, $allowed, true ) ) {
 
-            $siteId = $this->resolveCurrentSiteId();
+            $propertyId = $allowed ? $allowed[0] : '';
         }
 
-        if ( ! $siteId ) {
+        if ( $propertyId === '' ) {
 
             /*
              * No Profiles at all -- a fresh install before the first one is
@@ -67,10 +74,8 @@ class ReportingHome extends \OWA\Core\Controller {
             return;
         }
 
-        $this->set( 'siteId', $siteId );
+        $this->set( 'propertyId', $propertyId );
         $this->set( 'reportId', 'dashboard' );
         $this->setRedirectAction( 'base.report' );
     }
 }
-
-?>

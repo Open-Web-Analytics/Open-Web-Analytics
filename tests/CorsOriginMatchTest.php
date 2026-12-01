@@ -3,22 +3,9 @@
 use PHPUnit\Framework\TestCase;
 
 /**
- * Which Origins the REST API is willing to answer cross-origin.
- *
- * addCorsHeaders() has never emitted a header. It iterated getSitesList(),
- * which returns `SELECT * FROM owa_site` -- an array of *row arrays* -- and
- * compared each row against the Origin string:
- *
- *     foreach ( CoreAPI::getSitesList() as $allowedOrigin ) {
- *         if ( $allowedOrigin !== $HTTP_ORIGIN ) { continue; }
- *
- * An array is never identical to a string, so `continue` always fired, the
- * loop always fell through, and no Access-Control-Allow-Origin was ever sent.
- * Cross-origin REST calls had therefore never worked, which is why playback
- * depended on JSONP -- a transport that exists precisely to evade the
- * same-origin policy CORS is meant to satisfy properly. With this fixed and
- * covered end to end, JSONP has been removed from both the overlays and the
- * server.
+ * Which Origins the REST API is willing to answer cross-origin: those the
+ * overlays open pages on (ProfileDomains::originOf()), a live web Profile's
+ * domain or a subdomain of it.
  *
  * Matching is on HOST, not on the stored string. Real installs store
  * `http://demo.openwebanalytics.com` while serving over https, so a browser
@@ -65,8 +52,8 @@ final class CorsOriginMatchTest extends TestCase
     public function testTheOriginIsEchoedBackVerbatim(): void
     {
         $this->assertSame(
-            'http://www.peteradamsphoto.com',
-            $this->match('http://www.peteradamsphoto.com', ['http://www.peteradamsphoto.com'])
+            'http://www.customer.example',
+            $this->match('http://www.customer.example', ['http://www.customer.example'])
         );
     }
 
@@ -82,11 +69,42 @@ final class CorsOriginMatchTest extends TestCase
     }
 
     /**
-     * A subdomain is a different origin and is not covered by its parent.
+     * A subdomain of a Profile's domain is answered: the heatmap and the
+     * player open pages there, and their fetch came back refused.
      */
-    public function testASubdomainIsNotItsParent(): void
+    public function testASubdomainOfTheDomainIsAllowed(): void
     {
-        $this->assertNull($this->match('https://sub.example.com', ['https://example.com']));
+        $this->assertSame('https://shop.example.com', $this->match('https://shop.example.com', ['https://example.com']));
+        $this->assertSame('https://a.b.example.com', $this->match('https://a.b.example.com', ['example.com']));
+        $this->assertSame('https://shop.example.com', $this->match('https://shop.example.com', ['www.example.com']));
+        $this->assertSame('https://www.sub.example.com', $this->match('https://www.sub.example.com', ['example.com']));
+    }
+
+    /** A parent of the Profile's domain is not on it. */
+    public function testTheParentOfTheDomainIsNotAllowed(): void
+    {
+        $this->assertNull($this->match('https://example.com', ['shop.example.com']));
+        $this->assertNull($this->match('https://other.example.com', ['shop.example.com']));
+    }
+
+    /**
+     * `www.` and the bare domain are one site, whichever the Profile names:
+     * a Profile stored as `potusphotobook.com` serving from
+     * `www.potusphotobook.com` refused its own heatmap's clicks.
+     */
+    public function testWwwAndTheBareDomainAreOneSite(): void
+    {
+        $this->assertSame('https://www.example.com', $this->match('https://www.example.com', ['example.com']));
+        $this->assertSame('https://example.com', $this->match('https://example.com', ['http://www.example.com']));
+        $this->assertSame('https://WWW.Example.com', $this->match('https://WWW.Example.com', ['example.com']));
+    }
+
+    /** `www.` on a different domain, or before a single label, is refused. */
+    public function testWwwOnAnotherDomainIsRefused(): void
+    {
+        $this->assertNull($this->match('https://www.evil-example.com', ['example.com']));
+        $this->assertNull($this->match('https://wwwexample.com', ['example.com']));
+        $this->assertNull($this->match('https://com', ['www.com']));
     }
 
     public function testHostComparisonIsCaseInsensitive(): void
@@ -130,11 +148,95 @@ final class CorsOriginMatchTest extends TestCase
         $this->assertNull($this->match('https://c.example.com', $domains));
     }
 
+    /** The port is not part of the rule, as it is not for the overlay launcher. */
+    public function testThePortIsNotPartOfTheRule(): void
+    {
+        $this->assertSame('http://localhost:8080', $this->match('http://localhost:8080', ['localhost:8080']));
+        $this->assertSame('http://localhost:9000', $this->match('http://localhost:9000', ['localhost:8080']));
+        $this->assertSame('http://localhost', $this->match('http://localhost', ['localhost:8080']));
+        $this->assertSame('https://example.com:8443', $this->match('https://example.com:8443', ['https://example.com']));
+    }
+
+    /** @return array<string, array{string, list<string>}> */
+    public static function launcherCases(): array
+    {
+        return [
+            'the domain'              => ['https://example.com', ['example.com']],
+            'www and the bare domain' => ['https://www.example.com', ['example.com']],
+            'a subdomain'             => ['https://shop.example.com', ['http://www.example.com']],
+            'a deeper subdomain'      => ['http://a.b.example.com', ['example.com']],
+            'another port'            => ['https://example.com:8443', ['example.com']],
+            'a suffix'                => ['https://evil-example.com', ['example.com']],
+            'the domain as a label'   => ['https://example.com.evil.net', ['example.com']],
+            'the parent'              => ['https://example.com', ['shop.example.com']],
+            'www before one label'    => ['https://com', ['www.com']],
+            'ftp'                     => ['ftp://example.com', ['example.com']],
+            'no host'                 => ['https://', ['example.com']],
+            'a hostless Profile'      => ['https://example.com', ['owa-test-site']],
+        ];
+    }
+
+    /**
+     * One rule: an Origin is answered exactly when the overlay launcher would
+     * open a page of that origin (ProfileDomains::originOf()).
+     *
+     * @dataProvider launcherCases
+     */
+    public function testTheRuleIsTheOverlayLaunchers(string $origin, array $domains): void
+    {
+        $sites    = $this->sites($domains);
+        $launches = \OWA\Module\Base\Classes\ProfileDomains::originOf(
+            $origin . '/page', \OWA\Module\Base\Classes\ProfileDomains::ofSites($sites)) !== '';
+
+        $this->assertSame($launches, \OWA\Core\View\RestApi::matchAllowedOrigin($origin, $sites) !== null);
+    }
+
     /**
      * No sites configured means nothing is allowed.
      */
     public function testNoSitesMatchesNothing(): void
     {
         $this->assertNull($this->match('https://example.com', []));
+    }
+
+    /** Only live web Profiles grant an origin -- a bundle id is not a host. */
+    public function testOnlyWebProfilesContributeCorsOrigins(): void
+    {
+        $origin = 'https://com.example.app';
+        $match  = static fn(array $site) => \OWA\Core\View\RestApi::matchAllowedOrigin($origin, [$site + ['domain' => 'com.example.app']]);
+
+        $this->assertSame($origin, $match(['stream_type' => 'web']));
+        $this->assertSame($origin, $match([]), 'a Profile that predates stream_type is a website');
+        $this->assertSame($origin, $match(['stream_type' => null]), 'a 1.x row\'s NULL is a website');
+
+        $this->assertNull($match(['stream_type' => 'app']),
+            'An app Profile\'s identifier is parsed as a host for CORS matching.');
+
+        $this->assertNull($match(['stream_type' => 'web', 'archived_date' => '2026-01-01 00:00:00']),
+            'An archived Profile still grants its origin, though it has stopped observing.');
+    }
+
+    /**
+     * An allowed origin gets Access-Control-Allow-Origin and no
+     * Access-Control-Allow-Credentials; every answer varies on Origin.
+     */
+    public function testAnAllowedOriginGetsAllowOriginAndNoCredentials(): void
+    {
+        $headers = \OWA\Core\View\RestApi::corsHeaders('https://shop.example.com', $this->sites(['example.com']));
+
+        $this->assertSame(['Vary: Origin', 'Access-Control-Allow-Origin: https://shop.example.com'], $headers);
+
+        foreach ($headers as $header) {
+            $this->assertStringStartsNotWith('Access-Control-Allow-Credentials', $header);
+        }
+    }
+
+    public function testARefusedOrAbsentOriginGetsOnlyVary(): void
+    {
+        $sites = $this->sites(['example.com']);
+
+        $this->assertSame(['Vary: Origin'], \OWA\Core\View\RestApi::corsHeaders('https://evil.test', $sites));
+        $this->assertSame(['Vary: Origin'], \OWA\Core\View\RestApi::corsHeaders('', $sites));
+        $this->assertSame(['Vary: Origin'], \OWA\Core\View\RestApi::corsHeaders(false, $sites));
     }
 }

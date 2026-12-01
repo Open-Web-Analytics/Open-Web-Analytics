@@ -1,35 +1,28 @@
 // @ts-check
 /**
- * The left-hand report navigation: it opens on the group you are in, and marks
- * the report you are looking at.
+ * The navigation: a rail of sections, and beside it a column of the current
+ * section's reports (nav_shell.php).
  *
- * WHAT THIS EXISTS FOR
+ * The rail marks the section you are in and the column the report you are on,
+ * each with a pale blue fill and the label in the reporting blue. A section
+ * with no reports under it opens no column. Hovering another section shows its
+ * reports as a flyout. The chevron at the top of the column hides it, and that
+ * is remembered. Settings is at the foot of the rail.
  *
- * Both broke together, from one cause. navLinkIsCurrent() compares every key of
- * a link's ref, and a report link is {do: base.report, reportId: pages}. The nav
- * was handed `array('do' => $current_action)` to compare against -- ONE key --
- * so `reportId` was never present and no report link was ever current.
- *
- * From there the two symptoms follow. Nothing highlighted, because nothing
- * matched. And the nav rendered collapsed on every page load, because
- * .owa_admin_nav_subgroup is display:none in CSS and the only thing that opens
- * a group is the script looking for .owa_current.
- *
- * It worked before the reports-as-config conversion for the same reason it
- * broke after: a link used to be a single action name, so comparing the action
- * WAS comparing the whole ref.
- *
- * These assert what a reader sees, because that is what was wrong. A unit test
- * can prove the markup carries the class; only a browser can say the group is
- * actually open, since that is CSS plus a script.
+ * Which link is current compares every key of a link's ref: a report link is
+ * {do: base.report, reportId: pages}, and comparing the action alone marks
+ * every report at once (ReportNavigationLinkTest).
  */
 const { test, expect } = require('@playwright/test');
-const { FIXTURE, login } = require('./fixtures');
+const { FIXTURE, login, adminLogin } = require('./fixtures');
 
-/** A report that lives inside a nav subgroup, and its group. */
-const REPORT = { id: 'pages', label: 'Pages', group: 'Content' };
+/** The current item's fill, #eef4fb. */
+const CURRENT_FILL = 'rgb(238, 244, 251)';
+// The current item's text: the report blue darkened to read at 4.5:1 on its fill.
+const CURRENT_TEXT = 'rgb(15, 85, 150)';
 
-/** A second one in the same group, so "current" can be shown to move. */
+/** A report inside a section, and a second one beside it. */
+const REPORT = { id: 'pages', label: 'Pages', section: 'Content' };
 const SIBLING = { id: 'entry-pages', label: 'Entry Pages' };
 
 async function openReport(page, reportId) {
@@ -38,102 +31,230 @@ async function openReport(page, reportId) {
         + `&owa_siteId=${FIXTURE.siteId}&owa_period=last_thirty_days`,
         { waitUntil: 'networkidle' }
     );
-    await page.waitForSelector('#owa_reportNavPanel', { timeout: 20_000 });
+    await page.waitForSelector('#owa_navShell', { timeout: 20_000 });
 }
 
-/** The subgroup panel belonging to the nav group with this label. */
-function groupPanel(page, label) {
-    return page.locator('.owa_admin_nav_topmenu')
-        .filter({ has: page.locator('.owa_admin_nav_topmenu_item', { hasText: label }) })
-        .locator('.owa_admin_nav_subgroup');
+const rail = (page) => page.locator('.owa_rail');
+const column = (page) => page.locator('#owa_navColumn');
+const railItem = (page, label) => rail(page).getByRole('link', { name: label, exact: true });
+
+/** A link's propertyId; links are written either way. */
+const propertyOf = (href, base) => {
+    const q = new URL(href, base).searchParams;
+    return q.get('propertyId') || q.get('owa_propertyId');
+};
+
+/** Colour and fill of an element, as drawn. */
+function looks(locator) {
+    return locator.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { color: s.color, fill: s.backgroundColor };
+    });
 }
 
-test.describe('report navigation', () => {
+test.describe('the navigation', () => {
+
+    test.use({ viewport: { width: 1440, height: 900 } });
 
     test.beforeEach(async ({ page }) => {
         await login(page);
     });
 
-    /**
-     * The symptom that reads as "it keeps collapsing": every page load rendered
-     * the whole menu shut, because no group was ever recognised as the one
-     * being looked at.
-     */
-    test('the group holding the current report is open on arrival', async ({ page }) => {
+    test('the rail marks the section you are in, and only it', async ({ page }) => {
         await openReport(page, REPORT.id);
 
-        await expect(groupPanel(page, REPORT.group)).toBeVisible();
-    });
-
-    /**
-     * ...and the others are not, so "open" means something. Without this the
-     * test above would pass against a nav that simply never collapses.
-     */
-    test('a group you are not in stays closed', async ({ page }) => {
-        await openReport(page, REPORT.id);
-
-        await expect(groupPanel(page, 'Ecommerce')).toBeHidden();
-    });
-
-    /** The caret agrees with the panel, rather than pointing the wrong way. */
-    test('the open group points its caret down', async ({ page }) => {
-        await openReport(page, REPORT.id);
-
-        const caret = page.locator('.owa_admin_nav_topmenu_item.owa_current .owa_admin_nav_topmenu_toggle');
-
-        await expect(caret).toHaveClass(/fa-caret-down/);
-        await expect(caret).not.toHaveClass(/fa-caret-right/);
-    });
-
-    /** The symptom reported as "no longer highlights the current report". */
-    test('the current report is marked, and it is the right one', async ({ page }) => {
-        await openReport(page, REPORT.id);
-
-        const current = page.locator('.owa_admin_nav_subgroup_item.owa_current');
+        const current = rail(page).locator('.owa_railItem.is-current');
 
         await expect(current).toHaveCount(1);
-        await expect(current).toContainText(REPORT.label);
+        await expect(current).toHaveText(REPORT.section);
+        await expect(current).toHaveAttribute('aria-current', 'page');
+        expect(await looks(current)).toEqual({ color: CURRENT_TEXT, fill: CURRENT_FILL });
     });
 
-    /**
-     * The mark MOVES. A nav that highlighted a hardcoded entry, or every entry,
-     * would pass the assertion above.
-     */
+    test("the column is the section's reports, its own first, and marks the one you are on", async ({ page }) => {
+        await openReport(page, REPORT.id);
+
+        await expect(column(page).locator('.owa_navColumnTitle')).toHaveText(REPORT.section);
+
+        const items = column(page).locator('.owa_navColumnItem');
+
+        await expect(items.first()).toHaveText('Overview');
+        await expect(items.filter({ hasText: SIBLING.label })).toBeVisible();
+
+        const current = column(page).locator('.owa_navColumnItem.is-current');
+
+        await expect(current).toHaveCount(1);
+        await expect(current).toHaveText(REPORT.label);
+        expect(await looks(current)).toEqual({ color: CURRENT_TEXT, fill: CURRENT_FILL });
+    });
+
     test('the mark follows the report being viewed', async ({ page }) => {
         await openReport(page, REPORT.id);
-        await expect(page.locator('.owa_admin_nav_subgroup_item.owa_current'))
-            .toContainText(REPORT.label);
+
+        await Promise.all([
+            page.waitForURL(new RegExp(`reportId=${SIBLING.id}`)),
+            column(page).locator('.owa_navColumnItem', { hasText: SIBLING.label }).click(),
+        ]);
+        await page.waitForSelector('#owa_navShell');
+
+        await expect(column(page).locator('.owa_navColumnItem.is-current')).toHaveText(SIBLING.label);
+    });
+
+    test('a section with no reports under it opens no column', async ({ page }) => {
+        await openReport(page, 'dashboard');
+
+        await expect(railItem(page, 'Dashboard')).toHaveClass(/is-current/);
+        await expect(column(page)).toHaveCount(0);
+    });
+
+    test("hovering another section shows its reports, and they go there", async ({ page }) => {
+        await openReport(page, REPORT.id);
+
+        const entry = rail(page).locator('.owa_railEntry', { has: page.locator('.owa_railItem', { hasText: 'Traffic' }) });
+        const flyout = entry.locator('.owa_railFlyout');
+
+        await expect(flyout).toBeHidden();
+
+        await entry.locator('.owa_railItem').hover();
+        await expect(flyout).toBeVisible();
+        await expect(flyout.locator('.owa_railFlyoutTitle')).toHaveText('Traffic');
+
+        // The pointer can cross from the item to the flyout without it closing.
+        await flyout.locator('a', { hasText: 'Channels' }).hover();
+        await expect(flyout).toBeVisible();
+
+        await Promise.all([
+            page.waitForURL(/reportId=channels/),
+            flyout.locator('a', { hasText: 'Channels' }).click(),
+        ]);
+        await page.waitForSelector('#owa_navShell');
+
+        await expect(rail(page).locator('.owa_railItem.is-current')).toHaveText('Traffic');
+        await expect(column(page).locator('.owa_navColumnItem.is-current')).toHaveText('Channels');
+    });
+
+    test('the current section has no flyout: its reports are already in the column', async ({ page }) => {
+        await openReport(page, REPORT.id);
+
+        await expect(rail(page).locator('.owa_railEntry', { has: page.locator('.owa_railItem.is-current') })
+            .locator('.owa_railFlyout')).toHaveCount(0);
+    });
+
+    test('the chevron hides the column, and it stays hidden on the next page', async ({ page }) => {
+        await openReport(page, REPORT.id);
+
+        const toggle = column(page).locator('.owa_navColumnToggle');
+        const width = async () => (await column(page).boundingBox()).width;
+
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(await width()).toBeGreaterThan(200);
+
+        await toggle.click();
+
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(toggle).toHaveAttribute('aria-label', 'Show this column');
+        await expect(column(page).locator('.owa_navColumnBody')).toBeHidden();
+        expect(await width()).toBeLessThan(60);
 
         await openReport(page, SIBLING.id);
 
-        const current = page.locator('.owa_admin_nav_subgroup_item.owa_current');
+        await expect(page.locator('#owa_navShell')).toHaveClass(/is-collapsed/);
+        await expect(column(page).locator('.owa_navColumnToggle')).toHaveAttribute('aria-expanded', 'false');
 
-        await expect(current).toHaveCount(1);
-        await expect(current).toContainText(SIBLING.label);
-    });
+        await column(page).locator('.owa_navColumnToggle').click();
 
-    /**
-     * Exactly one group is current. Comparing the ACTION alone would match
-     * every report at once, which is the failure mode the conversion
-     * introduced and the opposite of the one that shipped.
-     */
-    test('only one group is current at a time', async ({ page }) => {
+        await expect(column(page).locator('.owa_navColumnBody')).toBeVisible();
+
         await openReport(page, REPORT.id);
 
-        await expect(page.locator('.owa_admin_nav_topmenu_item.owa_current')).toHaveCount(1);
+        await expect(page.locator('#owa_navShell')).not.toHaveClass(/is-collapsed/);
     });
 
-    /** The toggle still works by hand, for a group you are not in. */
-    test('a closed group can still be opened by clicking it', async ({ page }) => {
+    test('Settings is at the foot of the rail, in view', async ({ page }) => {
         await openReport(page, REPORT.id);
 
-        const ecommerce = page.locator('.owa_admin_nav_topmenu')
-            .filter({ has: page.locator('.owa_admin_nav_topmenu_item', { hasText: 'Ecommerce' }) });
+        const settings = railItem(page, 'Settings');
+        const items = rail(page).locator('.owa_railItem');
 
-        await expect(ecommerce.locator('.owa_admin_nav_subgroup')).toBeHidden();
+        await expect(items.last()).toHaveText('Settings');
+        await expect(settings).toBeInViewport();
 
-        await ecommerce.locator('.owa_admin_nav_topmenu_toggle').click();
+        const box = await settings.boundingBox();
+        const navBox = await rail(page).boundingBox();
 
-        await expect(ecommerce.locator('.owa_admin_nav_subgroup')).toBeVisible();
+        // At the bottom of the rail, not under the last section.
+        expect(navBox.y + navBox.height - (box.y + box.height)).toBeLessThan(40);
+    });
+
+    test('the column stays in view as the page scrolls', async ({ page }) => {
+        await openReport(page, REPORT.id);
+
+        // The content column is what scrolls at this width, not the window.
+        await page.locator('.owa_contentScroll').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+        expect(await page.locator('.owa_contentScroll').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+        await expect(railItem(page, REPORT.section)).toBeInViewport();
+    });
+});
+
+test.describe('the navigation on a settings screen', () => {
+
+    test.use({ viewport: { width: 1440, height: 900 } });
+
+    test('Settings is current, and the column is the settings pages by level', async ({ page }) => {
+        await adminLogin(page);
+        await page.goto('?owa_do=base.optionsModules', { waitUntil: 'networkidle' });
+
+        await expect(rail(page).locator('.owa_railItem.is-current')).toHaveText('Settings');
+        await expect(column(page).locator('.owa_navColumnTitle')).toHaveText('Settings');
+
+        await expect(column(page).locator('.owa_navColumnHeading')).toHaveText(
+            ['My preferences', 'Server configuration', 'Organization', 'Property', 'Profiles']);
+
+        await expect(column(page).locator('.owa_navColumnItem.is-current')).toHaveText('Modules');
+    });
+
+    test("the rail's reports are of the Property in context", async ({ page }) => {
+        await adminLogin(page);
+        await page.goto(`?owa_do=base.sitesInvocation&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
+
+        // The Property this Profile is of, as its Property pages name it.
+        const details = await column(page).locator('.owa_navColumnItem', { hasText: 'Goal event definitions' }).getAttribute('href');
+        const propertyId = propertyOf(details, page.url());
+
+        expect(propertyId).toBeTruthy();
+
+        await Promise.all([
+            page.waitForURL(/do=base\.report/),
+            railItem(page, 'Content').click(),
+        ]);
+        await page.waitForSelector('#owa_navShell');
+
+        expect(propertyOf(page.url())).toBe(propertyId);
+        await expect(rail(page).locator('.owa_railItem.is-current')).toHaveText('Content');
+    });
+
+    test("a Profile is one entry, and its pages are the tabs of its page", async ({ page }) => {
+        await adminLogin(page);
+        await page.goto(`?owa_do=base.sitesInvocation&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
+
+        const tabs = page.locator('.owa_pageTabs .owa_pageTab');
+
+        await expect(tabs).toHaveText(['Tracking tag', 'Observation settings', 'Details']);
+        await expect(page.locator('.owa_pageTab.is-current')).toHaveText('Tracking tag');
+
+        const profile = column(page).locator('.owa_navColumnItem.is-current');
+
+        await expect(profile).toHaveCount(1);
+
+        const name = (await profile.innerText()).trim();
+
+        await Promise.all([
+            page.waitForURL(/do=base\.profileSettings/),
+            tabs.filter({ hasText: 'Observation settings' }).click(),
+        ]);
+
+        await expect(page.locator('.owa_pageTab.is-current')).toHaveText('Observation settings');
+        await expect(column(page).locator('.owa_navColumnItem.is-current')).toHaveText(name);
     });
 });

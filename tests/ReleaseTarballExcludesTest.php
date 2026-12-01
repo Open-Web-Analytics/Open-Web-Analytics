@@ -5,12 +5,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * Every root-level tooling file is kept out of the release tarball.
  *
- * The exclude list in .github/workflows/main.yml named its paths one at a time,
- * so a config file added to the repository root shipped to users unless someone
- * remembered to extend the list. Nobody did for
- * playwright.install-nostash.config.js, which went out in the 1.13.0 tarball --
- * inert, because tests/ is excluded and nothing in an installation reads it, but
- * not part of a release either.
+ * The exclude list in .github/scripts/release-tarball.sh, which the Release
+ * Packager (.github/workflows/main.yml) runs, must cover every root-level
+ * tooling file, or a config file added to the repository root ships to users.
  *
  * This asserts the list covers what is in the tree now, rather than that it
  * contains any particular string: a pattern rewritten from an exact path to a
@@ -29,6 +26,7 @@ final class ReleaseTarballExcludesTest extends TestCase {
         'webpack*.js',
         'phpunit.xml',
         'phpstan*.neon',
+        '.php-cs-fixer*.php',
         'composer.json',
         'composer.lock',
         'package.json',
@@ -47,23 +45,16 @@ final class ReleaseTarballExcludesTest extends TestCase {
      */
     private function excludes(): array {
 
-        $yml = (string) file_get_contents( $this->root() . '/.github/workflows/main.yml' );
+        $this->assertStringContainsString( 'bash .github/scripts/release-tarball.sh',
+            (string) file_get_contents( $this->root() . '/.github/workflows/main.yml' ),
+            'the Release Packager must still pack the tarball with the script' );
 
-        $line = '';
+        $script = (string) file_get_contents( $this->root() . '/.github/scripts/release-tarball.sh' );
 
-        foreach ( preg_split( '/\R/', $yml ) as $candidate ) {
-
-            if ( strpos( $candidate, 'tar --directory' ) !== false ) {
-
-                $line = $candidate;
-                break;
-            }
-        }
-
-        $this->assertNotSame( '', $line,
+        $this->assertStringContainsString( 'tar --directory', $script,
             'the packaging step must still be a tar command this test can read' );
 
-        preg_match_all( "/--exclude='([^']+)'/", $line, $matches );
+        preg_match_all( "/--exclude='([^']+)'/", $script, $matches );
 
         $this->assertNotEmpty( $matches[1],
             'the packaging step must still carry an exclude list' );
@@ -107,7 +98,48 @@ final class ReleaseTarballExcludesTest extends TestCase {
             }
 
             $this->assertTrue( $covered,
-                "$member would ship in the release tarball; add it to the exclude list in .github/workflows/main.yml" );
+                "$member would ship in the release tarball; add it to the exclude list in .github/scripts/release-tarball.sh" );
         }
+    }
+
+    /**
+     * The build's generated inputs (webpack.config.js writes lazy-plugin stubs
+     * to .build/) are not part of a release: public/ carries what they built.
+     * Asserted by name, because the directory exists only after a build.
+     */
+    public function testTheGeneratedBuildInputsAreExcluded(): void {
+
+        $covered = false;
+
+        foreach ( $this->excludes() as $pattern ) {
+
+            if ( fnmatch( $pattern, './.build' ) ) {
+
+                $covered = true;
+                break;
+            }
+        }
+
+        $this->assertTrue( $covered, './.build would ship in the release tarball' );
+    }
+
+    /**
+     * PHP-CS-Fixer's cache, written beside its config by `composer cs`.
+     * Asserted by name, because the file exists only after a run.
+     */
+    public function testTheCodingStyleCacheIsExcluded(): void {
+
+        $covered = false;
+
+        foreach ( $this->excludes() as $pattern ) {
+
+            if ( fnmatch( $pattern, './.php-cs-fixer.cache' ) ) {
+
+                $covered = true;
+                break;
+            }
+        }
+
+        $this->assertTrue( $covered, './.php-cs-fixer.cache would ship in the release tarball' );
     }
 }

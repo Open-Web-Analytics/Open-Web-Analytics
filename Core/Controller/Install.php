@@ -1,43 +1,23 @@
 <?php
 namespace OWA\Core\Controller;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
-
 /**
  * Abstract Install Controller
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
  */
 
 
 class Install extends \OWA\Core\Controller {
 
-    var $is_installer = true;
-    var $im;
+    /** The wizard's password fields, never drawn back after a failed nonce. */
+    const PASSWORD_PARAMS = [ 'password', 'db_password' ];
 
-    function __construct( $params ) {
+    /** @var \OWA\Module\Base\Classes\InstallManager */
+    public $im;
+
+    /**
+     * @param array<string, mixed> $params request params: name => value, as sent
+     */
+    public function __construct( $params ) {
         
         
         // needed just in case a re-install happens and updates are also needed.
@@ -49,19 +29,23 @@ class Install extends \OWA\Core\Controller {
         
         $this->setRequiredCapability('install_schema');
           
-        $this->im = \OWA\Core\CoreAPI::supportClassFactory('base', 'installManager');
+        $this->im = new \OWA\Module\Base\Classes\InstallManager();
         
-        return parent::__construct( $params );
+        parent::__construct( $params );
     }
 
     /**
      * Nothing of the installer runs on an installed system: every install
      * screen and action redirects to the install's public URL instead.
      *
-     * Done here rather than in pre(), because Controller::doAction() goes on to
-     * action() whatever pre() returns.
+     * Here rather than in pre(): Controller::doAction() goes on to action()
+     * whatever pre() returns, so a redirect header from pre() would still let
+     * base.installBase re-run the schema install and add a site.
+     *
+     * @return mixed an empty array after the redirect, else parent::doAction()'s
+     *               result: whatever the action returned
      */
-    function doAction() {
+    public function doAction() {
 
         if ( $this->isInstallComplete() ) {
 
@@ -69,36 +53,72 @@ class Install extends \OWA\Core\Controller {
             $this->redirectBrowserToUrl( \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' ) );
 
             // No view: the redirect is the whole response.
-            return array();
+            return [];
         }
 
         return parent::doAction();
     }
 
-    function installSchema() {
+    /**
+     * A post whose nonce failed: the same step drawn again (errorAction()),
+     * with the values submitted except the passwords, and message 2005.
+     *
+     * @return mixed errorAction()'s answer
+     */
+    public function nonceFailedAction() {
+
+        $this->params = array_diff_key( $this->params, array_flip( self::PASSWORD_PARAMS ) );
+        $this->set( 'error_msg', $this->getMsg( 2005 ) );
+
+        return $this->errorAction();
+    }
+
+    /**
+     * @return bool false when the database is refused or a table was not created
+     */
+    public function installSchema() {
         
         return $this->im->installSchema();
     }
 
-    function createAdminUser( $user_id, $email_address, $password = '' ) {
+    /**
+     * @param  string $user_id
+     * @param  string $email_address
+     * @param  string $password
+     * @return string|false|null the password; false when it is empty; null when
+     *                           an admin or the user_id already exists
+     */
+    public function createAdminUser( $user_id, $email_address, $password = '' ) {
 
         return $this->im->createAdminUser( $user_id, $email_address, $password );
     }
 
-    function createDefaultSite( $domain, $name = '', $description = '', $site_family = '', $site_id = '' ) {
+    /**
+     * @param  string $domain
+     * @param  string $name
+     * @param  string $description
+     * @param  string $site_family
+     * @param  string $site_id
+     * @return string|false the site_id, or false when the site was not created
+     */
+    public function createDefaultSite( $domain, $name = '', $description = '', $site_family = '', $site_id = '' ) {
         
         return $this->im->createDefaultSite( $domain, $name, $description, $site_family, $site_id );
     }
 
-    function checkDbConnection() {
+    /**
+     * @return bool
+     */
+    public function checkDbConnection() {
         
         return $this->im->checkDbConnection();
     }
     
-    function isInstallComplete() {
-	    
-	    return $this->im->isInstallComplete();
+    /**
+     * @return bool
+     */
+    public function isInstallComplete() {
+        
+        return $this->im->isInstallComplete();
     }
 }
-
-?>

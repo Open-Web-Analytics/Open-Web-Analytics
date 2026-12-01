@@ -1,6 +1,7 @@
 {
     "title": "Goals",
-    "metrics": "visits,goalCompletionsAll,goalConversionRateAll,goalAbandonRateAll,goalValueAll",
+    "description": "Goal events, their value and goal events per session, by day, and each goal event's count and value by channel.",
+    "metrics": "sessions,goalEvents,goalValue,goalEventsPerSession",
     "widgets": [
         {
             "type": "trend",
@@ -11,20 +12,25 @@
                 "dimensions": "date",
                 "sort": "date"
             },
-            "chartMetric": "goalCompletionsAll",
-            "headline": "There were {goalCompletionsAll.formatted} {goalCompletionsAll|goal|goals} completed."
+            "chartMetric": "goalEvents"
         },
         {
-            "type": "metric-boxes",
-            "id": "goalMetrics",
-            "container": "goalMetrics",
-            "title": "Goal Performance",
-            "colspan": 6,
-            "boxWidth": "150px",
+            "type": "grid",
+            "id": "byGoal",
+            "container": "goal-events",
+            "title": "Goal Events",
+            "colspan": 12,
             "query": {
-                "metrics": "@activeGoalCompletions"
+                "metrics": "goalEvents,goalValue,totalUsers",
+                "dimensions": "eventName,attributedChannel",
+                "sort": "goalEvents-"
             },
-            "showTitle": true
+            "constraints": [
+                {
+                    "dimension": "isGoalEvent",
+                    "value": "1"
+                }
+            ]
         }
     ]
 }

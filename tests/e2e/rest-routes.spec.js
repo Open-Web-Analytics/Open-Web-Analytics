@@ -2,31 +2,32 @@
 /**
  * Every registered REST route answers over HTTP.
  *
- * The routes have unit coverage, but nothing exercised them through the real
- * stack until now: a registration naming a class that no longer exists, a route
- * name that no longer matches, or a controller that cannot be constructed passes
- * PHPUnit and every existing e2e spec, and surfaces only in production.
+ * The routes have unit coverage, but a registration naming a class that does not
+ * exist, a route name that does not match, or a controller that cannot be
+ * constructed passes PHPUnit and surfaces only over HTTP.
  *
  * Each route is asserted twice:
  *
- *   - unsigned  -> 401. Proves the request reached OWA's auth layer rather than
+ *   - anonymous -> 401. Proves the request reached OWA's auth layer rather than
  *                  dying earlier (a 404 or 500 here means the route did not
  *                  resolve at all, which is the failure mode being guarded).
- *   - signed    -> not 401, and not a 500. The status varies by route (a GET
+ *   - authenticated (an application password) -> not 401, and not a 500, but
+ *                  401 on an overlay's route, which takes its token alone. The status varies by route (a GET
  *                  lists, a POST without a body fails validation), so the
  *                  assertion is deliberately about the route RESOLVING and the
  *                  controller RUNNING, not about its business logic -- that is
  *                  what the PHPUnit controller tests are for.
  *
- * Requests are signed for real rather than run with OWA_REST_DEBUG defined.
- * That constant makes authByApiKey() skip signature verification entirely, so a
- * suite relying on it would never exercise the auth path it is calling through.
+ * Requests authenticate with an application password in the Authorization
+ * header, over https as the proxy reports it (X-Forwarded-Proto), which
+ * application passwords require by default.
  */
 
 const path = require('path');
-const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { test, expect } = require('@playwright/test');
+
+const { FIXTURE } = require('./fixtures');
 
 const HELPER = path.join(__dirname, 'rest_e2e_helper.php');
 
@@ -38,21 +39,13 @@ function installRoot(baseURL) {
     return baseURL.replace(/index\.php.*$/, '');
 }
 
-/**
- * Auth::generateSignature() -- base64 of the sha256 HEX digest (not raw bytes),
- * over the request URL with the signature param itself removed, and the date in
- * UTC.
- */
-function sign(requestUrl, apiKey, authKey) {
-    const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const hex = crypto.createHash('sha256')
-        .update('OWASIGNATURE' + apiKey + requestUrl + date + authKey)
-        .digest('hex');
-    return Buffer.from(hex).toString('base64');
+/** The headers of a request authenticated with the fixture's application password. */
+function authed(creds, extra) {
+    return Object.assign({ Authorization: 'Bearer ' + creds.token, 'X-Forwarded-Proto': 'https' }, extra || {});
 }
 
-/** Build the URL a route is called at, optionally signed. */
-function routeUrl(root, route, query, creds) {
+/** Build the URL a route is called at. */
+function routeUrl(root, route, query) {
     // Deliberately sends owa_rest_params WITHOUT owa_do, because that is exactly
     // what .htaccess produces for the documented route form:
     //
@@ -64,14 +57,7 @@ function routeUrl(root, route, query, creds) {
         + '?owa_rest_params=' + route
         + (query ? '&' + query : '');
 
-    if (!creds) {
-        return base;
-    }
-
-    const withKey = base + '&owa_apiKey=' + creds.api_key;
-    return withKey + '&owa_signature=' + encodeURIComponent(
-        sign(withKey, creds.api_key, creds.auth_key)
-    );
+    return base;
 }
 
 const SELFHOST = process.env.OWA_E2E_SELFHOST === '1';
@@ -81,13 +67,12 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
     test.skip(!SELFHOST,
         'Provisions users and sites; runs only under the self-host e2e runner (OWA_E2E_SELFHOST=1).');
 
-    /** @type {{api_key:string, auth_key:string, site_id:string, user_id:string}} */
+    /** @type {{token:string, site_id:string, user_id:string, domain:string}} */
     let creds;
 
     test.beforeAll(() => {
         creds = helper('provision');
-        expect(creds.api_key, 'fixture user has no api key').toBeTruthy();
-        expect(creds.auth_key, 'OWA_AUTH_KEY is not readable, requests cannot be signed').toBeTruthy();
+        expect(creds.token, 'fixture user has no application password').toBeTruthy();
     });
 
     test.afterAll(() => {
@@ -95,80 +80,111 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
     });
 
     /**
-     * Every route registered by a module, as <module>/<version>/<name>, with the
-     * method it is registered for and the minimum params its controller needs to
-     * get past argument handling.
+     * The parameters a route needs to run its controller, keyed by
+     * "<METHOD> <module>/<version>/<route>"; {site} is the fixture's Profile.
+     * A route not named here is called with none: a POST without its required
+     * parameters answers 400, which still shows that it resolved and ran.
      */
-    function routes() {
-        return [
-            { route: 'base/v1/sites',      method: 'GET',    query: '' },
-            { route: 'base/v1/sites',      method: 'POST',   query: '' },
-            { route: 'base/v1/users',      method: 'GET',    query: '' },
-            { route: 'base/v1/users',      method: 'POST',   query: '' },
-            { route: 'base/v1/users',      method: 'DELETE', query: '' },
-            { route: 'base/v1/siteUsers',  method: 'POST',   query: '' },
-            { route: 'base/v1/reports',    method: 'GET',    query: 'owa_reportName=dashboard' },
-            // Domstream registers its route only when the module is active, and
-            // 'modules' defaults to ['base'] on a fresh install. Marked so the
-            // assertions below can require registration rather than assume it.
-            { route: 'domstream/v1/domstreams', method: 'GET', query: '', module: 'domstream' },
-        ];
+    const QUERIES = {
+        'GET base/overlay/clicks':           'owa_metrics=pageViews&owa_siteId={site}',
+        'GET domstream/overlay/recording':   'owa_siteId={site}&owa_recording_id=1',
+    };
+
+    /** A route reached at a path of its own: <route>/<child> is at <route>/<id>/<child>. */
+    const PATHS = {
+        'POST base/v2/profiles/users':   'base/v2/profiles/{site}/users',
+    };
+
+    /** The overlays' routes, which take the overlay's token alone, not an application password. */
+    const OVERLAY = ['GET base/overlay/clicks', 'GET domstream/overlay/recording'];
+
+    /**
+     * Every route the install registers, read from its registry when the test
+     * runs (rest_e2e_helper.php routes): a module's routes exist only while it
+     * is active, and another spec may switch one on or off.
+     *
+     * @return {{label: string, method: string, route: string, query: string}[]}
+     */
+    function registered() {
+        return helper('routes').routes.map((label) => {
+            const [method, route] = label.split(' ');
+            const query = (QUERIES[label] || '').replace('{site}', encodeURIComponent(creds.site_id));
+            const path  = (PATHS[label] || route).replace('{site}', encodeURIComponent(creds.site_id));
+
+            return { label, method, route: path, query };
+        });
     }
 
-    /** Modules active on this install, so route expectations match reality. */
-    function activeModules() {
-        return helper('modules').active;
-    }
+    test('the base routes are registered', () => {
+        const labels = registered().map((r) => r.label);
 
-    for (const r of routes()) {
+        for (const label of ['GET base/v1/sites', 'POST base/v1/sites', 'GET base/overlay/clicks', 'GET base/v2/profiles',
+            'POST base/v2/profiles/users', 'GET base/v2/users', 'POST base/v2/users', 'DELETE base/v2/users', 'POST base/v2/reports']) {
+            expect(labels).toContain(label);
+        }
+    });
 
-        const label = `${r.method} ${r.route}`;
+    test('every registered route rejects an anonymous request with 401', async ({ request }) => {
+        const root = installRoot(test.info().project.use.baseURL);
 
-        test(`${label} - rejects an unsigned request with 401`, async ({ request }) => {
-            test.skip(!!r.module && !activeModules().includes(r.module),
-                `the ${r.module} module is not active on this install, so its route is not registered`);
-
-            const root = installRoot(test.info().project.use.baseURL);
-            const res = await request.fetch(routeUrl(root, r.route, r.query, null), {
-                method: r.method,
-            });
+        for (const r of registered()) {
+            const res = await request.fetch(routeUrl(root, r.route, r.query), { method: r.method });
 
             // A 404 or 500 here would mean the route never resolved -- the class
-            // is missing, or the registration no longer matches the URL.
-            expect(res.status(), `${label} did not reach the auth layer`).toBe(401);
-        });
+            // is missing, or the registration does not match the URL.
+            expect(res.status(), `${r.label} did not reach the auth layer`).toBe(401);
+        }
+    });
 
-        test(`${label} - resolves and runs when signed`, async ({ request }) => {
-            test.skip(!!r.module && !activeModules().includes(r.module),
-                `the ${r.module} module is not active on this install, so its route is not registered`);
+    test('every registered route resolves and runs when authenticated', async ({ request }) => {
+        const root = installRoot(test.info().project.use.baseURL);
 
-            const root = installRoot(test.info().project.use.baseURL);
-            const url = routeUrl(root, r.route, r.query, creds);
-            const res = await request.fetch(url, { method: r.method });
+        for (const r of registered()) {
+            const res = await request.fetch(routeUrl(root, r.route, r.query), { method: r.method, headers: authed(creds) });
 
-            expect(res.status(), `${label} rejected a signed request`).not.toBe(401);
+            if (OVERLAY.includes(r.label)) {
+                expect(res.status(), `${r.label} took an application password`).toBe(401);
+                continue;
+            }
+
+            expect(res.status(), `${r.label} rejected an authenticated request`).not.toBe(401);
 
             // A 500 means the controller could not be constructed or blew up --
             // exactly what a broken registration looks like from outside.
-            expect(res.status(), `${label} errored server-side`).toBeLessThan(500);
+            expect(res.status(), `${r.label} errored server-side`).toBeLessThan(500);
 
             // Whatever the outcome, it must be OWA's JSON API answering.
             const body = await res.text();
-            expect(body.length, `${label} returned an empty body`).toBeGreaterThan(0);
-        });
-    }
+            expect(body.length, `${r.label} returned an empty body`).toBeGreaterThan(0);
+            expect(() => JSON.parse(body), `${r.label} did not answer JSON`).not.toThrow();
+        }
+    });
+
+    test('a legacy API key and signature are refused with what to use instead', async ({ request }) => {
+        const root = installRoot(test.info().project.use.baseURL);
+
+        for (const headers of [{}, authed(creds)]) {
+            const res = await request.fetch(
+                routeUrl(root, 'base/v1/sites', 'owa_apiKey=' + 'a'.repeat(32) + '&owa_signature=c2ln'),
+                { method: 'GET', headers });
+            const body = await res.text();
+
+            expect(res.status(), 'a legacy credential must be refused, whatever else the request carries').toBe(401);
+            expect(body).toContain('application password');
+        }
+    });
 
     test('an unregistered route is refused, not dispatched', async ({ request }) => {
         const root = installRoot(test.info().project.use.baseURL);
         const res = await request.fetch(
-            routeUrl(root, 'base/v1/nosuchroute', '', creds), { method: 'GET' }
+            routeUrl(root, 'base/v1/nosuchroute', ''), { method: 'GET', headers: authed(creds) }
         );
 
         expect(res.status(), 'an unknown route should not 500').toBeLessThan(500);
     });
 
     /**
-     * A request that names no route used to return an empty 200 -- a silent false
+     * A request that names no route is a 400: an empty 200 would be a false
      * success a client could not tell from a call that legitimately had no data.
      * There is deliberately no default route here: the admin endpoint falls back
      * to the start_page setting, but a REST client that omits the route has made
@@ -197,7 +213,7 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
         const root = installRoot(test.info().project.use.baseURL);
 
         const strip = async (route) => {
-            const res = await request.fetch(routeUrl(root, route, '', null), { method: 'GET' });
+            const res = await request.fetch(routeUrl(root, route, ''), { method: 'GET' });
             const body = (await res.text()).replace(/"requestId":"[0-9]*"/, '"requestId":"X"');
             return { status: res.status(), body };
         };
@@ -211,26 +227,12 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
     });
 
     /**
-     * CORS lives in its own describe with a freshly provisioned fixture.
-     *
-     * The route loop above signs real requests that POST and DELETE against
-     * users and sites, so by the time these run the fixture credential has been
-     * through eight mutating calls. Re-provisioning here makes these cases
-     * independent of what the loop did rather than dependent on running last --
-     * and because they ARE last, re-provisioning cannot disturb anything above.
-     *
-     * It must not be a separate spec file: provision() calls cleanup() first, so
-     * a second file calling it destroys this one's fixture mid-run. That is what
-     * broke seven of the signed cases above when these lived elsewhere.
-     */
-    /**
      * CORS: the API answers cross-origin, and only for configured sites.
      *
      * These reuse the describe's own fixture rather than provisioning their
      * own. provision() calls cleanup() first, so calling it a second time in
-     * one run deletes the user and hands back an api_key belonging to no row --
-     * every request then 401s at the user lookup with a perfectly valid
-     * signature. One provision per run.
+     * one run deletes the user and the password the first fixture handed out --
+     * every request then 401s. One provision per run.
      *
      * They must also stay in this file for the same reason: a separate spec
      * calling provision() destroys this one's fixture mid-run.
@@ -239,13 +241,14 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
 
     test('a configured site\'s Origin is echoed back, and the request still works', async ({ request }) => {
             const root = installRoot(test.info().project.use.baseURL);
-            const url = routeUrl(root, 'base/v1/sites', '', creds);
+            const url = routeUrl(root, 'base/v1/sites', '');
 
-            const res = await request.fetch(url, { method: 'GET', headers: { Origin: creds.domain } });
+            const res = await request.fetch(url, { method: 'GET', headers: authed(creds, { Origin: creds.domain }) });
 
             expect(res.headers()['access-control-allow-origin'],
                 'a configured site must be allowed cross-origin').toBe(creds.domain);
-            expect(res.headers()['access-control-allow-credentials']).toBe('true');
+            // Nothing reads the API cross-origin with cookies.
+            expect(res.headers()['access-control-allow-credentials']).toBeUndefined();
 
             // Asserted as well as the headers: a change that emitted CORS correctly
             // while breaking the response would pass a headers-only test.
@@ -254,26 +257,37 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
 
         test('an unrelated Origin gets no Allow-Origin header', async ({ request }) => {
             const root = installRoot(test.info().project.use.baseURL);
-            const url = routeUrl(root, 'base/v1/sites', '', creds);
+            const url = routeUrl(root, 'base/v1/sites', '');
 
             const res = await request.fetch(url, {
                 method: 'GET',
-                headers: { Origin: 'https://evil.example.com' },
+                headers: authed(creds, { Origin: 'https://evil.example.com' }),
             });
 
             expect(res.headers()['access-control-allow-origin'],
                 'an origin this installation does not serve must not be allowed').toBeUndefined();
         });
 
-        test('a suffix or subdomain of a configured host is not that host', async ({ request }) => {
+        test('a subdomain of a configured host is allowed, as the overlays open pages there', async ({ request }) => {
+            const root = installRoot(test.info().project.use.baseURL);
+            const url = routeUrl(root, 'base/v1/sites', '');
+            const sub = new URL(creds.domain);
+            sub.hostname = 'shop.' + sub.hostname;
+
+            const res = await request.fetch(url, { method: 'GET', headers: authed(creds, { Origin: sub.origin }) });
+
+            expect(res.headers()['access-control-allow-origin']).toBe(sub.origin);
+        });
+
+        test('a suffix of a configured host is not that host', async ({ request }) => {
             // The classic allowlist bypass: prefix or substring matching lets
             // evil-<host> and <host>.evil.net through.
             const root = installRoot(test.info().project.use.baseURL);
-            const url = routeUrl(root, 'base/v1/sites', '', creds);
+            const url = routeUrl(root, 'base/v1/sites', '');
             const host = new URL(creds.domain).host;
 
-            for (const forged of [`https://evil-${host}`, `https://${host}.evil.net`, `https://sub.${host}`]) {
-                const res = await request.fetch(url, { method: 'GET', headers: { Origin: forged } });
+            for (const forged of [`https://evil-${host}`, `https://${host}.evil.net`]) {
+                const res = await request.fetch(url, { method: 'GET', headers: authed(creds, { Origin: forged }) });
 
                 expect(res.headers()['access-control-allow-origin'],
                     `${forged} must not be allowed`).toBeUndefined();
@@ -286,10 +300,10 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
             // production, and the refusal is origin-dependent too -- so it must be
             // present on both responses, not just the permitted one.
             const root = installRoot(test.info().project.use.baseURL);
-            const url = routeUrl(root, 'base/v1/sites', '', creds);
+            const url = routeUrl(root, 'base/v1/sites', '');
 
             for (const origin of [creds.domain, 'https://evil.example.com']) {
-                const res = await request.fetch(url, { method: 'GET', headers: { Origin: origin } });
+                const res = await request.fetch(url, { method: 'GET', headers: authed(creds, { Origin: origin }) });
 
                 expect(String(res.headers()['vary'] || ''),
                     `Vary: Origin missing for ${origin}`).toMatch(/Origin/i);
@@ -298,7 +312,7 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
 
         test('a request with no Origin is unaffected', async ({ request }) => {
             const root = installRoot(test.info().project.use.baseURL);
-            const res = await request.fetch(routeUrl(root, 'base/v1/sites', '', creds), { method: 'GET' });
+            const res = await request.fetch(routeUrl(root, 'base/v1/sites', ''), { method: 'GET', headers: authed(creds) });
 
             expect(res.headers()['access-control-allow-origin']).toBeUndefined();
             expect(res.status(), `same-origin request failed: ${await res.text()}`).not.toBe(401);
@@ -306,35 +320,24 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
     });
 
     /**
-     * JSONP is gone from the server, not just from the two overlays.
-     *
-     * It was never a documented part of the API. What it did was wrap the same
-     * JSON body in a caller-named function so the response could be loaded with
-     * a <script> tag -- which made every endpoint readable by any page on the
-     * internet, with the response executing in that page's context. CORS is the
-     * mechanism that grants the same access deliberately, to named origins, and
-     * it works now.
+     * JSONP is not served: wrapping the JSON body in a caller-named function
+     * would make every endpoint readable by any page on the internet, with the
+     * response executing in that page's context. CORS grants the same access
+     * deliberately, to named origins.
      *
      * Asserted over real HTTP rather than as a unit test because a callback
      * wrapper is a property of the response body and its Content-Type, and both
      * are produced by the view layer that only runs on a real request.
-     *
-     * The other half of the removal -- that owa_jsonpCallback is no longer
-     * exempt from the request signature -- is covered by
-     * tests/RequestSignatureTest.php. It cannot be asserted here: an appended
-     * parameter yields 401 whether or not the exemption exists, so an e2e case
-     * for it would pass either way.
      */
     test.describe('JSONP is not served', () => {
 
         test('a jsonpCallback parameter does not produce executable script', async ({ request }) => {
             const root = installRoot(test.info().project.use.baseURL);
 
-            // Signed WITH the parameter, so this reaches the view rather than
-            // being turned away for a bad signature.
-            const url = routeUrl(root, 'base/v1/sites', 'owa_jsonpCallback=owaEvil', creds);
+            // Authenticated, so this reaches the view.
+            const url = routeUrl(root, 'base/v1/sites', 'owa_jsonpCallback=owaEvil');
 
-            const res = await request.fetch(url, { method: 'GET' });
+            const res = await request.fetch(url, { method: 'GET', headers: authed(creds) });
             const body = await res.text();
 
             expect(res.status(), `request failed: ${body}`).not.toBe(401);
@@ -349,5 +352,57 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
             expect(() => JSON.parse(body), 'the response did not parse as JSON').not.toThrow();
         });
 
+    });
+});
+
+/**
+ * A CORS preflight is answered, for a tracked site's origin only.
+ *
+ * A browser sends OPTIONS first for a cross-origin call carrying an
+ * Authorization header -- an application password used from a
+ * page. A preflight that fails means the browser never sends the call.
+ */
+test.describe('CORS preflight @selfhost-only', () => {
+
+    const preflight = (request, origin) => request.fetch(
+        routeUrl(installRoot(test.info().project.use.baseURL), 'base/v1/sites', ''), {
+            method: 'OPTIONS',
+            headers: {
+                Origin: origin,
+                'Access-Control-Request-Method': 'GET',
+                'Access-Control-Request-Headers': 'authorization',
+            },
+        });
+
+    test('a tracked site\'s origin is allowed the headers the API reads', async ({ request }) => {
+        const res = await preflight(request, FIXTURE.siteDomain);
+        const h = res.headers();
+
+        expect(res.status()).toBe(200);
+        expect(h['access-control-allow-origin']).toBe(FIXTURE.siteDomain);
+        expect(h['access-control-allow-credentials']).toBeUndefined();
+        expect(h['access-control-allow-headers']).toContain('Authorization');
+        expect(h['access-control-allow-methods']).toContain('GET');
+    });
+
+    test('any other origin is not granted', async ({ request }) => {
+        const res = await preflight(request, 'https://not-a-tracked-site.example.org');
+
+        expect(res.status()).toBe(200);
+        expect(res.headers()['access-control-allow-origin']).toBeUndefined();
+    });
+
+    test('the allowed headers are named, not echoed from the request', async ({ request }) => {
+        const res = await request.fetch(
+            routeUrl(installRoot(test.info().project.use.baseURL), 'base/v1/sites', ''), {
+                method: 'OPTIONS',
+                headers: {
+                    Origin: FIXTURE.siteDomain,
+                    'Access-Control-Request-Method': 'GET',
+                    'Access-Control-Request-Headers': 'x-anything-goes',
+                },
+            });
+
+        expect(res.headers()['access-control-allow-headers']).not.toContain('x-anything-goes');
     });
 });

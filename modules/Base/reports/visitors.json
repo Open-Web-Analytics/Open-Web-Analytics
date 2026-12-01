@@ -1,45 +1,46 @@
 {
     "title": "Visitors",
-    "metrics": "uniqueVisitors,newVisitors,repeatVisitors,visits,visitDuration",
+    "description": "Users, new users and sessions, by new or returning, device, country, browser, operating system and number of prior sessions.",
+    "metrics": "totalUsers,newUsers,sessions",
     "widgets": [
         {
             "type": "trend-card",
             "id": "trend",
             "container": "trend-chart",
             "colspan": 12,
-            "chartMetric": "uniqueVisitors",
+            "chartMetric": "totalUsers",
             "query": {
-                "metrics": "uniqueVisitors,newVisitors,repeatVisitors,visitDuration",
+                "metrics": "totalUsers,newUsers",
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {uniqueVisitors.formatted} {uniqueVisitors|visitor|visitors} to this web site."
+            }
         },
         {
-            "type": "grid-card",
-            "id": "browserTypes",
-            "container": "top-browsers",
-            "title": "Browser Types",
-            "colspan": 6,
+            "type": "pie",
+            "id": "visitorTypes",
+            "container": "visitor-types",
+            "title": "Visitor Types",
+            "colspan": 4,
+            "chartMetric": "sessions",
             "query": {
-                "metrics": "visits",
-                "dimensions": "browserType",
-                "sort": "visits-"
+                "metrics": "sessions",
+                "dimensions": "newVsReturning",
+                "sort": "sessions-"
             }
         },
         {
             "type": "grid-card",
-            "id": "domains",
-            "container": "visitor-domains",
-            "title": "Domains",
+            "id": "deviceTypes",
+            "container": "device-types",
+            "title": "Device Types",
+            "colspan": 4,
             "query": {
-                "metrics": "uniqueVisitors",
-                "dimensions": "hostName",
-                "sort": "uniqueVisitors-"
+                "metrics": "sessions",
+                "dimensions": "deviceType",
+                "sort": "sessions-"
             },
             "more": {
-                "reportId": "hosts",
-                "label": "View Full Report \u00bb"
+                "reportId": "devices"
             }
         },
         {
@@ -48,43 +49,58 @@
             "container": "visitor-loyalty",
             "title": "Visitor Loyalty",
             "query": {
-                "metrics": "uniqueVisitors",
-                "dimensions": "priorVisitCount",
-                "sort": "priorVisitCount"
+                "metrics": "totalUsers",
+                "dimensions": "priorSessionCount",
+                "sort": "priorSessionCount"
             },
             "more": {
-                "reportId": "visitors-loyalty",
-                "label": "View Full Report \u00bb"
+                "reportId": "visitors-loyalty"
+            },
+            "colspan": 4
+        },
+        {
+            "type": "grid-card",
+            "id": "countries",
+            "container": "visitor-countries",
+            "title": "Countries",
+            "colspan": 4,
+            "query": {
+                "metrics": "sessions",
+                "dimensions": "country",
+                "sort": "sessions-"
+            },
+            "more": {
+                "reportId": "geolocation"
             }
         },
         {
             "type": "grid-card",
-            "id": "recency",
-            "container": "visitor-recency",
-            "title": "Visitor Recency",
+            "id": "browserTypes",
+            "container": "top-browsers",
+            "title": "Browser Types",
+            "colspan": 4,
             "query": {
-                "metrics": "uniqueVisitors",
-                "dimensions": "daysSinceLastVisit",
-                "sort": "daysSinceLastVisit"
+                "metrics": "sessions",
+                "dimensions": "browserType",
+                "sort": "sessions-"
             },
             "more": {
-                "reportId": "visitors-recency",
-                "label": "View Full Report \u00bb"
+                "reportId": "browsers"
             }
         },
         {
             "type": "grid-card",
-            "id": "age",
-            "container": "visitor-age",
-            "title": "Visitor Age",
+            "id": "operatingSystems",
+            "container": "top-operating-systems",
+            "title": "Operating Systems",
+            "colspan": 4,
             "query": {
-                "metrics": "uniqueVisitors",
-                "dimensions": "daysSinceFirstVisit",
-                "sort": "daysSinceFirstVisit"
+                "metrics": "sessions",
+                "dimensions": "osType",
+                "sort": "sessions-"
             },
             "more": {
-                "reportId": "visitors-age",
-                "label": "View Full Report \u00bb"
+                "reportId": "os"
             }
         }
     ]

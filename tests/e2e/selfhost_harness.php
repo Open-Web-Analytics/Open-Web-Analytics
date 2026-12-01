@@ -22,7 +22,8 @@
  *   3. CREATE the scratch database fresh.
  *   4. WRITE a fresh owa-config.php from owa-config-dist.php pointing at the scratch
  *      DB and at the php -S public URL (http://HOST:PORT/).
- *   5. Run the real CLI installer (`php cli.php cmd=install`) to build the schema.
+ *   5. Run the real CLI installer (`php cli.php cmd=core-install`, the admin's
+ *      password on standard input) to build the schema.
  *
  * After `up`, the caller seeds fixtures (seed_reporting_fixtures.php) and starts
  * `php -S` at the repo root; every spec then runs against http://HOST:PORT/index.php.
@@ -52,6 +53,8 @@
  */
 
 // ---- Fixed identifiers / defaults (kept in sync with playwright.selfhost.config.js) ----
+require __DIR__ . '/selfhost_marker.php';
+
 const SCRATCH_DB_DEFAULT = 'owa_e2e_selfhost';
 const CONFIG_FILE = 'owa-config.php';
 const BACKUP_FILE = 'owa-config.php.e2e-selfhost-bak';
@@ -62,6 +65,7 @@ const DEFAULT_PORT = '8964';
 // the app-behavior specs log in as the SEPARATELY-seeded fixture users, not this
 // one, so the install admin password is irrelevant to the specs). LOCAL throwaway.
 const INSTALL_ADMIN_ID = 'owa-e2e-selfhost-admin@example.test';
+const INSTALL_ADMIN_PASS = 'owa-e2e-selfhost-admin-pass';
 const INSTALL_DOMAIN    = 'owa-e2e-selfhost.example.test';
 
 // The file queue and error log this run may write to.
@@ -71,11 +75,6 @@ const INSTALL_DOMAIN    = 'owa-e2e-selfhost.example.test';
 // NOT isolate the queue. Sharing it with the live install means the queue depth
 // a spec measures counts whatever anyone else left there, and a drain the spec
 // runs consumes the live install's queued events into the scratch DB.
-//
-// That is not hypothetical: it hid a real queue bug for weeks. The queue spec
-// failed here and passed in CI -- a fresh checkout has an empty directory, this
-// box did not -- so the failure read as local mess and was repeatedly dismissed
-// as environmental.
 const SCRATCH_LOG_DIR = 'owa-data/e2e-selfhost-logs/';
 
 $repoRoot = dirname(__DIR__, 2) . '/';
@@ -87,8 +86,15 @@ switch ($cmd) {
     case 'doctor':  out(doctor($repoRoot));  break;
     case 'info':    out(info());             break;
     case 'baseurl': echo baseUrl() . "\n";   break;
+    // Exit 0 when owa-config.php is the one `up` wrote, 1 otherwise: the
+    // teardown unseeds only then, since the seeder writes to whatever
+    // database the config names.
+    case 'owned':
+        $owned = owa_e2e_selfhost_config_is_ours($repoRoot . CONFIG_FILE);
+        out(['owned' => $owned]);
+        exit($owned ? 0 : 1);
     default:
-        fwrite(STDERR, "Unknown command '$cmd'. Use: up | down | doctor | info | baseurl\n");
+        fwrite(STDERR, "Unknown command '$cmd'. Use: up | down | doctor | info | baseurl | owned\n");
         exit(2);
 }
 
@@ -297,7 +303,7 @@ function up(string $repoRoot): array
     writeConfig($repoRoot, $creds, $db);
 
     // Run the real CLI installer to build the schema/admin/site. It reads the
-    // config we just wrote and sets the admin password = OWA_DB_PASSWORD.
+    // config we just wrote; the admin's password goes in on standard input.
     $install = runInstaller($repoRoot);
     if (!preg_match('/Install Completed|Installation complete/i', $install['output'])) {
         // Roll back so a failed install doesn't strand the box.
@@ -320,34 +326,41 @@ function up(string $repoRoot): array
  * Register the site the tracker fixtures beacon to.
  *
  * The tracker harness pages send owa_site_id=e2e-tracker-harness, a literal
- * baked into the fixtures, and tracking now refuses events naming a site the
- * installation does not have. Until that check existed the specs relied on OWA
- * accepting an unregistered id, which is exactly the behaviour being removed.
- *
- * Written directly rather than through SiteManager. That used to be necessary
- * -- SiteManager derived site_id as md5( domain ) and could not produce an
- * arbitrary literal -- and is now merely simpler: createSite() accepts a pinned
- * identifier, but this row needs no other setup. It is otherwise identical to
- * one the admin UI creates.
+ * baked into the fixtures, and tracking refuses events naming a site the
+ * installation does not have.
  */
 function registerHarnessSite(string $repoRoot): void
 {
     $site_id = 'e2e-tracker-harness';
 
+    /*
+     * THROUGH SiteManager, not by writing the row.
+     *
+     * This built the owa_site row with the entity directly. That stopped
+     * matching a row the admin UI creates when Properties landed: createSite() derives a Property for a
+     * site that names none, and a hand-written row has no property_id at all.
+     *
+     * A Profile with no Property has no cube -- Entity\Event stays unbound and
+     * the next getTableName() throws -- so any test that reached reporting
+     * through the default site failed on the scratch install while passing on
+     * a developer's, which is exactly the difference the isolation sweep runs
+     * on a scratch install to find. Two cases in the heatmap route's test
+     * were red for this reason and neither was about site creation.
+     */
     $php = escapeshellarg(PHP_BINARY);
     $cmd = $php . ' -r ' . escapeshellarg(
         'require "' . $repoRoot . 'owa.php";'
-      . ' new owa(["instance_role" => "cli"]);'
-      . ' $s = owa_coreAPI::entityFactory("base.site");'
+      . ' new owa(["request_type" => "cli"]);'
+      . ' $s = \OWA\Core\CoreAPI::entityFactory("base.site");'
       . ' $id = $s->generateId("' . $site_id . '");'
       . ' $s->load($id);'
       . ' if (!$s->wasPersisted()) {'
-      . '   $s->set("id", $id);'
-      . '   $s->set("site_id", "' . $site_id . '");'
-      . '   $s->set("name", "E2E tracker harness");'
-      . '   $s->set("domain", "http://127.0.0.1");'
-      . '   $s->create();'
+      . '   $sm = \OWA\Core\CoreAPI::supportClassFactory("base", "siteManager");'
+      . '   $sm->createSite("http://127.0.0.1", "E2E tracker harness", "", "", "' . $site_id . '");'
       . ' }'
+      . ' $s = \OWA\Core\CoreAPI::entityFactory("base.site");'
+      . ' $s->load($s->generateId("' . $site_id . '"));'
+      . ' if (!$s->get("property_id")) { echo "harness site has no property\n"; exit(1); }'
       . ' echo "harness site registered\n";'
     ) . ' 2>&1';
 
@@ -390,6 +403,7 @@ function writeConfig(string $repoRoot, array $creds, string $db): void
         'yournoncesaltgoeshere'       => $rand(),
         'yourauthkeygoeshere'         => $rand(),
         'yourauthsaltgoeshere'        => $rand(),
+        'yoursecretgoeshere'          => $rand(),
         'http://domain/path/to/owa/'  => publicUrl(),
     ];
 
@@ -408,11 +422,11 @@ function writeConfig(string $repoRoot, array $creds, string $db): void
     }
     // Point the file queue and error log at this run's own directory.
     //
-    // Set through the config file because both are config-file-only settings
-    // (Settings::configFileOnlySettings) -- a stored value is stripped on load,
-    // deliberately, so a path from a previous server cannot follow a database
-    // around. setupPaths() fills them only when unset, which is what lets this
-    // land.
+    // By their constants, as both are config-file-only settings (declared
+    // static in modules/Base/settings.php): a stored value is never fetched at
+    // boot, deliberately, so a path from a previous server cannot follow a
+    // database around. setupPaths() fills them only when unset, which is what
+    // lets this land. The file only defines constants (Core\ConfigFile).
     //
     // Spliced in BEFORE the template's closing tag, not appended: the template
     // ends by closing PHP mode, so anything after that point is not code -- it
@@ -422,11 +436,17 @@ function writeConfig(string $repoRoot, array $creds, string $db): void
     // (The closing tag is written only as a string literal below, never in a
     // comment: a close-tag sequence ends PHP mode even inside a // comment, so
     // spelling it out here would do to this file what it warns about.)
+    // SELFHOST_CONFIG_MARKER is what selfhost_router.php waits for before
+    // php -S runs any of OWA.
     $override = "\n"
+        . SELFHOST_CONFIG_MARKER . "\n"
         . "// Added by tests/e2e/selfhost_harness.php -- keeps this run's queue and\n"
         . "// error log out of the live install's owa-data/logs/.\n"
-        . "\$this->set('base', 'async_log_dir', OWA_DIR . " . var_export(SCRATCH_LOG_DIR, true) . ");\n"
-        . "\$this->set('base', 'error_log_file', OWA_DIR . " . var_export(SCRATCH_LOG_DIR . 'errors.txt', true) . ");\n";
+        . "define('OWA_ASYNC_LOG_DIR', __DIR__ . '/' . " . var_export(SCRATCH_LOG_DIR, true) . ");\n"
+        . "define('OWA_ERROR_LOG_FILE', __DIR__ . '/' . " . var_export(SCRATCH_LOG_DIR . 'errors.txt', true) . ");\n"
+        . "// Every spec signs in from 127.0.0.1, and some fail on purpose: failed\n"
+        . "// sign-ins are not counted (Classes\\LoginThrottle; LoginThrottleTest covers it).\n"
+        . "define('OWA_LOGIN_THROTTLE_MAX_FAILURES', 0);\n";
 
     $close = strrpos($out, '?>');
     $out = $close === false ? $out . $override : substr($out, 0, $close) . $override . substr($out, $close);
@@ -477,10 +497,13 @@ function removeScratchLogs(string $repoRoot)
 /** Shell out to the real CLI installer; return its combined output + exit code. */
 function runInstaller(string $repoRoot): array
 {
+    // The admin's password on standard input: the fixtures sign in with it.
     $args = [
+        "printf '%s\\n' " . escapeshellarg(INSTALL_ADMIN_PASS) . ' |',
         escapeshellarg(PHP_BINARY),
         escapeshellarg($repoRoot . 'cli.php'),
-        'cmd=install',
+        'cmd=core-install',
+        '--password-stdin',
         'user_id=' . escapeshellarg(INSTALL_ADMIN_ID),
         'email_address=' . escapeshellarg(INSTALL_ADMIN_ID),
         'domain=' . escapeshellarg(INSTALL_DOMAIN),
@@ -544,9 +567,12 @@ function down(string $repoRoot): array
         }
         $done['config_restored'] = true;
     } else {
-        // No backup: CI (no live config was ever stashed). Remove our scratch
-        // config so the checkout is left clean.
-        if (file_exists($config)) { @unlink($config); $done['config_removed'] = true; }
+        // No backup: CI (no live config was ever stashed), or `up` never ran.
+        // Remove our scratch config so the checkout is left clean -- and only
+        // ours: a config `up` did not write (a worktree's symlink, left in place
+        // because setup stopped before stashing it) is not this run's to remove.
+        if (owa_e2e_selfhost_config_is_ours($config)) { @unlink($config); $done['config_removed'] = true; }
+        elseif (file_exists($config) || is_link($config)) { $done['config_restored'] = 'not ours, left in place'; }
         else { $done['config_restored'] = 'no backup, no config'; }
     }
 

@@ -1,0 +1,89 @@
+<?php
+namespace OWA\Module\Base\Update;
+
+/**
+ * owa_queue_item goes: the database event queue's table, which
+ * nothing reads on v2. Failed beacons are retried through the tracker-ingest
+ * intake.
+ *
+ * What it holds goes with it: retries of events whose v1 handlers failed,
+ * mostly ones that fail every time. Update062 says how many were still
+ * awaiting a retry; it refuses only for beacons never ingested, which were
+ * in 1.x's file queue, not here.
+ *
+ * The table's shape is spelled out for down(): the entity is gone, and an
+ * update is permanent while a shape is not.
+ */
+class Update068 extends \OWA\Core\Update {
+
+    public $schema_version = 68;
+
+    
+
+    public $down_does_not_restore = 'the queue items in the dropped table: it comes back empty.';
+
+    const DDL = <<<'SQL'
+CREATE TABLE %s (
+  `id` bigint NOT NULL,
+  `event_type` varchar(255) DEFAULT NULL,
+  `priority` int DEFAULT NULL,
+  `status` varchar(255) DEFAULT NULL,
+  `event` blob,
+  `insertion_datestamp` timestamp NULL DEFAULT NULL,
+  `insertion_timestamp` int DEFAULT NULL,
+  `handled_timestamp` int DEFAULT NULL,
+  `last_attempt_timestamp` int DEFAULT NULL,
+  `not_before_timestamp` int DEFAULT NULL,
+  `failed_attempt_count` int DEFAULT NULL,
+  `is_assigned` tinyint(1) DEFAULT NULL,
+  `last_error_msg` varchar(255) DEFAULT NULL,
+  `handled_by` varchar(255) DEFAULT NULL,
+  `handler_duration` int DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) %s
+SQL;
+
+    /**
+     * @param  bool $force
+     * @return bool
+     */
+    public function up( $force = false ) {
+
+        $db    = \OWA\Core\CoreAPI::dbSingleton();
+        $table = $this->tableFor( 'queue_item' );
+
+        if ( ! $db->tableExists( $table ) ) {
+
+            return true;
+        }
+
+        if ( $db->query( sprintf( 'DROP TABLE %s', $table ) ) === false ) {
+
+            $this->e->notice( sprintf( 'Drop table %s failed', $table ) );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    public function down() {
+
+        $db    = \OWA\Core\CoreAPI::dbSingleton();
+        $table = $this->tableFor( 'queue_item' );
+
+        if ( $db->tableExists( $table ) ) {
+
+            return true;
+        }
+
+        if ( $db->query( sprintf( self::DDL, $table, $db->tableOptions() ) ) === false ) {
+
+            $this->e->notice( sprintf( 'Create table %s failed', $table ) );
+
+            return false;
+        }
+
+        return true;
+    }
+}

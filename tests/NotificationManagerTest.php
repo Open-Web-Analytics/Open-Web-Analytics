@@ -16,20 +16,21 @@ final class NotificationManagerTest extends TestCase
 {
     public function testAReleaseBecomesANotification(): void
     {
-        $items = NM::fromGithubReleases( array(
-            (object) array(
+        $items = NM::fromGithubReleases( [
+            (object) [
                 'id'           => 42,
                 'name'         => '1.12.0',
+                'tag_name'     => '1.12.0',
                 'body'         => 'notes',
-                'html_url'     => 'https://example.test/r/42',
+                'html_url'     => 'https://github.com/Open-Web-Analytics/Open-Web-Analytics/releases/tag/1.12.0',
                 'published_at' => '2026-08-21T10:00:00Z',
-            ),
-        ) );
+            ],
+        ] );
 
         $this->assertCount( 1, $items );
         $this->assertSame( '42', $items[0]['source_key'] );
         $this->assertSame( '1.12.0', $items[0]['title'] );
-        $this->assertSame( 'https://example.test/r/42', $items[0]['url'] );
+        $this->assertSame( 'https://updates.openwebanalytics.com/tag/1.12.0', $items[0]['url'], 'the update host\'s address, not the listing\'s' );
         $this->assertSame( strtotime( '2026-08-21T10:00:00Z' ), $items[0]['published_at'] );
     }
 
@@ -41,15 +42,15 @@ final class NotificationManagerTest extends TestCase
      */
     public function testAnErrorPayloadProducesNothing(): void
     {
-        $this->assertSame( array(), NM::fromGithubReleases(
-            (object) array( 'message' => 'API rate limit exceeded' ) ) );
+        $this->assertSame( [], NM::fromGithubReleases(
+            (object) [ 'message' => 'API rate limit exceeded' ] ) );
     }
 
     /** A draft is not an announcement yet. */
     public function testADraftIsSkipped(): void
     {
-        $this->assertSame( array(), NM::fromGithubReleases( array(
-            (object) array( 'id' => 7, 'name' => 'wip', 'draft' => true ) ) ) );
+        $this->assertSame( [], NM::fromGithubReleases( [
+            (object) [ 'id' => 7, 'name' => 'wip', 'draft' => true ] ] ) );
     }
 
     /**
@@ -58,15 +59,15 @@ final class NotificationManagerTest extends TestCase
      */
     public function testAReleaseWithNoIdIsSkipped(): void
     {
-        $this->assertSame( array(), NM::fromGithubReleases( array(
-            (object) array( 'name' => 'nameless' ) ) ) );
+        $this->assertSame( [], NM::fromGithubReleases( [
+            (object) [ 'name' => 'nameless' ] ] ) );
     }
 
     /** A release can be published with no name; the tag is what people call it. */
     public function testTheTagStandsInForAMissingName(): void
     {
-        $items = NM::fromGithubReleases( array(
-            (object) array( 'id' => 9, 'tag_name' => 'v1.2.3' ) ) );
+        $items = NM::fromGithubReleases( [
+            (object) [ 'id' => 9, 'tag_name' => 'v1.2.3' ] ] );
 
         $this->assertSame( 'v1.2.3', $items[0]['title'] );
     }
@@ -132,6 +133,44 @@ final class NotificationManagerTest extends TestCase
         $this->assertSame( '', NM::excerpt( "\n\n  \n" ) );
     }
 
+    /** Over-long fields are cut to their columns, so a long release is stored rather than refused. */
+    public function testFieldsAreCutToTheirColumns(): void
+    {
+        $long = NM::storable( [
+            'title' => str_repeat( "\u{00E9}", 300 ),
+            'body'  => str_repeat( "\u{20AC}", 30000 ),
+            'url'   => 'https://github.com/' . str_repeat( 'a', 300 ),
+        ] );
+
+        $this->assertSame( 255, mb_strlen( $long['title'] ), 'characters, as VARCHAR(255) counts' );
+        $this->assertLessThanOrEqual( 65535, strlen( $long['body'] ), 'bytes, as TEXT counts' );
+        $this->assertGreaterThan( 65530, strlen( $long['body'] ) );
+        $this->assertTrue( mb_check_encoding( $long['body'], 'UTF-8' ), 'not cut inside a character' );
+        $this->assertSame( '', $long['url'], 'a cut URL would point somewhere else' );
+
+        $short = [ 'title' => 'v2.0', 'body' => 'Notes', 'url' => 'https://github.com/x/y' ];
+        $this->assertSame( $short, NM::storable( $short ) );
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function urls(): iterable
+    {
+        yield 'https'           => [ 'https://github.com/Open-Web-Analytics/Open-Web-Analytics/releases/tag/2.0.0', true ];
+        yield 'http'            => [ 'http://github.com/x', false ];
+        yield 'javascript'      => [ 'javascript:alert(1)', false ];
+        yield 'data'            => [ 'data:text/html,x', false ];
+        yield 'protocol-relative' => [ '//github.com/x', false ];
+        yield 'no host'         => [ 'https:///x', false ];
+        yield 'empty'           => [ '', false ];
+    }
+
+    /** @dataProvider urls */
+    public function testOnlyHttpsUrlsAreLinked( string $url, bool $linked ): void
+    {
+        $this->assertSame( $linked, NM::isLinkable( $url ) );
+        $this->assertSame( $linked ? $url : '', NM::storable( [ 'url' => $url ] )['url'] );
+    }
+
     /**
      * The tests above this line are pure -- decoded JSON in, items out -- and
      * must keep running everywhere. Everything below writes rows, and CI runs
@@ -147,8 +186,8 @@ final class NotificationManagerTest extends TestCase
 
     private function item( string $key, string $title = 'T' ): array
     {
-        return array( array( 'source_key' => $key, 'title' => $title,
-                             'body' => '', 'url' => '', 'published_at' => 1000 ) );
+        return [ [ 'source_key' => $key, 'title' => $title,
+                             'body' => '', 'url' => '', 'published_at' => 1000 ] ];
     }
 
     /** Every source this class writes under starts with this. */
@@ -166,8 +205,7 @@ final class NotificationManagerTest extends TestCase
      *
      * These tests write to a real table that a real UI reads. Left behind, the
      * rows accumulate run after run and show up in the notification panel of
-     * whoever next logs into this install -- which is exactly how the badge
-     * ended up reading 25 with 66 undismissed behind it.
+     * whoever next logs into this install.
      */
     public static function tearDownAfterClass(): void
     {
@@ -180,7 +218,7 @@ final class NotificationManagerTest extends TestCase
         $db->selectFrom( 'owa_notification' );
         $db->selectColumn( '*' );
 
-        $ids = array();
+        $ids = [];
 
         foreach ( (array) $db->getAllRows() as $row ) {
 
@@ -215,10 +253,6 @@ final class NotificationManagerTest extends TestCase
     }
 
     /**
-     * The same underlying thing can legitimately be addressed to several
-     * people, so dedupe asks "does THIS user have it", not "does anyone".
-     */
-    /**
      * A brand new install must not be greeted with a wall of history.
      *
      * The endpoint returns a page of releases, and an install that has never
@@ -231,11 +265,11 @@ final class NotificationManagerTest extends TestCase
 
         $source = $this->source() . '_first';
 
-        $five = array();
+        $five = [];
 
         for ( $i = 1; $i <= 5; $i++ ) {
-            $five[] = array( 'source_key' => "k$i", 'title' => "R$i",
-                             'body' => '', 'url' => '', 'published_at' => 1000 + $i );
+            $five[] = [ 'source_key' => "k$i", 'title' => "R$i",
+                             'body' => '', 'url' => '', 'published_at' => 1000 + $i ];
         }
 
         $this->assertSame( \OWA\Module\Base\Classes\NotificationManager::INITIAL_LIMIT,
@@ -254,11 +288,11 @@ final class NotificationManagerTest extends TestCase
 
         $source = $this->source() . '_hist';
 
-        $five = array();
+        $five = [];
 
         for ( $i = 1; $i <= 5; $i++ ) {
-            $five[] = array( 'source_key' => "k$i", 'title' => "R$i",
-                             'body' => '', 'url' => '', 'published_at' => 1000 + $i );
+            $five[] = [ 'source_key' => "k$i", 'title' => "R$i",
+                             'body' => '', 'url' => '', 'published_at' => 1000 + $i ];
         }
 
         NM::record( $five, $source );
@@ -274,24 +308,28 @@ final class NotificationManagerTest extends TestCase
 
         $source = $this->source() . '_new';
 
-        NM::record( array( array( 'source_key' => 'old', 'title' => 'old',
-                                  'body' => '', 'url' => '', 'published_at' => 1000 ) ), $source );
+        NM::record( [ [ 'source_key' => 'old', 'title' => 'old',
+                                  'body' => '', 'url' => '', 'published_at' => 1000 ] ], $source );
 
-        $this->assertSame( 1, NM::record( array(
-            array( 'source_key' => 'old', 'title' => 'old', 'body' => '', 'url' => '', 'published_at' => 1000 ),
-            array( 'source_key' => 'new', 'title' => 'new', 'body' => '', 'url' => '', 'published_at' => 5000 ),
-        ), $source ) );
+        $this->assertSame( 1, NM::record( [
+            [ 'source_key' => 'old', 'title' => 'old', 'body' => '', 'url' => '', 'published_at' => 1000 ],
+            [ 'source_key' => 'new', 'title' => 'new', 'body' => '', 'url' => '', 'published_at' => 5000 ],
+        ], $source ) );
     }
 
+    /**
+     * The same underlying thing can legitimately be addressed to several
+     * people, so dedupe asks "does THIS user have it", not "does anyone".
+     */
     public function testTheSameThingCanBeAddressedToDifferentPeople(): void
     {
         $this->requireDb();
 
         $source = $this->source() . '_aud';
 
-        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'alice' ) );
-        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'bob' ) );
-        $this->assertSame( 0, NM::record( $this->item( 'a' ), $source, 'alice' ) );
+        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'owner' ) );
+        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'colleague' ) );
+        $this->assertSame( 0, NM::record( $this->item( 'a' ), $source, 'owner' ) );
     }
 
     public function testAUserSeesGlobalsAndTheirOwnButNotOtherPeoples(): void
@@ -301,14 +339,14 @@ final class NotificationManagerTest extends TestCase
         $source = $this->source() . '_see';
 
         NM::record( $this->item( 'g', 'global' ), $source );
-        NM::record( $this->item( 'a', 'for alice' ), $source, 'nm-alice' );
-        NM::record( $this->item( 'b', 'for bob' ), $source, 'nm-bob' );
+        NM::record( $this->item( 'a', 'for owner' ), $source, 'nm-owner' );
+        NM::record( $this->item( 'b', 'for colleague' ), $source, 'nm-colleague' );
 
-        $titles = array_column( NM::undismissedFor( 'nm-alice', 1000 ), 'title' );
+        $titles = array_column( NM::undismissedFor( 'nm-owner', 1000 ), 'title' );
 
         $this->assertContains( 'global',    $titles );
-        $this->assertContains( 'for alice', $titles );
-        $this->assertNotContains( 'for bob', $titles,
+        $this->assertContains( 'for owner', $titles );
+        $this->assertNotContains( 'for colleague', $titles,
             'a notification addressed to one user must not be readable by another' );
     }
 
@@ -324,21 +362,21 @@ final class NotificationManagerTest extends TestCase
 
         NM::record( $this->item( 'shared', 'shared thing' ), $source );
 
-        $before = NM::unreadCountFor( 'nm-carol' );
+        $before = NM::unreadCountFor( 'nm-reader' );
         $mine   = null;
 
-        foreach ( NM::undismissedFor( 'nm-carol', 1000 ) as $row ) {
+        foreach ( NM::undismissedFor( 'nm-reader', 1000 ) as $row ) {
             if ( $row['title'] === 'shared thing' ) { $mine = $row['id']; }
         }
 
         $this->assertNotNull( $mine, 'the fixture notification must be visible to begin with' );
 
-        $otherBefore = NM::unreadCountFor( 'nm-dave' );
+        $otherBefore = NM::unreadCountFor( 'nm-bystander' );
 
-        NM::dismiss( $mine, 'nm-carol' );
+        NM::dismiss( $mine, 'nm-reader' );
 
-        $this->assertSame( $before - 1, NM::unreadCountFor( 'nm-carol' ) );
-        $this->assertSame( $otherBefore, NM::unreadCountFor( 'nm-dave' ),
+        $this->assertSame( $before - 1, NM::unreadCountFor( 'nm-reader' ) );
+        $this->assertSame( $otherBefore, NM::unreadCountFor( 'nm-bystander' ),
             'one user dismissing a global must not clear it for anyone else' );
     }
 
@@ -498,5 +536,73 @@ final class NotificationManagerTest extends TestCase
     {
         $this->assertFalse( NM::dismiss( '', 'someone' ) );
         $this->assertFalse( NM::dismiss( 'something', '' ) );
+    }
+
+    /** Only a notification addressed to the user, or to everyone, is marked or dismissed by them. */
+    public function testOnlyTheUsersOwnNotificationsAreStamped(): void
+    {
+        $this->requireDb();
+
+        $source = $this->source() . '_own';
+
+        NM::record( $this->item( 'own1', 'for kim' ), $source, 'nm-kim' );
+
+        $id = null;
+
+        foreach ( NM::undismissedFor( 'nm-kim', 1000 ) as $row ) {
+            if ( $row['title'] === 'for kim' ) { $id = $row['id']; }
+        }
+
+        $this->assertNotNull( $id );
+        $this->assertTrue( NM::isAddressedTo( $id, 'nm-kim' ) );
+        $this->assertFalse( NM::isAddressedTo( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::isAddressedTo( '1', 'nm-kim' ), 'no such notification' );
+
+        $this->assertFalse( NM::markRead( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::dismiss( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::markRead( '1', 'nm-kim' ) );
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT COUNT(*) AS n FROM %s WHERE notification_id IN (?, ?)',
+            \OWA\Core\CoreAPI::entityFactory( 'base.notification_state' )->getTableName() ), [ $id, '1' ] );
+
+        $this->assertSame( 0, (int) ( $row['n'] ?? 0 ), 'no state row was written' );
+    }
+
+    /** A release past the columns' sizes is stored, cut, and a link that is not https: is dropped. */
+    public function testAnOversizeReleaseIsStoredAndItsUnsafeLinkDropped(): void
+    {
+        $this->requireDb();
+
+        $source = $this->source() . '_oversize';
+        $item   = [ 'source_key' => 'big', 'title' => str_repeat( 't', 400 ),
+                         'body' => str_repeat( 'b', 70000 ), 'url' => 'javascript:alert(1)', 'published_at' => 1000 ];
+
+        $this->assertSame( 1, NM::record( [ $item ], $source ) );
+
+        $n = \OWA\Core\CoreAPI::entityFactory( 'base.notification' );
+        $n->load( $n->generateId( $source . 'big' ) );
+
+        $this->assertSame( 255, strlen( (string) $n->get( 'title' ) ) );
+        $this->assertSame( 65535, strlen( (string) $n->get( 'body' ) ) );
+        $this->assertSame( '', (string) $n->get( 'url' ) );
+    }
+
+    /** A row stored before links were checked is not handed to the panel as a link. */
+    public function testAStoredUnsafeLinkIsNotListed(): void
+    {
+        $this->requireDb();
+
+        $source = $this->source() . '_oldrow';
+        NM::record( [ [ 'source_key' => 'old', 'title' => 'Old', 'body' => '',
+                                  'url' => 'https://example.com/ok', 'published_at' => 1000 ] ], $source );
+
+        $n = \OWA\Core\CoreAPI::entityFactory( 'base.notification' );
+        $n->load( $n->generateId( $source . 'old' ) );
+        $n->set( 'url', 'javascript:alert(1)' );
+        $n->update();
+
+        $rows = array_column( NM::undismissedFor( 'owa-test-nobody', NM::MAX_ROWS ), null, 'id' );
+
+        $this->assertSame( '', $rows[ $n->get( 'id' ) ]['url'] );
     }
 }

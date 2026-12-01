@@ -13,7 +13,7 @@
  */
 ?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="<?php $view->out( \OWA\Core\Strings::htmlLang() ); ?>">
 
     <head>
         <meta charset="UTF-8" />
@@ -37,7 +37,7 @@
             <?php $owa_logo = $view->makeImageLinkIfPresent( \OWA\Core\CoreAPI::getSetting( 'base', 'logo_image_path' ) ); ?>
             <div class="owa_publicLogo">
                 <?php if ( $owa_logo ): ?>
-                    <img src="<?php echo $owa_logo; ?>" alt="Open Web Analytics">
+                    <img src="<?php $view->out( $owa_logo ); ?>" alt="Open Web Analytics">
                 <?php else: ?>
                     <span class="owa_publicLogoText">Open Web Analytics</span>
                 <?php endif; ?>
@@ -45,14 +45,11 @@
 
             <div class="owa_publicMain">
                 <?php include($view->setTemplate('msgs.php'));?>
-                <?php if (isset($content)) { echo $content; }?>
-                <?php echo $view->body;?>
+                <?php echo $view->body; /* trusted: a rendered template */ ?>
             </div>
 
-            <div class="owa_publicFooter">
-                <a href="http://www.openwebanalytics.com">Web Analytics</a>
-                powered by <a href="http://www.openwebanalytics.com">Open Web Analytics</a>
-            </div>
+            <?php // No version: these screens are for visitors who are not signed in. ?>
+            <div class="owa_publicFooter">Open Web Analytics</div>
         </div>
 
     </body>

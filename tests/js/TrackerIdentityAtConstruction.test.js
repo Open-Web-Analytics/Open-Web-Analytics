@@ -11,24 +11,21 @@ import { CommandQueue } from '../../modules/Base/src/tracker/CommandQueue.js';
 /**
  * A tracker is built knowing which site it is.
  *
- * It did not used to be. The command queue constructs a tracker on the FIRST
- * command naming it and applies that command afterwards, so the entire
- * constructor body ran with siteId still ''. Everything that matters happens in
- * that body: the five registerStateStore() calls, the 'cookieDomainEstablished'
+ * The command queue constructs a tracker on the FIRST command naming it and
+ * applies that command afterwards, so a setter would leave the constructor body
+ * running with siteId ''. Everything that matters happens in that body: the five registerStateStore() calls, the 'cookieDomainEstablished'
  * action that storage migrations peg to, and 'tracker.init'. A store cannot be
  * scoped to a site nobody has named yet.
  *
- * GA has no equivalent gap because the property id is an argument to the call
- * that CREATES the tag -- gtag('config', ID) -- never a later setter. Measured
- * against a real GA tag: an event fired before config() is dropped entirely,
- * while one carrying send_to fires regardless of ordering.
+ * So the site id is an argument to the call that CREATES the tracker, never a
+ * later setter.
  *
  * ORDER MUST NOT MATTER, and that is the point of the look-ahead. OWA's own
  * snippet template puts setDebug ahead of setSiteId whenever the install is in
- * development mode, and setApiEndpoint ahead of it whenever that option is set
- * -- and those snippets are already pasted into sites that will never be
- * regenerated. Trusting "setSiteId is first" would fix the tidy case and leave
- * the real ones broken. loadCmds() receives the whole array before process()
+ * development mode, 1.x's put setApiEndpoint ahead of it whenever that option
+ * was set -- and those snippets are pasted into sites that will never be
+ * regenerated.
+ * loadCmds() receives the whole array before process()
  * starts shifting it, so the queue looks the identity up instead.
  */
 describe('a tracker is constructed knowing its site', () => {
@@ -92,7 +89,7 @@ describe('a tracker is constructed knowing its site', () => {
         expect(OWA.state.storeMeta).not.toHaveProperty('s');
     });
 
-    test('config creates a tracker for a site, gtag style', () => {
+    test('config creates a tracker for a site', () => {
         const q = new CommandQueue();
         q.push(['config', 'configured-site']);
 
@@ -129,5 +126,66 @@ describe('a tracker is constructed knowing its site', () => {
 
         expect(window.OWATracker.getOption('cookie_domain')).toBe('.declared.example');
         expect(window.OWATracker.getOption('cookie_domain_set')).toBe(true);
+    });
+
+    /*
+     * The bundle queues its setCookieDomain ahead of the page's commands; the
+     * page's declaration wins, at construction and after it.
+     */
+    test('with the bundle\'s and the page\'s setCookieDomain, the page\'s applies throughout', () => {
+        const seen = [];
+        const original = OWATracker.prototype.setCookieDomain;
+        OWATracker.prototype.setCookieDomain = function (domain) {
+            seen.push(domain);
+            return original.call(this, domain);
+        };
+
+        try {
+            const q = new CommandQueue();
+            q.loadCmds([
+                ['setSiteId', 'domain-site'],
+                ['setCookieDomain', 'bundle.example'],
+                ['setOption', 'features', []],
+                ['setCookieDomain', 'page.example'],
+                ['trackPageView'],
+            ]);
+            q.process();
+
+            expect(seen).not.toContain('bundle.example');
+            expect(window.OWATracker.getOption('cookie_domain')).toBe('.page.example');
+        } finally {
+            OWATracker.prototype.setCookieDomain = original;
+        }
+    });
+
+    test('a setCookieDomain pushed after load still applies', () => {
+        const q = new CommandQueue();
+        q.loadCmds([['setSiteId', 'domain-site'], ['setCookieDomain', 'first.example']]);
+        q.process();
+
+        q.push(['setCookieDomain', 'later.example']);
+
+        expect(window.OWATracker.getOption('cookie_domain')).toBe('.later.example');
+    });
+
+    test('a setCookieDomain that is not a string is ignored and the tracker still tracks', () => {
+        const sent = [];
+        const OrigImage = global.Image;
+        global.Image = class { set src(v) { sent.push(String(v)); } };
+
+        try {
+            const q = new CommandQueue();
+            q.loadCmds([
+                ['setSiteId', 'domain-site'],
+                ['setCookieDomain', 5],
+                ['trackPageView'],
+            ]);
+            q.process();
+
+            expect(window.OWATracker.getOption('cookie_domain')).toBe('.site.example');
+            expect(sent.filter((u) => /[?&]e_t=page_view/.test(u))).toHaveLength(1);
+        } finally {
+            global.Image = OrigImage;
+        }
     });
 });

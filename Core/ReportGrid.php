@@ -1,20 +1,6 @@
 <?php
 namespace OWA\Core;
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-
 /**
  * Where a report's widgets sit.
  *
@@ -34,11 +20,6 @@ namespace OWA\Core;
  * resized to match. The symptom appears far from the cause -- one bad number in
  * one definition, and a different report's chart is the wrong size. So an
  * over-wide span becomes full-bleed instead, which is what the author meant.
- *
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
  */
 class ReportGrid {
 
@@ -67,7 +48,7 @@ class ReportGrid {
      * and a card that had to declare its own width could be authored at full
      * width, which is the layout it exists to avoid.
      */
-    const DEFAULT_COLSPANS = array(
+    const DEFAULT_COLSPANS = [
         'grid-card' => 3,
 
         /*
@@ -78,12 +59,12 @@ class ReportGrid {
          * the type exists for.
          */
         'trend-card' => 6,
-    );
+    ];
 
     /**
      * The width a widget of this type gets when it names none.
      *
-     * @param array $widget
+     * @param array<string, mixed> $widget a widget definition: type, colspan, rowspan and its own keys, any type
      * @return int
      */
     public static function defaultColspan( $widget ) {
@@ -103,7 +84,7 @@ class ReportGrid {
      * Absent means whatever the TYPE defaults to -- full width for most, a
      * quarter for a grid-card. See DEFAULT_COLSPANS.
      *
-     * @param array $widget
+     * @param array<string, mixed> $widget a widget definition: type, colspan, rowspan and its own keys, any type
      * @return int between 1 and COLUMNS
      */
     public static function colspan( $widget ) {
@@ -133,7 +114,7 @@ class ReportGrid {
     /**
      * The row span a widget actually gets.
      *
-     * @param array $widget
+     * @param array<string, mixed> $widget a widget definition: type, colspan, rowspan and its own keys, any type
      * @return int between 1 and MAX_ROWSPAN
      */
     public static function rowspan( $widget ) {
@@ -156,31 +137,14 @@ class ReportGrid {
     }
 
     /**
-     * Whether a widget was asked to be wider than the grid.
-     *
-     * Kept separate from colspan() so the caller can say so -- a definition
-     * asking for 16 of 12 columns is a mistake worth reporting, even though
-     * rendering it as full width is the right recovery.
-     *
-     * @param array $widget
-     * @return bool
-     */
-    public static function isOverWide( $widget ) {
-
-        $widget = (array) $widget;
-
-        return isset( $widget['colspan'] ) && (int) $widget['colspan'] > self::COLUMNS;
-    }
-
-    /**
      * The class attribute for one widget's grid cell.
      *
-     * @param array $widget
+     * @param array<string, mixed> $widget a widget definition: type, colspan, rowspan and its own keys, any type
      * @return string
      */
     public static function classesFor( $widget ) {
 
-        $classes = array( 'owa_reportGridItem' );
+        $classes = [ 'owa_reportGridItem' ];
 
         /*
          * The widget's TYPE, as a class.
@@ -231,7 +195,7 @@ class ReportGrid {
      */
     public static function spanClasses() {
 
-        $classes = array();
+        $classes = [];
 
         for ( $i = 1; $i <= self::COLUMNS; $i++ ) {
 

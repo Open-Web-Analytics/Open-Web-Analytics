@@ -1,139 +1,103 @@
 <?php
 namespace OWA\Core;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Abstract Controller Class
  * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.0.0
+ *
+ * @phpstan-import-type SettingsEntry from \OWA\Core\Template
  */
 
 class Controller extends \OWA\Core\Base {
 
     /**
-     * Request Parameters passed in from caller
-     *
-     * @var array
+     * True for an action only code runs, through CoreAPI::performAction()
+     * from a handler or another controller, with the parameters it builds
+     * (an event, a user). A request naming it is answered as an unknown
+     * action (CoreAPI::handleRequest()).
      */
-    var $params = array();
+    const IN_PROCESS_ONLY = false;
 
     /**
-     * Controller Type
+     * Request Parameters passed in from caller
      *
-     * @var array
+     * @var array<mixed>
      */
-    var $type;
+    public $params = [];
 
     /**
      * Is the controller for an admin function
      *
      * @var boolean
      */
-    var $is_admin;
-
-    /** Whether this route takes an overlay token: only the routes an overlay reads. */
-    protected $accepts_overlay_token = false;
+    public $is_admin;
 
     /**
-     * Whether this controller runs only once owa-config.php has usable keys
-     * and salts (Settings::unusableSecretConstants()). The installer, which
-     * defines OWA_INSTALLING, and reset-secrets run without them.
-     */
-    protected $requires_secrets = true;
-
-    /**
-     * The priviledge level required to access this controller
+     * data validation control object, created by the first validation added
      *
-     * @var string
+     * @var \OWA\Module\Base\Classes\Validator|null
      */
-    var $priviledge_level;
-
-    /**
-     * data validation control object
-     *
-     * @var Object
-     */
-    var $v;
+    public $v;
 
     /**
      * Data container
      *
-     * @var Array
+     * @var array<mixed>
      */
-    var $data = array();
+    public $data = [];
 
     /**
      * Capability
      *
      * @var string
      */
-    var $capability;
-
-    /**
-     * Available Views
-     *
-     * @var Array
-     */
-    var $available_views = array();
+    public $capability;
 
     /**
      * Time period
      *
      * @var Object
      */
-    var $period;
+    public $period;
 
     /**
      * Dom id
      *
      * @var String
      */
-    var $dom_id;
+    public $dom_id;
+
+    /** @var mixed nothing sets it */
+    public $state;
 
     /**
-     * Flag for requiring authenciation before performing actions
+     * param()'s values, read on its first call.
      *
-     * @var Bool
+     * @var array<string, mixed>|null
      */
-    var $authenticate_user;
-
-    var $state;
+    private $param_values = null;
 
     /**
      * Flag for requiring nonce before performing write actions
      *
      * @var Bool
      */
-    var $is_nonce_required = false;
+    public $is_nonce_required = false;
+
+    /**
+     * The authentication methods this controller declares, or null for its
+     * class's default. See setAuthMethods() and acceptedAuthMethods().
+     *
+     * @var string[]|null
+     */
+    protected $auth_methods = null;
 
     /**
      * Constructor
      *
-     * @param array $params
+     * @param array<mixed> $params
      */
-    function __construct($params) {
+    public function __construct($params) {
 
         // call parent constructor to setup objects.
         parent::__construct();
@@ -141,9 +105,6 @@ class Controller extends \OWA\Core\Base {
         // set request params
         $this->params = $params;
         
-        // set param validators
-		$this->validate();
-		
         // set the default view method
         $this->setViewMethod('delegate');
 
@@ -152,149 +113,317 @@ class Controller extends \OWA\Core\Base {
     }
     
     /**
-	 * Abstract method for setting any controller configuration.
-	 * Fires after constructor but before doAction.
-	 *
-	 */
-    function init() {
-	    
-	    return false;
+     * Abstract method for setting any controller configuration.
+     * Fires after constructor but before doAction.
+     *
+     * @return mixed not read
+     */
+    public function init() {
+        
+        return false;
     }
     
     
     /**
-	 * Method used to set param validators by concrete class
-	 *
-	 */
-    function validate() {
-	    
-    }
-	
-    /**
-     * The keys and salts in owa-config.php this install cannot run on.
+     * The parameters this controller reads, declared: name => declaration, as
+     * Core\Params describes them. doAction() refuses a request whose value for
+     * one is not one it takes, after the capability and nonce checks and
+     * before validate() and action(). param() reads each as its type.
      *
-     * @return string[] constant names; none when no owa-config.php was read
+     * @return array<string, array<string, mixed>>
      */
-    protected function unusableSecrets() {
+    public static function params() {
 
-        if ( ! $this->c->isConfigFileLoaded() ) {
-
-            return [];
-        }
-
-        return \OWA\Module\Base\Classes\Settings::unusableSecretConstants();
+        return [];
     }
 
     /**
-     * The answer when owa-config.php has an unusable key or salt.
+     * A declared parameter's value, as its type (Core\Params::values()): its
+     * default when it was not given. Throws for a name params() does not
+     * declare.
      *
-     * The constants are named in the error log and on the command line; a web
-     * page or REST response only says the configuration needs attention.
-     *
-     * @param string[] $constants from Settings::unusableSecretConstants()
-     * @return array
+     * @param  string $name
+     * @return mixed
      */
-    function secretsAction( array $constants ) {
+    protected function param( $name ) {
 
-        $msg = $this->getMsg( 3313, [ 'message' => [ implode( ', ', $constants ) ] ] );
+        if ( $this->param_values === null ) {
 
-        \OWA\Core\CoreAPI::error( $msg['message'] );
-
-        $this->data = [];
-
-        switch ( $this->getMode() ) {
-
-            case 'cli':
-
-                $this->setView( 'base.genericCli' );
-                $this->set( 'msgs', $msg['message'] );
-
-                break;
-
-            case 'rest_api':
-
-                $this->setView( 'base.restApi' );
-                $this->set( 'error_msg', $this->getMsg( 3314 ) );
-                http_response_code( 500 );
-
-                break;
-
-            default:
-
-                $this->setView( 'base.error' );
-                $this->set( 'error_msg', $this->getMsgAsString( 3314 ) );
-                http_response_code( 500 );
+            $this->param_values = \OWA\Core\Params::values( static::params(), (array) $this->params );
         }
 
-        return $this->data;
+        if ( ! array_key_exists( $name, $this->param_values ) ) {
+
+            throw new \LogicException( sprintf( '%s reads %s, which its params() does not declare.', static::class, $name ) );
+        }
+
+        return $this->param_values[ $name ];
     }
 
-	function updateAction() {
-		
-		$error_msg = 'Cannot perform action. OWA Updates required.';
-	                
+    /**
+     * Whether params() declares the name.
+     *
+     * @param  string $name
+     * @return bool
+     */
+    protected function declaresParam( $name ) {
+
+        return array_key_exists( (string) $name, \OWA\Core\Params::declarations( static::params() ) );
+    }
+
+    /**
+     * A request parameter as code shared by a screen and its REST route reads
+     * it: param()'s typed value when this controller declares params(), else
+     * getParam()'s. A screen declares none; its REST route declares every
+     * parameter it reads.
+     *
+     * @param  string $name
+     * @return mixed
+     */
+    protected function input( $name ) {
+
+        return static::params() ? $this->param( $name ) : $this->getParam( $name );
+    }
+
+    /**
+     * The parameters every REST request carries, accepted on every route not
+     * yet on Controller\Rest: the route (module, version, do, or rest_params,
+     * which CoreAPI resolves to rest_route). Controller\Rest takes
+     * Rest::ROUTE_PARAMS.
+     */
+    const REST_REQUEST_PARAMS = [ 'module', 'version', 'do', 'rest_params', 'rest_route' ];
+
+    /**
+     * Parameters a REST route accepts and does not read: name => what sends
+     * them. None unless the route says so.
+     *
+     * @return array<string, string>
+     */
+    public static function passThroughParams() {
+
+        return [];
+    }
+
+    /**
+     * Why a REST request's parameters are refused (strictParamProblems()): a
+     * route that is not yet on Controller\Rest also takes the
+     * REST_REQUEST_PARAMS and what it passes through (passThroughParams()).
+     *
+     * @param  array<mixed> $params
+     * @return array<string, string>
+     */
+    public static function restParamProblems( array $params ) {
+
+        return static::strictParamProblems( $params,
+            array_merge( self::REST_REQUEST_PARAMS, array_keys( static::passThroughParams() ) ) );
+    }
+
+    /**
+     * Why a request's parameters are refused: name => message. A parameter
+     * that is neither declared (params()) nor one of $transport, the names
+     * every request to this kind of controller carries, is refused, naming
+     * those it takes. Then each declared one is checked
+     * (Core\Params::problems()). A null or false value is one a controller
+     * set itself, not one the request carried.
+     *
+     * @param  array<mixed> $params
+     * @param  list<string> $transport
+     * @return array<string, string>
+     */
+    public static function strictParamProblems( array $params, array $transport ) {
+
+        $given    = array_filter( $params, static fn ( $v ) => $v !== null && $v !== false );
+        $declared = array_keys( \OWA\Core\Params::declarations( static::params() ) );
+        $accepted = array_merge( $declared, $transport );
+        $problems = [];
+
+        foreach ( array_keys( $given ) as $name ) {
+
+            if ( in_array( (string) $name, $accepted, true ) ) {
+
+                continue;
+            }
+
+            $problems[ (string) $name ] = $declared
+                ? sprintf( \OWA\Core\CoreAPI::t( '%1$s is not a parameter of this route. It takes: %2$s.' ), $name, implode( ', ', $declared ) )
+                : sprintf( \OWA\Core\CoreAPI::t( '%s is not a parameter of this route, which takes none.' ), $name );
+        }
+
+        return $problems + \OWA\Core\Params::problems( static::params(), $given );
+    }
+
+    /**
+     * Why this request's parameters are refused (doAction()): name => message.
+     * A route not yet on Controller\Rest is held to restParamProblems(); any
+     * other controller checks only the parameters it declares. Controller\Rest
+     * and Controller\Ajax refuse every parameter they do not declare.
+     *
+     * @return array<string, string>
+     */
+    protected function paramProblems() {
+
+        return $this->servesRestRoute()
+            ? static::restParamProblems( (array) $this->params )
+            : \OWA\Core\Params::problems( static::params(), (array) $this->params );
+    }
+
+    /**
+     * The answer refusing the request for its transport -- its method, its
+     * Content-Type, its body -- or null to go on. doAction() asks once the
+     * user is signed in and before the parameters are checked. None here;
+     * Controller\Rest and Controller\Ajax refuse.
+     *
+     * @return mixed
+     */
+    protected function transportRefusal() {
+
+        return null;
+    }
+
+    /**
+     * Whether this controller answers the REST request: the route's (CoreAPI
+     * passes it rest_route), or one of a registered route's class. A
+     * controller code runs in process during a REST request, such as an
+     * event handler's, is not, and is not held to REST's parameter rules.
+     *
+     * Read for the routes not yet on Controller\Rest, which are held to
+     * restParamProblems().
+     *
+     * @return bool
+     */
+    protected function servesRestRoute() {
+
+        if ( ! \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            return false;
+        }
+
+        if ( array_key_exists( 'rest_route', (array) $this->params ) ) {
+
+            return true;
+        }
+
+        foreach ( (array) \OWA\Core\CoreAPI::serviceSingleton()->restApiRoutes as $versions ) {
+
+            foreach ( (array) $versions as $routes ) {
+
+                foreach ( (array) $routes as $methods ) {
+
+                    foreach ( (array) $methods as $route ) {
+
+                        if ( is_a( $this, (string) ( $route['class_name'] ?? '' ) ) ) {
+
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * doAction()'s answer when a declared parameter is refused: the problems
+     * as validation_errors, then errorAction(). A REST request is answered
+     * with a 400 instead.
+     *
+     * @param  array<string, string> $problems name => message
+     * @return mixed
+     */
+    protected function paramsRefused( array $problems ) {
+
+        $this->set( 'validation_errors', $problems );
+
+        if ( $this->servesRestRoute() ) {
+
+            $this->set( 'error_msg', [
+                'headline' => \OWA\Core\CoreAPI::t( 'Bad request.' ),
+                'msg'      => \OWA\Core\CoreAPI::t( 'A parameter is not one this route takes.' ),
+            ] );
+            $this->restResponse( 400 );
+
+            return $this->data;
+        }
+
+        $result = $this->errorAction();
+
+        return ! empty( $result ) ? $result : $this->data;
+    }
+
+    /**
+     * Registers the param validators. doAction() calls it once the capability
+     * and nonce checks have passed, so it runs only for an authorised caller.
+     *
+     * @return void
+     */
+    public function validate() {
+        
+    }
+    
+    /**
+     * The answer while updates are pending: an error for the CLI, a 503 for
+     * the REST API, a redirect to the updates screen for the web app.
+     *
+     * @return mixed this controller's data
+     */
+    public function updateAction() {
+        
+        $error_msg = \OWA\Core\CoreAPI::t( 'Cannot perform action. OWA Updates required.' );
+                    
         \OWA\Core\CoreAPI::debug( $error_msg );
         
         switch ( $this->getMode() ) {
             
-            case 'cli':
-            	
-            	$this->set('error_msg', $error_msg );
-            	$this->setView('base.genericCli');
-            	$this->set( 'msgs', $error_msg );
-            	
-            	break;
-            	
-            case 'web_app':
-            	
-            	// reset data
-            	$this->data = array();
-            	//redirect browser to update page
-            	$this->setRedirectAction( 'base.updates' );
+            case \OWA\Core\RequestType::CLI:
+                
+                $this->set('error_msg', $error_msg );
+                $this->setView('base.genericCli');
+                $this->set( 'msgs', $error_msg );
+                
+                break;
+                
+            case \OWA\Core\RequestType::REST:
+
+                $this->set('error_msg', $error_msg );
+                $this->restResponse( 503 );
+
+                break;
+
+            default:
+                
+                // reset data
+                $this->data = [];
+                //redirect browser to update page
+                $this->setRedirectAction( 'base.updates' );
                     
-            	break;
-            	
-            case 'rest_api':
-            
-            	$this->set('error_msg', $error_msg );
-            	$this->setView('base.restApi');
-            
-            	break;
+                break;
         }
         
         return $this->data;
-	}
+    }
     /**
      * Handles request from caller
      *
+     * @return mixed this controller's data, or the non-empty answer of the
+     *               action, its error action or a refusal
      */
-    function doAction() {
+    public function doAction() {
 
         \OWA\Core\CoreAPI::debug('Performing Action: '.get_class($this));
 
-        // Before authentication, which the keys and salts sign.
-        if ( $this->requires_secrets && ! defined( 'OWA_INSTALLING' ) ) {
-
-            $unusable = $this->unusableSecrets();
-
-            if ( $unusable ) {
-
-                return $this->secretsAction( $unusable );
-            }
-        }
-
         // check if the schema needs to be updated and force the update
         // not sure this should go here...
-        if ($this->is_admin === true) {
+        if ($this->is_admin === true && $this->needsCurrentSchema()) {
             // do not intercept if its the updatesApply action or a re-install else updates will never apply
             $do = $this->getParam('do');
             
             if ($do != 'base.updatesApply' && !defined('OWA_INSTALLING') && !defined('OWA_UPDATING')) {
 
-                if ( \OWA\Core\CoreAPI::isUpdateRequired() ) {
-	            	
-	            	return $this->updateAction();
-	            }
+                if ( $this->pendingUpdateStopsAction() ) {
+
+                    return $this->updateAction();
+                }
             }
         }
        
@@ -303,48 +432,46 @@ class Controller extends \OWA\Core\Base {
             
             return $this->data;
         }
-		
+        
         /* Check validity of nonce */
         
         // certain web app controllers require nonce verification
-        if ( \OWA\Core\CoreAPI::getSetting( 'base', 'request_mode' ) === 'web_app' ) {
-	        
-	        if ($this->is_nonce_required == true) {
-		        
-	            $nonce = $this->getParam('nonce');
-	
-	            if (!$nonce || !$this->verifyNonce($nonce)) {
-	                $this->e->debug('Nonce is not valid.');
-	                return $this->finishActionCall($this->nonceFailedAction());
-	            }
-	        }
-		}
-        
-        // if the rest api is originating within the web app then we always need to check for a nonce
-        // The only way to tell if that's the case is to check if the request was auth'd using "cookies"
-        if ( \OWA\Core\CoreAPI::getSetting( 'base', 'request_mode' ) === 'rest_api' ) {
+        if ( \OWA\Core\RequestType::isWebApp() ) {
             
-            $auth = \OWA\Core\Auth::get_instance();
-            
-            if ( $auth->getAuthMethod() === 'cookies' ) {
+            if ($this->is_nonce_required == true) {
                 
                 $nonce = $this->getParam('nonce');
-                \OWA\Core\CoreAPI::debug( "REST API Nonce: $nonce");
-                \OWA\Core\CoreAPI::debug( $this->get('version') . $this->get('module') . $this->get('do') );
-                if ( ! $nonce || ! $this->verifyNonce( $nonce, $this->get('version') . $this->get('module') . $this->get('do') ) ) {
-                
-                    $this->e->debug('Nonce is missing or invalid.');
-                    return $this->finishActionCall($this->notAuthenticatedAction());
+    
+                if (!$nonce || !$this->verifyNonce($nonce)) {
+                    \OWA\Core\CoreAPI::debug('Nonce is not valid.');
+                    return $this->refused($this->nonceFailedAction());
                 }
             }
         }
         
+        // What the transport refuses: the method, the body (Controller\Rest, Controller\Ajax).
+        $refusal = $this->transportRefusal();
+
+        if ( $refusal !== null ) {
+
+            return $this->refused( $refusal );
+        }
+
+        // The declared parameters (params()), each refused here when its value is not one it takes.
+        $problems = $this->paramProblems();
+
+        if ( $problems ) {
+
+            return $this->paramsRefused( $problems );
+        }
+
+        // set param validators
+        $this->validate();
+
         // TODO: These sets need to be removed and added to pre(), action() or post() methods
         // in various concrete controller classes as they screw up things when
         // redirecting from one controller to another.
 
-        // set auth status for downstream views
-        //$this->set('auth_status', true);
         //set request params
         $this->set('params', $this->params);
         // set site_id
@@ -355,12 +482,11 @@ class Controller extends \OWA\Core\Base {
          * that redirected here, so it belongs to THAT action -- not to whatever
          * the user does next from the same URL.
          *
-         * Carrying it onto a POST showed two contradictory messages at once.
-         * A completed password reset redirects to
+         * Carried onto a POST it would show two contradictory messages: a
+         * completed password reset redirects to
          * '...do=base.loginForm&status_code=3006', the login form posts back to
-         * the URL it was served from, and so a failed login rendered "your
-         * password has been changed" beside "login failed" -- one describing the
-         * reset, one describing the login, with nothing to say which was which.
+         * the URL it was served from, and a failed login would render "your
+         * password has been changed" beside "login failed".
          *
          * A redirect always arrives as a GET, so every legitimate use still
          * works; a POST is a new action and reports its own outcome.
@@ -368,7 +494,7 @@ class Controller extends \OWA\Core\Base {
         if (array_key_exists('status_code', $this->params)
             && \OWA\Core\CoreAPI::serviceSingleton()->request->getRequestType() !== 'POST') {
 
-            $this->set('status_code', $this->getParam('status_code'));
+            $this->setStatusCode( $this->getParam('status_code') );
         }
 
         // get error msg from error code passed on the query string from a redirect.
@@ -383,34 +509,20 @@ class Controller extends \OWA\Core\Base {
     
             //check for errors
             if ($this->v->hasErrors === true) {
-                //print_r($this->v);
                 // if errors, do the errorAction instead of the normal action
                 $this->set('validation_errors', $this->getValidationErrorMsgs());
 
                 /*
-                 * WHAT errorAction() RETURNS IS USED, not discarded.
+                 * WHAT errorAction() RETURNS IS USED, not discarded, as the success path
+                 * below hands back whatever action() returns. A controller that answers a
+                 * refusal by DELEGATING -- building another controller and returning its
+                 * doAction() -- has that answer rendered, not this controller's own data,
+                 * which for a write that redirects on success names no view at all.
                  *
-                 * This called errorAction() for its side effects and then
-                 * returned $this->data regardless, while the success path below
-                 * hands back whatever action() returns. So a controller that
-                 * answers a refusal by DELEGATING -- building another
-                 * controller and returning its doAction() -- had that answer
-                 * thrown away, and the caller rendered this controller's own
-                 * data, which for a write that redirects on success names no
-                 * view at all. The result was a blank page:
-                 * base.customReportSave did exactly this for a missing report
-                 * name, every time.
-                 *
-                 * Only the return value changes. success() is NOT called here,
-                 * unlike finishActionCall(): most controllers override it to
-                 * set the view for the SUCCESS case, and running it now would
-                 * overwrite whatever errorAction() just set. post() is not
-                 * called either -- ReportController overrides it and returns
-                 * $this->data from errorAction(), so calling it would add a
-                 * side effect to a path that has never had one.
-                 *
-                 * Every errorAction() that returns nothing therefore behaves
-                 * exactly as before.
+                 * success() is NOT called here, unlike finishActionCall(): most controllers
+                 * override it to set the view for the SUCCESS case, and running it now would
+                 * overwrite whatever errorAction() just set. post() is not called either --
+                 * ReportController overrides it and returns $this->data from errorAction().
                  */
                 $error_result = $this->errorAction();
 
@@ -431,8 +543,44 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * Hands this request to another controller and answers with its answer.
+     * The status and the headers set so far are dropped first, so the other
+     * controller's response carries none of this one's; the cookies stay.
+     * An action run in process (CoreAPI::performAction() from a handler, a
+     * mail) does not answer the request and drops nothing.
+     *
+     * @param  Controller $target
+     * @return mixed the target's doAction() answer
+     */
+    public static function forwardTo( Controller $target ) {
+
+        \OWA\Core\Response::current()->resetToBaseline();
+
+        return $target->doAction();
+    }
+
+    /**
+     * Answers a request the controller declined to act on.
+     *
+     * success() is NOT called. Controllers override it to describe the outcome
+     * of an action that ran -- base.usersAdd redirects to the user list with
+     * "User added", a REST create answers 201 -- so routing a refused nonce
+     * through finishActionCall() would report a write that never happened, and
+     * replace the refusal's own view and status code. post() is skipped for
+     * the same reason the validation-error path skips it.
+     *
+     * @param mixed $handlerResult what the refusal handler returned
+     * @return mixed
+     */
+    protected function refused( $handlerResult ) {
+
+        return ! empty( $handlerResult ) ? $handlerResult : $this->data;
+    }
+
+    /**
      * Checks for the action result, calls the post method and returns correct result
      * Usage return $this->finishActionCall($this->action()))
+     * @param mixed $actionResult what action() returned
      * @return mixed
      */
     protected function finishActionCall($actionResult) {
@@ -443,19 +591,43 @@ class Controller extends \OWA\Core\Base {
             $this->post();
             return $actionResult;
         } else {
-	        // set output realted params like view, etc.
-	        $this->success();
+            // set output realted params like view, etc.
+            $this->success();
             $this->post();
             return $this->data;
         }
     }
     
     /**
-	 * set output realted params like view, etc.
-	 * called after action because older style controllers might set these details within action()
-	 */
-    function success() {
-	    
+     * set output realted params like view, etc.
+     * called after action because older style controllers might set these details within action()
+     *
+     * @return mixed not read
+     */
+    public function success() {
+        
+    }
+
+    /**
+     * The controller's work, run by doAction() once every check has passed.
+     * The default does nothing.
+     *
+     * @return mixed a non-empty answer is doAction()'s
+     */
+    public function action() {
+
+    }
+
+    /**
+     * Runs in place of action() when validation fails. A non-empty return is
+     * doAction()'s answer. The default shows the validation messages on the
+     * error page.
+     *
+     * @return mixed a non-empty answer is doAction()'s
+     */
+    public function errorAction() {
+
+        $this->setView( 'base.error' );
     }
 
     /**
@@ -467,44 +639,69 @@ class Controller extends \OWA\Core\Base {
      */
      
     // second conditional is needed to force an authentication even when capability is added to "everyone" role.
-    // ideally this auth check should happen earlier by I believe there is a race condtion so this might be the
-    // earliest it can happen. The u and p params will only be present if the user has logged in.
+    /**
+     * Sign the user in when $capability needs a user, then check this
+     * controller's own capability (isCurrentUserCapable(), which asks
+     * getRequiredCapability()), not $capability. Report::renderCustom() passes
+     * view_reports only to require sign-in; the report it draws checks
+     * view_reports on its Property.
+     *
+     * The u and p params are present only once the user has signed in. A
+     * REST request's are not read (Auth::requestTakes()).
+     *
+     * @param  string|null $capability
+     * @return bool
+     */
     protected function checkCapabilityAndAuthenticateUser($capability) {
         $needs_user = ! empty( $capability ) && ! \OWA\Core\CoreAPI::isEveryoneCapable( $capability );
 
-        if ( $needs_user || ( \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p') ) ) {
+        $carries_session = \OWA\Core\Auth::requestTakes( 'cookies' )
+            && \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p');
+
+        if ( $needs_user || $carries_session ) {
             /* PERFORM AUTHENTICATION */
             $auth = \OWA\Core\Auth::get_instance();
             if (!\OWA\Core\CoreAPI::isCurrentUserAuthenticated()) {
-                $status = $auth->authenticateUser( $this->accepts_overlay_token );
+                $status = $auth->authenticateUser( $this->acceptedAuthMethods() );
                 if ($status['auth_status'] != true) {
 
                     /*
                      * A session cookie that no longer signs anyone in, on a
-                     * screen anyone may open. Refusing it sent the browser to
-                     * the login form, which is such a screen, so the form
-                     * refused it again and redirected to itself until the URL
-                     * was too long to serve. The cookie is cleared and the
-                     * request goes on signed out.
+                     * screen anyone may open. Refusing it would send the browser
+                     * to the login form, which is such a screen, in a redirect
+                     * loop. The cookie is cleared and the request goes on signed
+                     * out.
                      */
                     if ( ! $needs_user ) {
-                        $auth->deleteCredentials();
+                        if ( ! $auth->refusedLegacyApiKey() ) {
+                            $auth->deleteCredentials();
+                        }
                         return true;
                     }
 
                     $this->notAuthenticatedAction();
                     return false;
                 }
+            } elseif ( $auth->getAuthMethod()
+                       && ( ! \OWA\Core\Auth::requestTakes( $auth->getAuthMethod() )
+                            || ( $this->acceptedAuthMethods() !== null
+                                 && ! in_array( $auth->getAuthMethod(), $this->acceptedAuthMethods(), true ) ) ) ) {
+                /*
+                 * Signed in earlier in this request by a credential this
+                 * request or this controller does not accept. A user signed
+                 * in with no method was put there by code in this process --
+                 * the CLI, a module's auth_status filter, a host embedding
+                 * OWA -- not by anything the request carried, which is what
+                 * the list governs.
+                 */
+                $this->notAuthenticatedAction();
+                return false;
             }
 
             $currentUser = \OWA\Core\CoreAPI::getCurrentUser();
-            if (!$currentUser->isCapable($this->getRequiredCapability(),$this->getCurrentSiteId())) {
+            if ( ! $this->isCurrentUserCapable( $currentUser ) ) {
                 \OWA\Core\CoreAPI::debug('User does not have capability required by this controller.');
                 $this->authenticatedButNotCapableAction();
-                //needed?
-                //$this->set('go', urlencode(owa_lib::get_current_url()));
-                // needed? -- set auth status for downstream views
-                //$this->set('auth_status', true);
                 return false;
             }
 
@@ -512,34 +709,46 @@ class Controller extends \OWA\Core\Base {
         return true;
     }
 
-    // needed?
+    /**
+     * Whether the user's role holds this controller's capability. A
+     * controller whose request is about a Property also checks the user's
+     * access to it (PropertyScopedAccess).
+     *
+     * @param  \OWA\Module\Base\Classes\ServiceUser $currentUser
+     * @return bool
+     */
+    protected function isCurrentUserCapable( $currentUser ) {
+
+        return (bool) $currentUser->isCapable( $this->getRequiredCapability() );
+    }
+
+    /**
+     * needed?
+     *
+     * @param  string $capability
+     * @return bool
+     */
     protected function isEveryoneCapable($capability) {
 
         return \OWA\Core\CoreAPI::isEveryoneCapable( $capability );
     }
 
-    function logEvent($event_type, $properties) {
+    /**
+     * @return void
+     */
+    public function createValidator() {
 
-        $ed = \OWA\Core\CoreAPI::getEventDispatch();
-
-        if (!is_a($properties, \OWA\Module\Base\Classes\Event::class)) {
-
-            $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
-            $event->setProperties($properties);
-            $event->setEventType($event_type);
-        } else {
-            $event = $properties;
-        }
-
-        return $ed->notify( $event );
+        $this->v = new \OWA\Module\Base\Classes\Validator();
     }
 
-    function createValidator() {
-
-        $this->v = \OWA\Core\CoreAPI::supportClassFactory('base', 'validator');
-    }
-
-    function addValidation($name, $value, $validation, $conf = array()) {
+    /**
+     * @param  string               $name
+     * @param  mixed                $value
+     * @param  string               $validation a validator, as CoreAPI::validationFactory() takes it
+     * @param  array<string, mixed> $conf
+     * @return null
+     */
+    public function addValidation($name, $value, $validation, $conf = []) {
 
         if ( empty( $this->v ) ) {
 
@@ -550,7 +759,25 @@ class Controller extends \OWA\Core\Base {
 
     }
 
-    function setValidation($name, $obj) {
+    /**
+     * Fails validation of this field with this message: a required check of
+     * an empty value, which always fails.
+     *
+     * @param  string $name
+     * @param  string $msg
+     * @return null
+     */
+    public function addValidationError( $name, $msg ) {
+
+        return $this->addValidation( $name, '', 'required', [ 'errorMsg' => $msg ] );
+    }
+
+    /**
+     * @param  string                    $name
+     * @param  \OWA\Core\Validation\Validation $obj
+     * @return null
+     */
+    public function setValidation($name, $obj) {
 
         if (empty($this->v)) {
             $this->createValidator();
@@ -559,79 +786,146 @@ class Controller extends \OWA\Core\Base {
         return $this->v->setValidation($name, $obj);
     }
 
-    function getValidationErrorMsgs() {
+    /**
+     * @return array<mixed>
+     */
+    public function getValidationErrorMsgs() {
 
         return $this->v->getErrorMsgs();
 
     }
 
-    function isAdmin() {
+    /**
+     * Whether this action refuses to run while updates are pending. On a
+     * server without a database (a collector) there is no schema version to
+     * read, so nothing does.
+     *
+     * @return bool
+     */
+    public function needsCurrentSchema() {
+
+        return \OWA\Core\ServerRole::current()->hasDatabase();
+    }
+
+    /**
+     * Whether a pending update stops this action. An admin screen stops for any
+     * pending update, so it shows the update notice. The CLI and the REST API
+     * stop only for a schema behind the code: an update pending only for a new
+     * tracker build (Base\Module::isUpToDate()) leaves the schema they need, so
+     * the scheduler, the queue drain and the REST API keep running.
+     *
+     * @return bool
+     */
+    protected function pendingUpdateStopsAction() {
+
+        if ( \OWA\Core\RequestType::isWebApp() ) {
+
+            return (bool) \OWA\Core\CoreAPI::isUpdateRequired();
+        }
+
+        return (bool) \OWA\Core\CoreAPI::isSchemaUpdateRequired();
+    }
+
+    /**
+     * @return true|void nothing when the controller is not an admin one
+     */
+    public function isAdmin() {
 
         if ($this->is_admin == true) {
             return true;
         }
     }
 
-    // depricated
-    function _setCapability($capability) {
-
-        $this->setRequiredCapability($capability);
-    }
-
-    function setRequiredCapability($capability) {
+    /**
+     * @param  string $capability
+     * @return void
+     */
+    public function setRequiredCapability($capability) {
 
         $this->capability = $capability;
     }
 
-    function getRequiredCapability() {
+    /**
+     * @return string
+     */
+    public function getRequiredCapability() {
 
         return $this->capability;
     }
 
-    function getParam($name) {
+    /**
+     * @param  string $name
+     * @return mixed nothing when the request has no such param
+     */
+    public function getParam($name) {
 
         if (array_key_exists($name, $this->params)) {
             return $this->params[$name];
         }
     }
 
-    function setParam($name, $value) {
+    /**
+     * @param  string $name
+     * @param  mixed  $value
+     * @return void
+     */
+    public function setParam($name, $value) {
 
         $this->params[$name] = $value;
+        $this->param_values  = null;
     }
 
-    function isParam($name) {
+    /**
+     * @param  string $name
+     * @return true|void nothing when the request has no such param
+     */
+    public function isParam($name) {
 
         if (array_key_exists($name, $this->params)) {
             return true;
         }
     }
 
-    function get($name) {
+    /**
+     * @param  string $name
+     * @return mixed getParam()'s
+     */
+    public function get($name) {
 
         return $this->getParam($name);
     }
 
-    function getAllParams() {
-
-        return $this->params;
-    }
-
-    function pre() {
+    /**
+     * Runs before action(), once every check has passed.
+     *
+     * @return mixed not read
+     */
+    public function pre() {
 
         return false;
     }
 
-    function post() {
+    /**
+     * Runs after action(), and after success() when action() answered nothing.
+     *
+     * @return mixed not read
+     */
+    public function post() {
         return false;
     }
 
-    function getPeriod() {
+    /**
+     * @return Object|null null until setPeriod()
+     */
+    public function getPeriod() {
 
         return $this->period;
     }
 
-    function setPeriod() {
+    /**
+     * @return void
+     */
+    public function setPeriod() {
         // set period
 
         $period = $this->makeTimePeriod($this->getParam('period'), $this->params);
@@ -641,178 +935,238 @@ class Controller extends \OWA\Core\Base {
         $this->data['params'] = array_merge($this->data['params'], $period->getPeriodProperties());
     }
 
-    function makeTimePeriod($time_period, $params = array()) {
+    /**
+     * @param  string               $time_period
+     * @param  array<string, mixed> $params
+     * @return \OWA\Module\Base\Classes\TimePeriod
+     */
+    public function makeTimePeriod($time_period, $params = []) {
 
         return \OWA\Core\CoreAPI::makeTimePeriod($time_period, $params);
     }
 
-    function setTimePeriod($period) {
 
-        $this->period = $period;
-        $this->set('period', $this->getPeriod());
-        //$this->data['params'] = array_merge($this->data['params'], $period->getPeriodProperties());
-    }
-
-
-    function setView($view) {
+    /**
+     * The view that renders the page.
+     *
+     * A view whose module ships no View class for it is the template declared
+     * here (View::renderDeclaredTemplate()):
+     *
+     *   template  the file, from the view's module's templates
+     *   vars      what the template reads: the name of one of this
+     *             controller's values, or name => value
+     *   wrapper   the page template, when not the report_wrapper setting's
+     *   title     the page's <title>
+     *
+     * @param string $view     <module>.<view>
+     * @param array<string, mixed> $declared as above, or nothing for a View class
+     * @return void
+     */
+    public function setView($view, array $declared = []) {
 
         $this->data['view'] = $view;
+        $this->declareTemplate( $view, $declared );
     }
 
-    function setSubview($subview) {
+    /**
+     * Answers a REST request with the base.restApi view and this status code.
+     * The response's data is what this controller set under $key, read when
+     * the view renders (false when nothing was); with no key it has none.
+     *
+     * @param  int    $status
+     * @param  string $key
+     * @return void
+     */
+    protected function restResponse( $status, $key = '' ) {
+
+        \OWA\Core\Response::current()->setStatus( $status );
+        $this->setView( 'base.restApi' );
+
+        if ( $key !== '' ) {
+
+            $this->set( 'response_key', $key );
+        }
+    }
+
+    /**
+     * The screen inside the page's view, declared as setView() declares a page:
+     * template and vars. A subview has no wrapper or title of its own; the
+     * page's are the outer view's.
+     *
+     * @param string $subview  <module>.<view>
+     * @param array<string, mixed> $declared template and vars, or nothing for a View class
+     * @return void
+     */
+    public function setSubview($subview, array $declared = []) {
 
         $this->data['subview'] = $subview;
-
+        $this->declareTemplate( $subview, $declared );
     }
 
-    function setViewMethod($method = 'delegate') {
+    /**
+     * @param  string               $view     <module>.<view>
+     * @param  array<string, mixed> $declared
+     * @return void
+     */
+    private function declareTemplate( $view, array $declared ) {
+
+        if ( $declared ) {
+
+            $this->data['templates'][ $view ] = $declared;
+        }
+    }
+
+    /**
+     * @param  string $method delegate, or redirect
+     * @return void
+     */
+    public function setViewMethod($method = 'delegate') {
 
         $this->data['view_method'] = $method;
 
     }
 
-    function setRedirectAction($do) {
+    /**
+     * What is being looked at, as the request says it: the report link state
+     * (View::LINK_STATE_KEYS) without siteId. A settings screen keeps these in
+     * its links and every redirect carries them, so leaving the reports for
+     * Settings and coming back changes neither. Not siteId, which names a
+     * Profile: one a save may have just deleted.
+     *
+     * @return string[]
+     */
+    public static function reportState() {
+
+        return array_values( array_diff( \OWA\Core\View::LINK_STATE_KEYS, [ 'siteId' ] ) );
+    }
+
+    /**
+     * @param  string $do the action to redirect to
+     * @return void
+     */
+    public function setRedirectAction($do) {
 
         $this->set('view_method', 'redirect');
         $this->set('do', $do);
-		
-		$new_data = [
-			
-			'do' 			=> $do,
-			'view_method'	=> 'redirect'
-		];
-		
-/*
-		if ( array_key_exists('status_code', $this->data) && ! empty($this->data['status_code'] ) ) {
-			
-			$new_data['status_code'] = $this->data['status_code'];
-		}
-		
-		if ( array_key_exists('error_code', $this->data) && ! empty($this->data['error_code'] ) ) {
-			
-			$new_data['error_code'] = $this->data['error_code'];
-		}
-*/
-		
-		foreach ($this->data as $k => $param) {
-			
-			// && , not || . An array satisfies ! is_object and an object
-			// satisfies ! is_array, so with || every value passed and the
-			// filter copied exactly what it was written to hold back.
-			if ( ! is_array( $param ) && ! is_object( $param ) ) {
-				
-				$new_data[$k] = $param;
-			}
-		}
-		\OWA\Core\CoreAPI::debug('setredirectAction');
-		\OWA\Core\CoreAPI::debug( 'Redirect data: ' . implode( ', ', array_keys( (array) $new_data ) ) );
-		$this->data = $new_data;		
+        
+        $new_data = [
+            
+            'do'            => $do,
+            'view_method'   => 'redirect'
+        ];
+        
+        foreach ($this->data as $k => $param) {
+            
+            // && , not || . An array satisfies ! is_object and an object
+            // satisfies ! is_array, so with || every value passed and the
+            // filter copied exactly what it was written to hold back.
+            if ( ! is_array( $param ) && ! is_object( $param ) ) {
+                
+                $new_data[$k] = $param;
+            }
+        }
 
-        // need to remove these unsets once they are no longer set in the main doAction method
+        /*
+         * What is being looked at goes with every redirect -- the Property and
+         * the period -- so a save lands on the screen it came from with the
+         * same ones, an install-wide setting's included. A controller that
+         * names another Property, or none (one it has just deleted), sets
+         * propertyId itself.
+         */
+        foreach ( self::reportState() as $key ) {
+
+            if ( ! array_key_exists( $key, $new_data ) && (string) $this->getParam( $key ) !== '' ) {
+
+                $new_data[ $key ] = (string) $this->getParam( $key );
+            }
+        }
+
+        \OWA\Core\CoreAPI::debug( 'setRedirectAction', $new_data );
+        $this->data = $new_data;
+
+        // doAction() sets params; a redirect carries none.
         if (array_key_exists('params', $this->data)) {
             unset($this->data['params']);
         }
 
     }
 
-    function setPagination($pagination, $name = 'pagination') {
-
-        $this->data[$name] = $pagination;
-
-    }
-
-    function set($name, $value) {
+    /**
+     * @param  string $name
+     * @param  mixed  $value
+     * @return void
+     */
+    public function set($name, $value) {
 
         $this->data[$name] = $value;
     }
-	
-	/**
-	 * Sets the type of controler
-	 * @depricated
-	 * @todo remove this
-	 */
-    function setControllerType($string) {
-
-        $this->type = $string;
-
-    }
     
+    
+    /**
+     * This request's type (Core\RequestType).
+     *
+     * @return string
+     */
     public function getMode() {
-	    
-	    return \OWA\Core\CoreAPI::getSetting( 'base', 'request_mode' );
-    }
-
-    function mergeParams($array) {
-
-        $this->params = array_merge($this->params, $array);
-
+        
+        return \OWA\Core\RequestType::current();
     }
 
     /**
-     * redirects borwser to a particular view
-     *
-     * @param string $action
-     * @param bool $pass_params
+     * @param  string   $url
+     * @param  string[] $also_hosts see Lib::resolveRedirectUrl()
+     * @return null
      */
-    function redirectBrowser($action, $pass_params = true) {
-
-        $control_params = array('view_method', 'auth_status');
-
-        $get = '';
-
-        $get .= \OWA\Core\CoreAPI::appNs().'do'.'='.$action.'&';
-
-        if ($pass_params === true) {
-
-            foreach ($this->data as $n => $v) {
-
-                if (!in_array($n, $control_params)) {
-
-                    $get .= \OWA\Core\CoreAPI::appNs().$n.'='.$v.'&';
-
-                }
-            }
-        }
-
-        $new_url = sprintf(\OWA\Core\CoreAPI::getSetting('base', 'link_template'), \OWA\Core\CoreAPI::getSetting('base', 'main_url'), $get);
-
-        return \OWA\Core\Lib::redirectBrowser($new_url);
-
-    }
-
-    /** @param string[] $also_hosts see Lib::resolveRedirectUrl() */
-    function redirectBrowserToUrl($url, array $also_hosts = array()) {
+    public function redirectBrowserToUrl($url, array $also_hosts = []) {
 
         return \OWA\Core\Lib::redirectBrowser($url, $also_hosts);
     }
 
-    function setStatusCode($code) {
+    /**
+     * @param  int|string $code a message code, as getMsg() takes it
+     * @return void
+     */
+    public function setStatusCode($code) {
 
         $this->data['status_code'] = $code;
     }
 
-    function setStatusMsg($msg) {
-
-        $this->data['status_message'] = $msg;
-    }
-
-    function setErrorMsg( $msg ) {
-
-        $this->set( 'error_msg', $msg );
-    }
-
-    function authenticatedButNotCapableAction($additionalMessage = '') {
+    /**
+     * The page for a signed-in user without the capability this one needs;
+     * a 403 for the REST API.
+     *
+     * What was refused goes in the banner's detail line, under the message.
+     * In the web UI the page keeps the menu, its report links of the first
+     * Profile the user may see, so there is a way on from it.
+     *
+     * @param  string $additionalMessage the detail line; what was refused when empty
+     * @return mixed nothing here; a subclass may answer doAction()'s refusal
+     */
+    public function authenticatedButNotCapableAction($additionalMessage = '') {
         if ( empty($additionalMessage) ) {
-            $siteIdMsg = $this->getCurrentSiteId();
-            if ( empty ($siteIdMsg) ) {
-                $siteIdMsg = 'No access to any site for the permission "'.$this->getRequiredCapability().'"';
-            }
-            $additionalMessage = $siteIdMsg;
+            $siteId = $this->getCurrentSiteId();
+            $additionalMessage = $siteId
+                ? sprintf( \OWA\Core\CoreAPI::t( 'Profile: %s' ), $siteId )
+                : sprintf( \OWA\Core\CoreAPI::t( 'No access to any Profile for the permission “%s”.' ), $this->getRequiredCapability() );
         }
         $msg = $this->getMsg(2003);
-        $msg['message'] .= $additionalMessage;
-        $this->setView('base.error');
+        $msg['detail'] = $additionalMessage;
         $this->set('error_msg', $msg);
+
+        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            $this->restResponse( 403 );
+
+            return;
+        }
+
+        $this->setView('base.error');
+
+        if ( \OWA\Core\RequestType::isWebApp() ) {
+            $navSite = (string) $this->resolveCurrentSiteId();
+            $this->set( 'nav_property_id', $navSite !== ''
+                ? (string) \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $navSite ) : '' );
+        }
     }
 
     /**
@@ -846,7 +1200,14 @@ class Controller extends \OWA\Core\Base {
             return '';
         }
 
-        if ( $referer === \OWA\Core\Lib::currentPublicUrl() ) {
+        /*
+         * A GET that names itself as its own referrer would link to itself. A
+         * POST is different: a form posting back to the URL it was rendered at
+         * has that URL as its referrer, and loading it again is exactly the way
+         * back.
+         */
+        if ( $referer === \OWA\Core\Lib::currentPublicUrl()
+                && strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) ) !== 'POST' ) {
 
             return '';
         }
@@ -865,11 +1226,9 @@ class Controller extends \OWA\Core\Base {
     /**
      * Answers a request whose nonce was missing or did not verify.
      *
-     * A nonce failure and a missing session are different conditions and were
-     * answered the same way -- with the login form. For someone who is already
-     * signed in that is untrue and unactionable: they re-enter credentials that
-     * were never the problem, which is what made the report on #979 read as an
-     * authentication failure rather than an expired token.
+     * A nonce failure and a missing session are different conditions. Answering
+     * a signed-in user with the login form would be untrue and unactionable:
+     * they would re-enter credentials that were never the problem.
      *
      * A nonce carries a time window and the user_id it was minted for, so it can
      * lapse for a perfectly valid session: a form left open too long, or one
@@ -878,126 +1237,194 @@ class Controller extends \OWA\Core\Base {
      * The action is deliberately not retried once a fresh nonce could be minted.
      * The nonce exists so that a state-changing request is one the user just
      * confirmed, and completing it on their behalf would defeat that.
+     *
+     * @return mixed notAuthenticatedAction()'s answer for a visitor not signed
+     *               in; nothing otherwise. A non-empty answer is doAction()'s
      */
-    function nonceFailedAction() {
+    public function nonceFailedAction() {
 
-		// Not signed in: the nonce is beside the point, credentials come first.
-		if ( ! \OWA\Core\CoreAPI::getCurrentUser()->isAuthenticated() ) {
+        // Not signed in: the nonce is beside the point, credentials come first.
+        if ( ! \OWA\Core\CoreAPI::getCurrentUser()->isAuthenticated() ) {
 
-			return $this->notAuthenticatedAction();
-		}
+            return $this->notAuthenticatedAction();
+        }
 
-		if (\OWA\Core\CoreAPI::getSetting('base', 'request_mode') === 'rest_api') {
+        if (\OWA\Core\RequestType::is( \OWA\Core\RequestType::REST )) {
 
-			$this->setView('base.restApi');
-			$this->set('error_msg', $this->getMsg(2005));
-			http_response_code(403);
+            $this->setView('base.restApi');
+            $this->set('error_msg', $this->getMsg(2005));
+            \OWA\Core\Response::current()->setStatus(403);
 
-		} else {
+        } else {
 
-			$this->setView('base.error');
+            $this->setView('base.error');
+            $this->set('error_msg', $this->getMsg(2005));
 
-			// generic_error.php echoes error_msg directly, so it has to be a
-			// string -- handing it the getMsg() array renders as "Array".
-			$msg = $this->getMsgAsString(2005);
-
-			// Telling someone to go back to where they started is only useful if
-			// they are given the way back. The screen that rendered the expired
-			// form is the referring page, and it will mint a fresh nonce.
-			$back = $this->getReferringPage();
-
-			if ( $back ) {
-
-				// $back is client-supplied and lands in an href, so it is escaped
-				// as an attribute rather than trusted the way a built URL is.
-				$msg .= sprintf(
-					' <a href="%s">Return to the previous screen</a>',
-					htmlspecialchars( $back, ENT_QUOTES, 'UTF-8' )
-				);
-			}
-
-			$this->set('error_msg', $msg);
-		}
+            /*
+             * Telling someone to go back to where they started is only useful if
+             * they are given the way back. The screen that rendered the expired
+             * form is the referring page, and it will mint a fresh nonce. Passed
+             * on its own, not inside the message: it is client-supplied, and the
+             * error page escapes it as an attribute.
+             */
+            $this->set('error_back_url', (string) $this->getReferringPage());
+        }
     }
 
-    function notAuthenticatedAction() {
-		
-		if (\OWA\Core\CoreAPI::getSetting('base', 'request_mode') === 'rest_api') {
-			
-			$this->setView('base.restApi');
-			$this->set('error_msg', ['headline'	=> 'Not authenticated.', 'msg' => 'Check API credentials or permissions for this user.'] );
-			http_response_code(401);	
-		} else {
-	        $this->setRedirectAction('base.loginForm');
+    /**
+     * Why a legacy API key or request signature was refused, and what replaces it.
+     *
+     * @return string
+     */
+    public static function legacyApiKeyMessage() {
 
-			// 'go' resumes the blocked request after login, which is only safe for
-			// a destination that just renders something.
-			//
-			// A nonce is derived from the current user_id, so one minted before
-			// login can never verify after it -- the request would bounce straight
-			// back to this form, looking to the user like their credentials were
-			// refused. Re-minting it after login is not the fix: that would let a
-			// crafted link name any action and have the server bless it, which is
-			// the CSRF the nonce exists to prevent.
-			//
-			// So a state-changing action is never resumed. What can be resumed is
-			// the page that OFFERED it -- the referring page, which will mint a
-			// fresh nonce for the authenticated identity. That is a destination
-			// that renders rather than one that writes, which is the distinction
-			// that matters here.
-			//
-			// is_nonce_required marks exactly that set: every controller that sets
-			// it is a write (add/edit/delete/activate/update/apply). No report or
-			// view controller does, so deep-linking to a report still resumes.
-			if ( ! $this->is_nonce_required ) {
-
-				$this->set('go', urlencode(\OWA\Core\Lib::currentPublicUrl()));
-
-			} else {
-
-				// A state-changing action is never resumed: the nonce is derived
-				// from user_id, so one minted before signing in cannot verify
-				// afterwards, and re-minting it would let a crafted link name any
-				// action and have the server bless it. Login falls through to
-				// start_page and the user re-initiates from a screen that mints a
-				// nonce for their authenticated identity.
-				$this->set('go', '');
-			}
-		}
+        return \OWA\Core\CoreAPI::t( 'API keys and request signatures are no longer accepted. Send an application password in the Authorization header instead.' );
     }
 
-    function verifyNonce($nonce, $action = '') {
+    /**
+     * The REST API's 401 for a request that carries no application password.
+     *
+     * @return string
+     */
+    public static function notAuthenticatedMessage() {
+
+        return \OWA\Core\CoreAPI::t( 'Check the API credentials or this user\'s permissions.' );
+    }
+
+    /**
+     * The REST API's 401 for a request whose application password was refused
+     * (Auth::carriesAppPassword()).
+     *
+     * @return string
+     */
+    public static function refusedAppPasswordMessage() {
+
+        return \OWA\Core\CoreAPI::t( 'The application password in the Authorization header was not accepted.' );
+    }
+
+    /**
+     * The answer for a request without the credentials this controller needs:
+     * a 401 for the REST API, a redirect to the login form otherwise.
+     *
+     * @return mixed nothing here; a non-empty answer is doAction()'s
+     */
+    public function notAuthenticatedAction() {
+        
+        if (\OWA\Core\RequestType::is( \OWA\Core\RequestType::REST )) {
+            
+            $this->setView('base.restApi');
+            $auth = \OWA\Core\Auth::get_instance();
+            $this->set('error_msg', ['headline' => \OWA\Core\CoreAPI::t( 'Not authenticated.' ), 'msg' => $auth->refusedLegacyApiKey()
+                ? self::legacyApiKeyMessage()
+                : ( $auth->carriesAppPassword() ? self::refusedAppPasswordMessage() : self::notAuthenticatedMessage() )] );
+            \OWA\Core\Response::current()->setStatus(401);
+        } else {
+            $this->setRedirectAction('base.loginForm');
+
+            // 'go' resumes the blocked request after login, which is only safe for
+            // a destination that just renders something.
+            //
+            // A nonce is derived from the current user_id, so one minted before
+            // login can never verify after it -- the request would bounce straight
+            // back to this form, looking to the user like their credentials were
+            // refused. Re-minting it after login is not the fix: that would let a
+            // crafted link name any action and have the server bless it, which is
+            // the CSRF the nonce exists to prevent.
+            //
+            // So a state-changing action is never resumed. What can be resumed is
+            // the page that OFFERED it -- the referring page, which will mint a
+            // fresh nonce for the authenticated identity. That is a destination
+            // that renders rather than one that writes, which is the distinction
+            // that matters here.
+            //
+            // is_nonce_required marks exactly that set: every controller that sets
+            // it is a write (add/edit/delete/activate/update/apply). No report or
+            // view controller does, so deep-linking to a report still resumes.
+            if ( ! $this->is_nonce_required ) {
+
+                $this->set('go', urlencode(\OWA\Core\Lib::currentPublicUrl()));
+
+            } else {
+
+                // A state-changing action is never resumed: the nonce is derived
+                // from user_id, so one minted before signing in cannot verify
+                // afterwards, and re-minting it would let a crafted link name any
+                // action and have the server bless it. Login falls through to
+                // start_page and the user re-initiates from a screen that mints a
+                // nonce for their authenticated identity.
+                $this->set('go', '');
+            }
+        }
+    }
+
+    /**
+     * @param  mixed  $nonce  as the request carried it
+     * @param  string $action the request's action or do when empty
+     * @return bool
+     */
+    public function verifyNonce($nonce, $action = '') {
             
         // `action` before `do`, as the dispatcher reads them
         // (CoreAPI::performAction): the nonce is checked against the action
         // that runs, not another named beside it.
         $action = $action ?: $this->getParam('action') ?: $this->getParam('do');
 
-        $matching_nonce = \OWA\Core\CoreAPI::createNonce($action);
-        if ($nonce === $matching_nonce) {
-            return true;
+        /*
+         * The current window and the one before it. A window is a fixed bucket
+         * of the epoch, not a span starting when the form was drawn, so the
+         * current window alone gives a form anywhere from nought seconds to
+         * nonce_expiration_period to live. With the previous one it gets at
+         * least a full period and at most two.
+         */
+        $tick = \OWA\Core\CoreAPI::getNonceTimeInterval();
+
+        foreach ([$tick, $tick - 1] as $t) {
+
+            if (is_string($nonce) && hash_equals(\OWA\Core\CoreAPI::createNonce($action, $t), $nonce)) {
+
+                return true;
+            }
         }
 
-        \OWA\Core\CoreAPI::debug( 'Nonce did not match.' );
+        \OWA\Core\CoreAPI::debug("nonce for $action did not match the current or previous window");
+
+        return false;
     }
 
     /**
      * Sets nonce flag for the controller.
+     *
+     * @return void
      */
-    function setNonceRequired() {
+    public function setNonceRequired() {
 
         $this->is_nonce_required = true;
     }
 
-    function getSetting($module, $name) {
-        return \OWA\Core\CoreAPI::getSetting($module, $name);
+    /**
+     * Accept only these authentication methods. Auth::authenticateUser() does
+     * not try the others, so their credentials are never read.
+     *
+     * @param string[] $methods login_form, overlay_token, app_password, cookies
+     * @return void
+     */
+    public function setAuthMethods( array $methods ) {
+
+        $this->auth_methods = array_values( $methods );
+    }
+
+    /**
+     * The authentication methods this request may use: the controller's
+     * declaration, or null for any. AdminController narrows it to the session.
+     *
+     * @return string[]|null
+     */
+    public function acceptedAuthMethods() {
+
+        return $this->auth_methods;
     }
 
 
-    /**
-     * Returns array of owa_site entities where the current user has access to, taken the current controller cap into account
-     * @return array
-     */
     /**
      * The Profile the hierarchy screens show as current.
      *
@@ -1006,10 +1433,19 @@ class Controller extends \OWA\Core\Base {
      * blank, which reads as though nothing is selected rather than as though
      * this screen is simply about a higher tier.
      *
+     * Without a siteId, a Profile of the Property in context: the one the
+     * caller passes, else the request's propertyId. The Settings gear and the
+     * install-wide entries in the settings column name a Property and no
+     * Profile, and most screens call this without passing it on.
+     *
      * Falls back to the first Profile the user may see. Same reasoning the
      * report controller uses when a request names no site: something has to be
      * current, and the first allowed one is the only defensible choice without
      * asking.
+     *
+     * @param  int|string $siteId
+     * @param  int|string $propertyId
+     * @return mixed $siteId when given, else a site_id; '' when the user may see no Profile
      */
     protected function resolveCurrentSiteId( $siteId = '', $propertyId = '' ) {
 
@@ -1020,14 +1456,12 @@ class Controller extends \OWA\Core\Base {
 
         $sites = (array) $this->getSitesAllowedForCurrentUser();
 
+        $propertyId = (string) $propertyId ?: (string) $this->getParam( 'propertyId' );
+
         /*
-         * A Property in context picks a Profile OF THAT PROPERTY.
-         *
-         * Arriving from the control's edit link on some other Property carries
-         * a propertyId and no siteId. Falling straight through to "the first
-         * site I can see" then left the tile and the Profile group describing
-         * whatever site happened to be first -- so the nav disagreed with the
-         * Property whose screen you were looking at.
+         * A Property in context picks a Profile OF THAT PROPERTY, so the tile and
+         * the Profile group describe the Property whose screen is open. The control's
+         * edit link on another Property carries a propertyId and no siteId.
          */
         if ( $propertyId ) {
 
@@ -1056,6 +1490,27 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * The Property a Property screen is about.
+     *
+     * The one the request names; else the Property of the siteId it names, so
+     * links addressed by Profile still land; else the Property of the first Profile
+     * the user may see (resolveCurrentSiteId()).
+     *
+     * @param  string $propertyId
+     * @param  string $siteId
+     * @return string '' only when the user may see no Profile at all
+     */
+    protected function resolveCurrentPropertyId( $propertyId = '', $siteId = '' ) {
+
+        if ( (string) $propertyId !== '' ) {
+
+            return (string) $propertyId;
+        }
+
+        return \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $this->resolveCurrentSiteId( $siteId ) );
+    }
+
+    /**
      * The settings nav for the hierarchy, shown under the site control.
      *
      * One group per tier, each holding that tier's screens. This is why the
@@ -1066,23 +1521,39 @@ class Controller extends \OWA\Core\Base {
      * Only the install-wide options live in the settings nav proper now, so
      * this is the whole of what hangs off the hierarchy.
      *
-     * @param string $siteId     the Profile in context, if any
+     * @param string $siteId     the Profile the SCREEN is about, if it is one
+     *                           of a Profile's own screens; '' otherwise. It
+     *                           is what adds the Observation Profile group
      * @param string $propertyId the Property in context; derived from the
-     *                           Profile when not given, because most screens
-     *                           know which site they are on and not which
-     *                           Property that implies
-     * @return array group label => array of items
+     *                           Profile when not given
+     * @return array<string, list<SettingsEntry>> group label => array of items
      */
     protected function getHierarchyNav( $siteId = '', $propertyId = '' ) {
 
         if ( ! $propertyId && $siteId ) {
 
-            $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
-            $site->getByColumn( 'site_id', $siteId );
+            $site = \OWA\Module\Base\Entity\Site::forSiteId( $siteId );
             $propertyId = $site->get( 'property_id' );
         }
 
-        $nav = array();
+        /*
+         * The Property and Profile groups link to screens of that Property,
+         * so they are listed only for a Property and a Profile on the user's
+         * access list. The groups above them are about no Property.
+         */
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+
+        if ( $propertyId && ! $user->canAccessProperty( $propertyId ) ) {
+
+            $propertyId = '';
+        }
+
+        if ( $siteId && ! $user->isSiteAccessible( $siteId ) ) {
+
+            $siteId = '';
+        }
+
+        $nav = [];
 
         /*
          * YOUR OWN SETTINGS, first.
@@ -1098,129 +1569,279 @@ class Controller extends \OWA\Core\Base {
          * about you rather than about the tree, which is also why it is the one
          * every signed-in role can open.
          *
-         * One entry today. The group exists because user-level preferences land
-         * here as siblings of Profile rather than inside it.
+         * User-level preferences land here as siblings of Profile rather than
+         * inside it.
          */
-        $nav['My Preferences'] = array(
-            array(
+        $nav['My Preferences'] = [
+            [
                 'do'         => 'base.myProfile',
-                'label'      => 'User Profile',
-                'params'     => array(),
+                'label'      => \OWA\Core\CoreAPI::t( 'User profile' ),
+                'params'     => [],
                 // What admin, analyst and viewer all carry and nothing else
                 // does -- the capability that means "signed in".
                 'capability' => 'view_site_list',
-            ),
-        );
+            ],
+            [
+                'do'         => 'base.myAppPasswords',
+                'label'      => \OWA\Core\CoreAPI::t( 'Application passwords' ),
+                'params'     => [],
+                'capability' => 'view_site_list',
+            ],
+        ];
 
         /*
-         * Install-wide options head the SAME nav now.
-         *
-         * They were split into a separate settings menu because the hierarchy
-         * screens had no reliable context -- a screen reached without a Profile
-         * drew a tile with two blank lines. Landing every session on a Profile
-         * settled that: the tile is always populated, so one nav can carry both
-         * without either half looking broken.
-         *
-         * First, because they are the widest scope: the install contains the
-         * Organization contains the Property contains the Profile, and the nav
-         * reads in that order.
+         * Install-wide options head the SAME nav, first, because they are the widest
+         * scope: the install contains the Organization contains the Property contains
+         * the Profile, and the nav reads in that order.
          */
         /*
          * Built from the registered admin panels rather than listed here, so a
-         * module that adds one still appears -- Hello and MaxmindGeoip both
-         * register into that map, and hardcoding Base's two entries would have
-         * left theirs unreachable when the old settings menu went.
+         * module that adds one still appears -- MaxmindGeoip and Sqs both register
+         * into that map.
          */
-        $installation = array();
+        $registered = $this->registeredSettingsNav();
 
-        foreach ( (array) \OWA\Core\CoreAPI::singleton()->getAdminPanels() as $items ) {
+        if ( isset( $registered['Instance'] ) ) {
 
-            foreach ( (array) $items as $item ) {
+            $nav['Instance'] = $registered['Instance'];
 
-                $installation[] = array(
-                    'do'         => $item['do'],
-                    'label'      => $item['anchortext'],
-                    'params'     => array(),
-                    'capability' => 'edit_settings',
-                );
-            }
+            unset( $registered['Instance'] );
         }
 
-        if ( $installation ) {
-
-            $nav['Instance'] = $installation;
-        }
-
-        $nav['Organization'] = array(
-            array( 'do' => 'base.organizationProfile', 'label' => 'Details', 'params' => array(),
-                   'capability' => 'edit_settings' ),
+        $nav['Organization'] = [
+            [ 'do' => 'base.organizationProfile', 'label' => \OWA\Core\CoreAPI::t( 'Details' ), 'params' => [],
+                   'capability' => 'edit_settings' ],
             /*
              * User accounts live in the Organization, which is why Users is
              * here and not in the install settings nav -- that put the people
              * belonging to an Organization somewhere that never named one.
              */
-            array( 'do' => 'base.users', 'label' => 'Users', 'params' => array(),
-                   'capability' => 'edit_users' ),
-        );
+            [ 'do' => 'base.users', 'label' => \OWA\Core\CoreAPI::t( 'Users' ), 'params' => [],
+                   'capability' => 'edit_users' ],
+        ];
 
         if ( $propertyId ) {
 
-            $nav['Property'] = array(
-                array( 'do' => 'base.propertyProfile', 'label' => 'Details',
-                       'params' => array( 'propertyId' => $propertyId ),
-                       'capability' => 'edit_sites' ),
+            $nav['Property'] = [
+                [ 'do' => 'base.propertyProfile', 'label' => \OWA\Core\CoreAPI::t( 'Details' ),
+                       'params' => [ 'propertyId' => $propertyId ],
+                       'capability' => 'edit_sites' ],
                 /*
-                 * Goal events describe a behaviour on the WEBSITE, so they
-                 * belong here and every Profile of it inherits them -- the same
-                 * place GA puts key events, and for the same reason. Counting
-                 * still happens per Profile, because a conversion is a flag on
-                 * a session and a session belongs to one.
-                 *
-                 * Addressed by siteId even so: the screen is reached from a
-                 * Profile in the nav, and it resolves the Property itself.
+                 * Goal event definitions describe a behaviour on the WEBSITE,
+                 * so they belong here and every Profile of it inherits them.
                  */
-                array( 'do' => 'base.goalEvents', 'label' => 'Goal Events',
-                       'params' => array( 'siteId' => $siteId ),
-                       'capability' => 'edit_settings' ),
-            );
-
-            /*
-             * Access is granted to a WEBSITE, not to one way of observing it,
-             * so it belongs to the Property. The grants are still stored per
-             * Profile, which is why this needs a siteId to render -- moving the
-             * storage is a migration and a change to how sitesEditAllowedUsers
-             * resolves them.
-             */
-            if ( $siteId ) {
-
-                $nav['Property'][] = array(
-                    'do' => 'base.propertyAccess', 'label' => 'Property Access Management',
-                    'params' => array( 'siteId' => $siteId ),
-                    'capability' => 'edit_sites' );
-            }
+                [ 'do' => 'base.goalEventDefinitions', 'label' => \OWA\Core\CoreAPI::t( 'Goal event definitions' ),
+                       'params' => [ 'propertyId' => $propertyId ],
+                       'capability' => 'edit_settings' ],
+                /*
+                 * Custom dimensions belong to the Property because the
+                 * reporting cube does -- one cube per Property, so the column a
+                 * registration adds is the Property's and two Properties may
+                 * use the same key for different things.
+                 */
+                [ 'do' => 'base.customDimensions', 'label' => \OWA\Core\CoreAPI::t( 'Custom dimensions' ),
+                       'params' => [ 'propertyId' => $propertyId ],
+                       'capability' => 'edit_settings' ],
+                [ 'do' => 'base.propertyRetention', 'label' => \OWA\Core\CoreAPI::t( 'Data retention' ),
+                       'params' => [ 'propertyId' => $propertyId ],
+                       'capability' => 'edit_settings' ],
+                /*
+                 * Access is granted to a WEBSITE, not to one way of observing
+                 * it, so it belongs to the Property. Stored per Profile;
+                 * PropertyGrants reads and writes it across all of them.
+                 */
+                [ 'do' => 'base.propertyAccess', 'label' => \OWA\Core\CoreAPI::t( 'Access' ),
+                       'params' => [ 'propertyId' => $propertyId ],
+                       'capability' => 'edit_sites' ],
+            ];
         }
 
+        /*
+         * The Property's Profiles, each one entry, and the way to add another.
+         *
+         * A Profile's own screens -- its tag, how it observes, its details --
+         * are the tabs of its page (the 'Observation Profile' group below), so
+         * the column names the Profile once rather than repeating three
+         * screens under a heading that does not say which Profile they are of.
+         * Its entry opens the first tab.
+         */
+        if ( $propertyId ) {
+
+            $nav['Profiles'] = [];
+
+            foreach ( \OWA\Module\Base\Controller\PropertyProfiles::rowsFor( $propertyId ) as $profile ) {
+
+                $nav['Profiles'][] = [
+                    'do'         => 'base.sitesInvocation',
+                    'label'      => (string) ( $profile['name'] ?: $profile['site_id'] ),
+                    'params'     => [ 'siteId' => $profile['site_id'] ],
+                    'capability' => 'edit_sites',
+                    // Filled in below, once the registered tabs are known.
+                    'current_for' => [],
+                ];
+            }
+
+            $nav['Profiles'][] = [
+                'do'         => 'base.sitesProfile',
+                'label'      => \OWA\Core\CoreAPI::t( 'Add profile' ),
+                'params'     => [ 'propertyId' => $propertyId ],
+                'capability' => 'edit_sites',
+            ];
+        }
+
+        /*
+         * Only on a screen about a Profile. The caller passes a siteId when the
+         * screen is one of the Profile's own, and the Property otherwise.
+         *
+         * These are the tabs of the Profile's page, in this order.
+         */
         if ( $siteId ) {
 
-            $nav['Observation Profile'] = array(
-                array( 'do' => 'base.sitesProfile', 'label' => 'Details',
-                       'params' => array( 'siteId' => $siteId, 'edit' => true ),
-                       'capability' => 'edit_sites' ),
+            $nav['Observation Profile'] = [
+                [ 'do' => 'base.sitesInvocation', 'label' => \OWA\Core\CoreAPI::t( 'Tracking tag' ),
+                       'params' => [ 'siteId' => $siteId ],
+                       'capability' => 'edit_sites' ],
                 /*
                  * An Observation Profile IS a way of observing, so how it
                  * watches the site is its own screen rather than a second form
                  * stacked under its name.
                  */
-                array( 'do' => 'base.profileSettings', 'label' => 'Observation Settings',
-                       'params' => array( 'siteId' => $siteId ),
-                       'capability' => 'edit_sites' ),
-                array( 'do' => 'base.sitesInvocation', 'label' => 'Tracking Tag',
-                       'params' => array( 'siteId' => $siteId ),
-                       'capability' => 'edit_sites' ),
-            );
+                [ 'do' => 'base.profileSettings', 'label' => \OWA\Core\CoreAPI::t( 'Observation settings' ),
+                       'params' => [ 'siteId' => $siteId ],
+                       'capability' => 'edit_sites' ],
+                [ 'do' => 'base.sitesProfile', 'label' => \OWA\Core\CoreAPI::t( 'Details' ),
+                       'params' => [ 'siteId' => $siteId, 'edit' => true ],
+                       'capability' => 'edit_sites' ],
+            ];
         }
 
-        return $nav;
+        /*
+         * Registered pages for the other tiers, merged after those sections
+         * exist so a module can put a screen on the Property or the Profile
+         * rather than being forced into Instance -- which is where every
+         * registered page landed regardless of what it asked for.
+         *
+         * Appended, so a module adds to a section rather than replacing it.
+         */
+        foreach ( $registered as $section => $items ) {
+
+            if ( ! isset( $nav[ $section ] ) ) {
+
+                /*
+                 * A section the framework did not build -- because there is no
+                 * current Property, say. Dropped rather than invented: a nav
+                 * heading with one third-party link under it and none of the
+                 * framework's own is a worse answer than not showing it.
+                 */
+                continue;
+            }
+
+            foreach ( $items as $item ) {
+
+                $nav[ $section ][] = $item;
+            }
+        }
+
+        /*
+         * A Profile's entry is current on every tab of its page, a registered
+         * one included.
+         */
+        $tabs = array_merge(
+            [ 'base.sitesInvocation', 'base.profileSettings', 'base.sitesProfile' ],
+            array_column( (array) ( $registered['Observation Profile'] ?? [] ), 'do' ) );
+
+        foreach ( (array) ( $nav['Profiles'] ?? [] ) as $i => $entry ) {
+
+            if ( isset( $entry['current_for'] ) ) {
+
+                $nav['Profiles'][ $i ]['current_for'] = $tabs;
+            }
+        }
+
+        // nav_hierarchy: the whole nav, sections and entries, for this scope.
+        return (array) \OWA\Core\CoreAPI::filter( 'nav_hierarchy', $nav, $siteId, $propertyId );
+    }
+
+    /**
+     * Registered settings pages, bucketed by the nav section each asked for.
+     *
+     * Each page's `section`, `order` and `capability` are honoured: a module
+     * with per-Property configuration can put it there, pages sort by order,
+     * and a page asking for something stricter than edit_settings is shown only
+     * to those who have it.
+     *
+     * `group` is honoured as the name for `section`: it is what existing
+     * registrations write.
+     *
+     * @return array<string, list<SettingsEntry>> section => list of nav items
+     */
+    protected function registeredSettingsNav() {
+
+        return self::settingsNavSections(
+            (array) \OWA\Core\CoreAPI::getAdminPanels() );
+    }
+
+    /**
+     * Bucket and order registered pages. Pure, so the rules above can be
+     * asserted without standing up the module layer to produce panels.
+     *
+     * @param  array<mixed> $panels as getAdminPanels() returns them
+     * @return array<string, list<SettingsEntry>> section => ordered list of nav items
+     */
+    public static function settingsNavSections( array $panels ) {
+
+        $sections = [];
+
+        foreach ( $panels as $items ) {
+
+            foreach ( (array) $items as $item ) {
+
+                $section = (string) ( $item['section'] ?? $item['group'] ?? 'Instance' );
+
+                // 'General' is what registerSettingsPage() has always defaulted
+                // `group` to, and it means "the install-wide settings menu".
+                if ( $section === 'General' ) {
+
+                    $section = 'Instance';
+                }
+
+                $sections[ $section ][] = [
+                    'do'         => $item['do'],
+                    'label'      => $item['anchortext'],
+                    'params'     => [],
+                    'capability' => (string) ( $item['capability'] ?? 'edit_settings' ),
+                    'order'      => (int) ( $item['order'] ?? 1 ),
+                ];
+            }
+        }
+
+        foreach ( $sections as $section => $items ) {
+
+            /*
+             * Stable within an order: usort() is not stable in PHP, and two
+             * pages that both take the default would otherwise swap places
+             * between requests for no reason a reader could see.
+             */
+            $keyed = [];
+
+            foreach ( $items as $i => $item ) {
+
+                $keyed[] = [ $item['order'], $i, $item ];
+            }
+
+            sort( $keyed );
+
+            $sections[ $section ] = array_map(
+                function ( $row ) {
+
+                    unset( $row[2]['order'] );
+
+                    return $row[2];
+                },
+                $keyed );
+        }
+
+        return $sections;
     }
 
     /**
@@ -1235,8 +1856,8 @@ class Controller extends \OWA\Core\Base {
      * Two queries regardless of size, not one per Property. This runs on every
      * report render.
      *
-     * @param array $sites site_id => base.site entity
-     * @return array
+     * @param array<\OWA\Module\Base\Entity\Site> $sites site_id => base.site entity
+     * @return array{organization: array<string, mixed>, properties: list<array<string, mixed>>}
      */
     protected function getSiteHierarchy( $sites ) {
 
@@ -1250,7 +1871,7 @@ class Controller extends \OWA\Core\Base {
         $db->selectColumn( 'id, name' );
 
         $organizations = (array) $db->getAllRows();
-        $org           = $organizations ? $organizations[0] : array( 'id' => '', 'name' => '' );
+        $org           = $organizations ? $organizations[0] : [ 'id' => '', 'name' => '' ];
 
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->selectFrom( $property->getTableName() );
@@ -1264,7 +1885,7 @@ class Controller extends \OWA\Core\Base {
          */
         $db->orderBy( 'name', OWA_SQL_ASCENDING );
 
-        $properties = array();
+        $properties = [];
 
         foreach ( (array) $db->getAllRows() as $row ) {
 
@@ -1274,7 +1895,7 @@ class Controller extends \OWA\Core\Base {
                 continue;
             }
 
-            $row['profiles'] = array();
+            $row['profiles'] = [];
             $properties[ $row['id'] ] = $row;
         }
 
@@ -1283,15 +1904,15 @@ class Controller extends \OWA\Core\Base {
          * else sees what they were granted, and a Property none of whose
          * Profiles they can see is dropped rather than shown empty.
          */
-        $unassigned = array();
+        $unassigned = [];
 
         foreach ( $sites as $site ) {
 
-            $entry = array(
+            $entry = [
                 'site_id' => $site->get( 'site_id' ),
                 'name'    => $site->get( 'name' ),
                 'domain'  => $site->get( 'domain' ),
-            );
+            ];
 
             $parent = $site->get( 'property_id' );
 
@@ -1320,10 +1941,9 @@ class Controller extends \OWA\Core\Base {
          * "none of its Profiles are yours" and showing it would leak that the
          * website exists. For an admin it means the Property really has none,
          * and that is a state worth being in: archiving a Property's last
-         * Profile leaves it empty so it can be repopulated. Dropping it there
-         * made the Property unreachable -- no screen could get back to it --
-         * which is also what happened to a Property created from the fan-out
-         * before it had a Profile.
+         * Profile leaves it empty so it can be repopulated, and a Property
+         * created from the fan-out has no Profile yet. Dropping it there would
+         * make the Property unreachable.
          */
         $seesEveryProfile = \OWA\Core\CoreAPI::getCurrentUser()->isAdmin();
 
@@ -1334,33 +1954,39 @@ class Controller extends \OWA\Core\Base {
 
         if ( $unassigned ) {
 
-            $properties['__unassigned'] = array(
+            $properties['__unassigned'] = [
                 'id'       => '',
-                'name'     => 'Unassigned',
+                'name'     => \OWA\Core\CoreAPI::t( 'Unassigned' ),
                 'domain'   => '',
                 'profiles' => $unassigned,
-            );
+            ];
         }
 
-        return array(
+        return [
             'organization' => $org,
             'properties'   => array_values( $properties ),
-        );
+        ];
     }
 
+    /**
+     * Returns array of owa_site entities where the current user has access to, taken the current controller cap into account
+     * @return array<\OWA\Module\Base\Entity\Site> site_id => the Profile
+     */
     protected function getSitesAllowedForCurrentUser() {
    
         $currentUser = \OWA\Core\CoreAPI::getCurrentUser();
 
         if ( $currentUser->isAnonymousUser() || $currentUser->isAdmin() ) {
-            $result = array();
+            $result = [];
            
             $relations = \OWA\Core\CoreAPI::getSitesList();
 
             foreach ($relations as $siteRow) {
 
+                // From the row getSitesList() already read, rather than one
+                // query per site on every admin page.
                 $site = \OWA\Core\CoreAPI::entityFactory('base.site');
-                $site->load($siteRow['id']);
+                $site->hydrate( (array) $siteRow );
 
                 // Archived Profiles are removed Profiles. getSitesList() is the
                 // raw table -- migrations need that -- so the filtering happens
@@ -1376,7 +2002,7 @@ class Controller extends \OWA\Core\Base {
             return $result;
 
         } else {
-	        
+            
             return $currentUser->getAssignedSites();
         }
     }
@@ -1407,5 +2033,3 @@ class Controller extends \OWA\Core\Base {
     }
 
 }
-
-?>

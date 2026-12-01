@@ -2,13 +2,6 @@
 namespace OWA\Core;
 
 
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-
 /**
  * Utility Functions
  * 
@@ -20,45 +13,27 @@ class Lib {
      *
      * The module runtime name ($module->name, the DB persist key, the dotted-id
      * prefix, the ?do= route segment) stays lowercase forever -- e.g. 'base',
-     * 'maxmind_geoip', 'fileCache'. Its filesystem home, however, is now the
-     * PascalCase PSR-4 namespace segment: 'Base', 'MaxmindGeoip', 'FileCache'.
-     * This is the single seam that maps one to the other. The transform matches
-     * exactly how the top-level module namespaces were derived during the PSR-4
-     * migration: upper-case the first letter of each underscore-delimited word,
-     * then drop the underscores.
+     * 'maxmind_geoip', 'sqs'. Its filesystem home is the PascalCase PSR-4
+     * namespace segment: 'Base', 'MaxmindGeoip', 'Sqs'. This is the single seam
+     * that maps one to the other: upper-case the first letter of each
+     * underscore-delimited word, then drop the underscores.
      *
      *   base          -> Base
-     *   fileCache     -> FileCache      (already camel; ucwords leaves it, _ strip is a no-op)
      *   maxmind_geoip -> MaxmindGeoip
-     *   memcachedCache-> MemcachedCache
-     *   remoteQueue   -> RemoteQueue
+     *   sqs           -> Sqs
      *
-     * BACKWARDS COMPAT (third-party modules): a module shipped in the pre-PSR-4
-     * convention still lives in a lowercase directory (modules/mymodule/). If no
-     * PascalCase dir exists but a legacy-named one does, resolve to the legacy
-     * dir verbatim so the presence check + every path-building factory keep
-     * finding it. OWA's own modules always hit the PascalCase branch (the legacy
-     * dirs are gone), so this costs them nothing but a cached is_dir() stat.
-     * The transform is still idempotent on its own output ('Base' -> 'Base').
+     * The transform is idempotent on its own output ('Base' -> 'Base'). Only the
+     * PascalCase directory is read.
      *
      * @param string $name lowercase module runtime name
-     * @return string PascalCase directory / namespace segment (or legacy dir)
+     * @return string PascalCase directory / namespace segment
      */
     public static function moduleDirName($name) {
-        static $cache = array();
+        static $cache = [];
         if ( isset( $cache[ $name ] ) ) {
             return $cache[ $name ];
         }
-        $pascal = str_replace( '_', '', ucwords( $name, '_' ) );
-
-        // Prefer the PSR-4 PascalCase dir; fall back to a legacy lowercase dir
-        // that exists as-is (a pre-PSR-4 third-party module).
-        if ( defined( 'OWA_MODULES_DIR' )
-            && ! is_dir( OWA_MODULES_DIR . $pascal )
-            && is_dir( OWA_MODULES_DIR . $name ) ) {
-            return $cache[ $name ] = $name;
-        }
-        return $cache[ $name ] = $pascal;
+        return $cache[ $name ] = str_replace( '_', '', ucwords( $name, '_' ) );
     }
 
     /**
@@ -66,11 +41,11 @@ class Lib {
      *
      * @param string $inner_glue
      * @param string $outer_glue
-     * @param array $array
+     * @param array<scalar|null> $array key => value
      * @return string
      */
     public static function implode_assoc($inner_glue, $outer_glue, $array) {
-       $output = array();
+       $output = [];
        foreach( $array as $key => $item ) {
               $output[] = $key . $inner_glue . $item;
         }
@@ -78,68 +53,19 @@ class Lib {
         return implode($outer_glue, $output);
     }
 
-    /**
-     * Deconstruct Associative Array
-     *
-     * For example this takes array([1] => array(a => dog, b => cat), [2] => array(a => sheep, b => goat))
-     * and tunrs it into array([a] => array(dog, sheep), [b] => array(cat, goat))
-     *
-     * @param array $a_array
-     * @return array $data_arrays
-     * @access public
-     */
-    public static function deconstruct_assoc($a_array) {
-        if (!empty($a_array)):
-
-            $data_arrays = array();
-
-            if(!empty($a_array[1])) :
-
-                foreach ($a_array as $key => $value) {
-                    foreach ($value as $k => $v) {
-                        $data_arrays[$k][] = $v;
-
-                    }
-                }
-            else:
-                //print_r($a_array[0]);
-                foreach ($a_array[0] as $key => $value) {
-                    $data_arrays[$key][] = $value;
-                }
-            endif;
-
-            return $data_arrays;
-        else:
-            return array();
-        endif;
-    }
-
-
-    public static function decon_assoc($a_array) {
-
-        $data_arrays = array();
-
-        foreach ($a_array as $key => $value) {
-            //foreach ($value as $k => $v) {
-                $data_arrays[$key][] = $value;
-
-            //}
-        }
-
-        return $data_arrays;
-    }
 
     /**
      * Array of Current Time
      *
-     * @return array
+     * @param  int|null $timestamp now when null
+     * @return array<string, int|string>  each part as date() gives it, a numeric string; timestamp an int
      * @access public
      */
     public static function time_now( $timestamp = null ) {
 
         $timestamp = $timestamp ?? time();
 
-        return array(
+        return [
 
                 'year'                 => date("Y", $timestamp),
                 'month'             => date("n", $timestamp),
@@ -151,254 +77,61 @@ class Lib {
                 'minute'             => date("i", $timestamp),
                 'second'             => date("s", $timestamp),
                 'timestamp'            => $timestamp
-            );
+            ];
     }
 
     /**
-     * Information array for Months in the year.
+     * The English noun for a count, for operator output (CLI and log
+     * messages), which is outside the catalogue: $one for 1, $many otherwise.
+     * A user-facing message uses CoreAPI::tn() instead.
      *
-     * @return array
-     */
-    public static function months() {
-
-        return array(
-
-                    1 => array('label' => 'January'),
-                    2 => array('label' => 'February'),
-                    3 => array('label' => 'March'),
-                    4 => array('label' => 'April'),
-                    5 => array('label' => 'May'),
-                    6 => array('label' => 'June'),
-                    7 => array('label' => 'July'),
-                    8 => array('label' => 'August'),
-                    9 => array('label' => 'September'),
-                    10 => array('label' => 'October'),
-                    11 => array('label' => 'November'),
-                    12 => array('label' => 'December')
-        );
-
-    }
-
-    public static function days() {
-
-        return array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-                    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31);
-    }
-
-    public static function years() {
-
-        static $years;
-
-        if (empty($years)):
-
-            $start_year = 2005;
-
-            $years = array($start_year);
-
-            $num_years =  date("Y", time()) - $start_year;
-
-            for($i=1; $i<=$num_years; $i++) {
-
-                $years[] = $start_year + $i;
-            }
-
-            $years = array_reverse($years);
-
-        endif;
-
-        return $years;
-    }
-
-
-    /**
-     * Returns a label from an array of months
-     *
-     * @param int $month
+     * @param  int|float $n
+     * @param  string    $one
+     * @param  string    $many
      * @return string
      */
-    public static function get_month_label($month) {
+    public static function plural( $n, $one, $many ) {
 
-        static $months;
-
-        if (empty($months)):
-
-            $months = \OWA\Core\Lib::months();
-
-        endif;
-
-        return $months[$month]['label'];
-
+        return (int) $n === 1 ? (string) $one : (string) $many;
     }
+
 
 
     /**
-     * Sets the suffix for Days used in Date labels
-     * @depricated
-     * @param string $day
-     * @return string
+     * @return true|null true when this hop arrived over TLS
      */
-    public static function setDaySuffix($day) {
-
-        switch ($day) {
-
-            case "1":
-                $day_suffix = 'st';
-                break;
-            case "2":
-                $day_suffix = 'nd';
-                break;
-            case "3":
-                $day_suffix = 'rd';
-                break;
-            default:
-                $day_suffix = 'th';
-        }
-
-        return $day_suffix;
-
-    }
-
-    /**
-     * Generates the label for a date
-     * @depricated
-     * @param array $params
-     * @return string|false
-     */
-    public static function getDatelabel($params) {
-
-        switch ($params['period']) {
-
-            case "day":
-                return sprintf("%s, %d%s %s",
-                            \OWA\Core\Lib::get_month_label($params['month']),
-                            $params['day'],
-                            \OWA\Core\Lib::setDaySuffix($params['day']),
-                            $params['year']
-                        );
-                break;
-
-            case "month":
-                return sprintf("%s %s",
-                            \OWA\Core\Lib::get_month_label($params['month']),
-                            $params['year']
-                        );
-                break;
-
-            case "year":
-                return sprintf("%s",
-                            $params['year']
-                        );
-                break;
-            case "date_range":
-                return sprintf("%s, %d%s %s - %s, %d%s %s",
-                            \OWA\Core\Lib::get_month_label($params['month']),
-                            $params['day'],
-                            \OWA\Core\Lib::setDaySuffix($params['day']),
-                            $params['year'],
-                            \OWA\Core\Lib::get_month_label($params['month2']),
-                            $params['day2'],
-                            \OWA\Core\Lib::setDaySuffix($params['day2']),
-                            $params['year2']
-                        );
-                break;
-        }
-
-        return false;
-
-    }
-
-    /**
-     * Array of Reporting Periods
-     * @depricated
-     * @return array
-     */
-    public static function reporting_periods() {
-
-        return array(
-
-                    'today' => array('label' => 'Today'),
-                    'yesterday' => array('label' => 'Yesterday'),
-                    'this_week' => array('label' => 'This Week'),
-                    'this_month' => array('label' => 'This Month'),
-                    'this_year' => array('label' => 'This Year'),
-                    'last_week'  => array('label' => 'Last Week'),
-                    'last_month' => array('label' => 'Last Month'),
-                    'last_year' => array('label' => 'Last Year'),
-                    'last_half_hour' => array('label' => 'The Last 30 Minutes'),
-                    'last_hour' => array('label' => 'Last Hour'),
-                    'last_24_hours' => array('label' => 'The Last 24 Hours'),
-                    'last_seven_days' => array('label' => 'The Last Seven Days'),
-                    'last_thirty_days' => array('label' => 'The Last Thirty Days'),
-                    'same_day_last_week' => array('label' => 'Same Day last Week'),
-                    'same_week_last_year' => array('label' => 'Same Week Last Year'),
-                    'same_month_last_year' => array('label' => 'Same Month Last Year'),
-                    'date_range' => array('label' => 'Date Range')
-        );
-
-    }
-
-    /**
-     * Array of Date specific Reporting Periods
-     * @depricated
-     * @return array
-     */
-    public static function date_reporting_periods() {
-
-        return array(
-
-                    'day' => array('label' => 'Day'),
-                    'month' => array('label' => 'Month'),
-                    'year' => array('label' => 'Year'),
-                    'date_range' => array('label' => 'Date Range')
-        );
-
-    }
-
-    /**
-     * Gets label for a particular reporting period
-     *
-     * @param mixed $period
-     * @return unknown
-     */
-    public static function get_period_label($period) {
-
-        $periods = \OWA\Core\Lib::reporting_periods();
-
-        return $periods[$period]['label'];
-    }
-	
-	public static function isHttps() {
-		
-		// check for https
-		
+    public static function isHttps() {
+        
+        // check for https
+        
         // Only signals describing THIS hop count.
         //
-        // HTTP_ORIGIN and HTTP_REFERER used to be accepted here, and both are
-        // set by the client: they describe where the caller came from, never
-        // how the request reached this server. Any visitor arriving from an
-        // https page, or any caller sending an Origin header, could therefore
-        // tell OWA it was serving over TLS when it was not.
+        // HTTP_ORIGIN and HTTP_REFERER are not read: both are set by the client and
+        // describe where the caller came from, never how the request reached this
+        // server, so any caller could tell OWA it was serving over TLS when it was
+        // not -- and get_current_url() takes its scheme from here.
         //
-        // That is not cosmetic. get_current_url() takes its scheme from here,
-        // and Auth::isSignatureValid() recomputes an API request's signature
-        // over that URL -- so a signed cross-origin request from an https page
-        // signed http://host/... and was verified against https://host/...,
-        // which can never match. Every such request 401'd. Anything else
-        // building an absolute URL from get_current_url() was steerable the
-        // same way.
-        //
-        // The forwarding headers stay: a terminating proxy sets them, and that
-        // is how TLS actually reaches OWA in a normal deployment.
+        // The forwarding headers are read only from a peer that is a proxy of
+        // this installation's (ClientAddress::peerIsProxy()): a terminating
+        // proxy sets them, and that is how TLS reaches OWA in a normal deployment.
         if(
-        	( isset( $_SERVER['HTTPS'] ) && strtolower( $_SERVER['HTTPS'] ) == 'on' )
-        	|| ( ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https' ) )
-        	|| ( ( isset( $_SERVER['HTTP_X_FORWARDED_PORT'] ) && $_SERVER['HTTP_X_FORWARDED_PORT'] == 443 ) )
-        	|| ( ( isset( $_SERVER['SERVER_PORT'] ) && $_SERVER['SERVER_PORT'] == 443 ) )
-		) {
-			return true;
-		}
-	}
-	
+            ( isset( $_SERVER['HTTPS'] ) && strtolower( (string) $_SERVER['HTTPS'] ) == 'on' )
+            || ( ( isset( $_SERVER['SERVER_PORT'] ) && $_SERVER['SERVER_PORT'] == 443 ) )
+        ) {
+            return true;
+        }
+
+        $forwarded = ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https' )
+            || ( isset( $_SERVER['HTTP_X_FORWARDED_PORT'] ) && $_SERVER['HTTP_X_FORWARDED_PORT'] == 443 );
+
+        if ( $forwarded && ClientAddress::peerIsProxy() ) {
+
+            return true;
+        }
+
+        return null;
+    }
+    
     /**
      * The current request's URL as the browser addressed it: public_url, then
      * the request's path below this installation.
@@ -438,15 +171,15 @@ class Lib {
      * @return string
      */
     public static function get_current_url() {
-		
-		if ( self::isHttps() ) {
-			
-			$url = 'https';
-			
-		} else {
-			
-			$url = 'http';	
-		}
+        
+        if ( self::isHttps() ) {
+            
+            $url = 'https';
+            
+        } else {
+            
+            $url = 'http';
+        }
         
         if ( isset( $_SERVER['HTTP_HOST'] ) ) {
             // contains port number
@@ -466,12 +199,18 @@ class Lib {
         return $url;
     }
 
-    public static function inputFilter($input, $options = array() ) {
-
-        return \OWA\Module\Base\Classes\Sanitize::cleanInput( $input, $options );
-    }
-
+    /**
+     * @param  mixed  $str as the request carried it: only a string can be a name
+     * @return string
+     */
     public static function fileInclusionFilter($str) {
+
+        // ?do[]=x arrives as an array. Not a name, so nothing: the dispatcher
+        // answers an empty one as a bad request, where strpos() below threw.
+        if ( ! is_string( $str ) ) {
+
+            return '';
+        }
 
         $str = str_replace("http://", "", $str);
         $str = str_replace("/", "", $str);
@@ -498,10 +237,11 @@ class Lib {
      * @param string $class_dir
      * @param string $class_prefix
      * @param string $class_name
-     * @param array $constructorArguments
+     * @param array<mixed> $constructorArguments the constructor's one argument
+     * @param string $class_suffix
      * @return object
      */
-    public static function factory($class_dir, $class_prefix, $class_name, $constructorArguments = array(), $class_suffix = '') {
+    public static function factory($class_dir, $class_prefix, $class_name, $constructorArguments = [], $class_suffix = '') {
 
         $class = $class_prefix . $class_name . $class_suffix;
 
@@ -510,15 +250,11 @@ class Lib {
          *
          * modules/Base/Classes/ + 'event' -> OWA\Module\Base\Classes\Event.
          * The directory says exactly where the class lives, so this needs
-         * nothing registered anywhere -- which is the point: a class added
-         * after the namespace migration never had a legacy name, and should
-         * not need an entry in a bridge kept for names that did.
+         * nothing registered anywhere.
          *
-         * Only when the caller passed its parts. moduleFactory() hands the
-         * whole mangled name in as $class_name with an empty prefix, so the
-         * candidate comes out as nonsense, class_exists() says no, and it falls
-         * through to the map exactly as before. moduleFactory does its own
-         * convention lookup for that reason.
+         * Only when the caller passed its parts. A whole built name passed as
+         * $class_name with an empty prefix gives no candidate, and falls
+         * through to the name as given.
          */
         $nsClass = self::conventionalClass($class_dir, $class_prefix, $class_name, $class_suffix);
 
@@ -526,103 +262,38 @@ class Lib {
             return new $nsClass($constructorArguments);
         }
 
-        // THEN the compat map: a legacy owa_* name that maps to a migrated
-        // class. Still consulted, for the names that do not follow the
-        // convention. See resolveNamespacedClass().
-        $nsClass = self::resolveNamespacedClass($class);
-        if ($nsClass !== null) {
-            return new $nsClass($constructorArguments);
-        }
-
-        // LEGACY FALLBACK: an old-style global-namespace class living in a file
-        // named <class_name>.php under $class_dir (the pre-PSR-4 convention).
-        // Reached only by classes NOT in the migration map -- i.e. third-party
-        // code -- so emit a deprecation notice.
-        $class_dir = $class_dir.'/';
-        $classfile = $class_dir . $class_name . '.php';
-
-        /*
-         * Attempt to include a version of the named class, but don't treat
-         * a failure as fatal.  The caller may have already included their own
-         * version of the named class.
-         */
+        // THEN the name as given: a fully-qualified class, or one already
+        // loaded (a third-party database driver). Nothing is required in
+        // by file path.
         if (!class_exists($class)) {
-            if (!file_exists($classfile)) {
-                throw new \Exception('Class File '.$classfile.' not existend!');
-            }
-            self::noticeLegacyClass($class);
-            require_once ($classfile);
+            throw new \Exception(sprintf(
+                'No class %s in %s. A class must be PSR-4 autoloadable; the pre-PSR-4 '
+              . 'owa_* file convention was removed in v2.0 (UPGRADING.md).', $class, $class_dir));
         }
 
-        if (!class_exists($class)) {
-                throw new \Exception('Class '.$class.' does not exist!');
-        }
         return new $class($constructorArguments);
     }
 
+    /**
+     * An instance of a class named in full, which must be autoloadable.
+     *
+     * @param string $class_name
+     * @param string $file_path  ignored: a class file path, which callers written before PSR-4 still pass
+     * @param mixed  $args       the constructor's argument, whatever that class takes
+     * @return object
+     */
     public static function simpleFactory( $class_name, $file_path = '', $args = '' ) {
 
-        /*
-         * PSR-4 FIRST (see factory() above), then the compat map.
-         *
-         * The class name arrives already built -- 'owa_cache' -- so there are
-         * no parts to work from, but the FILE PATH names the directory and the
-         * file names the class: modules/Base/Classes/cache.php is
-         * OWA\Module\Base\Classes\Cache. That is enough, and it means a class
-         * added after the migration needs no entry in the bridge.
-         */
-        if ( $file_path ) {
-
-            $nsClass = self::conventionalClass(
-                dirname( $file_path ), '', basename( $file_path, '.php' ) );
-
-            if ( $nsClass !== null ) {
-                return new $nsClass( $args );
-            }
-        }
-
-        // THEN the compat map, for a legacy name that does not follow it.
-        $nsClass = self::resolveNamespacedClass($class_name);
-        if ($nsClass !== null) {
-            return new $nsClass( $args );
-        }
-
         if ( ! class_exists( $class_name ) ) {
 
-            if ( ! file_exists( $file_path ) ) {
-
-                throw new \Exception("Factory cannot make $class_name because $file_path does not exist!");
-
-            } else {
-
-                   self::noticeLegacyClass($class_name);
-                   require_once( $file_path );
-            }
-
-        }
-
-        if ( ! class_exists( $class_name ) ) {
-
-            throw new \Exception("Class $class_name still does not exist!");
+            throw new \Exception( sprintf(
+                'No class %s. A class must be PSR-4 autoloadable; the pre-PSR-4 '
+              . 'owa_* file convention was removed in v2.0 (UPGRADING.md).', $class_name ) );
         }
 
         return new $class_name( $args );
     }
 
-    /**
-     * Resolve a legacy global-namespace `owa_*` class name to its migrated
-     * PSR-4 class, NAMESPACE-FIRST.
-     *
-     * Returns the new fully-qualified class name if $legacy is a migrated OWA
-     * class whose new class is loadable (Composer autoload), otherwise null so
-     * the caller falls back to its legacy require path. The owa_compat_class_map()
-     * (in owa_compat_aliases.php) is the authoritative old->new lookup and is
-     * available regardless of whether the aliasing autoloader is enabled -- so
-     * this works with OWA_DISABLE_COMPAT_BRIDGE set.
-     *
-     * @param string $legacy a synthesized/registered class name, e.g. 'owa_error'
-     * @return string|null new FQCN (e.g. 'OWA\\Module\\Base\\Classes\\Error') or null
-     */
     /**
      * The PSR-4 class a factory's parts point at, or null.
      *
@@ -651,9 +322,11 @@ class Lib {
         $dir = str_replace('\\', '/', (string) $class_dir);
         $dir = trim($dir, '/');
 
-        // Everything from 'modules/' or 'Core/' onwards names the namespace.
+        // Everything from 'modules/', 'extensions/' or 'Core/' onwards names the namespace.
         if (preg_match('#(?:^|/)modules/(.+)$#', $dir, $m)) {
             $ns = 'OWA\\Module\\' . str_replace('/', '\\', trim($m[1], '/'));
+        } elseif (preg_match('#(?:^|/)extensions/(.+)$#', $dir, $m)) {
+            $ns = 'OWA\\Extension\\' . str_replace('/', '\\', trim($m[1], '/'));
         } elseif (preg_match('#(?:^|/)(Core(?:/.*)?)$#', $dir, $m)) {
             $ns = 'OWA\\' . str_replace('/', '\\', trim($m[1], '/'));
         } else {
@@ -670,94 +343,20 @@ class Lib {
         return class_exists($class) ? $class : null;
     }
 
-    public static function resolveNamespacedClass(string $legacy): ?string {
-
-        // Already a namespaced name (contains a backslash): nothing to map.
-        if (strpos($legacy, '\\') !== false) {
-            return null;
-        }
-
-        // Only legacy owa_* names are candidates.
-        if (strncmp($legacy, 'owa_', 4) !== 0) {
-            return null;
-        }
-
-        $map = \owa_compat_class_map();
-        $new = $map[$legacy] ?? null;
-
-        // Case-insensitive fallback -- legacy code references a couple of names
-        // in the "wrong" case (PHP class names are case-insensitive; namespaced
-        // names are not). Mirrors the bridge's own ci-fallback.
-        if ($new === null) {
-            static $ciMap = null;
-            if ($ciMap === null) {
-                $ciMap = [];
-                foreach ($map as $old => $target) {
-                    $ciMap[strtolower($old)] = $target;
-                }
-            }
-            $new = $ciMap[strtolower($legacy)] ?? null;
-        }
-
-        if ($new !== null && class_exists($new)) {
-            return $new;
-        }
-
-        return null;
-    }
-
     /**
-     * Emit a one-time-per-name deprecation notice when a factory loads a class
-     * by its legacy global-namespace `owa_*` name (the pre-PSR-4 convention).
-     * OWA's own classes resolve namespace-first and never reach here; only
-     * un-migrated third-party classes do.
-     */
-    protected static function noticeLegacyClass(string $class): void {
-
-        static $seen = array();
-        if (isset($seen[$class])) {
-            return;
-        }
-        $seen[$class] = true;
-
-        \OWA\Core\CoreAPI::notice(
-            "Class '{$class}' was loaded by its DEPRECATED legacy global-namespace "
-            . "name. Migrate it to a PSR-4 namespaced class; the owa_* compatibility "
-            . "bridge will be removed in a future major version (v2.0)."
-        );
-    }
-
-    /**
-     * Generic Object Singleton
-     *
-     * @param string $class_dir
-     * @param string $class_prefix
-     * @param string $class_name
-     * @param array $conf
-     * @return object
-     */
-    public static function singleton($class_dir, $class_prefix, $class_name, $conf = array()) {
-
-        static $instance;
-        
-        if (!isset($instance)) {
-            // below missing a reference becasue the static vriable can not handle a reference
-            $instance = \OWA\Core\Lib::factory($class_dir, $class_prefix, $class_name, $conf);
-        }
-        
-        return $instance;
-    }
-    
-    /**
-     * 302 HTTP redirect the user to a new url
+     * A 302 to $url, resolved (resolveRedirectUrl()), on the response. The
+     * request goes on; the redirect is sent when the response is
+     * (Response::emit()).
      *
      * @param string $url
+     * @param list<string> $also_hosts see resolveRedirectUrl()
+     * @return null
      */
-    public static function redirectBrowser($url, array $also_hosts = array()) {
+    public static function redirectBrowser($url, array $also_hosts = []) {
 
-        // 302 redirect to URL
-        header ('Location: '.\OWA\Core\Lib::resolveRedirectUrl( $url, $also_hosts ));
-        header ('HTTP/1.0 302 Found');
+        \OWA\Core\Response::current()->redirect( \OWA\Core\Lib::resolveRedirectUrl( $url, $also_hosts ) );
+
+        return null;
     }
 
     /**
@@ -779,12 +378,23 @@ class Lib {
      * @param  string[] $also_hosts
      * @return string
      */
-    public static function resolveRedirectUrl( $url, array $also_hosts = array() ) {
+    public static function resolveRedirectUrl( $url, array $also_hosts = [] ) {
 
         $base = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'public_url' );
         $url  = trim( (string) $url );
 
         if ( $url === '' ) {
+
+            return $base;
+        }
+
+        /*
+         * No control character anywhere. A browser removes a tab or a newline
+         * from inside a URL before it reads it, so "/<tab>/evil.example" passed
+         * every check below as a path and arrived as "//evil.example". A space
+         * is not one: a browser encodes it rather than dropping it.
+         */
+        if ( preg_match( '/[\x00-\x1f\x7f]/', $url ) ) {
 
             return $base;
         }
@@ -811,7 +421,7 @@ class Lib {
         // and would otherwise be mistaken for a relative path.
         $scheme = strtolower( $parts['scheme'] ?? '' );
 
-        if ( $scheme !== '' && ! in_array( $scheme, array( 'http', 'https' ), true ) ) {
+        if ( $scheme !== '' && ! in_array( $scheme, [ 'http', 'https' ], true ) ) {
 
             return $base;
         }
@@ -819,7 +429,12 @@ class Lib {
         // No host means a path relative to this installation.
         if ( empty( $parts['host'] ) ) {
 
-            return $url;
+            /*
+             * A scheme with no host is not a path. From an https page a
+             * browser reads "http:evil.example" as http://evil.example/: the
+             * scheme differs from the page's, so what follows is the host.
+             */
+            return $scheme === '' ? $url : $base;
         }
 
         foreach ( $also_hosts as $host ) {
@@ -848,28 +463,18 @@ class Lib {
         return $base;
     }
 
-    public static function getRequestParams() {
-
-        $params = array();
-
-        if (!empty($_POST)) {
-            $params = $_POST;
-        } else {
-            $params = $_GET;
-        }
-
-        if (!empty($_COOKIE)) {
-
-            $params = array_merge($params, $_COOKIE);
-        }
-
-        return $params;
-    }
-
+    /**
+     * Each key found in $new_keys renamed to its value there.
+     *
+     * @template V
+     * @param  array<V> $array
+     * @param  array<array-key> $new_keys old key => new key
+     * @return array<V>
+     */
     public static function rekeyArray($array, $new_keys) {
 
         $new_keys = $new_keys;
-        $new_array = array();
+        $new_array = [];
         foreach ($array as $k => $v) {
 
             if (array_key_exists($k, $new_keys)) {
@@ -883,9 +488,18 @@ class Lib {
     }
 
 
+    /**
+     * The entries whose name starts with $ns, that prefix removed; all of
+     * them when $ns is empty.
+     *
+     * @template V
+     * @param  array<V> $params
+     * @param  string   $ns
+     * @return array<V>
+     */
     public static function stripParams($params, $ns = '') {
 
-        $striped_params = array();
+        $striped_params = [];
 
         if (!empty($ns)) {
 
@@ -893,13 +507,8 @@ class Lib {
 
             foreach ($params as $n => $v) {
 
-                // The namespace has to be a PREFIX, not merely present. This
-                // used to test strstr() and then chop $len characters off the
-                // front regardless, so a name that carried 'owa_' anywhere --
-                // a host page's 'my_owa_setting' -- was both matched and then
-                // mis-sliced into a key that was never sent. Anchoring it is
-                // also what makes the namespaced and bare param sets exact
-                // complements, which RequestContainer relies on.
+                // The namespace has to be a PREFIX, not merely present: a host page's
+                // 'my_owa_setting' carries 'owa_' and is not OWA's.
                 if ( strpos( (string) $n, $ns ) !== 0 ) {
                     continue;
                 }
@@ -908,7 +517,7 @@ class Lib {
                 $striped_n = substr($n, $len);
 
                 // a param named exactly the namespace has no name left
-                if ($striped_n === '' || $striped_n === false) {
+                if ($striped_n === '') {
                     continue;
                 }
 
@@ -928,47 +537,47 @@ class Lib {
     /**
      * redirects borwser to a particular view
      *
-     * @param mixed $data
+     * @param array<mixed> $data the controller's data container
+     * @return null
      */
     public static function redirectToView($data) {
-        //print_r($data);
         $c = \OWA\Core\CoreAPI::configSingleton();
         $config = $c->fetch('base');
 
         $get = self::buildRedirectQuery(
             $data,
-            \OWA\Core\CoreAPI::appNs(),
-            array( 'view_method', 'auth_status' )
+            '',
+            [ 'view_method', 'auth_status' ]
         );
 
         $new_url = sprintf($config['link_template'], $config['main_url'], $get);
 
         \OWA\Core\Lib::redirectBrowser($new_url);
+
+        return null;
     }
 
     /**
      * The query string a redirect-to-view carries, as trailing-& pairs.
      *
      * A query string holds scalars. A value that is not one -- an array or an
-     * object still in the controller's data container -- used to be
-     * concatenated in regardless, which is a PHP warning and writes the literal
-     * string "Array" into the URL as that parameter's value. Such values are
-     * dropped: they could never have survived the trip, and dropping one says
-     * so instead of sending something that reads like data.
+     * object still in the controller's data container -- is dropped: it could
+     * never survive the trip, and concatenated it would write "Array" into the
+     * URL.
      *
-     * Names and values are encoded. They were interpolated raw, so a value
-     * holding & or = or a space rewrote the rest of the query string.
+     * Names and values are encoded, so a value holding & or = or a space cannot
+     * rewrite the rest of the query string.
      *
      * Separated from redirectToView() because that method ends in a Location
      * header, which a test cannot read. This half is the part with the rules in
      * it, and it is pure.
      *
-     * @param  array  $data           the controller's data container
+     * @param  array<mixed> $data     the controller's data container
      * @param  string $ns             application namespace to prefix each name with
-     * @param  array  $control_params names that steer the framework, not the view
+     * @param  list<string> $control_params names that steer the framework, not the view
      * @return string
      */
-    public static function buildRedirectQuery( $data, $ns = '', $control_params = array() ) {
+    public static function buildRedirectQuery( $data, $ns = '', $control_params = [] ) {
 
         $get = '';
 
@@ -989,23 +598,14 @@ class Lib {
     }
 
     /**
-     * Create guid from string
-     *
-     * @param     string $string
-     * @return     int|string|null
-     * @access     private
-     */
-    /**
      * A 63-bit id derived from the content, for the wide-hash scheme.
      *
      * WHY NOT THE OBVIOUS hexdec( substr( sha1( $s ), 0, 16 ) )
      * ---------------------------------------------------------
      * Sixteen hex characters is a full 64 bits, and PHP_INT_MAX is 2^63-1. So
      * hexdec() returns a FLOAT for roughly half of all inputs, and casting that
-     * float to int wraps it negative. Measured over 2,000 values: 49% came back
-     * negative. Worse, a float carries 53 bits of mantissa, so the low bits of
-     * those ids were already gone before the cast -- the scheme delivered about
-     * 53 bits of key space, not 64. And casting an out-of-range float to int is
+     * float to int wraps it negative. Worse, a float carries 53 bits of
+     * mantissa, so the low bits are gone before the cast. And casting an out-of-range float to int is
      * explicitly undefined in PHP: it happens to wrap consistently on x86-64,
      * but nothing guarantees that across versions or platforms, which matters
      * because OWA supports several nodes deriving ids for the same content.
@@ -1050,13 +650,11 @@ class Lib {
      * re-derived, at which point the installation falls through to 63-bit.
      *
      * The schema check covers the gap the flag cannot. New code lands on disk
-     * before anyone runs cmd=update, and tracking does not stop for a pending
+     * before anyone runs cmd=core-update-schema, and tracking does not stop for a pending
      * update -- log.php keeps ingesting the moment the files are replaced. In
      * that window an existing installation has no flag yet, so the flag alone
-     * would have it derive 63-bit ids against crc32 history, and then revert to
-     * crc32 once the update finally ran. Every dimension touched in between
-     * would be duplicated at an id the migration then has to merge rather than
-     * rewrite. Reading the stored schema version closes the window: it is
+     * would have it derive 63-bit ids against crc32 history. Reading the stored
+     * schema version closes the window: it is
      * already in the settings loaded at boot, so this costs no query.
      *
      * A missing version means an installation being created right now, which
@@ -1077,14 +675,16 @@ class Lib {
     }
 
     /**
+     * Create guid from string
+     *
+     * @param string|null $string
      * @param bool $allow_falsy Hash '0' rather than treating it as no value.
      *        The guard below is a truthiness test, so the legitimate string '0'
      *        reads as absent and this returns null -- which reaches a BIGINT
-     *        foreign key as 0, an id no row carries. Callers deriving a
-     *        DIMENSION id pass true, because there absence is a decision made
-     *        from the content itself (DimensionEntity::deriveId), not something
-     *        to be inferred from PHP's idea of falsy. Default is unchanged, so
-     *        no existing caller shifts.
+     *        foreign key as 0, an id no row carries. Nothing in OWA passes
+     *        true; the parameter is for modules that derive ids of their own.
+     * @return int|string|null a string of digits; crc32's int on a narrow-id
+     *        install (useNarrowGuid())
      */
     public static function setStringGuid($string, $allow_falsy = false) {
 
@@ -1103,75 +703,16 @@ class Lib {
     }
 
     /**
-     * Add constraints into SQL where clause
+     * The reverse of implode_assoc().
      *
-     * @param     array $constraints
-     * @return     string|null $where
-     * @access     public
-     * @depricated
-     * @todo remove
+     * @param  string $string_state
+     * @param  string $inner
+     * @param  string $outer
+     * @return array<string>|string key => value; $string_state itself when it holds no $outer
      */
-    function addConstraints($constraints) {
-
-        if (!empty($constraints)):
-
-            $count = count($constraints);
-
-            $i = 0;
-
-            $where = '';
-
-            foreach ($constraints as $key => $value) {
-
-                if (empty($value)):
-                    $i++;
-                else:
-
-                    if (!is_array($value)):
-                        $where .= $key . ' = ' . "'$value'";
-                    else:
-
-                        switch ($value['operator']) {
-                            case 'BETWEEN':
-                                $where .= sprintf("%s BETWEEN '%s' AND '%s'", $key, $value['start'], $value['end']);
-                                break;
-                            default:
-                                $where .= sprintf("%s %s '%s'", $key, $value['operator'], $value['value']);
-                                break;
-                        }
-
-
-                    endif;
-
-                    if ($i < $count - 1):
-
-                        $where .= " AND ";
-
-                    endif;
-
-                    $i++;
-
-                endif;
-
-            }
-            // needed in case all values in the array are empty
-            if (!empty($where)):
-                return $where;
-            else:
-                return null;
-            endif;
-
-        else:
-
-            return null;
-
-        endif;
-
-
-
-    }
-
     public static function assocFromString($string_state, $inner = '=>', $outer = '|||') {
+
+        $state = [];
 
         if (!empty($string_state)):
 
@@ -1182,8 +723,6 @@ class Lib {
             else:
 
                 $array = explode($outer, $string_state);
-
-                $state = array();
 
                 foreach ($array as $key => $value) {
 
@@ -1202,12 +741,59 @@ class Lib {
     }
 
     /**
+     * Create a directory, and each missing parent, group-writable (0775)
+     * whatever the umask.
+     *
+     * For directories both the web server user and the account running cli.php
+     * write to: one created 0755 by either shuts the other out. The mode is set
+     * through the umask (SafeFile::makeDir()), as the error log's is. Each one
+     * made is given an index.php (PrivateFiles::guard()).
+     *
+     * @param  string $dir
+     * @return bool whether the directory exists afterwards
+     */
+    public static function makeSharedDir( $dir ) {
+
+        $dir = rtrim( (string) $dir, '/' );
+
+        if ( $dir === '' ) {
+
+            return false;
+        }
+
+        $missing = [];
+
+        for ( $d = $dir; $d !== '' && $d !== '.' && $d !== '/' && ! is_dir( $d ); $d = dirname( $d ) ) {
+
+            $missing[] = $d;
+        }
+
+        foreach ( array_reverse( $missing ) as $d ) {
+
+            if ( SafeFile::makeDir( $d, 0775 ) ) {
+
+                PrivateFiles::guard( $d );
+
+            } elseif ( ! is_dir( $d ) ) {
+
+                // Not made, and not made by a concurrent request either.
+                return false;
+            }
+        }
+
+        return is_dir( $dir );
+    }
+
+    /**
      * Lists all files in a Directory
      *
+     * @param  string $start_dir
+     * @param  bool   $recursive
+     * @return list<array{name: string, path: string}>|false false when $start_dir is not a directory
      */
     public static function listDir($start_dir='.', $recursive = true) {
 
-        $files = array();
+        $files = [];
 
         if (is_dir($start_dir)):
 
@@ -1225,7 +811,7 @@ class Lib {
                         $files = array_merge($files, \OWA\Core\Lib::listDir($filepath));
                     endif;
                 else:
-                    array_push($files, array('name' => $file, 'path' => $filepath));
+                    array_push($files, ['name' => $file, 'path' => $filepath]);
                 endif;
             }
 
@@ -1240,52 +826,10 @@ class Lib {
 
     }
 
-    public static function makeDateArray($result, $format) {
-
-        if (!empty($result)) {
-
-            $timestamps = array();
-
-            foreach ($result as $row) {
-
-                $timestamps[]= mktime(0,0,0,$row['month'],$row['day'],$row['year']);
-            }
-
-            return \OWA\Core\Lib::makeDates($timestamps, $format);
-
-        } else {
-
-            return array();
-        }
-
-    }
-
-    public static function makeDates($timestamps, $format) {
-
-        sort($timestamps);
-
-            $new_dates = array();
-
-            foreach ($timestamps as $timestamp) {
-
-                $new_dates[] = date($format, $timestamp);
-
-            }
-
-        return $new_dates;
-
-    }
-
-    public static function html2txt($document){
-        $search = array('@<script[^>]*?>.*?</script>@si',  // Strip out javascript
-                       '@<style[^>]*?>.*?</style>@siU',    // Strip style tags properly
-                       '@<[\/\!]*?[^<>]*?>@si',            // Strip out HTML tags
-                       '@<![\s\S]*?--[ \t\n\r]*>@'         // Strip multi-line comments including CDATA
-        );
-        $text = preg_replace($search, '', $document);
-        return $text;
-    }
-
+    /**
+     * @param  string $string
+     * @return string|null null on a PCRE error
+     */
     public static function escapeNonAsciiChars($string) {
 
         return preg_replace('/[^(\x20-\x7F)]*/','', $string);
@@ -1323,18 +867,22 @@ class Lib {
     public static function encryptOldPassword($password) {
 
         return md5(strtolower($password).strlen($password));
-        //return owa_coreAPI::saltedHash( $password, 'auth');
     }
+    /**
+     * @param  string $password
+     * @return string
+     */
     public static function encryptPassword($password) {
 
-        // check function exists to support older PHP
-        if ( function_exists('password_hash') ) {
-            return password_hash( $password, PASSWORD_DEFAULT );
-        } else {
-            return self::encryptOldPassword($password);
-        }
+        return password_hash( $password, PASSWORD_DEFAULT );
     }
 
+    /**
+     * @param  string $hash_type an algorithm hash_hmac() knows; md5 when empty
+     * @param  string $data
+     * @param  string $salt
+     * @return string
+     */
     public static function hash( $hash_type, $data, $salt = '' ) {
         
         if ( ! $hash_type ) {
@@ -1355,17 +903,15 @@ class Lib {
      *   --key=value     'value'
      *   key=value       'value'       the original form
      *
-     * A leading -- is stripped from the name. It used to survive into the key,
-     * so a parameter could be literally called '--force'; anything relying on
-     * that reads its value under the undashed name now.
+     * A leading -- is stripped from the name.
      *
-     * @param array $argv raw arguments, including the script name at index 0
-     * @return array|string the parameter map, or a message describing the first
-     *                      argument that could not be read
+     * @param list<string> $argv raw arguments, including the script name at index 0
+     * @return array<string|true>|string the parameter map, or a message describing
+     *                      the first argument that could not be read
      */
     public static function parseCliArgs( $argv ) {
 
-        $params = array();
+        $params = [];
 
         for ( $i = 1; $i < count( $argv ); $i++ ) {
 
@@ -1401,76 +947,73 @@ class Lib {
         return $params;
     }
 
-    public static function timestampToYyyymmdd($timestamp = '') {
-
-        if(empty($timestamp)) {
-            $timestamp = time();
-        }
-        //print "before date";
-        $yyyymmdd = date("Ymd", $timestamp);
-        ///print "after date";
-        return $yyyymmdd;
-    }
-
+    /**
+     * @param  string|null $type html, xml, json or csv; html when empty
+     * @return void
+     */
     public static function setContentTypeHeader($type = 'html') {
 
         if (!$type) {
             $type = 'html';
         }
 
-        $content_types = array('html' => 'text/html',
+        $content_types = ['html' => 'text/html',
                                'xml' => 'text/xml',
                                'json' => 'application/json',
-                               'csv' => 'text/csv');
+                               'csv' => 'text/csv'];
 
         if (array_key_exists($type, $content_types)) {
-            $mime = $content_types[$type];
-            header('Content-type: '.$mime);
+            \OWA\Core\Response::current()->setHeader('Content-Type', $content_types[$type]);
         }
     }
 
-    public static function array_values_assoc($assoc) {
-
-        $values = array();
-
-        foreach ($assoc as $k => $v) {
-
-            if (!empty($v)) {
-                $values[] = $v;
-            }
-        }
-
-        return $values;
-    }
-
-    public static function prepareCurrencyValue($string) {
-
-        return $string * 100;
-    }
-
+    /**
+     * @param  string $string
+     * @return string
+     */
     public static function utf8Encode($string) {
 
-        if ( \OWA\Core\Lib::checkForUtf8( $string ) ) {
+        $string = (string) $string;
+
+        // ASCII is UTF-8. checkForUtf8() answers no for it (mb_detect_encoding
+        // calls it ASCII), so it is not the test here.
+        $valid = function_exists( 'mb_check_encoding' )
+            ? mb_check_encoding( $string, 'UTF-8' )
+            : \OWA\Core\Lib::checkForUtf8( $string );
+
+        if ( $valid ) {
+
             return $string;
-        } else {
-            if (function_exists('iconv')) {
-	            
-	            if ( function_exists( 'mb_detect_encoding' ) ) {
-		            
-		            return iconv(mb_detect_encoding( $string ),'UTF-8//TRANSLIT', $string);
-		            
-		        } else {
-			        
-			    	return iconv('UTF-8','UTF-8//TRANSLIT', $string);
-		        }
-	             
-            } else {
-                // at least worth a try (utf8_encode() removed/deprecated; mbstring equivalent)
-                return mb_convert_encoding($string, 'UTF-8', 'ISO-8859-1');
+        }
+
+        /*
+         * Not UTF-8, so read as Windows-1252: the Latin-1 superset browsers and
+         * mail clients send when they are not sending UTF-8, so an "é" stays an
+         * "é". mb_detect_encoding() is no use here: it answers false for
+         * Latin-1 bytes.
+         */
+        if ( function_exists( 'mb_convert_encoding' ) ) {
+
+            return mb_convert_encoding( $string, 'UTF-8', 'Windows-1252' );
+        }
+
+        if ( function_exists( 'iconv' ) ) {
+
+            $converted = @iconv( 'Windows-1252', 'UTF-8//TRANSLIT', $string );
+
+            if ( $converted !== false ) {
+
+                return $converted;
             }
         }
+
+        return preg_replace( '/[\x80-\xFF]/', '?', $string );
     }
 
+    /**
+     * @param  string $str
+     * @return bool|null null where mb_detect_encoding() exists and $str is not UTF-8
+     */
     public static function checkForUtf8($str) {
 
         if ( function_exists( 'mb_detect_encoding' ) ) {
@@ -1514,11 +1057,21 @@ class Lib {
             }
             return true;
         }
+
+        return null;
     }
 
+    /**
+     * @param  int|float $value    minor units
+     * @param  string    $local    an ICU locale
+     * @param  string    $currency ISO 4217 code
+     * @return string|false false when NumberFormatter cannot format it
+     */
     public static function formatCurrency($value, $local, $currency) {
 
-        $value = $value / 100;
+        // Minor units back to major, by the currency's own decimal places: there
+        // is no minor unit of the yen, and a thousand to the Kuwaiti dinar.
+        $value = \OWA\Module\Base\Classes\Currency::toMajorUnits( $value, $currency );
 
         if ( function_exists('numfmt_create') ) {
 
@@ -1527,32 +1080,27 @@ class Lib {
 
         } else {
 
-            // Fallback for hosts without intl. money_format() was removed in
-            // PHP 8.0, so format the amount directly instead.
-            return $currency . ' ' . number_format( $value, 2 );
+            // Fallback for hosts without intl.
+            return $currency . ' ' . number_format( $value, \OWA\Module\Base\Classes\Currency::exponent( $currency ) );
         }
     }
 
+    /**
+     * @param  string $string
+     * @return string
+     */
     public static function crc32AsHex($string) {
         $crc = crc32($string);
-        //$crc += 0x100000000;
         if ($crc < 0) {
             $crc = 0xFFFFFFFF + $crc + 1;
         }
         return dechex($crc);
     }
 
-    public static function getLocalTimestamp($utc = '') {
-
-        if ( ! $utc ) {
-            $utc = time();
-        }
-        $local_timezone_offset = date('Z');
-        $daylight_savings = date('I') * 3600;
-        $local_time = $utc - $local_timezone_offset + $daylight_savings;
-        return $local_time;
-    }
-
+    /**
+     * @param  string $domain
+     * @return string the domain with a leading period and no port
+     */
     public static function sanitizeCookieDomain($domain) {
 
         // Remove port information.
@@ -1570,87 +1118,6 @@ class Lib {
         return $domain;
     }
 
-    public static function stripWWWFromDomain($domain) {
-
-        $done = false;
-        $part = substr( $domain, 0, 5 );
-        if ($part === '.www.') {
-            //strip .www.
-            $domain = substr( $domain, 5);
-            // add back the leading period
-            $domain = '.'.$domain;
-            $done = true;
-        }
-
-        if ( ! $done ) {
-            $part = substr( $domain, 0, 4 );
-            if ($part === 'www.') {
-                //strip .www.
-                $domain = substr( $domain, 4);
-                $done = true;
-            }
-
-        }
-
-        return $domain;
-    }
-
-    /**
-     *  Use this function to parse out the url and query array element from
-     *  a url.
-     */
-    public static function parse_url( $url ) {
-
-        $url = parse_url($url);
-
-        if ( isset( $url['query'] ) ) {
-            $var = $url['query'];
-
-            $var  = html_entity_decode($var);
-            $var  = explode('&', $var);
-            $arr  = array();
-
-              foreach( $var as $val ) {
-
-                if ( strpos($val, '=') ) {
-                    $x = explode('=', $val);
-
-                    if ( isset( $x[1] ) ) {
-                        $arr[$x[0]] = urldecode($x[1]);
-                    }
-                } else {
-                    $arr[$val] = '';
-                }
-               }
-              unset($val, $x, $var);
-
-              $url['query_params'] = $arr;
-
-        }
-
-          return $url;
-    }
-
-    public static function iniGet( $name ) {
-
-        $b = ini_get( $name );
-
-        switch ( strtolower( $b ) ) {
-            case 'on':
-            case 'yes':
-            case 'true':
-                return true;
-
-            default:
-                return (bool) (int) $b;
-        }
-
-    }
-
-    // better empty check when you need to accept these as valid, non-empty values:
-    // - 0 (0 as an integer)
-    //- 0.0 (0 as a float)
-    //- "0" (0 as a string)
     /**
      * Where a call came from: the first frame outside the given files, as a
      * path under the install and a line. For a notice that should name the
@@ -1669,56 +1136,56 @@ class Lib {
                 continue;
             }
 
-            $root = defined( 'OWA_DIR' ) ? OWA_DIR : '';
+            $root = \OWA\Core\Env::root() . '/';
 
-            return ( $root !== '' && strpos( $file, $root ) === 0 ? substr( $file, strlen( $root ) ) : $file )
+            return ( strpos( $file, $root ) === 0 ? substr( $file, strlen( $root ) ) : $file )
                 . ':' . ( $frame['line'] ?? 0 );
         }
 
         return '';
     }
 
+    /**
+     * empty(), except that 0, 0.0 and "0" count as values.
+     *
+     * @param  mixed $value any type
+     * @return true|null true when empty() and not numeric
+     */
     public static function isEmpty($value) {
 
         if ( empty( $value ) && ! is_numeric( $value ) ) {
-	        
-	        return true;
-        }
-    }
-
-    public static function isIpAddressValid( $ip = '' ) {
-
-        if ( $ip && filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
-              // it's valid
-              return true;
-        } else {
-              // it's not valid
-              return false;
-        }
-    }
-
-    public static function zeroFill( $number, $char_length ) {
-
-        return str_pad( (int) $number, $char_length, "0", STR_PAD_LEFT );
-    }
-
-    public static function generateRandomUid($seed='') {
-
-        $time = (string) time();
-        $random = \OWA\Core\Lib::zeroFill( mt_rand( 0, 999999 ), 6 );
-        if ( defined('OWA_SERVER_ID') ) {
-            $server = \OWA\Core\Lib::zeroFill( OWA_SERVER_ID, 3 );
-        } else {
-            $server = substr( getmypid(), 0, 3);
+            
+            return true;
         }
 
-        return $time.$random.$server;
+        return null;
     }
 
-    public static function unparseUrl($parsed_url, $ommit = array() ) {
+    /**
+     * A new random id: a positive integer, as a string of digits.
+     *
+     * 63 bits, so it fits a signed BIGINT. $narrow gives 32 bits, the width of
+     * the crc32 ids an install still on narrow ids derives (useNarrowGuid()).
+     *
+     * @param bool $narrow
+     * @return string
+     */
+    public static function randomId( $narrow = false ) {
+
+        return (string) random_int( 1, $narrow ? 0xFFFFFFFF : PHP_INT_MAX );
+    }
+
+    /**
+     * The URL parse_url() read, less the parts named in $ommit.
+     *
+     * @param  array<string, int|string>|false $parsed_url parse_url()'s result
+     * @param  list<string> $ommit part names: scheme, host, port, user, pass, path, query, fragment
+     * @return string
+     */
+    public static function unparseUrl($parsed_url, $ommit = [] ) {
 
         $url = '';
-        $p = array();
+        $p = [];
 
         $p['scheme']   = isset($parsed_url['scheme']) ? $parsed_url['scheme'] . '://' : '';
         $p['host']     = isset($parsed_url['host']) ? $parsed_url['host'] : '';
@@ -1741,106 +1208,149 @@ class Lib {
           return $p['scheme'].$p['user'].$p['pass'].$p['host'].$p['port'].$p['path'].$p['query'].$p['fragment'];
     }
     
-    public static function removeQueryParamFromUrl( $url, $key ) {
-	    
-	    $url = preg_replace('/([?&])'.$key.'=[^&]+(&|$)/','$1',$url);
-	    return rtrim( $url, '&');
+    /**
+     * Query parameters whose values are credentials: the API key and request
+     * signature, the overlay token, a password and the password-reset key (k),
+     * each also with the owa_ prefix.
+     */
+    const LOG_REDACTED_PARAMS = [ 'apiKey', 'signature', 'overlayToken', 'password', 'k' ];
+
+    /**
+     * A URL as written to the log: each LOG_REDACTED_PARAMS value replaced
+     * by [redacted].
+     *
+     * @param  string $url
+     * @return string
+     */
+    public static function redactUrlForLog( $url ) {
+
+        $names = implode( '|', array_map( function ( $n ) { return preg_quote( $n, '/' ); }, self::LOG_REDACTED_PARAMS ) );
+
+        return (string) preg_replace( '/([?&])((?:owa_)?(?:' . $names . '))=[^&#]*/i', '$1$2=[redacted]', (string) $url );
     }
 
-    public static function moveFile( $oldfile, $newfile ) {
-
-        if ( file_exists( $oldfile ) ) {
-
-            if ( ! rename( $oldfile, $newfile ) ) {
-
-                if ( copy( $oldfile, $newfile ) ) {
-
-                    unlink( $oldfile );
-
-                    return true;
-                }
-
-            } else {
-
-                return true;
-            }
-        }
-    }
-    
+    /**
+     * @param  string $ip_address
+     * @return string|false|null the address with its host part zeroed; null when it
+     *         is neither IPv4 nor IPv6
+     */
     public static function anonymizeIp( $ip_address ) {
-	    
-	    $ipv4NetMask = "255.255.255.0";
-	    $ipv6NetMask = "ffff:ffff:ffff:ffff:0000:0000:0000:0000";
-	    
-	    $packed_address = inet_pton( $ip_address);
+        
+        $ipv4NetMask = "255.255.255.0";
+        $ipv6NetMask = "ffff:ffff:ffff:ffff:0000:0000:0000:0000";
+        
+        $packed_address = inet_pton( $ip_address);
 
         if ( strlen( $packed_address ) == 4 ) {
-	        
+            
             return inet_ntop( inet_pton( $ip_address ) & inet_pton( $ipv4NetMask ) );
             
         } elseif ( strlen( $packed_address ) == 16 ) {
-	        
+            
             return inet_ntop( inet_pton( $ip_address ) & inet_pton( $ipv6NetMask ) );
         }
+
+        return null;
     }
     
-    public static function isIpv6SupportEnabled() {
-	    
-		if ( defined( 'AF_INET6' ) ) {
-			
-			return true;
-		}
-    }
-
-    public static function isValidIp( $ip_address ) {
-		
-		return filter_var( $ip_address, FILTER_VALIDATE_IP, [] );
-    }
-
-    // check to see if the IP address falls within known private IP ranges
+    /**
+     * Check to see if the IP address falls within known private IP ranges.
+     *
+     * @param  string $ip_address
+     * @return string|false the address when public; false when private, reserved or not one
+     */
     public static function isNotPrivateIp( $ip_address ) {
 
-		return filter_var( $ip_address, FILTER_VALIDATE_IP, ['flags' => FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ] );
+        return filter_var( $ip_address, FILTER_VALIDATE_IP, ['flags' => FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ] );
     }
     
-    public static function isValidIpv6( $ip_address ) {
-	    
-	    return filter_var( $ip_address, FILTER_VALIDATE_IP, ['flags' => FILTER_FLAG_IPV6 ] );
-    }
-    
+    /**
+     * @param  array-key    $key
+     * @param  array<mixed> $array
+     * @return true|null
+     */
     public static function keyExistsNotEmpty( $key, $array ) {
-	    
-	    if ( array_key_exists($key, $array) && ! empty( $array[ $key ] ) )  {
-		    
-		    return true;
-	    }
+        
+        if ( array_key_exists($key, $array) && ! empty( $array[ $key ] ) )  {
+            
+            return true;
+        }
+
+        return null;
     }
     
+    /**
+     * $params over $defaults, a falsy param leaving its default.
+     *
+     * @param  mixed $defaults only an array is merged
+     * @param  mixed $params   only an array is merged
+     * @return array<mixed>|null null unless both are arrays
+     */
     public static function setDefaultParams( $defaults, $params ) {
-	    
-	    if ( is_array( $defaults ) && is_array( $params ) ) {
-	    
-	    	return array_merge( $defaults, array_filter( $params) );
-	    }
+        
+        if ( is_array( $defaults ) && is_array( $params ) ) {
+        
+            return array_merge( $defaults, array_filter( $params) );
+        }
+
+        return null;
     }
     
+    /**
+     * A value as ONE log line: JSON, capped at $max characters.
+     *
+     * An object is named by its class; an event also by its type and property
+     * NAMES, never its values, since those are a visitor's data.
+     *
+     * @param  mixed $value
+     * @param  int   $max
+     * @return string
+     */
+    public static function forLog( $value, $max = 1000 ) {
+
+        if ( is_string( $value ) ) {
+
+            $text = $value;
+
+        } elseif ( $value instanceof \OWA\Module\Base\Classes\Event ) {
+
+            $text = sprintf( '%s event, properties: %s', $value->getEventType(),
+                implode( ', ', array_keys( (array) $value->getProperties() ) ) );
+
+        } elseif ( is_object( $value ) && ! $value instanceof \JsonSerializable ) {
+
+            $text = get_class( $value );
+
+        } else {
+
+            $text = json_encode( $value,
+                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR );
+
+            if ( $text === false ) {
+
+                $text = gettype( $value );
+            }
+        }
+
+        if ( strlen( $text ) > $max ) {
+
+            $text = substr( $text, 0, $max ) . sprintf( '... (%d bytes)', strlen( $text ) );
+        }
+
+        return $text;
+    }
+
+    /**
+     * Debug mode: define('OWA_DEBUG', true) in owa-config.php. Writes debug
+     * lines to the log, routes PHP's own errors there, and has the tracker
+     * log to the browser console.
+     *
+     * @return bool
+     */
     public static function inDebug() {
-	    
-	    if ( ( defined( 'OWA_DEBUG') &&  OWA_DEBUG === true ) ||
-	    	 ( defined( 'OWA_ERROR_HANDLER') && OWA_ERROR_HANDLER === 'development' )
-		){
-			return true;
-		}	    	
+
+        return defined( 'OWA_DEBUG' ) && OWA_DEBUG === true;
     }
     
-     public static function inRestDebug() {
-	    
-	    if ( ( defined( 'OWA_REST_DEBUG') &&  OWA_REST_DEBUG === true ) ){
-			
-			return true;
-		}	    	
-    }
 
 }
-
-?>

@@ -1,72 +1,13 @@
 <?php
 namespace OWA\Module\Base\Classes;
 
-
-//
-// Open Web Analytics - An Open Source Web Analytics Framework
-//
-// Copyright 2006-2010 Peter Adams. All rights reserved.
-//
-// Licensed under GPL v2.0 http://www.gnu.org/copyleft/gpl.html
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// $Id$
-//
-
 /**
  * Sanitize Class
  *
  * Responsible sanitizing input and escaping output
- * 
- * @author      Peter Adams <peter@openwebanalytics.com>
- * @copyright   Copyright &copy; 2006-2010 Peter Adams <peter@openwebanalytics.com>
- * @license     http://www.gnu.org/copyleft/gpl.html GPL v2.0
- * @category    owa
- * @package     owa
- * @version        $Revision$
- * @since        owa 1.3.0
  */
 
 class Sanitize {
-
-    /**
-     * Remove Non alpha or numeric characters
-     *
-     * @param     string|array    $input         String or array contain input to sanitize.
-     * @param     array            $exceptions An array of additional characters that should be allowed.
-     * @return     string|array     $sanitzed    A Santized string or array
-     */
-    public static function removeNonAlphaNumeric($input, $exceptions = array()) {
-
-        $allow = '';
-
-        // add exceptions to allowed char part of regex
-        if ( !empty( $exceptions ) ) {
-            foreach ( $exceptions as $value ) {
-                $allowed_chars .= "\\$value";
-            }
-        }
-
-        $regex = "/[^{$allowed_chars}a-zA-Z0-9]/";
-
-        // check to see if string is an array
-        if ( is_array ( $input ) ) {
-            $sanitized = array();
-            foreach ( $input as $key => $item ) {
-                $sanitized[$key] = preg_replace( $regex, '', $item );
-            }
-        // assume input is a singel string
-        } else {
-            $sanitized = preg_replace( $regex, '', $input );
-        }
-
-        return $sanitized;
-    }
 
     /**
      * Escapes a string for use in display output
@@ -106,20 +47,6 @@ class Sanitize {
         $string = html_entity_decode( (string) $string, $quotes );
 
         return htmlentities($string, $quotes, $encoding);
-    }
-
-    
-    /**
-     * Strip Whitespace
-     *
-     * @param     string     $str    String to strip
-     * @return    string             whitespace sanitized input
-     * @access    public
-     */
-    public static function stripWhitespace( $input ) {
-
-        $output = preg_replace( '/[\n\r\t]+/', '', $input );
-        return preg_replace( '/\s{2,}/', ' ', $output );
     }
 
     /**
@@ -162,7 +89,6 @@ class Sanitize {
      */
     public static function stripAllTags( $input = '' ) {
 
-        //$output = owa_sanitize::stripWhitespace( $input );
         $output = \OWA\Module\Base\Classes\Sanitize::stripScriptsAndCss( $input );
         $output = \OWA\Module\Base\Classes\Sanitize::stripImages( $output );
         $output = \OWA\Module\Base\Classes\Sanitize::stripHtml( $output );
@@ -174,90 +100,139 @@ class Sanitize {
      * Strips specified html tags
      *
      * @param    string    $input     String to sanitize
-     * @param     array    $tags    Tag to remove
+     * @param     string[] $tags    Tag to remove
      * @return    string sanitized String
      * @access    public
      * @static
      */
-    public static function stripHtml( $input = '', $tags = array() ) {
+    public static function stripHtml( $input = '', $tags = [] ) {
+
+        // Passes repeat until one removes nothing: taking a tag out can join
+        // the text either side of it into a new one ('<<a>b>' leaves '<b>').
+        $output = (string) $input;
+
+        do {
+            $before = $output;
+            $output = self::stripHtmlOnce( $output, $tags );
+        } while ( $output !== $before );
+
+        return $output;
+    }
+
+    /**
+     * One pass of stripHtml().
+     *
+     * @param  string   $input
+     * @param  string[] $tags
+     * @return string
+     */
+    private static function stripHtmlOnce( $input, $tags ) {
 
         if ($tags) {
+            // Each tag is stripped from what the previous pass left. The closing tag is
+            // matched by whole name, as the opening one is, so stripping b does not take
+            // </blockquote> too.
+            $output = $input;
             foreach ( $tags as $tag ) {
-                $output = preg_replace( '/<' . $tag . '\b[^>]*>/i', '', $input );
-                $output = preg_replace( '/<\/' . $tag . '[^>]*>/i', '', $output );
+                $tag = preg_quote( (string) $tag, '/' );
+                $output = (string) preg_replace( '/<' . $tag . '\b[^>]*>/i', '', $output );
+                $output = (string) preg_replace( '/<\/' . $tag . '\b[^>]*>/i', '', $output );
             }
         } else {
-            $output = strip_tags($input);
+            // A tag is a < followed by a letter, /, ! or ?, as an HTML parser
+            // reads one; it runs to the next > or, unclosed, to the end. Any
+            // other < is text: strip_tags() treated "<5" as an unclosed tag, so
+            // the constraint pageViews<5 arrived as "pageViews".
+            $output = (string) preg_replace( '/<!--.*?(?:-->|$)|<[a-zA-Z\/!?][^>]*(?:>|$)/s', '', $input );
         }
 
         return $output;
     }
 
+    /**
+     * A non-breaking space (U+00A0) becomes a space.
+     *
+     * @param  string $input
+     * @return string
+     */
     public static function removeHiddenSpaces( $input = '' ) {
 
-        return str_replace( chr( 0xCA ), '', str_replace( ' ', ' ', $input ) );
+        return str_replace( "\u{00A0}", ' ', $input );
     }
 
+    /**
+     * @param  string $input
+     * @return string|null null when the pattern fails
+     */
     public static function escapeUnicode( $input = '' ) {
 
         return preg_replace( "/&amp;#([0-9]+);/s", "&#\\1;", $input );
     }
 
+    /**
+     * Changes nothing: each backslash it matches is replaced with a backslash.
+     *
+     * @param  string $input
+     * @return string|null null when the pattern fails
+     */
     public static function escapeBackslash( $input = '' ) {
 
         return preg_replace( "/\\\(?!&amp;#|\?#)/", "\\", $input );
     }
 
+    /**
+     * @param  string $input
+     * @return string
+     */
     public static function stripCarriageReturns( $input = '' ) {
 
         return str_replace( "\r", "", $input );
     }
 
+    /**
+     * Unescapes: `\$` becomes `$`.
+     *
+     * @param  string $input
+     * @return string
+     */
     public static function escapeDollarSigns( $input = '' ) {
 
         return str_replace( "\\\$", "$", $input );
     }
 
-    public static function escapeOctets ( $input = '' ) {
-
-        $match = array();
-        $found = false;
-        while ( preg_match('/%[a-f0-9]{2}/i', $input, $match) ) {
-            $input = str_replace($match[0], '', $input);
-            $found = true;
-        }
-
-        if ( $found ) {
-            // Strip out the whitespace that may now exist after removing the octets.
-            $filtered_input = trim( preg_replace( '/ +/', ' ', $input ) );
-        }
-    }
-
     /**
      * Sanitizes for safe input. Takes an array of options:
      *
-     * - hidden_spaces - removes any non space whitespace characters
-     * - escape_html - Encode any html entities. Encode must be true for the `remove_html` to work.
-     * - dollar - Escape `$` with `\$`
+     * - hidden_spaces - a non-breaking space becomes a space (removeHiddenSpaces())
+     * - escape_html - Encode any html entities.
+     * - dollar - `\$` becomes `$` (escapeDollarSigns())
      * - carriage - Remove `\r`
-     * - unicode
-     * - backslash -
-     * - remove_html - Strip HTML with strip_tags. `encode` must be true for this option to work.
+     * - unicode - `&amp;#N;` becomes `&#N;` (escapeUnicode())
+     * - backslash - changes nothing (escapeBackslash())
+     * - remove_html - Strip tags (stripAllTags()).
      *
-     * @param mixed $data Data to sanitize
-     * @param array $options
+     * `encode` is accepted and not read.
+     *
+     * @param mixed $input Data to sanitize
+     * @param array<string, mixed> $options name => on, over the defaults; each on by default but remove_html
      * @return mixed Sanitized data
      * @access public
      * @static
      */
-    public static function cleanInput($input, $options = array()) {
+    public static function cleanInput($input, $options = []) {
 
-        if (empty($input)) {
+        /*
+         * NOT empty(). It is true for "0", so every request parameter and every
+         * tracked string whose value was zero arrived as null: a settings form
+         * could not save 0 into an integer setting, and a page titled "0" was
+         * stored with no title.
+         */
+        if ($input === null || $input === '' || $input === false || $input === []) {
             return;
         }
 
         $options = array_merge(
-            array(
+            [
                 'hidden_spaces'     => true,
                 'remove_html'     => false,
                 'encode'         => true,
@@ -265,12 +240,12 @@ class Sanitize {
                 'carriage'        => true,
                 'unicode'         => true,
                 'escape_html'     => true,
-                'backslash'     => true),
+                'backslash'     => true],
             $options);
 
         if (is_array($input)) {
 
-            $output = array();
+            $output = [];
             foreach ($input as $k => $v) {
                 $output[$k] = \OWA\Module\Base\Classes\Sanitize::cleanInput($v, $options);
             }
@@ -278,8 +253,16 @@ class Sanitize {
 
         } else {
 
+            // The steps below use /u patterns, which answer null for text that
+            // is not UTF-8: a Latin-1 value was blanked rather than kept.
+            if (is_string($input)) {
+                $input = \OWA\Core\Lib::utf8Encode($input);
+            }
+
+            $output = $input;
+
             if ($options['hidden_spaces']) {
-                $output = \OWA\Module\Base\Classes\Sanitize::removeHiddenSpaces($input);
+                $output = \OWA\Module\Base\Classes\Sanitize::removeHiddenSpaces($output);
             }
 
             if ($options['remove_html']) {
@@ -310,31 +293,54 @@ class Sanitize {
         }
     }
 
-    public static function cleanFilename( $str ) {
+    /**
+     * A tracking value, kept as the text that was sent.
+     *
+     * Tracking values are plain text -- a page title, a search term, a URL, a
+     * campaign name -- and are stored as such and escaped where they are shown
+     * (each output escapes for its own context). cleanInput() HTML-escaped them
+     * and stripped anything shaped like a tag, so "a<b and c>d" was stored as
+     * "ad", an "é" as "&eacute;", and one title arrived in two spellings that
+     * grouped as two rows.
+     *
+     * What text gets here: valid UTF-8 (Lib::utf8Encode() reads anything else
+     * as Windows-1252) with control characters removed. Tabs and line breaks
+     * stay. Arrays are cleaned value by value; anything not a string is
+     * returned as it is.
+     *
+     * @param mixed $input
+     * @return mixed
+     */
+    public static function cleanTrackingText( $input ) {
 
-        $str = str_replace("http://", "", $str);
-        $str = str_replace("/", "", $str);
-        $str = str_replace("\\", "", $str);
-        $str = str_replace("../", "", $str);
-        $str = str_replace("..", "", $str);
-        $str = str_replace("?", "", $str);
-        $str = str_replace("%00", "", $str);
+        if ( is_array( $input ) ) {
 
-        if (strpos($str, '%00')) {
-            $str = '';
+            $output = [];
+
+            foreach ( $input as $k => $v ) {
+
+                $output[ $k ] = self::cleanTrackingText( $v );
+            }
+
+            return $output;
         }
 
-        if ($str == null) {
-            $str = '';
+        if ( ! is_string( $input ) ) {
+
+            return $input;
         }
 
-        return $str;
+        return preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', \OWA\Core\Lib::utf8Encode( $input ) );
     }
 
+    /**
+     * @param  mixed $url
+     * @return string|void nothing for a value cleanInput() leaves empty
+     */
     public static function cleanUrl( $url ) {
 
         $url = \OWA\Module\Base\Classes\Sanitize::cleanInput($url,
-            array(
+            [
                 'hidden_spaces' => true,
                 'remove_html'     => true,
                 'encode'         => false,
@@ -343,7 +349,7 @@ class Sanitize {
                 'unicode'         => true,
                 'escape_html'     => true,
                 'backslash'     => false
-            )
+            ]
         );
         if ( $url ){
             return trim(str_replace('&amp;', '&', $url));
@@ -383,7 +389,7 @@ class Sanitize {
             return $url;
         }
 
-        $allowed = array( 'http', 'https', 'mailto', 'ftp', 'tel' );
+        $allowed = [ 'http', 'https', 'mailto', 'ftp', 'tel' ];
 
         if ( in_array( strtolower( $m[1] ), $allowed, true ) ) {
             return $url;
@@ -392,38 +398,20 @@ class Sanitize {
         return '#';
     }
 
+    /**
+     * @param  string $user_id
+     * @return mixed cleanInput()'s answer
+     */
     public static function cleanUserId ( $user_id ) {
 
         $illegals = \OWA\Core\CoreAPI::getSetting('base', 'user_id_illegal_chars');
 
-         foreach ( $illegals as $k => $char ) {
+         if ( is_scalar( $user_id ) ) {
 
-             if ( strpos( $user_id, $char ) ) {
-
-                 $user_id = str_replace( $char, "", $user_id);
-             }
+             $user_id = str_replace( array_map( 'strval', (array) $illegals ), '', (string) $user_id );
          }
 
-         return \OWA\Module\Base\Classes\Sanitize::cleanInput($user_id, array() );
-    }
-
-    public static function cleanMd5( $md5 ) {
-
-        $valid = false;
-
-        if ( ! empty( $md5 ) && preg_match( '/^[a-f0-9]{32}$/', $md5 ) ) {
-
-            $valid = true;
-        }
-
-        if ( $valid ) {
-
-            return $md5;
-        } else {
-
-            \OWA\Core\CoreAPI::debug("This is not a valid MD5: ".$md5 );
-            return "";
-        }
+         return \OWA\Module\Base\Classes\Sanitize::cleanInput($user_id, [] );
     }
 
     /**
@@ -431,11 +419,17 @@ class Sanitize {
      *
      * json_decode() answers null for input that is not JSON at all, and
      * json_encode(null) is the four-character string "null" -- so anything
-     * malformed used to be stored as if it were data, and a reader taking it at
-     * face value gets a string where it expected a structure.
+     * malformed would be stored as if it were data.
      *
      * The literal input "null" is itself valid JSON and decodes to null, which
      * is why the check is not simply "did this decode to null".
+     *
+     * An array is what PHP parsed from bracketed keys, as the tracker sends
+     * line items (o_items[0][item_id]=…). It is encoded, each value cleaned as
+     * tracking text, and an array keyed by integers encodes as a list.
+     *
+     * @param  string|array<mixed>|null $json_string
+     * @return string|false|void nothing for no value; '' for one that does not parse
      */
     public static function cleanJson( $json_string ) {
 
@@ -444,9 +438,14 @@ class Sanitize {
          * number zero -- and is falsy in PHP, so a truthiness guard here rejects
          * a legitimate document. The same trap as a dimension value of '0'.
          */
-        if ( $json_string === null || $json_string === '' ) {
+        if ( $json_string === null || $json_string === '' || $json_string === [] ) {
 
             return;
+        }
+
+        if ( is_array( $json_string ) ) {
+
+            return json_encode( self::parsedArray( $json_string ) );
         }
 
         $decoded = json_decode( $json_string, true );
@@ -460,6 +459,28 @@ class Sanitize {
 
         return json_encode( $decoded );
     }
-}
 
-?>
+    /**
+     * A parsed query-string array with its values cleaned as tracking text, and
+     * every array keyed only by integers made a list.
+     *
+     * @param  array<mixed> $input
+     * @return array<mixed>
+     */
+    private static function parsedArray( array $input ) {
+
+        $output = [];
+
+        foreach ( $input as $key => $value ) {
+
+            $output[ $key ] = is_array( $value ) ? self::parsedArray( $value ) : self::cleanTrackingText( $value );
+        }
+
+        if ( $output && count( array_filter( array_keys( $output ), 'is_int' ) ) === count( $output ) ) {
+
+            $output = array_values( $output );
+        }
+
+        return $output;
+    }
+}

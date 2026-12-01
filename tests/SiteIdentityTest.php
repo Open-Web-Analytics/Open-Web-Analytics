@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/SiteIdentityHarness.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Tests\SiteIdentityHarness as Harness;
 
@@ -20,6 +21,22 @@ use OWA\Tests\SiteIdentityHarness as Harness;
  */
 final class SiteIdentityTest extends TestCase
 {
+    /** Domains a test created a site for, removed afterwards with their Property. */
+    private array $created = [];
+
+    protected function tearDown(): void
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach ( $this->created as $domain ) {
+
+            $db->query( 'DELETE FROM owa_site WHERE domain = ?', [ $domain ] );
+            foreach ( (array) $db->get_results( 'SELECT id FROM owa_property WHERE domain = ?', [ $domain ] ) as $row ) {
+                owa_test_remove_property( $row['id'] );
+            }
+        }
+    }
+
     /** @return array<string,mixed> */
     private function recorded(): array
     {
@@ -150,6 +167,8 @@ final class SiteIdentityTest extends TestCase
 
         $domain = 'idempotency-' . bin2hex( random_bytes( 6 ) ) . '.example.com';
 
+        $this->created[] = $domain;
+
         $first = $manager->createNewSite( $domain, 'First' );
 
         $this->assertNotEmpty( $first, 'The first create must return a site.' );
@@ -180,12 +199,12 @@ final class SiteIdentityTest extends TestCase
     /** How many rows in owa_site carry this domain. */
     private function countSitesForDomain( string $domain ): int
     {
-        $summary = \OWA\Core\CoreAPI::summarize( array(
-            'entity'      => 'base.site',
-            'columns'     => array( 'id' => 'count' ),
-            'constraints' => array( 'domain' => $domain ),
-        ) );
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->selectFrom( \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName() );
+        $db->selectColumn( 'COUNT(id)', 'id_count' );
+        $db->where( 'domain', $domain );
+        $row = $db->getOneRow();
 
-        return (int) ( $summary['id_count'] ?? 0 );
+        return (int) ( $row['id_count'] ?? 0 );
     }
 }

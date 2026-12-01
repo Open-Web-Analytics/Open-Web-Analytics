@@ -1,5 +1,6 @@
 {
     "title": "Visitor Geolocation",
+    "description": "Sessions by the visitor's country.",
     "widgets": [
         {
             "type": "trend",
@@ -8,16 +9,15 @@
             "query": {
                 "dimensions": "date",
                 "sort": "date"
-            },
-            "headline": "There were {visits.formatted} visits from all locations."
+            }
         },
         {
             "type": "grid",
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "country,countryCode",
-                "sort": "visits-",
+                "dimensions": "country",
+                "sort": "sessions-",
                 "resultsPerPage": 30
             }
         }

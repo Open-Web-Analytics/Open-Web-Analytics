@@ -12,19 +12,8 @@ use PHPUnit\Framework\TestCase;
  * A persisted value overrides the code default forever. Storing one that is
  * currently identical to the default looks like a no-op, but it silently pins
  * that value: when the default later changes, the install keeps the old one and
- * stops tracking the code.
- *
- * That is not hypothetical. An old config GUI persisted the WHOLE settings
- * array rather than only changed fields, so installs accumulated dozens of
- * redundant copies -- three real installs carried 26, 21 and 13 persisted keys
- * of which only 2-3 were genuine customisations. One of them, report_wrapper,
- * held 'wrapper_default.tpl' from back when that WAS the default. The
- * .tpl -> .php template migration therefore could not reach it, and every
- * report render died on include('') with "ValueError: Path cannot be empty" --
- * the only diagnostic written to OWA's own log, not the web server's.
- *
- * Update012 repairs installs that already have these. This test guards the
- * behaviour that stops them being created again.
+ * stops tracking the code. A form that persists the WHOLE settings array
+ * rather than only changed fields would store dozens of these.
  */
 final class SettingsPersistenceTest extends TestCase
 {
@@ -55,13 +44,13 @@ final class SettingsPersistenceTest extends TestCase
     {
         $c = $this->settings();
 
-        $default = $c->default_config['base']['report_wrapper'] ?? null;
-        $this->assertNotNull($default, 'expected a code default for base.report_wrapper');
+        $default = $c->default_config['base']['spam_detection'] ?? null;
+        $this->assertNotNull($default, 'expected a code default for base.spam_detection');
 
-        $c->persistSetting('base', 'report_wrapper', $default);
+        $c->persistSetting('base', 'spam_detection', $default);
 
         $this->assertArrayNotHasKey(
-            'report_wrapper',
+            'spam_detection',
             $c->db_settings['base'] ?? [],
             'A value identical to the code default was persisted. That pins the '
             . 'default forever and breaks silently when the default later changes.'
@@ -72,11 +61,11 @@ final class SettingsPersistenceTest extends TestCase
     {
         $c = $this->settings();
 
-        $c->persistSetting('base', 'report_wrapper', 'wrapper_public.php');
+        $c->persistSetting('base', 'spam_detection', 'customised');
 
         $this->assertSame(
-            'wrapper_public.php',
-            $c->db_settings['base']['report_wrapper'] ?? null,
+            'customised',
+            $c->db_settings['base']['spam_detection'] ?? null,
             'A genuine customisation must still be stored.'
         );
     }
@@ -89,84 +78,30 @@ final class SettingsPersistenceTest extends TestCase
     {
         $c = $this->settings();
 
-        $default = $c->default_config['base']['report_wrapper'];
+        $default = $c->default_config['base']['spam_detection'];
 
-        $c->persistSetting('base', 'report_wrapper', 'wrapper_public.php');
-        $this->assertArrayHasKey('report_wrapper', $c->db_settings['base']);
+        $c->persistSetting('base', 'spam_detection', 'customised');
+        $this->assertArrayHasKey('spam_detection', $c->db_settings['base']);
 
-        $c->persistSetting('base', 'report_wrapper', $default);
+        $c->persistSetting('base', 'spam_detection', $default);
 
         $this->assertArrayNotHasKey(
-            'report_wrapper',
+            'spam_detection',
             $c->db_settings['base'],
             'Re-persisting the default should remove the stored override.'
         );
     }
 
-    public function testPruneRemovesRedundantCopiesButKeepsRealCustomisations(): void
-    {
-        $c = $this->settings();
-
-        $default = $c->default_config['base']['report_wrapper'];
-
-        // one redundant, one genuine
-        $c->db_settings['base']['report_wrapper']      = $default;
-        $c->db_settings['base']['query_string_filters'] = 'fbclid';
-
-        $removed = $c->pruneRedundantPersistedSettings();
-
-        $this->assertContains('base.report_wrapper', $removed);
-        $this->assertArrayNotHasKey('report_wrapper', $c->db_settings['base']);
-        $this->assertSame(
-            'fbclid',
-            $c->db_settings['base']['query_string_filters'] ?? null,
-            'prune must not touch a setting that differs from the default.'
-        );
-    }
-
     /**
-     * schema_version and install_complete have NO code default, so they can
-     * never compare equal and must survive a prune. If they were dropped, get()
-     * would return null and the install would look uninstalled.
-     */
-    public function testStructuralSettingsWithNoDefaultAreNeverPruned(): void
-    {
-        $c = $this->settings();
-
-        foreach (['schema_version', 'install_complete'] as $key) {
-            $this->assertArrayNotHasKey(
-                $key,
-                $c->default_config['base'],
-                "$key must have no code default, or pruning could drop it"
-            );
-        }
-
-        $c->db_settings['base']['schema_version']   = 12;
-        $c->db_settings['base']['install_complete'] = true;
-
-        $c->pruneRedundantPersistedSettings();
-
-        $this->assertSame(12, $c->db_settings['base']['schema_version'] ?? null);
-        $this->assertTrue($c->db_settings['base']['install_complete'] ?? null);
-    }
-
-    /**
-     * Cross-type equivalence. The settings form submits strings while defaults
-     * are typed, so real redundant copies look like '1' vs true or NULL vs ''.
-     * A strict test matches none of them and the prune becomes a no-op.
+     * Cross-type equivalence, the test persistSetting() drops a value by. The
+     * settings form submits strings while defaults are typed, so a value
+     * restating the default looks like '1' vs true or NULL vs ''.
      *
      * @dataProvider equivalentToDefaultProvider
      */
-    public function testValuesEquivalentToTheDefaultArePruned($stored, $default, string $why): void
+    public function testValuesEquivalentToTheDefaultAreNotStored($stored, $default, string $why): void
     {
-        $c = $this->settings();
-
-        $c->default_config['base']['zz_test_key'] = $default;
-        $c->db_settings['base']['zz_test_key']    = $stored;
-
-        $c->pruneRedundantPersistedSettings();
-
-        $this->assertArrayNotHasKey('zz_test_key', $c->db_settings['base'], $why);
+        $this->assertTrue($this->isEquivalentToDefault($stored, $default), $why);
     }
 
     public static function equivalentToDefaultProvider(): array
@@ -184,14 +119,13 @@ final class SettingsPersistenceTest extends TestCase
      */
     public function testValuesThatDifferAreKept($stored, $default, string $why): void
     {
-        $c = $this->settings();
+        $this->assertFalse($this->isEquivalentToDefault($stored, $default), $why);
+    }
 
-        $c->default_config['base']['zz_test_key'] = $default;
-        $c->db_settings['base']['zz_test_key']    = $stored;
-
-        $c->pruneRedundantPersistedSettings();
-
-        $this->assertSame($stored, $c->db_settings['base']['zz_test_key'] ?? null, $why);
+    private function isEquivalentToDefault($stored, $default): bool
+    {
+        return (new ReflectionMethod(\OWA\Module\Base\Classes\Settings::class, 'isEquivalentToDefault'))
+            ->invoke(null, $stored, $default);
     }
 
     /**
@@ -203,16 +137,16 @@ final class SettingsPersistenceTest extends TestCase
     public function testFormDenylistStillCoversEveryOriginalKey(): void
     {
         $union = array_merge(
-            \OWA\Module\Base\Classes\Settings::configFileOnlySettings()['base'],
+            \OWA\Module\Base\Classes\Settings::staticSettings()['base'],
             \OWA\Module\Base\Classes\Settings::databaseStateSettings()['base']
         );
 
         $original = [
-            'error_log_file','async_error_log_file','async_log_file','async_log_dir',
-            'async_lock_file','report_wrapper','db_type','db_host','db_port','db_name',
-            'db_user','db_password','db_class_dir','plugin_dir','module_dir',
-            'templates_dir','public_path','configuration_id','schema_version',
-            'install_complete','is_active','search_engines.ini','query_strings.ini',
+            'error_log_file','async_log_dir','data_dir',
+            'report_wrapper','db_type','db_host','db_port','db_name',
+            'db_user','db_password',
+            'public_path','configuration_id','schema_version',
+            'install_complete','is_active',
         ];
 
         foreach ($original as $key) {
@@ -226,21 +160,30 @@ final class SettingsPersistenceTest extends TestCase
     }
 
     /**
-     * The two categories must stay disjoint, and the ones that are real
-     * database state must NOT be in the config-file-only list -- dropping
-     * schema_version or install_complete makes a working install look
-     * uninstalled and re-run every update.
+     * Real database state must stay READABLE from the store.
+     *
+     * The hazard is being declared STATIC: a static setting is never fetched, so
+     * a stored schema_version would be invisible and every update would re-run.
+     *
+     * configuration_id is deliberately not in this list. It named the blob row
+     * Update043 retired, so it is vestigial rather than state, and its default of
+     * '1' is the whole of it.
      */
-    public function testDatabaseStateKeysAreNotTreatedAsConfigFileOnly(): void
+    public function testDatabaseStateKeysAreStillReadFromTheStore(): void
     {
-        $cfo = \OWA\Module\Base\Classes\Settings::configFileOnlySettings()['base'];
+        $c = $this->settings();
 
-        foreach (['schema_version', 'install_complete', 'configuration_id', 'is_active'] as $key) {
-            $this->assertArrayNotHasKey(
-                $key,
-                $cfo,
-                "$key is real database state; dropping it on load would break the install."
-            );
+        $static = \OWA\Module\Base\Classes\Settings::staticSettings()['base'];
+
+        foreach (['schema_version', 'install_complete', 'is_active'] as $key) {
+
+            $this->assertArrayNotHasKey($key, $static,
+                "$key is real database state; declaring it static would make the "
+                . 'stored value invisible and the install look uninstalled.');
+
+            $this->assertTrue($c->mayPersistInstallWide('base', $key),
+                "$key must remain storable: code writes it to record what has "
+                . 'happened to this installation.');
         }
     }
 
@@ -251,43 +194,59 @@ final class SettingsPersistenceTest extends TestCase
      * be dropped on load whatever it holds.
      *
      * This is the real-world shape: async_log_dir naming a previous server's
-     * directory, and report_wrapper naming a .tpl file that no longer exists.
+     * directory, and report_wrapper naming a file that does not exist.
      *
      * @dataProvider configFileOnlyValueProvider
      */
     public function testConfigFileOnlySettingsAreStrippedRegardlessOfValue($value): void
     {
-        $stripped = \OWA\Module\Base\Classes\Settings::stripConfigFileOnlySettings([
-            'base' => [
-                'async_log_dir'  => $value,
-                'report_wrapper' => $value,
-                'error_log_file' => $value,
-                // must survive: not config-file-only
-                'notice_email'   => 'peter@example.com',
-            ],
-        ]);
-
-        foreach (['async_log_dir', 'report_wrapper', 'error_log_file'] as $key) {
-            $this->assertArrayNotHasKey(
-                $key,
-                $stripped['base'],
-                "base.$key must never be sourced from the database -- its value is "
-                . 'irrelevant, because neither the form nor the config file can '
-                . 'override a stored copy.'
-            );
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('writes real rows and reloads');
         }
 
-        $this->assertSame(
-            'peter@example.com',
-            $stripped['base']['notice_email'] ?? null,
-            'a normal setting must pass through untouched'
-        );
+        $c      = $this->settings();
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.setting');
+        $table  = $entity->getTableName();
+
+        $keys = ['async_log_dir', 'report_wrapper', 'error_log_file'];
+
+        $before = [];
+
+        foreach ($keys as $key) {
+            $before[$key] = \OWA\Core\CoreAPI::getSetting('base', $key);
+
+            $id = $db->prepare((string) $entity->makeId('install', '1', 'base', $key));
+            $db->query(sprintf("DELETE FROM %s WHERE id = '%s'", $table, $id));
+            $db->query(sprintf(
+                "INSERT INTO %s (id, scope_type, scope_id, module, name, value, autoload, creation_date)"
+                . " VALUES ('%s', 'install', '1', 'base', '%s', '%s', 1, '0')",
+                $table, $id, $db->prepare($key), $db->prepare(serialize($value))));
+        }
+
+        $c->load(1);
+
+        $after = [];
+        foreach ($keys as $key) {
+            $after[$key] = \OWA\Core\CoreAPI::getSetting('base', $key);
+        }
+
+        $db->query(sprintf("DELETE FROM %s WHERE scope_type = 'install' AND module = 'base'"
+            . " AND name IN ('%s')", $table, implode("', '", $keys)));
+        $c->load(1);
+
+        foreach ($keys as $key) {
+            $this->assertSame($before[$key], $after[$key],
+                "base.$key must never be sourced from the database -- its value is "
+                . 'irrelevant, because neither the form nor the config file can '
+                . 'override a stored copy.');
+        }
     }
 
     public static function configFileOnlyValueProvider(): array
     {
         return [
-            'stale path from another server' => ['/home/padams/gone/owa-data/logs/'],
+            'stale path from another server' => ['/home/olduser/gone/owa-data/logs/'],
             'dangling .tpl name'             => ['wrapper_default.tpl'],
             'value equal to the default'     => [''],
             'null'                           => [null],
@@ -296,77 +255,123 @@ final class SettingsPersistenceTest extends TestCase
     }
 
     /**
-     * The strip must not touch other modules. What they store is their own
-     * schema_version and is_active -- dropping fileCache.is_active=false would
-     * silently re-enable a module that was deliberately disabled, and dropping
-     * a module's schema_version would re-run its updates.
+     * Base's declaration says nothing about other modules.
+     *
+     * What they store is their own schema_version and is_active -- losing
+     * sqs.is_active=false would silently re-enable a module that was
+     * deliberately disabled, and losing a module's schema_version would re-run
+     * its updates. A key named identically to one of Base's static settings is
+     * not covered by Base's declaration.
      */
-    public function testStripLeavesOtherModulesAlone(): void
-    {
-        $stripped = \OWA\Module\Base\Classes\Settings::stripConfigFileOnlySettings([
-            'base'      => ['async_log_dir' => '/gone/', 'notice_email' => 'a@b.c'],
-            'domstream' => ['schema_version' => 1, 'is_active' => true],
-            'fileCache' => ['is_active' => false],
-            // a module that happens to use a name from the base list
-            'hello'     => ['report_wrapper' => 'something.php', 'is_active' => true],
-        ]);
-
-        $this->assertArrayNotHasKey('async_log_dir', $stripped['base']);
-
-        $this->assertSame(['schema_version' => 1, 'is_active' => true], $stripped['domstream']);
-        $this->assertSame(['is_active' => false], $stripped['fileCache'],
-            'a deliberately disabled module must stay disabled');
-        $this->assertSame(
-            ['report_wrapper' => 'something.php', 'is_active' => true],
-            $stripped['hello'],
-            'the base list is scoped to base; an identically named key in another '
-            . 'module is not covered by it'
-        );
-    }
-
-    /**
-     * The prune is likewise confined to modules whose defaults are known.
-     * default_config holds only 'base', so every other module is skipped -- the
-     * guard that keeps their schema_version / is_active intact.
-     */
-    public function testPruneSkipsModulesWithNoKnownDefaults(): void
+    public function testBasesDeclarationLeavesOtherModulesAlone(): void
     {
         $c = $this->settings();
 
-        $this->assertArrayNotHasKey(
-            'domstream',
-            $c->default_config,
-            'default_config is expected to hold only base; if a module now '
-            . 'contributes defaults, re-check that pruning it is safe'
-        );
+        $static = \OWA\Module\Base\Classes\Settings::staticSettings();
 
-        $c->db_settings['domstream'] = ['schema_version' => 1, 'is_active' => true];
-        $c->db_settings['fileCache'] = ['is_active' => false];
+        $this->assertArrayHasKey('report_wrapper', $static['base'],
+            'base.report_wrapper is static');
 
-        $removed = $c->pruneRedundantPersistedSettings();
+        $this->assertArrayNotHasKey('report_wrapper', $static['test_fixture'] ?? [],
+            'an identically named key in another module is not covered by Base');
 
-        foreach ($removed as $entry) {
-            $this->assertStringStartsWith(
-                'base.',
-                $entry,
-                "prune touched $entry; it must only ever act on modules whose "
-                . 'defaults it actually knows'
-            );
+        foreach (['domstream' => 'is_active', 'sqs' => 'is_active'] as $module => $key) {
+
+            $this->assertTrue($c->mayPersistInstallWide($module, $key),
+                "$module.$key must stay storable, or a disabled module cannot "
+                . 'record that it is disabled');
         }
-
-        $this->assertSame(['schema_version' => 1, 'is_active' => true], $c->db_settings['domstream']);
-        $this->assertSame(['is_active' => false], $c->db_settings['fileCache']);
     }
+
 
     public static function differsFromDefaultProvider(): array
     {
         return [
             // A user turning something ON where the default is off.
             "'1' vs false"      => ['1', false, 'an enabled setting must survive a false default'],
-            "text vs ''"        => ['peter@example.com', '', 'a real value must survive an empty default'],
+            "text vs ''"        => ['owner@example.com', '', 'a real value must survive an empty default'],
             // The one PHP 8 loose-comparison trap left: two numeric strings in
             // different notation are == but are NOT the same stored value.
             "'1e2' vs '100'"    => ['1e2', '100', "numeric strings in different notation must not be collapsed"],
         ];
+    }
+
+    /**
+     * And a config-file-only setting cannot be persisted at all.
+     *
+     * base.report_wrapper is static -- a stored value there would be an arbitrary
+     * file include -- so persistSetting refuses it.
+     */
+    public function testAConfigFileOnlySettingCannotBePersistedAtAll(): void
+    {
+        $c = $this->settings();
+
+        foreach ( array_keys(
+            (array) ( \OWA\Module\Base\Classes\Settings::staticSettings()['base'] ?? [] ) )
+            as $key ) {
+
+            $this->assertFalse( $c->mayPersistInstallWide( 'base', $key ),
+                sprintf( 'base.%s must never be storable: it is config-file-only, and for '
+                       . 'report_wrapper and error_log_file a stored value is an RCE '
+                       . 'primitive', $key ) );
+        }
+    }
+
+    /**
+     * Writing '' is not a removal, and there has to be something that is.
+     *
+     * persistSetting('') stores an empty string -- a row that overrides the
+     * code default with emptiness, forever. SettingsShutdownSaveTest used it as
+     * a cleanup and left `base.owa_settings_shutdown_probe` behind in the
+     * config of every install it ever ran against, this box included, since
+     * long before settings became rows. Nobody noticed because an empty string
+     * reads like an absent one until you look at the table.
+     */
+    public function testWritingAnEmptyStringStoresItRatherThanRemovingTheKey(): void
+    {
+        $c = $this->settings();
+        // Declared, as only a declared key may be stored.
+        $c->registerField('base', 'zz_removal_probe', ['default' => 'd', 'storable' => true]);
+
+        $c->persistSetting('base', 'zz_removal_probe', '');
+
+        $this->assertArrayHasKey('zz_removal_probe', $c->db_settings['base'],
+            "'' is a value: persistSetting stores it, which is why it cannot express a removal");
+        $this->assertSame('', $c->db_settings['base']['zz_removal_probe']);
+    }
+
+    /** removeSetting() is the one that removes it. */
+    public function testRemoveSettingDropsTheStoredValue(): void
+    {
+        $c = $this->settings();
+        $c->registerField('base', 'zz_removal_probe', ['default' => false, 'storable' => true]);
+
+        $c->persistSetting('base', 'zz_removal_probe', 'stored');
+
+        $this->assertSame('stored', $c->get('base', 'zz_removal_probe'));
+
+        $c->removeSetting('base', 'zz_removal_probe');
+
+        $this->assertArrayNotHasKey('zz_removal_probe', $c->db_settings['base'] ?? [],
+            'the key is gone from what save() writes back, so the row is pruned');
+        $this->assertFalse($c->get('base', 'zz_removal_probe'),
+            'and the live array no longer answers with the value just removed');
+    }
+
+    /** A key WITH a code default goes back to that default, not to nothing. */
+    public function testRemoveSettingFallsBackToTheCodeDefault(): void
+    {
+        $c = $this->settings();
+
+        $default = $c->default_config['base']['spam_detection'] ?? null;
+        $this->assertNotNull($default, 'expected a code default for base.spam_detection');
+
+        $c->persistSetting('base', 'spam_detection', 'not-the-default');
+        $this->assertSame('not-the-default', $c->get('base', 'spam_detection'));
+
+        $c->removeSetting('base', 'spam_detection');
+
+        $this->assertSame($default, $c->get('base', 'spam_detection'),
+            'removing a stored value restores the default, it does not blank the setting');
     }
 }

@@ -8,6 +8,13 @@
  * and anything remembering per-widget state bind to, so a conversion that
  * renamed them would move every one of them at once, and only a browser would
  * notice.
+ *
+ * No script runs here. Each widget hands its description to the reporting
+ * bundle in a <script type="application/json" data-ui="report-widget:config">,
+ * a metric set its links and tab in data-ui="report-widgets:set", and a report
+ * drawn per set the report whose tabs are built in data-ui="report-widgets:tabs".
+ * owa.reportWidgets.js builds them in document order and publishes each
+ * explorer under its variable's name, as the inline scripts did.
  */
 $owa_widgets = (array) $view->widgets;
 
@@ -44,7 +51,7 @@ $owa_widgets = (array) $view->widgets;
 $owa_authored = (bool) $view->get( 'custom_report_id' );
 
 $owa_sets = ( $view->metrics || $owa_authored )
-    ? array( '' => array() )
+    ? [ '' => [] ]
     : (array) $view->metricSets;
 
 $owa_setKeysReal = (bool) array_filter( array_keys( $owa_sets ), function ( $k ) { return $k !== ''; } );
@@ -52,7 +59,7 @@ $owa_setKeysReal = (bool) array_filter( array_keys( $owa_sets ), function ( $k )
 if ( ! $owa_sets ) {
 
     // No site, so no sets -- render once with whatever the report has.
-    $owa_sets = array( '' => array() );
+    $owa_sets = [ '' => [] ];
 }
 
 /*
@@ -99,10 +106,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * it for report scale. OWA has one banner, not a per-report one.
      *
      * Deliberately generic: the renderer neither knows nor cares WHY a report
-     * is deprecated. The first two carry one because the data behind them was
-     * collected by fetching referring pages, which OWA no longer does, and a
-     * report that silently renders nothing forever is worse than one that says
-     * so.
+     * is deprecated.
      */
 ?>
 <div class="notice owa_reportDeprecated" role="status">
@@ -115,9 +119,22 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
 <?php endif; ?>
 
 <?php foreach ( $owa_sets as $owa_setKey => $owa_set ): ?>
-<?php $owa_panelId = $owa_setKey === '' ? '' : 'tab_' . $owa_setKey; ?>
+<?php
+    // A set's name, as the page's script and element ids may hold it.
+    $owa_setVar  = preg_replace( '/[^A-Za-z0-9_]/', '_', (string) $owa_setKey );
+    $owa_panelId = $owa_setKey === '' ? '' : 'tab_' . $owa_setVar;
+?>
 <div<?php if ( $owa_panelId ): ?> id="<?php $view->out( $owa_panelId ); ?>"<?php endif; ?> class="owa_reportGrid" data-metric-set="<?php $view->out( $owa_setKey ); ?>">
-<?php $owa_rses = array(); ?>
+<?php $owa_rses = []; ?>
+<?php
+    /*
+     * The trend and the grid of this set that are linked: the trend draws a
+     * line for each of the top rows the grid is showing. The first plain trend
+     * (not broken out, not declining it) and the first full-width grid.
+     */
+    $owa_plotTrend = '';
+    $owa_plotGrid  = '';
+?>
 
 <?php foreach ( $owa_widgets as $owa_w ): ?>
 <?php
@@ -138,11 +155,18 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * earlier, and only one of them would ever be visible.
      */
     $owa_prefix    = $owa_setKey === '' ? '' : $owa_setKey . '_';
-    $owa_id        = $owa_prefix . (string) ( $owa_w['id'] ?? 'widget' );
-    $owa_container = $owa_prefix . (string) ( $owa_w['container'] ?? ( $owa_w['id'] ?? 'widget' ) );
-    $owa_url       = $owa_id . 'url';
-    // A widget's own query wins, so a widget CAN ask for different metrics --
-    // none does today, and the report-wide value is what a metric set replaces.
+    /*
+     * The id becomes a global's name (owa.reportWidgets.js publishes the
+     * widget's explorer under it), and the container an element id. Both come from the report's
+     * definition -- a saved custom report's, written by whoever may edit
+     * reports and shown to everyone it is shared with -- so they are cut to
+     * what a name may hold rather than trusted.
+     */
+    $owa_id        = preg_replace( '/[^A-Za-z0-9_]/', '_', $owa_prefix . (string) ( $owa_w['id'] ?? 'widget' ) );
+    $owa_id        = preg_match( '/^[0-9]/', $owa_id ) ? 'w' . $owa_id : $owa_id;
+    $owa_container = preg_replace( '/[^A-Za-z0-9_-]/', '_', $owa_prefix . (string) ( $owa_w['container'] ?? ( $owa_w['id'] ?? 'widget' ) ) );
+    // A widget's own query metrics win; without them it shows the report-wide
+    // value, which is what a metric set replaces.
     /*
      * A TREND CARD NEVER INHERITS A METRIC SET.
      *
@@ -157,14 +181,10 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      */
     $owa_ownMetrics = ( $owa_w['type'] ?? '' ) === 'trend-card';
 
-    $owa_query     = (array) ( $owa_w['query'] ?? array() ) + array(
+    $owa_query     = (array) ( $owa_w['query'] ?? [] ) + [
         'metrics'     => $owa_ownMetrics ? '' : ( $owa_set['metrics'] ?? $view->metrics ),
-        'do'          => 'reports',
-        'module'      => 'base',
-        'version'     => 'v1',
-        'format'      => 'json',
         'constraints' => $view->constraints,
-    );
+    ];
 
     /*
      * The metric a chart draws: the widget's own, or the metric set's.
@@ -172,8 +192,8 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * Computed once for both chart types rather than once each. There is
      * deliberately NO fallback to the first metric of the query: half the
      * shipped trends name no chartMetric and draw no area chart on purpose --
-     * they are a headline and a row of boxes -- so a fallback would start
-     * drawing charts on thirty-two reports that have never had one.
+     * they are a row of metric boxes and nothing else -- so a fallback would
+     * start drawing charts on thirty-two reports that have never had one.
      *
      * A widget that DOES need a chart therefore has to name its metric, which
      * is why a pie may not inherit a report metric set. See
@@ -207,16 +227,21 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * Built HERE, while $owa_query is still being assembled, because a
      * broken-out trend has to change it -- see resultsPerPage below.
      */
+    if ( in_array( ( $owa_w['type'] ?? '' ), [ 'trend', 'trend-card' ], true ) ) {
+
+        $owa_query = \OWA\Core\ConfiguredReport::trendQuery( $owa_query, $view->period_obj ?? null );
+    }
+
     $owa_trendDims = array_values( array_filter( array_map( 'trim',
         explode( ',', (string) ( $owa_query['dimensions'] ?? '' ) ) ) ) );
 
-    $owa_chartSeries = array( array(
+    $owa_chartSeries = [ [
         'x' => $owa_trendDims[0] ?? 'date',
         'y' => $owa_chartMetric,
-    ) );
+    ] ];
 
     $owa_breakdown     = '';
-    $owa_breakdownQuery = array();
+    $owa_breakdownQuery = [];
 
     if ( ( $owa_w['type'] ?? '' ) === 'trend' && isset( $owa_trendDims[1] ) ) {
 
@@ -230,7 +255,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
          * A broken-out trend is one row per (date, value) pair, and the chart
          * sums those rows to draw its total and ranks them to pick its six
          * lines. Both are wrong if the result set was paginated -- and
-         * makeApiLink carries the report's state, so this query would otherwise
+         * reportQuery() carries the report's state, so this query would otherwise
          * inherit whatever page size the reader last used on a grid.
          *
          * A date-only trend never noticed: one row per day is inside any page
@@ -302,10 +327,10 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      */
     if ( array_key_exists( 'showBreakdownGrid', $owa_w ) && ! $owa_w['showBreakdownGrid'] ) {
 
-        $owa_breakdownQuery = array();
+        $owa_breakdownQuery = [];
     }
 ?>
-    <div class="<?php echo \OWA\Core\ReportGrid::classesFor( $owa_w ); ?> owa_reportSectionContent">
+    <div class="<?php $view->out( \OWA\Core\ReportGrid::classesFor( $owa_w ) ); ?> owa_reportSectionContent" data-ui="widget:<?php $view->out( (string) ( $owa_w['id'] ?? 'widget' ) ); ?>">
 <?php
     /*
      * A widget's title is its name -- "Transaction Roster". Whether it is
@@ -332,18 +357,45 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * exactly one goal resolves to exactly one metric, so counting cannot tell
      * a panel from a box.
      */
+    /*
+     * ...and only with ONE metric. Several boxes each labelled "Totals" say
+     * nothing about which is which, so with more than one each box keeps its
+     * metric's name and the title is the heading over them.
+     */
     $owa_ownsTitle = ( $owa_w['type'] ?? '' ) === 'metric-boxes'
-        && empty( $owa_w['showTitle'] );
+        && empty( $owa_w['showTitle'] )
+        && count( array_filter( array_map( 'trim',
+            explode( ',', (string) ( $owa_w['query']['metrics'] ?? '' ) ) ) ) ) <= 1;
 
     $owa_showTitle = ! $owa_ownsTitle
         && ! empty( $owa_w['title'] )
         && ( ! array_key_exists( 'showTitle', $owa_w ) || $owa_w['showTitle'] );
 ?>
+<?php
+    /*
+     * "View Full Report" -- a link from a summary widget to the report that
+     * shows the whole thing. On the heading's line when there is a heading,
+     * under the widget when there is not.
+     *
+     * A property of the widget rather than a sibling report-links widget,
+     * because it describes THIS widget. As a sibling it could be reordered
+     * away from the grid it refers to and mean nothing.
+     *
+     * A card's is always at its foot, under the Show more bar: the rows grow
+     * down to it (OWA.dataGrid showMore()).
+     */
+    $owa_more = ! empty( $owa_w['more'] );
+    $owa_moreAtFoot = $owa_more
+        && ( ( $owa_w['type'] ?? '' ) === 'grid-card' || ! $owa_showTitle );
+?>
 <?php if ( $owa_showTitle ): ?>
-        <div class="owa_reportSectionHeader"><?php $view->out( $owa_w['title'] ); ?></div>
+        <div class="owa_reportSectionHeader"><h2 class="owa_reportSectionTitle"><?php $view->out( $owa_w['title'] ); ?></h2><?php
+            if ( $owa_more && ! $owa_moreAtFoot ): ?><span class="owa_moreLinks"><a href="<?php echo $view->makeLink( [
+                'do' => 'base.report', 'reportId' => $owa_w['more']['reportId'] ], true ); ?>"><?php
+                $view->out( isset( $owa_w['more']['label'] ) ? \OWA\Module\Base\Classes\CustomReports::shownMoreLabel( $owa_w['more']['label'] ) : \OWA\Core\CoreAPI::t( 'View Full Report' ) ); ?></a></span><?php endif; ?></div>
 <?php endif; ?>
 
-<?php if ( in_array( ( $owa_w['type'] ?? '' ), array( 'trend', 'trend-card' ), true ) ): ?>
+<?php if ( in_array( ( $owa_w['type'] ?? '' ), [ 'trend', 'trend-card' ], true ) ): ?>
 <?php
     /*
      * The boxes, one per metric in the query.
@@ -401,86 +453,91 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
         <div id="<?php $view->out( $owa_id ); ?>-breakdown" class="owa_trendBreakdown"></div>
 <?php endif; ?>
 
-        <script>
-        var <?php echo $owa_url; ?> = '<?php echo $view->makeApiLink( $owa_query, true ); ?>';
-
-        var <?php echo $owa_id; ?> = new OWA.resultSetExplorer('<?php $view->out( $owa_container, false ); ?>');
-        <?php echo $owa_id; ?>.setDataLoadUrl(<?php echo $owa_url; ?>);
-        <?php echo $owa_id; ?>.options.sparkline.metric = 'visits';
-<?php if ( ! empty( $owa_w['headline'] ) ): ?>
-        <?php
-            /*
-             * A sentence with named slots, not a template. renderHeadline does
-             * the substituting, so a definition carries no jqote and cannot
-             * hand a template engine source of its own -- which is what has to
-             * be true before a report definition can be authored by a user.
-             *
-             * json_encode, not a quoted echo: a headline is prose and will
-             * contain apostrophes.
-             */
-        ?>
-        <?php echo $owa_id; ?>.asyncQueue.push(['renderHeadline', <?php echo json_encode( $owa_w['headline'] ); ?>, '<?php $view->out( $owa_id, false ); ?>-title']);
-<?php endif; ?>
 <?php
+    /*
+     * The widget, as owa.reportWidgets.js builds it: an explorer published as
+     * `$owa_id` with its query's URL as `$owa_id`url, the options it is given
+     * and the commands it runs on its rows. In a multi-set report the tab loads it.
+     */
+    $owa_desc = [
+        'name'      => $owa_id,
+        'container' => $owa_container,
+        'query'     => $view->reportQuery( $owa_query, true ),
+        'options'   => [ 'sparkline' => [ 'metric' => 'sessions' ] ],
+        'queue'     => [],
+        'load'      => ! $owa_multiSet,
+    ];
+
+    if ( $owa_showTitle || $owa_isTrendCard ) {
+
+        // The widget's own heading, or the card's figure, already says what the chart is.
+        $owa_desc['options']['areaChart']['showTitle'] = false;
+    }
+
+    if ( $owa_isTrendCard ) {
+
+        // A card's chart is the shape behind its figures: a line, not a filled area.
+        $owa_desc['options']['areaChart']['fill'] = false;
+    }
+
+    if ( $owa_chartMetric !== '' ) {
+
+        $owa_desc['queue'][] = [ 'makeAreaChart', $owa_chartSeries, $owa_container ];
+    }
+
+    if ( $owa_showMetricBoxes ) {
+
+        /*
+         * A CARD'S BOXES SHARE THE ROW; they are not pinned to a width.
+         *
+         * A full-width trend fixes each box at 150px because its row is
+         * wide enough that a fixed size reads as deliberate. A card has
+         * half a row, and the number of metrics is the AUTHOR'S -- so a
+         * fixed width decides for them how many fit, and four became two
+         * rows of two.
+         *
+         * Flexing from a lower floor instead: four fit a half-width row,
+         * five wrap. That is a bound rather than a cap -- it is the point
+         * at which a box stops being readable, not a limit on what may be
+         * asked for.
+         */
+        if ( $owa_isTrendCard ) {
+
+            $owa_desc['options']['metricBoxes']['minWidth'] = '100px';
+
+        } else {
+
+            $owa_desc['options']['metricBoxes']['width'] = '150px';
+        }
+
+        $owa_desc['queue'][] = [ 'makeMetricBoxes', $owa_id . '-metrics' ];
+    }
+
+    if ( $owa_breakdownQuery ) {
+
+        /*
+         * The grid of the values the chart is broken out by, published as
+         * `$owa_id`Breakdown, and the wiring that makes the two one control
+         * surface: OWA.linkTrendToBreakdownGrid, called once both exist. See
+         * it for what each control means.
+         */
+        $owa_desc['breakdown'] = [
+            'name'      => $owa_id . 'Breakdown',
+            'container' => $owa_id . '-breakdown',
+            'query'     => $view->reportQuery( $owa_breakdownQuery, true ),
+            'queue'     => [ [ 'refreshGrid' ] ],
+        ];
+    }
 ?>
-<?php if ( $owa_chartMetric !== '' ): ?>
-        <?php echo $owa_id; ?>.asyncQueue.push(['makeAreaChart', <?php echo json_encode( $owa_chartSeries ); ?>, '<?php $view->out( $owa_container, false ); ?>']);
-<?php endif; ?>
-<?php if ( $owa_showMetricBoxes ): ?>
-<?php if ( $owa_isTrendCard ): ?>
-        <?php
-            /*
-             * A CARD'S BOXES SHARE THE ROW; they are not pinned to a width.
-             *
-             * A full-width trend fixes each box at 150px because its row is
-             * wide enough that a fixed size reads as deliberate. A card has
-             * half a row, and the number of metrics is the AUTHOR'S -- so a
-             * fixed width decides for them how many fit, and four became two
-             * rows of two.
-             *
-             * Flexing from a lower floor instead: four fit a half-width row,
-             * five wrap. That is a bound rather than a cap -- it is the point
-             * at which a box stops being readable, not a limit on what may be
-             * asked for.
-             */
-        ?>
-        <?php echo $owa_id; ?>.options.metricBoxes.minWidth = '100px';
-<?php else: ?>
-        <?php echo $owa_id; ?>.options.metricBoxes.width = '150px';
-<?php endif; ?>
-        <?php echo $owa_id; ?>.asyncQueue.push(['makeMetricBoxes' , '<?php $view->out( $owa_id, false ); ?>-metrics']);
-<?php endif; ?>
-
-<?php if ( $owa_breakdownQuery ): ?>
-        <?php
-            /*
-             * The grid of the values the chart is broken out by, and the wiring
-             * that makes the two one control surface.
-             *
-             * Declared after the trend so the trend variable exists when it is
-             * handed over. The link is one call rather than a block of event
-             * handlers here, because which control drives what is a decision
-             * about the two objects and not about this report -- see
-             * OWA.linkTrendToBreakdownGrid for what each control means.
-             */
-        ?>
-        var <?php echo $owa_id; ?>Breakdownurl = '<?php echo $view->makeApiLink( $owa_breakdownQuery, true ); ?>';
-
-        var <?php echo $owa_id; ?>Breakdown = new OWA.resultSetExplorer('<?php $view->out( $owa_id, false ); ?>-breakdown');
-        <?php echo $owa_id; ?>Breakdown.setDataLoadUrl(<?php echo $owa_id; ?>Breakdownurl);
-        <?php echo $owa_id; ?>Breakdown.asyncQueue.push(['refreshGrid']);
-
-        OWA.linkTrendToBreakdownGrid(<?php echo $owa_id; ?>, <?php echo $owa_id; ?>Breakdown);
-<?php endif; ?>
-
-<?php if ( ! $owa_multiSet ): ?>
-        <?php echo $owa_id; ?>.load();
-<?php if ( $owa_breakdownQuery ): ?>
-        <?php echo $owa_id; ?>Breakdown.load();
-<?php endif; ?>
-<?php endif; ?>
-        </script>
+        <script type="application/json" data-ui="report-widget:config"><?php echo $view->scriptJson( $owa_desc ); ?></script>
 <?php $owa_rses[ (string) ( $owa_w['id'] ?? 'widget' ) ] = $owa_id; ?>
+<?php
+    if ( $owa_plotTrend === '' && ( $owa_w['type'] ?? '' ) === 'trend' && $owa_breakdown === ''
+            && $owa_chartMetric !== '' && ( $owa_w['plotGridRows'] ?? true ) ) {
+
+        $owa_plotTrend = $owa_id;
+    }
+?>
 <?php if ( $owa_breakdownQuery ): ?>
 <?php
     /*
@@ -506,76 +563,74 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
 ?>
         <div id="<?php $view->out( $owa_container ); ?>"></div>
 
-        <script>
-        var <?php echo $owa_url; ?> = '<?php echo $view->makeApiLink( $owa_query, true ); ?>';
+<?php
+    $owa_desc = [
+        'name'      => $owa_id,
+        'container' => $owa_container,
+        'query'     => $view->reportQuery( $owa_query, true ),
+        'options'   => [],
+        /*
+         * The label sits inside the box; see $owa_ownsTitle above. Only a
+         * single-metric widget lends its title to the box.
+         */
+        'queue'     => [ [ 'makeMetricBoxes', '', $owa_ownsTitle ? (string) ( $owa_w['title'] ?? '' ) : '' ] ],
+        'load'      => ! $owa_multiSet,
+    ];
 
-        var <?php echo $owa_id; ?> = new OWA.resultSetExplorer('<?php $view->out( $owa_container, false ); ?>');
-        <?php echo $owa_id; ?>.setDataLoadUrl(<?php echo $owa_url; ?>);
-<?php if ( ! empty( $owa_w['boxWidth'] ) ): ?>
-        <?php echo $owa_id; ?>.options.metricBoxes.width = '<?php $view->out( $owa_w['boxWidth'], false ); ?>';
-<?php endif; ?>
-        <?php
-            // The label sits inside the box; see $owa_ownsTitle above. Encoded
-            // rather than quoted -- it is prose and may carry an apostrophe.
-        ?>
-        <?php // Only a single-metric widget lends its title to the box; see $owa_ownsTitle. ?>
-        <?php echo $owa_id; ?>.asyncQueue.push(['makeMetricBoxes', '', <?php echo json_encode( $owa_ownsTitle ? (string) ( $owa_w['title'] ?? '' ) : '' ); ?>]);
+    if ( ! empty( $owa_w['boxWidth'] ) ) {
 
-<?php if ( ! $owa_multiSet ): ?>
-        <?php echo $owa_id; ?>.load();
-<?php endif; ?>
-        </script>
+        $owa_desc['options']['metricBoxes']['width'] = (string) $owa_w['boxWidth'];
+    }
+
+    $owa_desc['options'] = (object) $owa_desc['options'];
+?>
+        <script type="application/json" data-ui="report-widget:config"><?php echo $view->scriptJson( $owa_desc ); ?></script>
 <?php $owa_rses[ (string) ( $owa_w['id'] ?? 'widget' ) ] = $owa_id; ?>
 
 <?php elseif ( ( $owa_w['type'] ?? '' ) === 'pie' ): ?>
 <?php
     /*
-     * A share-of-total chart: one slice per value of the query's dimension.
+     * A share chart: each value of the query's dimension as its share of the
+     * metric, ranked, with the rest as Other (OWA.shareChart). The type is
+     * still called `pie` because saved reports name it.
      *
      * The dimension is NOT configured separately -- it is the one the widget
      * already queries, and naming it twice is a way for the two to disagree.
+     *
+     * Its query carries the report's state WITHOUT the comparison: a share
+     * chart shows the period only, and a compared query costs two more
+     * queries for numbers it would not draw.
      */
+    $owa_shareState = array_values( array_diff( \OWA\Core\View::LINK_STATE_KEYS,
+        [ 'compare', 'compareStartDate', 'compareEndDate' ] ) );
 ?>
-        <?php
-            /*
-             * The pie's plot is a fixed box in a panel that is usually bigger,
-             * so the body it sits in centres it -- see owa.report.css.
-             */
-        ?>
-        <div id="<?php $view->out( $owa_container ); ?>" class="owa_widgetBody owa_pieBody"></div>
+        <div id="<?php $view->out( $owa_container ); ?>" class="owa_widgetBody owa_shareBody"></div>
 
-        <script>
-        var <?php echo $owa_url; ?> = '<?php echo $view->makeApiLink( $owa_query, true ); ?>';
-
-        var <?php echo $owa_id; ?> = new OWA.resultSetExplorer('<?php $view->out( $owa_container, false ); ?>');
-        <?php echo $owa_id; ?>.setDataLoadUrl(<?php echo $owa_url; ?>);
-        <?php echo $owa_id; ?>.options.pieChart.metric = '<?php $view->out( $owa_chartMetric, false ); ?>';
-        <?php echo $owa_id; ?>.options.pieChart.dimension = '<?php $view->out( (string) ( $owa_query['dimensions'] ?? '' ), false ); ?>';
-<?php if ( ! empty( $owa_w['valueLabels'] ) ): ?>
-        <?php // Raw value -> label, so a boolean pie can read New/Repeat rather than No/Yes. ?>
-        <?php echo $owa_id; ?>.options.pieChart.valueLabels = <?php echo json_encode( (object) $owa_w['valueLabels'] ); ?>;
-<?php endif; ?>
 <?php
-    /*
-     * NO chartWidth. A pie is as wide as the widget holding it and as tall as
-     * its own option -- see OWA.pieChart.setupPieChart -- so a per-widget width
-     * had nothing to set.
-     *
-     * It was not merely unused, it was DEAD: the template wrote it onto the
-     * explorer's option bag, and the pie reads a different one and takes its
-     * width from the DOM regardless. `traffic` carried chartWidth: '300px' and
-     * drew at 619px for years.
-     *
-     * Removed rather than wired up, because wiring it would put back the thing
-     * this was reported as: pies at different sizes on different reports.
-     */
-?>
-        <?php echo $owa_id; ?>.asyncQueue.push(['makePieChart']);
+    $owa_desc = [
+        'name'      => $owa_id,
+        'container' => $owa_container,
+        'query'     => $view->reportQuery( $owa_query, $owa_shareState ),
+        'options'   => [ 'shareChart' => [
+            'metric'    => (string) $owa_chartMetric,
+            'dimension' => (string) ( $owa_query['dimensions'] ?? '' ),
+        ] ],
+        'queue'     => [ [ 'makeShareChart' ] ],
+        'load'      => ! $owa_multiSet,
+    ];
 
-<?php if ( ! $owa_multiSet ): ?>
-        <?php echo $owa_id; ?>.load();
-<?php endif; ?>
-        </script>
+    if ( ! empty( $owa_w['valueLabels'] ) ) {
+
+        // Raw value -> label, so a boolean dimension can read New/Repeat rather than No/Yes.
+        $owa_desc['options']['shareChart']['valueLabels'] = (object) $owa_w['valueLabels'];
+    }
+
+    if ( ! empty( $owa_w['ownConstraints'] ) ) {
+
+        $owa_desc['options']['shareChart']['ownConstraints'] = (string) $owa_w['ownConstraints'];
+    }
+?>
+        <script type="application/json" data-ui="report-widget:config"><?php echo $view->scriptJson( $owa_desc ); ?></script>
 <?php $owa_rses[ (string) ( $owa_w['id'] ?? 'widget' ) ] = $owa_id; ?>
 
 <?php elseif ( ( $owa_w['type'] ?? '' ) === 'report-links' ): ?>
@@ -599,7 +654,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
 ?>
         <div class="relatedReports">
             <ul>
-<?php foreach ( (array) ( $owa_w['links'] ?? array() ) as $owa_link ): ?>
+<?php foreach ( (array) ( $owa_w['links'] ?? [] ) as $owa_link ): ?>
                 <li>
                     <?php
                         /*
@@ -608,9 +663,9 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
                          * say what. Merged UNDER do/reportId so a declared
                          * param cannot rewrite the target.
                          */
-                        $owa_link_params = array( 'do' => 'base.report',
-                                                  'reportId' => $owa_link['reportId'] )
-                            + (array) ( $owa_link['params'] ?? array() );
+                        $owa_link_params = [ 'do' => 'base.report',
+                                                  'reportId' => $owa_link['reportId'] ]
+                            + (array) ( $owa_link['params'] ?? [] );
                     ?>
                     <a href="<?php echo $view->makeLink( $owa_link_params, true ); ?>"><?php
                         $view->out( $owa_link['label'] ); ?></a><?php
@@ -631,172 +686,214 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * about, never which action to invoke or what to put in a credential.
      *
      * The overlay is reached in two hops. This link goes to the launcher on
-     * OWA's own origin, which resolves the path to a real page and redirects
-     * the browser there with an #owa_overlay fragment; the tracker on that page
-     * reads the fragment and fetches the clicks.
-     *
-     * The api_url is an ORDINARY dimensional query now -- domClicks grouped by
-     * clickX and clickY, constrained on the page -- so the overlay token binds
-     * to `constraints`, a normal request parameter, rather than to a bespoke
-     * report's document_id. Identical coordinates group, so a page with
-     * hundreds of thousands of clicks answers with the few thousand distinct
-     * points that actually get drawn.
+     * OWA's own origin, which opens the page at the path with the clicks of
+     * every query string of it (OverlayLauncher::openPage()); the tracker on
+     * that page reads the fragment and fetches the clicks. The launcher mints
+     * the data link's token when the link is followed, so a link is good
+     * however long the report has been open.
      */
     $owa_hm_path = (string) ( $owa_w['pagePath'] ?? '' );
 
     if ( $owa_hm_path !== '' ):
 
-        $owa_hm_constraints = 'pagePath==' . urlencode( $owa_hm_path );
-
-        $owa_hm_api = $view->makeOverlayApiLink( array(
-            'do'             => 'reports',
-            'module'         => 'base',
-            'version'        => 'v1',
-            'metrics'        => 'domClicks',
-            'dimensions'     => 'clickX,clickY',
-            'constraints'    => $owa_hm_constraints,
-            'resultsPerPage' => 1000,
-            'format'         => 'json',
-        ), 'constraints' );
-
-        $owa_hm_url = $view->makeLink( array(
-            'do'             => 'base.overlayLauncher',
-            'pagePath'       => $owa_hm_path,
-            'overlay_params' => base64_encode( $view->makeParamString( array(
-                'action'  => 'loadHeatmap',
-                'api_url' => $owa_hm_api,
-            ), false, 'json' ) ),
-        ), true );
+        $owa_hm_url = $view->makeLink( [
+            'do'       => 'base.overlayLauncher',
+            'pagePath' => $owa_hm_path,
+        ], true );
 ?>
         <div class="relatedReports">
             <ul>
                 <li>
-                    <a href="<?php echo $owa_hm_url; ?>" target="_blank">Heatmap Overlay</a>
-                     - click visualization map.
+                    <?php $view->outMarkup( \OWA\Core\CoreAPI::t( '%s - click visualization map.' ),
+                        '<a target="_blank" href="' . $owa_hm_url . '">' . $view->escape( \OWA\Core\CoreAPI::t( 'Heatmap Overlay' ) ) . '</a>' ); ?>
                 </li>
             </ul>
         </div>
 <?php endif; ?>
 
-<?php elseif ( in_array( ( $owa_w['type'] ?? '' ), array( 'grid', 'grid-card' ), true ) ): ?>
+<?php elseif ( in_array( ( $owa_w['type'] ?? '' ), [ 'grid', 'grid-card' ], true ) ): ?>
         <?php
             /*
              * The BODY of the widget, named so the panel can push its footer
              * down. The explorer renders its control bar, its table and its
-             * pager into this element, so it is the part that should take up
-             * the slack when the panel is taller than the rows in it -- which
-             * is what puts the pager on the panel's floor instead of floating
-             * under the last row.
+             * pager (a card's Show more bar) into this element, so it is the
+             * part that should take up the slack when the panel is taller than
+             * the rows in it. That puts a card's bar on the panel's floor
+             * instead of under its last row.
              */
         ?>
         <div id="<?php $view->out( $owa_container ); ?>" class="owa_widgetBody"></div>
+<?php
+    /*
+     * `compare: false`: the report's state without the comparison. A grid of
+     * single visits has no compare period to match its rows against.
+     */
+    $owa_gridState = ( $owa_w['compare'] ?? true ) === false
+        ? array_values( array_diff( \OWA\Core\View::LINK_STATE_KEYS, [ 'compare', 'compareStartDate', 'compareEndDate' ] ) )
+        : true;
+?>
 
-        <script>
-        var <?php echo $owa_url; ?> = '<?php echo $view->makeApiLink( $owa_query, true ); ?>';
+<?php
+    $owa_desc = [
+        'name'      => $owa_id,
+        'container' => $owa_container,
+        'query'     => $view->reportQuery( $owa_query, $owa_gridState ),
+        'options'   => [],
+        'queue'     => [ [ 'refreshGrid' ] ],
+        'load'      => ! $owa_multiSet,
+    ];
 
-        var <?php echo $owa_id; ?> = new OWA.resultSetExplorer('<?php $view->out( $owa_container, false ); ?>');
-        <?php echo $owa_id; ?>.setDataLoadUrl(<?php echo $owa_url; ?>);
-<?php if ( ( $owa_w['type'] ?? '' ) === 'grid-card' ): ?>
-        <?php
-            /*
-             * A CARD, not an explorer.
-             *
-             * A grid-card is one metric against one dimension at a quarter of
-             * the row's width. The bar above a grid is a dimension picker and a
-             * filter -- both of which add columns, and there is no room for a
-             * second column here. Offering them would be offering the reader a
-             * way to make the widget stop fitting.
-             *
-             * Explore is what the full-width grid is for, which is why a grid
-             * cannot be narrowed and a card cannot be widened: the two ARE the
-             * layouts their controls need.
-             */
-        ?>
-        <?php echo $owa_id; ?>.options.grid.showExplorerControls = false;
-<?php endif; ?>
-<?php if ( ! empty( $owa_w['link'] ) ): ?>
-        var <?php echo $owa_id; ?>link = '<?php echo $view->makeLink( $owa_w['link']['template'], true ); ?>';
-        <?php echo $owa_id; ?>.addLinkToColumn('<?php $view->out( $owa_w['link']['linkColumn'], false ); ?>', <?php echo $owa_id; ?>link, <?php echo $view->makeJson( (array) $owa_w['link']['valueColumns'] ); ?>);
-<?php endif; ?>
-<?php if ( ! empty( $owa_w['excludeColumns'] ) ): ?>
-        <?php
-            /*
-             * Encoded, not interpolated.
-             *
-             * This was the one value in this template echoed raw into the
-             * page, and the definitions carried their own JavaScript quoting
-             * to suit it -- "'pageUrl'", quotes included. That made a report
-             * definition able to emit arbitrary script, in the one file format
-             * that is meant to become user-authorable. A list of column names
-             * says the same thing and cannot say anything else.
-             */
-        ?>
-        <?php echo $owa_id; ?>.options.grid.excludeColumns = <?php echo json_encode( array_values( (array) $owa_w['excludeColumns'] ) ); ?>;
-<?php endif; ?>
-<?php if ( ! empty( $owa_w['formatters'] ) ): ?>
-        <?php
-            /*
-             * A column formatter is NAMED, not supplied. jqGrid resolves the
-             * name against jQuery.fn.fmatter, the same way the built-in
-             * `useServerFormatter` and `urlFormatter` defaults are resolved.
-             *
-             * The value this replaces was a JavaScript function, echoed raw
-             * from a controller. Encoded here, and the name is checked against
-             * ConfiguredReport::KNOWN_FORMATTERS before it gets this far, so a
-             * definition can select a formatter but cannot become one.
-             */
-        ?>
-        <?php echo $owa_id; ?>.options.grid.columnFormatters = <?php echo json_encode( (object) $owa_w['formatters'] ); ?>;
-<?php endif; ?>
-        <?php echo $owa_id; ?>.asyncQueue.push(['refreshGrid']);
+    if ( ( $owa_w['type'] ?? '' ) === 'grid-card' ) {
 
-<?php if ( ! $owa_multiSet ): ?>
-        <?php echo $owa_id; ?>.load();
-<?php endif; ?>
-        </script>
+        /*
+         * A CARD, not an explorer.
+         *
+         * A grid-card is one metric against one dimension at a quarter of
+         * the row's width. The bar above a grid is a dimension picker and a
+         * filter -- both of which add columns, and there is no room for a
+         * second column here. Offering them would be offering the reader a
+         * way to make the widget stop fitting.
+         *
+         * Explore is what the full-width grid is for, which is why a grid
+         * cannot be narrowed and a card cannot be widened: the two ARE the
+         * layouts their controls need.
+         */
+        $owa_desc['options']['grid']['showExplorerControls'] = false;
+        $owa_desc['options']['grid']['compact']              = true;
+    }
+
+    if ( ! empty( $owa_w['link'] ) ) {
+
+        /*
+         * explorer.addLinkToColumn( column, url, values, except ), the URL
+         * published as `$owa_id`link. The values are makeJson()'s object --
+         * strings, entities decoded, reserved names mapped -- read back so
+         * they travel inside this description; `except` is a list.
+         */
+        $owa_desc['columnLink'] = [
+            'column' => (string) $owa_w['link']['linkColumn'],
+            'url'    => $view->makeLink( $owa_w['link']['template'], true ),
+            'values' => json_decode( $view->makeJson( (array) $owa_w['link']['valueColumns'] ) ),
+            'except' => array_values( array_map( 'strval', (array) ( $owa_w['link']['except'] ?? [] ) ) ),
+        ];
+    }
+
+    if ( ! empty( $owa_w['excludeColumns'] ) ) {
+
+        /*
+         * A list of column names. The definitions once carried their own
+         * JavaScript quoting -- "'pageUrl'", quotes included -- because this
+         * was echoed raw into the page, which let a report definition emit
+         * arbitrary script.
+         */
+        $owa_desc['options']['grid']['excludeColumns'] = array_values( (array) $owa_w['excludeColumns'] );
+    }
+
+    if ( ! empty( $owa_w['formatters'] ) ) {
+
+        /*
+         * A column formatter is NAMED, not supplied. jqGrid resolves the
+         * name against jQuery.fn.fmatter, the same way the built-in
+         * `useServerFormatter` and `urlFormatter` defaults are resolved.
+         * The name is checked against ConfiguredReport::KNOWN_FORMATTERS
+         * before it gets this far, so a definition can select a formatter
+         * but cannot become one.
+         */
+        $owa_desc['options']['grid']['columnFormatters'] = (object) $owa_w['formatters'];
+    }
+
+    if ( ! empty( $owa_w['ownConstraints'] ) ) {
+
+        $owa_desc['options']['grid']['ownConstraints'] = (string) $owa_w['ownConstraints'];
+    }
+
+    /*
+     * The row actions, each as a link built here -- so it carries the report's
+     * Property and period like every other link on the page -- with a
+     * placeholder per parameter the grid fills from the row. See
+     * ConfiguredReport::ROW_ACTIONS for what may be named.
+     */
+    $owa_rowActions = [];
+
+    foreach ( \OWA\Core\ConfiguredReport::resolveRowActions( $owa_w ) as $owa_ra ) {
+
+        $owa_ra_params = isset( $owa_ra['reportId'] )
+            ? [ 'do' => 'base.report', 'reportId' => $owa_ra['reportId'] ]
+            : [ 'do' => (string) $owa_ra['action'] ];
+
+        foreach ( array_keys( (array) $owa_ra['params'] ) as $owa_ra_param ) {
+
+            $owa_ra_params[ $owa_ra_param ] = '__OWA_ROW_' . $owa_ra_param . '__';
+        }
+
+        $owa_rowActions[] = [
+            'id'        => $owa_ra['id'],
+            // Translated where it is drawn (OWA.translate()).
+            'label'     => (string) $owa_ra['label'],
+            'href'      => $view->makeLink( $owa_ra_params, true ),
+            'params'    => (object) $owa_ra['params'],
+            'first'     => (string) ( $owa_ra['first'] ?? '' ),
+            'newWindow' => ! empty( $owa_ra['newWindow'] ),
+        ];
+    }
+
+    if ( $owa_rowActions ) {
+
+        $owa_desc['options']['grid']['rowActions'] = $owa_rowActions;
+    }
+
+    $owa_desc['options'] = (object) $owa_desc['options'];
+?>
+        <script type="application/json" data-ui="report-widget:config"><?php echo $view->scriptJson( $owa_desc ); ?></script>
 <?php $owa_rses[ (string) ( $owa_w['id'] ?? 'widget' ) ] = $owa_id; ?>
+<?php if ( $owa_plotGrid === '' && ( $owa_w['type'] ?? '' ) === 'grid' ) { $owa_plotGrid = $owa_id; } ?>
 
 <?php endif; ?>
 
-<?php if ( ! empty( $owa_w['more'] ) ): ?>
-        <?php
-            /*
-             * "View Full Report" -- a link from a summary widget to the report
-             * that shows the whole thing.
-             *
-             * A property of the widget rather than a sibling report-links
-             * widget, because it describes THIS widget. As a sibling it could
-             * be reordered away from the grid it refers to and mean nothing.
-             */
-        ?>
-        <div class="owa_genericHorizonalList owa_moreLinks">
-            <ul><li><a href="<?php echo $view->makeLink( array(
-                'do' => 'base.report', 'reportId' => $owa_w['more']['reportId'] ), true ); ?>"><?php
-                $view->out( $owa_w['more']['label'] ?? 'View Full Report' ); ?></a></li></ul>
-        </div>
+<?php if ( $owa_moreAtFoot && ( $owa_w['type'] ?? '' ) === 'grid-card' ): ?>
+        <div class="owa_moreLinks owa_cardFoot"><a data-ui="card-full-report" href="<?php echo $view->makeLink( [
+            'do' => 'base.report', 'reportId' => $owa_w['more']['reportId'] ], true ); ?>"><?php
+            $view->out( isset( $owa_w['more']['label'] ) ? \OWA\Module\Base\Classes\CustomReports::shownMoreLabel( $owa_w['more']['label'] ) : \OWA\Core\CoreAPI::t( 'Full report' ) ); ?></a></div>
+<?php elseif ( $owa_moreAtFoot ): ?>
+        <div class="owa_moreLinks"><a href="<?php echo $view->makeLink( [
+            'do' => 'base.report', 'reportId' => $owa_w['more']['reportId'] ], true ); ?>"><?php
+            $view->out( isset( $owa_w['more']['label'] ) ? \OWA\Module\Base\Classes\CustomReports::shownMoreLabel( $owa_w['more']['label'] ) : \OWA\Core\CoreAPI::t( 'View Full Report' ) ); ?></a></div>
 <?php endif; ?>
 
     </div>
 <?php endforeach; ?>
 
 </div>
-<?php if ( $owa_multiSet ): ?>
-<script>
-    // This set, and the widgets whose results belong to it. The tab loads them
-    // when it becomes the one being looked at.
-    var owaSet_<?php $view->out( $owa_setKey, false ); ?> = new OWA.report.tab('<?php $view->out( $owa_panelId, false ); ?>');
-    owaSet_<?php $view->out( $owa_setKey, false ); ?>.setLabel('<?php $view->out( $owa_set['label'] ?? $owa_setKey ); ?>');
-<?php foreach ( $owa_rses as $owa_rseName => $owa_rseVar ): ?>
-    owaSet_<?php $view->out( $owa_setKey, false ); ?>.addRse('<?php $view->out( $owa_rseName, false ); ?>', <?php echo $owa_rseVar; ?>);
-<?php endforeach; ?>
-    OWA.items['<?php $view->out( $view->dom_id );?>'].addTab( owaSet_<?php $view->out( $owa_setKey, false ); ?> );
-</script>
+<?php
+    /*
+     * After the set's widgets: the trend that draws the grid's top rows, and in
+     * a multi-set report the set's tab, published as owaSet_<set>, with the
+     * result sets it loads when it becomes the one being looked at. The result
+     * sets are pairs, in order: a widget id may be numeric.
+     */
+    $owa_setDesc = [ 'report' => (string) $view->dom_id ];
+
+    if ( $owa_plotTrend !== '' && $owa_plotGrid !== '' ) {
+
+        $owa_setDesc['link'] = [ $owa_plotTrend, $owa_plotGrid ];
+    }
+
+    if ( $owa_multiSet ) {
+
+        $owa_setDesc['tab'] = [
+            'name'  => 'owaSet_' . $owa_setVar,
+            'panel' => $owa_panelId,
+            'label' => (string) ( $owa_set['label'] ?? $owa_setKey ),
+            'rses'  => array_map( null, array_map( 'strval', array_keys( $owa_rses ) ), array_values( $owa_rses ) ),
+        ];
+    }
+?>
+<?php if ( isset( $owa_setDesc['link'] ) || isset( $owa_setDesc['tab'] ) ): ?>
+<script type="application/json" data-ui="report-widgets:set"><?php echo $view->scriptJson( $owa_setDesc ); ?></script>
 <?php endif; ?>
 <?php endforeach; ?>
 
 <?php if ( $owa_multiSet ): ?>
 </div>
-<script>
-    OWA.items['<?php $view->out( $view->dom_id );?>'].createTabs();
-</script>
+<script type="application/json" data-ui="report-widgets:tabs"><?php echo $view->scriptJson( [ 'report' => (string) $view->dom_id ] ); ?></script>
 <?php endif; ?>

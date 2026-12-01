@@ -1,0 +1,230 @@
+<?php
+namespace OWA\Module\Base\Update;
+
+/**
+ * default_page gives way to directory_index_pages.
+ *
+ * default_page was one file name per Profile, empty unless someone set it, so
+ * /store/index.html and /store were two pages on every Profile nobody had
+ * configured. directory_index_pages is a list, install-wide and on no screen,
+ * whose default names the index files web servers serve
+ * (V2Event::DIRECTORY_INDEX_PAGES). page_path, and everything compared with
+ * it, folds a last segment named in it.
+ *
+ * Every stored default_page value, at the install and on each Profile, is
+ * read. A name the default list already has needs nothing. Any other is added:
+ * the install row of directory_index_pages becomes the list it held, or the
+ * default, with the extras after it, and each extra is named in a notice with
+ * the Profiles that had it. That row is written only when there is an extra.
+ * A value that names a directory as well as a file (`/en/index.html`) cannot be
+ * a last segment and is reported and left out. Then the default_page rows are
+ * deleted, since nothing reads them.
+ *
+ * An extra applies to every Profile, not only the one that named it. A file
+ * name a web server serves for a directory on one site is the same page
+ * wherever it appears.
+ *
+ * NOT RETROACTIVE. page_path is derived at ingest, so rows already stored keep
+ * the path they were stored with; /store/index.html recorded before this stays
+ * a row of its own until those days are re-ingested.
+ *
+ * THE INVERSE. Before anything is deleted, the removed rows, every column, are
+ * kept in the default_page_before_080 setting, with the install row of
+ * directory_index_pages as it was before up() wrote it (null when there was
+ * none). down() puts the rows back, puts that install row back or removes it
+ * if up() created it, and removes the record. A run of up() that finds no
+ * default_page row changes nothing, so a second run leaves the record of the
+ * first; down() with no record changes nothing.
+ *
+ * RAW SQL on owa_setting, as Update070, record included: the settings entity
+ * cache could otherwise answer for a row this has just changed, and a test can
+ * point the whole update at a scratch table. Neither direction touches the
+ * object cache, which lasts only for the request.
+ *
+ * NOT CLI-ONLY. A handful of rows.
+ */
+class Update080 extends \OWA\Core\Update {
+
+    use SettingRows;
+
+    public $schema_version = 80;
+
+    /** The setting this retires. */
+    const OLD = 'default_page';
+
+    /** The setting that replaces it. */
+    const NAME = 'directory_index_pages';
+
+    /** What up() did: { rows: id => row, index?: row|null }. */
+    const BEFORE = 'default_page_before_080';
+
+    /** Settings::INSTALL_SCOPE_ID, spelled out as Update043 does. */
+    const INSTALL_SCOPE_ID = '1';
+
+    /**
+     * @param  bool $force
+     * @return bool
+     */
+    public function up( $force = false ) {
+
+        $db    = \OWA\Core\CoreAPI::dbSingleton();
+        $table = $this->settingTable();
+
+        $rows = (array) $db->get_results( sprintf( "SELECT * FROM %s WHERE module = 'base' AND name = ?", $table ),
+            [ self::OLD ] );
+
+        if ( ! $rows ) {
+
+            return true;
+        }
+
+        $record = $this->record();
+        $record['rows'] = isset( $record['rows'] ) && is_array( $record['rows'] ) ? $record['rows'] : [];
+
+        $extras = []; // name => who had it
+        $list   = [];
+
+        foreach ( $rows as $row ) {
+
+            $row = (array) $row;
+
+            // The first run's copy is the one down() restores.
+            if ( ! isset( $record['rows'][ (string) $row['id'] ] ) ) {
+
+                $record['rows'][ (string) $row['id'] ] = $row;
+            }
+
+            $value = @unserialize( (string) $row['value'], [ 'allowed_classes' => false ] );
+            $name  = is_scalar( $value ) ? strtolower( trim( (string) $value ) ) : '';
+            $who   = $row['scope_type'] === 'install' ? 'the install' : ucfirst( (string) $row['scope_type'] ) . ' ' . $row['scope_id'];
+
+            if ( $name === '' || in_array( $name, \OWA\Module\Base\Classes\V2Event::DIRECTORY_INDEX_PAGES, true ) ) {
+
+                continue;
+            }
+
+            if ( strpos( $name, '/' ) !== false ) {
+
+                $this->e->notice( sprintf( 'default_page "%s" (%s) names a directory as well as a file, so it is'
+                    . ' not added to %s.', $name, $who, self::NAME ) );
+
+                continue;
+            }
+
+            $extras[ $name ][] = $who;
+        }
+
+        // By name, so the list does not depend on the order the rows came back in.
+        ksort( $extras, SORT_STRING );
+
+        if ( $extras ) {
+
+            $index = $this->row( self::NAME );
+
+            $list = $index
+                ? \OWA\Module\Base\Classes\V2Event::indexPageNames(
+                    @unserialize( (string) $index['value'], [ 'allowed_classes' => false ] ) )
+                : \OWA\Module\Base\Classes\V2Event::DIRECTORY_INDEX_PAGES;
+
+            // A list the install stored may name one already.
+            $extras = array_diff_key( $extras, array_flip( $list ) );
+
+            if ( $extras && ! array_key_exists( 'index', $record ) ) {
+
+                $record['index'] = $index;
+            }
+
+            foreach ( array_keys( $extras ) as $name ) {
+
+                $list[] = (string) $name;
+            }
+        }
+
+        // Kept before anything changes, so a run that stops part way can still be undone.
+        if ( ! $this->writeInstallRow( self::BEFORE, serialize( $record ), 0 ) ) {
+
+            $this->e->notice( sprintf( 'Keeping the %s rows in %s failed.', self::OLD, self::BEFORE ) );
+
+            return false;
+        }
+
+        if ( $extras ) {
+
+            if ( ! $this->writeInstallRow( self::NAME, serialize( $list ), 1 ) ) {
+
+                $this->e->notice( sprintf( 'Writing %s failed.', self::NAME ) );
+
+                return false;
+            }
+
+            $this->hold( self::NAME, $list );
+
+            foreach ( $extras as $name => $who ) {
+
+                $this->e->notice( sprintf( 'default_page "%s", set on %s, is added to %s.',
+                    $name, implode( ', ', array_unique( $who ) ), self::NAME ) );
+            }
+        }
+
+        if ( $db->query( sprintf( "DELETE FROM %s WHERE module = 'base' AND name = ?", $table ),
+                [ self::OLD ] ) === false ) {
+
+            $this->e->notice( sprintf( 'Removing the %s rows failed.', self::OLD ) );
+
+            return false;
+        }
+
+        $this->e->notice( sprintf( '%s: %d %s removed; %s replaces it.', self::OLD, count( $rows ), \OWA\Core\Lib::plural( count( $rows ), 'row', 'rows' ), self::NAME ) );
+
+        return true;
+    }
+
+    /** The exact inverse, from the record up() kept. */
+    public function down() {
+
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $table  = $this->settingTable();
+        $record = $this->record();
+
+        if ( ! $record ) {
+
+            return true;
+        }
+
+        foreach ( (array) ( $record['rows'] ?? [] ) as $row ) {
+
+            if ( ! $this->restoreRow( (array) $row ) ) {
+
+                $this->e->notice( sprintf( 'Restoring %s row %s failed.', self::OLD, $row['id'] ?? '' ) );
+
+                return false;
+            }
+        }
+
+        if ( array_key_exists( 'index', $record ) ) {
+
+            $restored = $record['index'] === null
+                ? $db->query( sprintf( 'DELETE FROM %s WHERE id = ?', $table ), [ $this->installId( self::NAME ) ] ) !== false
+                : $this->restoreRow( (array) $record['index'] );
+
+            if ( ! $restored ) {
+
+                $this->e->notice( sprintf( 'Restoring the install row of %s failed.', self::NAME ) );
+
+                return false;
+            }
+
+            $this->hold( self::NAME, $record['index'] === null ? null
+                : @unserialize( (string) $record['index']['value'], [ 'allowed_classes' => false ] ) );
+        }
+
+        if ( ! $this->deleteRecord() ) {
+
+            $this->e->notice( sprintf( 'Removing %s failed.', self::BEFORE ) );
+
+            return false;
+        }
+
+        return true;
+    }
+}

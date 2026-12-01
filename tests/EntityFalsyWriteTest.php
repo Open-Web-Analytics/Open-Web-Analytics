@@ -5,33 +5,19 @@ use PHPUnit\Framework\TestCase;
 /**
  * An entity can store a legitimate falsy value on a numeric column.
  *
- * WHAT WAS WRONG
- * Entity::set() guarded on `if ( $value )`, so 0, false and '' were all
- * discarded without a word. Setting a numeric column to 0 did nothing, and the
- * caller could not tell. Entity::update() then repeated the mistake, including
- * a column only when its value was truthy, so even a 0 that had been stored
- * could not be persisted.
- *
- * The visible consequence was SessionHandlers writing the STRING 'false' into
- * is_bounce: a truthy value was the only kind that survived both guards, and
- * MySQL coerced the non-numeric string to 0 on the way in. That worked by
- * accident, broke under a strict sql_mode, and was TRUTHY when read back into
- * PHP -- so a session that had not bounced reported that it had.
+ * set() and update() keep 0 and false on a numeric column. A truthiness guard
+ * would discard them without a word, and the caller could not tell.
  *
  * WHY BY TYPE, NOT BY REMOVING THE GUARD
  * The two falsy cases are not alike. On a numeric column, 0 is a value. On a
  * string column, '' is what a caller passes when it has nothing, and several
- * handlers depend on `set('medium', $maybeEmpty)` leaving the existing value
- * alone -- storing empties there would blank data that is deliberately kept
- * today. So numeric columns widened; everything else unchanged.
+ * handlers depend on `set('tagged_medium', $maybeEmpty)` leaving the existing value
+ * alone -- storing empties there would blank data that is deliberately kept.
+ * So numeric columns store falsy values; everything else ignores them. The type
+ * is the one every column declares as DbColumn's second constructor argument.
  *
- * The type is not new information: every column already declares one as
- * DbColumn's second constructor argument. Nothing consulted it until now.
- *
- * WHY IT MATTERS BEYOND is_bounce
  * v2's event table is full of columns where 0 is ordinary -- the sticky
- * `engaged` flag, `is_exit`, engagement-time deltas. Without this, writing any
- * of them through an entity would silently do nothing.
+ * `engaged` flag, `is_exit`, engagement-time deltas.
  */
 final class EntityFalsyWriteTest extends TestCase
 {
@@ -40,43 +26,71 @@ final class EntityFalsyWriteTest extends TestCase
         require_once __DIR__ . '/bootstrap_owa.php';
     }
 
-    private function session()
+    private function row()
     {
-        return owa_coreAPI::entityFactory('base.session');
+        return \OWA\Core\CoreAPI::entityFactory('base.event_raw');
     }
 
     public function testANumericColumnAcceptsZero(): void
     {
-        $s = $this->session();
-        $s->set('num_pageviews', 0);
+        $s = $this->row();
+        $s->set('event_seq', 0);
 
-        $this->assertSame(0, $s->get('num_pageviews'),
+        $this->assertSame(0, $s->get('event_seq'),
             'a numeric column silently discarded a legitimate 0');
     }
 
     public function testABooleanColumnAcceptsZeroAndFalse(): void
     {
-        $s = $this->session();
+        $s = $this->row();
 
-        $s->set('is_bounce', 0);
-        $this->assertSame(0, $s->get('is_bounce'));
+        $s->set('is_goal_event', 0);
+        $this->assertSame(0, $s->get('is_goal_event'));
 
-        $s2 = $this->session();
-        $s2->set('is_bounce', false);
-        $this->assertFalse($s2->get('is_bounce'));
+        $s2 = $this->row();
+        $s2->set('is_goal_event', false);
+        $this->assertFalse($s2->get('is_goal_event'));
     }
 
     /** Storing it is only half the job; update() has to include it. */
     public function testAFalsyValueIsMarkedDirtySoUpdateWillWriteIt(): void
     {
-        $s = $this->session();
-        $s->set('is_bounce', 1);
+        $s = $this->row();
+        $s->set('is_goal_event', 1);
         $s->dirty = [];              // as if freshly loaded from the database
 
-        $s->set('is_bounce', 0);
+        $s->set('is_goal_event', 0);
 
-        $this->assertArrayHasKey('is_bounce', $s->dirty,
+        $this->assertArrayHasKey('is_goal_event', $s->dirty,
             'setting a column to 0 left it un-dirty, so update() would skip it');
+    }
+
+    /**
+     * 0 over NULL is a change, though PHP's == calls the two equal: a column
+     * never set, then set to 0, has to reach update().
+     */
+    public function testZeroOverNullIsMarkedDirty(): void
+    {
+        $s = $this->row();
+        $this->assertNull($s->get('event_seq'));
+
+        $s->set('event_seq', 0);
+
+        $this->assertArrayHasKey('event_seq', $s->dirty,
+            '0 written over NULL was not marked dirty, so update() would not write it');
+        $this->assertSame(0, $s->dirty['event_seq']);
+    }
+
+    /** The same number in another type is not a change. */
+    public function testTheSameNumberAsAStringIsNotMarkedDirty(): void
+    {
+        $s = $this->row();
+        $s->set('event_seq', 1);
+        $s->dirty = [];
+
+        $s->set('event_seq', '1');
+
+        $this->assertArrayNotHasKey('event_seq', $s->dirty);
     }
 
     /**
@@ -86,39 +100,45 @@ final class EntityFalsyWriteTest extends TestCase
      */
     public function testAStringColumnStillIgnoresAnEmptyValue(): void
     {
-        $s = $this->session();
-        $s->set('medium', 'organic');
+        $s = $this->row();
+        $s->set('tagged_medium', 'organic');
 
-        $s->set('medium', '');
-        $this->assertSame('organic', $s->get('medium'),
+        $s->set('tagged_medium', '');
+        $this->assertSame('organic', $s->get('tagged_medium'),
             "an empty string blanked a text column -- handlers depend on it being ignored");
 
-        $s->set('medium', null);
-        $this->assertSame('organic', $s->get('medium'), 'null blanked a text column');
+        $s->set('tagged_medium', null);
+        $this->assertSame('organic', $s->get('tagged_medium'), 'null blanked a text column');
     }
 
-    /** A numeric column must not accept a non-numeric falsy value either. */
+    /** The string '0' is a value on a text column, not nothing. */
+    public function testAStringColumnStoresTheStringZero(): void
+    {
+        $s = $this->row();
+        $s->set('tagged_medium', 'organic');
+
+        $s->set('tagged_medium', '0');
+        $this->assertSame('0', $s->get('tagged_medium'), "'0' was dropped as if it were empty");
+    }
+
     /**
      * clear() is how a caller says "this is now blank".
      *
-     * set() ignoring '' is deliberate and load-bearing (the test above), but it
-     * left an edit form unable to express an emptied field: the user cleared a
-     * description, the save discarded it, and the old text came back with
-     * nothing said. Property and Observation Profile descriptions could not be
-     * removed at all.
+     * set() ignoring '' is deliberate and load-bearing (the test above), so an edit
+     * form expresses an emptied field -- a cleared description -- through clear().
      */
     public function testClearEmptiesAStringColumnThatSetWillNotTouch(): void
     {
-        $s = $this->session();
-        $s->set('medium', 'organic');
+        $s = $this->row();
+        $s->set('tagged_medium', 'organic');
 
         // Precondition: set() cannot do this, which is why clear() exists.
-        $s->set('medium', '');
-        $this->assertSame('organic', $s->get('medium'));
+        $s->set('tagged_medium', '');
+        $this->assertSame('organic', $s->get('tagged_medium'));
 
-        $s->clear('medium');
+        $s->clear('tagged_medium');
 
-        $this->assertSame('', $s->get('medium'),
+        $this->assertNull($s->get('tagged_medium'),
             'clear() did not empty the column');
     }
 
@@ -129,34 +149,62 @@ final class EntityFalsyWriteTest extends TestCase
      */
     public function testAClearedColumnIsMarkedDirtySoUpdateWritesIt(): void
     {
-        $s = $this->session();
-        $s->set('medium', 'organic');
-        $s->clear('medium');
+        $s = $this->row();
+        $s->set('tagged_medium', 'organic');
+        $s->clear('tagged_medium');
 
-        $this->assertArrayHasKey('medium', $s->dirty,
+        $this->assertArrayHasKey('tagged_medium', $s->dirty,
             'a cleared column is not dirty, so update() would not write the blank');
-        $this->assertSame('', $s->dirty['medium']);
+        $this->assertNull($s->dirty['tagged_medium']);
+    }
+
+    /**
+     * clear() writes what create() writes for a column nobody set: NULL on a
+     * nullable column, '' on a text column that is not, 0 on a numeric one.
+     * '' on a numeric column is refused under strict mode.
+     */
+    public function testClearWritesTheColumnsOwnEmptyValue(): void
+    {
+        $raw = $this->row();
+        $raw->set('tagged_medium', 'organic');
+        $raw->set('ts', 1700000000000000);
+        $raw->clear('tagged_medium');
+        $raw->clear('ts');
+
+        $this->assertNull($raw->dirty['tagged_medium'], 'a nullable column is cleared to NULL');
+        $this->assertSame(0, $raw->dirty['ts'], 'a numeric column that cannot hold NULL is cleared to 0');
+        $this->assertSame(0, $raw->get('ts'));
+
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $site->set('description', 'A site');
+        $site->clear('description');
+
+        $this->assertSame('', $site->dirty['description'], 'a text column that cannot hold NULL is cleared to an empty string');
+        $this->assertSame('', $site->get('description'));
     }
 
     /** clear() on a column the entity does not have is a no-op, not a fatal. */
     public function testClearIgnoresAnUnknownColumn(): void
     {
-        $s = $this->session();
+        $s = $this->row();
         $s->clear('no_such_column_here');
 
         $this->assertArrayNotHasKey('no_such_column_here', $s->dirty);
     }
 
+    /**
+     * A numeric column must not accept a non-numeric falsy value either.
+     */
     public function testANumericColumnStillIgnoresEmptyAndNull(): void
     {
-        $s = $this->session();
-        $s->set('num_pageviews', 7);
+        $s = $this->row();
+        $s->set('event_seq', 7);
 
-        $s->set('num_pageviews', '');
-        $this->assertSame(7, $s->get('num_pageviews'));
+        $s->set('event_seq', '');
+        $this->assertSame(7, $s->get('event_seq'));
 
-        $s->set('num_pageviews', null);
-        $this->assertSame(7, $s->get('num_pageviews'));
+        $s->set('event_seq', null);
+        $this->assertSame(7, $s->get('event_seq'));
     }
 
     /**
@@ -170,34 +218,35 @@ final class EntityFalsyWriteTest extends TestCase
             $this->markTestSkipped('No database available.');
         }
 
-        $db = owa_coreAPI::dbSingleton();
+        $db = \OWA\Core\CoreAPI::dbSingleton();
         $id = '9111222333444555777';
-        $db->query("DELETE FROM owa_session WHERE id = $id");
+        $db->query("DELETE FROM owa_event_raw WHERE id = $id");
 
         try {
-            $s = $this->session();
+            $s = $this->row();
             $s->set('id', $id);
             $s->set('site_id', 'entity-falsy-test');
             $s->set('yyyymmdd', (int) date('Ymd'));
-            $s->set('timestamp', time());
-            $s->set('is_bounce', 1);
-            $s->set('num_pageviews', 3);
+            $s->set('event_type', 'page_view');
+            $s->set('ts', time() * 1000000);
+            $s->set('is_goal_event', 1);
+            $s->set('event_seq', 3);
             $s->create();
 
-            $s2 = $this->session();
+            $s2 = $this->row();
             $s2->getByPk('id', $id);
-            $s2->set('is_bounce', 0);
+            $s2->set('is_goal_event', 0);
             $s2->update();
 
-            $row = $db->get_row("SELECT is_bounce, num_pageviews FROM owa_session WHERE id = ?", [$id]);
+            $row = $db->get_row("SELECT is_goal_event, event_seq FROM owa_event_raw WHERE id = ?", [$id]);
 
-            $this->assertSame('0', (string) $row['is_bounce'],
+            $this->assertSame('0', (string) $row['is_goal_event'],
                 'the 0 never reached the database');
-            $this->assertSame('3', (string) $row['num_pageviews'],
+            $this->assertSame('3', (string) $row['event_seq'],
                 'an untouched column was overwritten by the update');
 
         } finally {
-            $db->query("DELETE FROM owa_session WHERE id = $id");
+            $db->query("DELETE FROM owa_event_raw WHERE id = $id");
         }
     }
 
@@ -219,10 +268,9 @@ final class EntityFalsyWriteTest extends TestCase
      */
     public function testTheNumericTypeListIsDerivedFromDeclaredTypesNotLiterals(): void
     {
-        $entity = \OWA\Core\CoreAPI::entityFactory('base.click');
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.event_raw');
 
         $method = new ReflectionMethod($entity, 'numericColumnTypes');
-        $method->setAccessible(true);
         $types = $method->invoke($entity);
 
         $this->assertNotEmpty($types, 'no numeric column types were resolved at all');
@@ -257,10 +305,9 @@ final class EntityFalsyWriteTest extends TestCase
      */
     public function testDeclaredIntegerTypesAreRecognisedThroughTheirConstants(): void
     {
-        $entity = \OWA\Core\CoreAPI::entityFactory('base.click');
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.event_raw');
 
         $method = new ReflectionMethod($entity, 'numericColumnTypes');
-        $method->setAccessible(true);
         $types = $method->invoke($entity);
 
         foreach (['OWA_DTD_BIGINT', 'OWA_DTD_INT', 'OWA_DTD_BOOLEAN'] as $constant) {

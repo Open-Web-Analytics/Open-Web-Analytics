@@ -13,7 +13,7 @@ const path = require('path');
  *   base.installStart -> base.installCheckEnv -> base.installConfigEntry
  *     -> base.installConfig (writes owa-config.php, validates the DB connection)
  *     -> base.installDefaultsEntry -> base.installBase (schema + admin + site
- *        + install_complete) -> base.installFinish
+ *        + install_complete), which draws the finish screen
  *
  * ISOLATION (see install_harness.php + playwright.install.config.js): the harness
  * has already stashed the live owa-config.php out of the way and CREATEd an empty
@@ -94,17 +94,14 @@ test.describe('install: web wizard (fresh install into a scratch DB)', () => {
 
         // installConfig validates the connection, writes owa-config.php, and
         // redirects to the defaults-entry form (the admin-user + site fields).
-        await expect(page.locator('input[name="user_id"]')).toBeVisible();
+        // The site field: the login form, where a wrong redirect lands, has a
+        // user_id field too.
+        await expect(page.locator('input[name="domain"]')).toBeVisible();
 
         // --- STEP 5+6: Defaults entry -> installBase (schema+admin+site) ------
         /*
-         * The whole address, scheme and all.
-         *
-         * There is no protocol select any more, and a pasted URL is no longer
-         * refused -- installBase strips the scheme, which is what every reader
-         * of that column already did. Submitting the full address is therefore
-         * the case worth driving: it is what somebody actually pastes, and it
-         * used to be the one thing the form rejected.
+         * The whole address, scheme and all: installBase strips the scheme, and
+         * it is what somebody actually pastes.
          */
         await page.fill('input[name="domain"]', INFO.install_site);
 
@@ -149,6 +146,8 @@ test.describe('install: web wizard (fresh install into a scratch DB)', () => {
         //     got the schema, the admin user, a site, and install_complete=true.
         const result = assertWebInstalled();
         expect(result.status).toBe('installed');
+        // The first Profile's bundle is queued for the scheduler, not written by the wizard.
+        expect(result.checks.bundle_queued).toBe(true);
 
         // --- GUARD: re-hitting install.php now redirects (isInstallComplete),
         //     rather than re-rendering the wizard -- the install-complete guard.

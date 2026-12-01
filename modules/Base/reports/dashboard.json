@@ -1,6 +1,7 @@
 {
     "title": "Dashboard",
-    "metrics": "visits,uniqueVisitors,pageViews,bounceRate,pagesPerVisit,visitDuration",
+    "description": "The Property's users, page views and engagement, with its top events, pages, channels, sources and visits.",
+    "metrics": "sessions,totalUsers,pageViews,pageViewsPerSession",
     "widgets": [
         {
             "type": "trend-card",
@@ -8,11 +9,53 @@
             "container": "trend-chart",
             "title": "Site Metrics",
             "showTitle": true,
-            "chartMetric": "uniqueVisitors",
+            "colspan": 12,
+            "chartMetric": "totalUsers",
             "query": {
-                "metrics": "uniqueVisitors,pageViews,bounceRate,pagesPerVisit,visitDuration",
+                "metrics": "totalUsers,pageViews,pageViewsPerSession,engagementRate,averageEngagementTimePerSession",
                 "dimensions": "date",
                 "sort": "date"
+            }
+        },
+        {
+            "type": "grid-card",
+            "id": "eventNames",
+            "container": "event-names",
+            "title": "Events",
+            "colspan": 4,
+            "query": {
+                "metrics": "eventCount",
+                "dimensions": "eventName",
+                "sort": "eventCount-"
+            },
+            "more": {
+                "reportId": "events"
+            }
+        },
+        {
+            "type": "pie",
+            "id": "visitorTypes",
+            "container": "visitor-types",
+            "title": "Visitor Types",
+            "colspan": 4,
+            "query": {
+                "metrics": "sessions",
+                "dimensions": "newVsReturning",
+                "sort": "sessions-"
+            },
+            "chartMetric": "sessions"
+        },
+        {
+            "type": "pie",
+            "id": "visitorMediums",
+            "container": "visitor-mediums",
+            "title": "Channels",
+            "colspan": 4,
+            "chartMetric": "sessions",
+            "query": {
+                "metrics": "sessions",
+                "dimensions": "attributedChannel",
+                "sort": "sessions-"
             }
         },
         {
@@ -26,109 +69,57 @@
                 "dimensions": "pagePath",
                 "sort": "pageViews-"
             },
-            "link": {
-                "linkColumn": "pagePath",
-                "template": {
-                    "do": "base.report",
-                    "reportId": "document",
-                    "pagePath": "%s"
-                },
-                "valueColumns": "pagePath"
-            },
             "more": {
                 "reportId": "pages"
-            }
-        },
-        {
-            "type": "pie",
-            "id": "visitorTypes",
-            "container": "visitor-types",
-            "title": "Visitor Types",
-            "colspan": 3,
-            "query": {
-                "metrics": "visits",
-                "dimensions": "isRepeatVisitor",
-                "sort": "visits-"
             },
-            "chartMetric": "visits",
-            "valueLabels": {
-                "1": "Repeat",
-                "0": "New",
-                "": "New"
-            }
-        },
-        {
-            "type": "pie",
-            "id": "visitorMediums",
-            "container": "visitor-mediums",
-            "title": "Traffic Sources",
-            "colspan": 3,
-            "chartMetric": "visits",
-            "query": {
-                "metrics": "visits",
-                "dimensions": "medium",
-                "sort": "visits-"
-            }
-        },
-        {
-            "type": "grid",
-            "id": "actions",
-            "container": "actions-trend",
-            "title": "Actions",
-            "colspan": 3,
-            "query": {
-                "metrics": "actions",
-                "dimensions": "actionGroup,actionName",
-                "sort": "actions-",
-                "resultsPerPage": 5
-            },
-            "link": {
-                "linkColumn": "actionGroup",
-                "template": {
-                    "do": "base.report",
-                    "reportId": "action-group",
-                    "actionGroup": "%s"
-                },
-                "valueColumns": "actionGroup"
-            },
-            "more": {
-                "reportId": "action-tracking"
-            }
+            "rowActions": [
+                "heatmap",
+                "pathHeatmap",
+                "clicks",
+                "recordings",
+                "paths"
+            ]
         },
         {
             "type": "grid-card",
             "id": "topReferrers",
             "container": "top-referers",
             "title": "Top Referrers",
-            "colspan": 3,
+            "colspan": 6,
             "constraints": [
                 {
-                    "dimension": "medium",
+                    "dimension": "sessionMedium",
                     "value": "referral"
                 }
             ],
             "query": {
-                "metrics": "visits",
-                "dimensions": "referralWebSite",
-                "sort": "visits-",
+                "metrics": "sessions",
+                "dimensions": "sessionSource",
+                "sort": "sessions-",
                 "resultsPerPage": 10
             },
             "more": {
-                "reportId": "referring-sites",
-                "label": "View Full Report \u00bb"
+                "reportId": "referring-sites"
             }
         },
         {
             "type": "grid",
             "id": "latestVisits",
             "container": "latest-visits",
-            "title": "Latest Visits",
+            "title": "Most Recent Visits",
+            "compare": false,
             "query": {
-                "metrics": "pagesPerVisit,visitDuration",
-                "dimensions": "ipAddress,hostName,entryPagePath,medium,source,city,country,priorVisitCount",
-                "sort": "visits-",
+                "metrics": "pageViewsPerSession",
+                "dimensions": "sessionStartTime,ipAddress,landingPage,sessionSourceMedium,city,country,priorSessionCount",
+                "sort": "sessionStartTime-",
                 "resultsPerPage": 10
             },
+            "constraints": [
+                {
+                    "dimension": "sessionStartTime",
+                    "operator": "notEmpty"
+                }
+            ],
             "more": {
                 "reportId": "latest-visits"
             }

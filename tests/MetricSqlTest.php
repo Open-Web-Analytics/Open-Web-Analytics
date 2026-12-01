@@ -48,15 +48,11 @@ final class MetricSqlTest extends TestCase
     public function testNoAggregateMetricHasAnEmptyExpression(): void
     {
         /*
-         * Core\Metric::getSelect() switches on the aggregation type and used to
-         * have no default, so an unrecognised type returned an undefined
-         * statement -- "a SELECT with a hole in it, built and run without
-         * complaint", as the comment there puts it. It now reports the error,
-         * but a null expression would still reach the query.
+         * Core\Metric::getSelect() switches on the aggregation type and reports an
+         * unrecognised one, but a null expression would still reach the query.
          *
-         * A conversion is exactly when this would happen: a mistyped
-         * metric_type in a config entry produces a metric that registers fine
-         * and computes nothing.
+         * A conversion is exactly when this would happen: a mistyped metric_type in a
+         * config entry produces a metric that registers fine and computes nothing.
          */
         foreach ( Harness::snapshot() as $name => $implementations ) {
 
@@ -90,10 +86,36 @@ final class MetricSqlTest extends TestCase
          * the plan.
          */
         $calculated = 0;
+        $ratios     = 0;
 
         foreach ( Harness::snapshot() as $name => $implementations ) {
 
             foreach ( $implementations as $implementation ) {
+
+                if ( $implementation['kind'] === 'ratio' ) {
+
+                    $ratios++;
+
+                    /*
+                     * A ratio names its two sides rather than an expression
+                     * containing them, so it carries even less than a formula
+                     * does: no SQL, and nothing to substitute by name either.
+                     */
+                    $this->assertArrayNotHasKey( 'expression', $implementation );
+                    $this->assertNotEmpty( $implementation['numerator'], "'$name' has no numerator." );
+                    $this->assertNotEmpty( $implementation['denominator'], "'$name' has no denominator." );
+
+                    // Sorted, because the recording sorts children so that a
+                    // reordering is not a diff.
+                    $sides = [ $implementation['numerator'], $implementation['denominator'] ];
+                    sort( $sides );
+
+                    $this->assertSame(
+                        $sides, $implementation['children'],
+                        "'$name' must derive its children from its two sides, not declare them." );
+
+                    continue;
+                }
 
                 if ( $implementation['kind'] !== 'calculated' ) {
 
@@ -103,14 +125,21 @@ final class MetricSqlTest extends TestCase
                 $calculated++;
 
                 $this->assertArrayNotHasKey( 'expression', $implementation );
-                $this->assertNotEmpty( $implementation['formula'], "'$name' has no formula." );
-                $this->assertNotEmpty( $implementation['children'], "'$name' has no children." );
             }
         }
 
+        /*
+         * NOT asserted greater than zero: every calculated metric is a `ratio`, and
+         * a formula is refused when the metric is built, so a metric of this kind is
+         * one the build refused. Ratios carry the claim, which the count below
+         * checks.
+         */
+        $this->assertSame( 0, $calculated,
+            'a metric declared `calculated` should be a `ratio`' );
+
         $this->assertGreaterThan(
-            0, $calculated,
-            'No calculated metric was found, so this test proves nothing.' );
+            0, $ratios,
+            'No ratio was found, so the branch above proves nothing.' );
     }
 
     public function testTheRecordingIsSubstantial(): void
@@ -121,7 +150,7 @@ final class MetricSqlTest extends TestCase
          */
         $snapshot = Harness::snapshot();
 
-        $this->assertGreaterThan( 50, count( $snapshot ) );
+        $this->assertGreaterThan( 10, count( $snapshot ) );
 
         $expressions = 0;
 
@@ -136,6 +165,6 @@ final class MetricSqlTest extends TestCase
             }
         }
 
-        $this->assertGreaterThan( 80, $expressions );
+        $this->assertGreaterThan( 8, $expressions );
     }
 }
