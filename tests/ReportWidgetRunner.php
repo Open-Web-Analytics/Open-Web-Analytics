@@ -34,7 +34,7 @@ trait ReportWidgetRunner
      * The named widget's query, as the report page asks it.
      *
      * @param string $metricSet the tab being viewed; used only by a report that declares no metrics
-     * @return array{metrics: string, dimensions: string, sort: string, constraints: string, resultsPerPage: int}
+     * @return array<string, mixed> metrics, dimensions, sort, dimensionFilters and metricFilters as lists; resultsPerPage
      */
     private function widgetQuery( string $reportId, string $widgetId, string $siteId,
             string $metricSet = MetricSets::DEFAULT_KEY ): array
@@ -70,25 +70,27 @@ trait ReportWidgetRunner
             }
         }
 
-        $query['constraints'] = implode( ',', array_filter( [
-            $this->constraintString( $report['settings']['constraints'] ?? [] ),
-            $this->constraintString( $widget['constraints'] ?? [] ),
-        ], static fn ( $part ) => $part !== '' ) );
+        // The report's filters, then the widget's own.
+        foreach ( [ 'dimensionFilters', 'metricFilters' ] as $field ) {
 
-        return $query + [ 'sort' => '', 'resultsPerPage' => 100 ];
-    }
-
-    /** A definition's constraint parts as the string the API takes. */
-    private function constraintString( $constraints ): string
-    {
-
-        foreach ( (array) $constraints as $part ) {
-
-            $this->assertArrayNotHasKey( 'fromParam', $part,
-                'a constraint read from a request parameter needs a value this runner does not supply' );
+            $query[ $field ] = array_merge( $this->filterParts( $report['settings'][ $field ] ?? [] ),
+                $this->filterParts( $widget[ $field ] ?? [] ) );
         }
 
-        return \OWA\Module\Base\Classes\ConstraintParts::toText( (array) $constraints );
+        return $query + [ 'sort' => [], 'resultsPerPage' => 100 ];
+    }
+
+    /** A definition's filter parts, none reading a request parameter. */
+    private function filterParts( $parts ): array
+    {
+
+        foreach ( (array) $parts as $part ) {
+
+            $this->assertArrayNotHasKey( 'fromParam', $part,
+                'a filter read from a request parameter needs a value this runner does not supply' );
+        }
+
+        return array_values( (array) $parts );
     }
 
     /** The named widget's query, run with the report's own constraints, for today on one Profile. */
@@ -122,9 +124,9 @@ trait ReportWidgetRunner
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( $query['metrics'] );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $query['dimensions'] ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( $query['constraints'] ?? '' ) );
+        $rsm->setMetrics( $query['metrics'] );
+        $rsm->setDimensions( $query['dimensions'] ?? [] );
+        $rsm->setFilters( $query['dimensionFilters'] ?? [], $query['metricFilters'] ?? [] );
         $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
         $rsm->setSiteId( $siteId );
         $rsm->setLimit( (int) ( $query['resultsPerPage'] ?? 100 ) );
@@ -134,7 +136,7 @@ trait ReportWidgetRunner
         }
 
         if ( ! empty( $query['sort'] ) ) {
-            $rsm->setSorts( $rsm->sortStringToArray( $query['sort'] ) );
+            $rsm->setSort( $query['sort'] );
         }
 
         $rs = $rsm->getResults();

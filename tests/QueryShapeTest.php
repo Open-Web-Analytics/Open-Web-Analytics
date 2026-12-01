@@ -78,6 +78,7 @@ final class QueryShapeTest extends TestCase
             'a sort key it does not take'  => [ 'sort', [ [ 'name' => 'sessions', 'order' => 'desc' ] ],
                 'sort: Sort 1 has order, which a sort does not take. It takes name, descending.' ],
             'a sort on nothing'            => [ 'sort', [ [ 'descending' => true ] ], 'sort: Sort 1 names nothing to sort by.' ],
+            'descending as a body sends it' => [ 'sort', [ [ 'name' => 'sessions', 'descending' => '1' ] ], null ],
             'descending as text'           => [ 'sort', [ [ 'name' => 'sessions', 'descending' => 'yes' ] ], 'sort: Sort 1: descending is true or false.' ],
         ];
     }

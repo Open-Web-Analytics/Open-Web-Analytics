@@ -1068,7 +1068,7 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function getConstraints() {
 
-        return $this->params['constraints'];
+        return $this->params['constraints'] ?? [];
     }
 
     /**

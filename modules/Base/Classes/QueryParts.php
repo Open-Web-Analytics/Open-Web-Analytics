@@ -98,7 +98,8 @@ final class QueryParts {
                 continue;
             }
 
-            if ( array_key_exists( 'descending', $sort ) && ! is_bool( $sort['descending'] ) ) {
+            // A JSON body's true and false arrive as '1' and '0' (RequestContainer::formValues()).
+            if ( array_key_exists( 'descending', $sort ) && ! in_array( $sort['descending'], [ true, false, '1', '0' ], true ) ) {
 
                 $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'Sort %d: descending is true or false.' ), $n );
             }

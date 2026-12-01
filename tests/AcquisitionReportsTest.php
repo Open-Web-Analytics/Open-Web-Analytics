@@ -526,7 +526,7 @@ final class AcquisitionReportsTest extends TestCase
 
         $this->assertNotNull( $trend, 'the report has no trend' );
         $this->assertSame( 'dim', $gridId, 'the attributedSourceMedium grid is the first grid' );
-        $this->assertSame( 'date', $trend['query']['dimensions'], 'a trend broken out by a dimension of its own draws no grid rows' );
+        $this->assertSame( [ 'date' ], $trend['query']['dimensions'], 'a trend broken out by a dimension of its own draws no grid rows' );
         $this->assertNotFalse( $trend['plotGridRows'] ?? true, 'the trend declines to draw the grid rows' );
 
         $chartMetric = $trend['chartMetric']
@@ -539,8 +539,8 @@ final class AcquisitionReportsTest extends TestCase
 
         $query = $this->widgetQuery( 'sources', $trend['id'], self::site( 'sources' ) );
 
-        $query['dimensions']     = 'date,attributedSourceMedium';
-        $query['sort']           = 'date,attributedSourceMedium';
+        $query['dimensions']     = [ 'date', 'attributedSourceMedium' ];
+        $query['sort']           = [ [ 'name' => 'date' ], [ 'name' => 'attributedSourceMedium' ] ];
         $query['resultsPerPage'] = 1000;
 
         $lines = [];

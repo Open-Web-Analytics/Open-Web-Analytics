@@ -116,7 +116,7 @@ final class DimensionRegistryTest extends TestCase
                 'id'        => 'rows',
                 'container' => 'rows',
                 'title'     => 'Rows',
-                'query'     => ['metrics' => [ 'pageViews' ], 'dimensions' => $dimension, 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ]],
+                'query'     => ['metrics' => [ 'pageViews' ], 'dimensions' => [ $dimension ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ]],
             ]],
         ];
     }

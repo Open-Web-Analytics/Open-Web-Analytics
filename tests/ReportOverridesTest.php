@@ -145,7 +145,7 @@ final class ReportOverridesTest extends TestCase
     public function testAVersionOutsideTheBuildersRulesIsNotSaved(): void
     {
         $definition = $this->edited();
-        $definition['widgets'][0]['query']['metrics'] = 'noSuchMetric';
+        $definition['widgets'][0]['query']['metrics'] = ['noSuchMetric'];
 
         $this->assertFalse(ReportOverrides::save('dashboard', 'Mine', $definition, self::READER, self::PROPERTY)['ok']);
     }
@@ -186,8 +186,8 @@ final class ReportOverridesTest extends TestCase
         $opened = CustomReports::drawable($shipped);
 
         $this->assertSame($shipped['widgets'], $opened['widgets']);
-        $this->assertSame([['dimension' => 'sessionMedium', 'value' => 'referral']], $opened['widgets'][5]['constraints']);
-        $this->assertSame([['dimension' => 'sessionStartTime', 'operator' => 'notEmpty']], $opened['widgets'][6]['constraints']);
+        $this->assertSame([['dimension' => 'sessionMedium', 'value' => 'referral']], $opened['widgets'][5]['dimensionFilters']);
+        $this->assertSame([['dimension' => 'sessionStartTime', 'operator' => 'notEmpty']], $opened['widgets'][6]['dimensionFilters']);
 
         $saved = ReportOverrides::save('dashboard', 'Dashboard', $opened, self::READER, self::PROPERTY);
 

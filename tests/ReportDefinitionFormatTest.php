@@ -1661,9 +1661,9 @@ final class ReportDefinitionFormatTest extends TestCase
     private static function threeSets(): array
     {
         return [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ], 'chartMetric' => 'sessions' ],
-            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => [ 'transactions' ], 'chartMetric' => 'transactions' ],
-            'goals'      => [ 'label' => 'Goals', 'metrics' => [ 'goalValueAll' ], 'chartMetric' => 'sessions' ],
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions', 'chartMetric' => 'sessions' ],
+            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => 'transactions', 'chartMetric' => 'transactions' ],
+            'goals'      => [ 'label' => 'Goals', 'metrics' => 'goalValueAll', 'chartMetric' => 'sessions' ],
         ];
     }
 

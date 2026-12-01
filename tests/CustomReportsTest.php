@@ -1459,7 +1459,7 @@ final class CustomReportsTest extends TestCase
 
         // Stored strings are entity-encoded on write, so a definition that was
         // not decoded on the way back out would not parse at all.
-        $this->assertSame('pagePath', $loaded['definition']['widgets'][1]['query']['dimensions']);
+        $this->assertSame(['pagePath'], $loaded['definition']['widgets'][1]['query']['dimensions']);
     }
 
     /**

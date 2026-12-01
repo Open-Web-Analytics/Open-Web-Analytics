@@ -106,12 +106,13 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
          * with numbers computed without the filter. The tests below assert on
          * which of the two came back.
          */
-        expect([200, 422], `report request failed: ${text.slice(0, 200)}`)
+        // A filter whose value went missing is refused as the parameter's form (400).
+        expect([200, 400, 422], `report request failed: ${text.slice(0, 200)}`)
             .toContain(res.status());
 
         const json = JSON.parse(text);
 
-        if (res.status() === 422) {
+        if (res.status() !== 200) {
             return Object.assign({}, json.data || {}, { errors: [json.error] });
         }
 

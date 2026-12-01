@@ -105,7 +105,7 @@ final class ShippedReportLayoutTest extends TestCase
 
             foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
-                $key = json_encode( [ $widget['type'] ?? '', $widget['query'] ?? null, $widget['constraints'] ?? null ] );
+                $key = json_encode( [ $widget['type'] ?? '', $widget['query'] ?? null, $widget['dimensionFilters'] ?? null, $widget['metricFilters'] ?? null ] );
 
                 if ( isset( $seen[ $key ] ) ) {
 
