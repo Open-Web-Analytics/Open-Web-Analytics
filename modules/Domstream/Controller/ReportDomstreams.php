@@ -23,7 +23,7 @@ namespace OWA\Module\Domstream\Controller;
  * @phpstan-import-type Cell from \OWA\Module\Base\Classes\PaginatedResultSet
  * @phpstan-import-type ResultRow from \OWA\Module\Base\Classes\PaginatedResultSet
  */
-class ReportDomstreams extends \OWA\Core\ReportController {
+class ReportDomstreams extends \OWA\Core\ReportController implements \OWA\Module\Base\Classes\ReaderFilteredReport {
 
     /** @var array{dimensionFilters: mixed, metricFilters: mixed} the reader's filters (setReaderFilters()) */
     private $readerFilters = [ 'dimensionFilters' => [], 'metricFilters' => [] ];

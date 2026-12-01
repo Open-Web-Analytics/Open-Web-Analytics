@@ -52,7 +52,7 @@ trait ReportRows {
      * The report's controller, for these parameters.
      *
      * @param  array<string, mixed> $params
-     * @return \OWA\Module\Base\Controller\VisualizationFunnel|\OWA\Module\Domstream\Controller\ReportDomstreams
+     * @return \OWA\Core\ReportController&\OWA\Module\Base\Classes\ReaderFilteredReport
      */
     abstract protected function rowsController( array $params );
 

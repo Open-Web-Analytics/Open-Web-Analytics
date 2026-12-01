@@ -9,7 +9,7 @@ namespace OWA\Module\Base\Controller;
  * @phpstan-import-type Compiled from \OWA\Module\Base\Classes\EventPredicate
  */
 
-class VisualizationFunnel extends \OWA\Core\ReportController {
+class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Module\Base\Classes\ReaderFilteredReport {
 
     /** @var array{dimensionFilters: mixed, metricFilters: mixed} the reader's filters (setReaderFilters()) */
     private $readerFilters = [ 'dimensionFilters' => [], 'metricFilters' => [] ];
