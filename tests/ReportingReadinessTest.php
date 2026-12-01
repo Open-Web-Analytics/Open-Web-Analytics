@@ -260,7 +260,7 @@ final class ReportingReadinessTest extends TestCase
             }
         });
 
-        $response = (new $spy(['siteId' => self::WAITING_SITE, 'metrics' => 'sessions', 'dimensions' => 'date']))->run();
+        $response = (new $spy(['siteId' => self::WAITING_SITE, 'metrics' => [ 'sessions' ], 'dimensions' => [ 'date' ]]))->run();
 
         $this->assertSame(0, $spy::$built, 'the query answered before building a result set');
         $this->assertNotEmpty($response->notReady, 'the query answers "not ready"');

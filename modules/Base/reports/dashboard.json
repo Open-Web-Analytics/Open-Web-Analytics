@@ -1,7 +1,7 @@
 {
     "title": "Dashboard",
     "description": "The Property's users, page views and engagement, with its top events, pages, channels, sources and visits.",
-    "metrics": "sessions,totalUsers,pageViews,pageViewsPerSession",
+    "metrics": [ "sessions", "totalUsers", "pageViews", "pageViewsPerSession" ],
     "widgets": [
         {
             "type": "trend-card",
@@ -12,9 +12,9 @@
             "colspan": 12,
             "chartMetric": "totalUsers",
             "query": {
-                "metrics": "totalUsers,pageViews,pageViewsPerSession,engagementRate,averageEngagementTimePerSession",
-                "dimensions": "date",
-                "sort": "date"
+                "metrics": [ "totalUsers", "pageViews", "pageViewsPerSession", "engagementRate", "averageEngagementTimePerSession" ],
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             }
         },
         {
@@ -24,9 +24,9 @@
             "title": "Events",
             "colspan": 4,
             "query": {
-                "metrics": "eventCount",
-                "dimensions": "eventName",
-                "sort": "eventCount-"
+                "metrics": [ "eventCount" ],
+                "dimensions": [ "eventName" ],
+                "sort": [ { "name": "eventCount", "descending": true } ]
             },
             "more": {
                 "reportId": "events"
@@ -39,9 +39,9 @@
             "title": "Visitor Types",
             "colspan": 4,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "newVsReturning",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "newVsReturning" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "chartMetric": "sessions"
         },
@@ -53,9 +53,9 @@
             "colspan": 4,
             "chartMetric": "sessions",
             "query": {
-                "metrics": "sessions",
-                "dimensions": "attributedChannel",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "attributedChannel" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             }
         },
         {
@@ -65,9 +65,9 @@
             "title": "Top Content",
             "colspan": 6,
             "query": {
-                "metrics": "pageViews",
-                "dimensions": "pagePath",
-                "sort": "pageViews-"
+                "metrics": [ "pageViews" ],
+                "dimensions": [ "pagePath" ],
+                "sort": [ { "name": "pageViews", "descending": true } ]
             },
             "more": {
                 "reportId": "pages"
@@ -86,16 +86,16 @@
             "container": "top-referers",
             "title": "Top Referrers",
             "colspan": 6,
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "sessionMedium",
                     "value": "referral"
                 }
             ],
             "query": {
-                "metrics": "sessions",
-                "dimensions": "sessionSource",
-                "sort": "sessions-",
+                "metrics": [ "sessions" ],
+                "dimensions": [ "sessionSource" ],
+                "sort": [ { "name": "sessions", "descending": true } ],
                 "resultsPerPage": 10
             },
             "more": {
@@ -109,12 +109,12 @@
             "title": "Most Recent Visits",
             "compare": false,
             "query": {
-                "metrics": "pageViewsPerSession",
-                "dimensions": "sessionStartTime,ipAddress,landingPage,sessionSourceMedium,city,country,priorSessionCount",
-                "sort": "sessionStartTime-",
+                "metrics": [ "pageViewsPerSession" ],
+                "dimensions": [ "sessionStartTime", "ipAddress", "landingPage", "sessionSourceMedium", "city", "country", "priorSessionCount" ],
+                "sort": [ { "name": "sessionStartTime", "descending": true } ],
                 "resultsPerPage": 10
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "sessionStartTime",
                     "operator": "notEmpty"

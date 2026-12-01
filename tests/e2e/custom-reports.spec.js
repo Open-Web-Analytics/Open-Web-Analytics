@@ -584,7 +584,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints)
+            expect(JSON.parse(definition).widgets[0].dimensionFilters)
                 .toEqual([{ dimension: 'sessionMedium', value: 'organic' }]);
         });
 
@@ -618,12 +618,12 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints)
+            expect(JSON.parse(definition).widgets[0].dimensionFilters)
                 .toEqual([{ dimension: 'sessionCampaign', operator: 'notEmpty' }]);
         });
 
         /** A widget with no filters stores none. */
-        test('a widget with no filters stores no constraints', async ({ page }) => {
+        test('a widget with no filters stores no dimensionFilters', async ({ page }) => {
             await openBuilder(page);
             await page.fill('#customReportName', reportName('BlankRow'));
 
@@ -637,7 +637,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('constraints');
+            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('dimensionFilters');
         });
 
         /**
@@ -947,7 +947,7 @@ test.describe('custom reports', () => {
                         title: '',
                         widgets: [{
                             type: 'grid', id: 'w1', container: 'w1',
-                            query: { metrics: 'pageViews', dimensions: 'pagePath' },
+                            query: { metrics: ['pageViews'], dimensions: ['pagePath'] },
                         }],
                     });
                     document.getElementById('customReportName').value = '';
@@ -1014,7 +1014,7 @@ test.describe('custom reports', () => {
                         title: '',
                         widgets: [{
                             type: 'trend', title: 'Widget 1', rowspan: 1, colspan: 6,
-                            query: { dimensions: 'date', sort: 'date' },
+                            query: { dimensions: ['date'], sort: [{ name: 'date' }] },
                             id: 'w1', container: 'w1',
                         }],
                     });
@@ -1099,7 +1099,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('constraints');
+            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('dimensionFilters');
         });
 
         /**
@@ -1145,7 +1145,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints).toEqual([
+            expect(JSON.parse(definition).widgets[0].dimensionFilters).toEqual([
                 { dimension: 'pagePath', operator: '=@', value: '/' },
                 { dimension: 'browserType', value: 'Chrome' },
             ]);

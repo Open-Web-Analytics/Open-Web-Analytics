@@ -62,7 +62,7 @@ final class ReportQueryParityTest extends RestControllerTestCase
             }
         }
 
-        $query = ['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pageViews-', 'period' => 'today',
+        $query = ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ], 'period' => 'today',
             'siteId' => $site['site_id'], 'resultsPerPage' => 2,
             'dimensionFilters' => [['dimension' => 'pagePath', 'operator' => '!=', 'value' => '/b']],
             'metricFilters' => [['metric' => 'pageViews', 'operator' => '>=', 'value' => '2']]];

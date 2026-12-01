@@ -326,19 +326,26 @@ final class RestParamsTest extends TestCase
     {
         $class = \OWA\Module\Base\Controller\ReportQueryAjax::class;
 
-        $this->assertSame([], self::ajaxProblems($class, ['metrics' => 'pageViews', 'period' => 'last_seven_days',
-            'resultsPerPage' => '1000', 'page' => '2', 'sort' => 'pageViews-', 'rowValues' => ['pagePath' => ['/a']],
+        $this->assertSame([], self::ajaxProblems($class, ['metrics' => ['pageViews'], 'period' => 'last_seven_days',
+            'resultsPerPage' => '1000', 'page' => '2', 'sort' => [['name' => 'pageViews', 'descending' => true]],
+            'rowValues' => ['pagePath' => ['/a']], 'segment' => [['dimension' => 'deviceType', 'value' => 'mobile']],
             'dimensionFilters' => [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/a']],
             'metricFilters' => [['metric' => 'pageViews', 'operator' => '>', 'value' => '2']]]));
 
-        $this->assertSame(['page', 'resultsPerPage'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'resultsPerPage' => '5000', 'page' => '0'])));
-        $this->assertSame(['format', 'constraints'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'format' => 'json', 'constraints' => 'pagePath==/a'])));
-        $this->assertSame(['period'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'period' => 'all_time'])));
-        $this->assertSame(['rowValues'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews', 'rowValues' => '{"pagePath":["/a"]}'])));
-        $this->assertSame(['dimensionFilters', 'metricFilters'], array_keys(self::ajaxProblems($class, ['metrics' => 'pageViews',
+        $this->assertSame(['page', 'resultsPerPage'], array_keys(self::ajaxProblems($class, ['metrics' => ['pageViews'], 'resultsPerPage' => '5000', 'page' => '0'])));
+        $this->assertSame(['format', 'constraints'], array_keys(self::ajaxProblems($class, ['metrics' => ['pageViews'], 'format' => 'json', 'constraints' => 'pagePath==/a'])));
+        $this->assertSame(['period'], array_keys(self::ajaxProblems($class, ['metrics' => ['pageViews'], 'period' => 'all_time'])));
+        $this->assertSame(['rowValues'], array_keys(self::ajaxProblems($class, ['metrics' => ['pageViews'], 'rowValues' => '{"pagePath":["/a"]}'])));
+        $this->assertSame(['dimensionFilters', 'metricFilters'], array_keys(self::ajaxProblems($class, ['metrics' => ['pageViews'],
             'dimensionFilters' => [['dimension' => 'pagePath', 'value' => '/a', 'fromParam' => 'p']],
             'metricFilters' => ['metric' => 'pageViews', 'value' => '2']])));
         $this->assertSame(['metrics'], array_keys(self::ajaxProblems($class, [])));
+
+        // Each part of the query is the one check's (QueryShapeTest has the cases).
+        $this->assertSame(['metrics' => 'metrics=pageViews: Not a list of metric names.',
+            'sort' => 'sort=pageViews-: Not a list of sorts.'],
+            self::ajaxProblems($class, ['metrics' => 'pageViews', 'sort' => 'pageViews-']));
+        $this->assertSame(['metrics' => 'metrics: metrics needs a value.'], self::ajaxProblems($class, ['metrics' => []]));
     }
 
     public function testTheHeatmapsClicksTakeTheirParameters(): void

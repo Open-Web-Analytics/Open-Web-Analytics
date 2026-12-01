@@ -97,13 +97,13 @@ class VisualizationSave extends \OWA\Core\AdminController {
         }
 
         /*
-         * The funnel's filter, which applies to every step. Checked the way a
-         * widget's constraints are, so one that cannot resolve is refused
-         * here rather than every time the funnel is opened.
+         * The funnel's filter, on dimensions, which applies to every step.
+         * Checked the way a widget's filters are, so one that cannot resolve
+         * is refused here rather than every time the funnel is opened.
          */
-        $problem = \OWA\Module\Base\Classes\CustomReports::constraintsProblem(
-            self::filterFromForm( $this->getParam( 'constraints' ) ), \OWA\Core\CoreAPI::t( 'The funnel' ),
-            (string) $this->getParam( 'propertyId' ) );
+        $problem = \OWA\Module\Base\Classes\CustomReports::filtersProblem(
+            [ 'dimensionFilters' => self::filterFromForm( $this->getParam( 'constraints' ) ) ],
+            \OWA\Core\CoreAPI::t( 'The funnel' ), (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {
 
@@ -112,9 +112,9 @@ class VisualizationSave extends \OWA\Core\AdminController {
     }
 
     /**
-     * The funnel's filter as the builder posts it: the JSON of its parts
-     * (Classes\ConstraintParts). Null for none; the posted text itself when it
-     * is not JSON, which CustomReports::constraintsProblem() refuses.
+     * The funnel's filter as the builder posts it: the JSON of its dimension
+     * filters (Classes\ConstraintParts). Null for none; the posted text itself
+     * when it is not JSON, which CustomReports::filtersProblem() refuses.
      *
      * @param  mixed $posted
      * @return mixed
@@ -303,7 +303,7 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
         if ( is_array( $constraints ) && $constraints ) {
 
-            $definition['constraints'] = $constraints;
+            $definition['dimensionFilters'] = $constraints;
         }
 
         $report->set( 'name', trim( (string) $this->getParam( 'name' ) ) );

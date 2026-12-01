@@ -26,9 +26,15 @@ namespace OWA\Core;
  *                with this. It is left out of the reference.
  *   blank        true: an empty value is taken, and read as ''
  *   keys         objects: the keys an item may have, each a scalar value or null
+ *   kind         filters and names: dimension or metric
  *
  * `object` and `objects` take a JSON body's values: an object, and a list
- * of objects. Neither is read from a query string.
+ * of objects. A report query's parts are lists too, each checked by one
+ * class, as ResultSetManager's setters check them (QUERY_PARAMS): `names`, a
+ * list of metric or dimension names, and `sorts`, a list of { name,
+ * descending } (Classes\QueryParts); `filters`, a list of filter parts of
+ * one kind (Classes\ConstraintParts::problems()). None is read from a query
+ * string.
  *
  * Each type is checked with Core\Validation classes (validators()). A
  * parameter given with no value, `name=` or `--name` for a type that is not
@@ -39,7 +45,7 @@ class Params {
     /** The types a parameter can be. */
     const TYPES = [
         'integer', 'duration', 'flag', 'select', 'string', 'date', 'email',
-        'property', 'profile', 'module', 'user', 'object', 'objects',
+        'property', 'profile', 'module', 'user', 'object', 'objects', 'filters', 'names', 'sorts',
     ];
 
     /** What a flag takes: on, then off. */
@@ -59,6 +65,9 @@ class Params {
         'user'     => '<user id>',
         'object'   => '{...}',
         'objects'  => '[{...}]',
+        'filters'  => '[{...}]',
+        'names'    => '[<name>, ...]',
+        'sorts'    => '[{...}]',
     ];
 
     /**
@@ -84,6 +93,12 @@ class Params {
             if ( ( $d['type'] ?? null ) === 'select' && empty( $d['options'] ) ) {
 
                 throw new \LogicException( sprintf( 'Parameter %s: a select declares its options.', $key ) );
+            }
+
+            if ( in_array( $d['type'] ?? null, [ 'filters', 'names' ], true )
+                 && ! isset( \OWA\Module\Base\Classes\ConstraintParts::KEYS[ $d['kind'] ?? '' ] ) ) {
+
+                throw new \LogicException( sprintf( 'Parameter %s: %s declare a kind, dimension or metric.', $key, $d['type'] ) );
             }
 
             $out[ $name ] = [ 'key' => (string) $key ] + $d;
@@ -388,9 +403,48 @@ class Params {
                 $problem = self::structureProblem( $d, $value );
 
                 return $problem === null ? [] : [ [ 'required', null, [ 'errorMsg' => $problem ] ] ];
+
+            case 'filters':
+            case 'names':
+            case 'sorts':
+
+                $problems = self::listProblems( $d, $value );
+
+                return $problems ? [ [ 'required', null, [ 'errorMsg' => implode( ' ', $problems ) ] ] ] : [];
         }
 
         return [];
+    }
+
+    /**
+     * Why a value is not the list a report query part takes: its class's
+     * messages, empty when it is. A required list may not be empty.
+     *
+     * @param  array<string, mixed> $d
+     * @param  mixed                $value
+     * @return list<string>
+     */
+    protected static function listProblems( array $d, $value ) {
+
+        if ( ! empty( $d['required'] ) && $value === [] ) {
+
+            return [ sprintf( \OWA\Core\CoreAPI::t( '%s needs a value.' ), self::name( $d['key'] ) ) ];
+        }
+
+        switch ( $d['type'] ) {
+
+            case 'filters':
+
+                return \OWA\Module\Base\Classes\ConstraintParts::problems( $value, (string) $d['kind'] );
+
+            case 'names':
+
+                return \OWA\Module\Base\Classes\QueryParts::nameProblems( $value, (string) $d['kind'] );
+
+            default:
+
+                return \OWA\Module\Base\Classes\QueryParts::sortProblems( $value );
+        }
     }
 
     /**
@@ -497,6 +551,11 @@ class Params {
         if ( $type === 'object' || $type === 'objects' ) {
 
             return self::structureProblem( $d, $value ) === null ? $value : null;
+        }
+
+        if ( $type === 'filters' || $type === 'names' || $type === 'sorts' ) {
+
+            return self::listProblems( $d, $value ) ? null : $value;
         }
 
         if ( ! is_scalar( $value ) || $value === '' || is_bool( $value ) ) {

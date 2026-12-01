@@ -1,7 +1,6 @@
 <?php
 namespace OWA\Module\Base\Controller\Traits;
 
-use OWA\Module\Base\Classes\ConstraintParts;
 use OWA\Module\Base\Classes\ReportQueryRunner;
 use OWA\Module\Base\Classes\ResultSetManager;
 
@@ -12,7 +11,8 @@ use OWA\Module\Base\Classes\ResultSetManager;
  * base.reportQueryAjax (Controller\ReportQueryAjax), which the report
  * widgets call, and POST base/v2/reports (Controller\ReportQueryRestV2).
  *
- * Filters are parts. A dimension filter keeps the rows whose value matches,
+ * The query's parts are lists (ResultSetManager::QUERY_PARAMS), checked as
+ * the PHP API checks them. A dimension filter keeps the rows whose value matches,
  * before the metrics are counted; a metric filter keeps the rows whose
  * counted value matches.
  *
@@ -48,17 +48,9 @@ trait ReportQuery {
                 'type'        => 'profile',
                 'description' => 'One of the Property\'s Profiles, to report on it alone. Names the Property when propertyId is not given.',
             ],
-            'metrics' => [
-                'type'        => 'string',
-                'value'       => '<metric>[,<metric>...]',
-                'required'    => true,
-                'description' => 'The metrics, separated by commas.',
-            ],
-            'dimensions' => [
-                'type'        => 'string',
-                'value'       => '<dimension>[,<dimension>...]',
-                'description' => 'The dimensions to break the metrics down by, separated by commas.',
-            ],
+            // Declared once, where the PHP API checks them too.
+            'metrics' => ResultSetManager::QUERY_PARAMS['metrics'] + [ 'required' => true ],
+            ...array_diff_key( ResultSetManager::QUERY_PARAMS, [ 'metrics' => true ] ),
             'period' => [
                 'type'        => 'select',
                 'options'     => ( new \OWA\Module\Base\Classes\TimePeriod() )->getValidPeriods(),
@@ -78,28 +70,6 @@ trait ReportQuery {
             ],
             'endTime' => $time + [
                 'description' => 'The end of a time range in Unix time, with startTime.',
-            ],
-            'dimensionFilters' => [
-                'type'        => 'objects',
-                'keys'        => [ 'dimension', 'operator', 'value' ],
-                'value'       => '[{"dimension": <name>, "operator": <operator>, "value": <value>}, ...]',
-                'description' => 'Conditions on dimensions, all of which a row meets. operator is == when left out; empty and notEmpty take no value.',
-            ],
-            'metricFilters' => [
-                'type'        => 'objects',
-                'keys'        => [ 'metric', 'operator', 'value' ],
-                'value'       => '[{"metric": <name>, "operator": <operator>, "value": <number>}, ...]',
-                'description' => 'Conditions on the metrics\' values for each row, all of which a row meets. operator is == when left out.',
-            ],
-            'segment' => [
-                'type'        => 'string',
-                'value'       => '<name><operator><value>[,...]',
-                'description' => 'A segment: the sessions or visitors to count, written out as constraints.',
-            ],
-            'sort' => [
-                'type'        => 'string',
-                'value'       => '<name>[-][,...]',
-                'description' => 'The sort order: names separated by commas, each followed by - for descending.',
             ],
             'page' => [
                 'type'        => 'integer',
@@ -176,12 +146,6 @@ trait ReportQuery {
 
         $dimensionFilters = (array) ( $this->param( 'dimensionFilters' ) ?? [] );
         $metricFilters    = (array) ( $this->param( 'metricFilters' ) ?? [] );
-        $problems         = self::filterProblems( $dimensionFilters, $metricFilters );
-
-        if ( $problems ) {
-
-            return $this->answer( 422, implode( ' ', $problems ) );
-        }
 
         $values = [];
 
@@ -190,7 +154,8 @@ trait ReportQuery {
             $values[ $name ] = $this->param( $name );
         }
 
-        $runner = $this->reportQueryRunner( $values, self::filtersAsText( $dimensionFilters, $metricFilters ) );
+        $runner = $this->reportQueryRunner( $values );
+        $runner->setFilters( $dimensionFilters, $metricFilters );
         $runner->echoQuery( [ 'dimensionFilters' => $dimensionFilters, 'metricFilters' => $metricFilters ] );
 
         $response = $runner->run();
@@ -199,89 +164,13 @@ trait ReportQuery {
     }
 
     /**
-     * The query of these values and filters.
+     * The query of these values; action() gives it the filters.
      *
      * @param  array<string, mixed> $values
-     * @param  string               $constraints the filters as text
      * @return ReportQueryRunner
      */
-    protected function reportQueryRunner( array $values, $constraints ) {
+    protected function reportQueryRunner( array $values ) {
 
-        return new ReportQueryRunner( $values, $constraints );
-    }
-
-    /**
-     * Why the filters are refused: a dimension filter on something that is
-     * not a dimension, a metric filter on something that is not a metric, an
-     * operator that is not one, a missing value. Empty when they are taken.
-     *
-     * @param  array<mixed> $dimensionFilters
-     * @param  array<mixed> $metricFilters
-     * @return list<string>
-     */
-    public static function filterProblems( array $dimensionFilters, array $metricFilters ) {
-
-        $metrics   = \OWA\Core\CoreAPI::getAllMetrics();
-        $operators = array_keys( ResultSetManager::CONSTRAINT_OPERATORS );
-        $problems  = [];
-
-        foreach ( [ 'dimension' => $dimensionFilters, 'metric' => $metricFilters ] as $kind => $parts ) {
-
-            foreach ( $parts as $part ) {
-
-                $part     = (array) $part;
-                $name     = trim( (string) ( $part[ $kind ] ?? '' ) );
-                $operator = (string) ( $part['operator'] ?? '==' );
-                $isMetric = array_key_exists( $name, $metrics );
-
-                if ( $name === '' ) {
-
-                    $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'Each of %1$s names a %2$s.' ), $kind . 'Filters', $kind );
-
-                } elseif ( $kind === 'dimension' && $isMetric ) {
-
-                    $problems[] = sprintf( \OWA\Core\CoreAPI::t( '%s is a metric: filter it in metricFilters.' ), $name );
-
-                } elseif ( $kind === 'metric' && ! $isMetric ) {
-
-                    $problems[] = sprintf( \OWA\Core\CoreAPI::t( '%s is not a metric.' ), $name );
-
-                } elseif ( ! in_array( $operator, $operators, true )
-                        && ! ( $kind === 'dimension' && isset( ConstraintParts::EMPTY_TESTS[ $operator ] ) ) ) {
-
-                    $problems[] = sprintf( \OWA\Core\CoreAPI::t( '%1$s is not an operator a %2$s filter takes.' ), $operator, $kind );
-
-                } elseif ( ! isset( ConstraintParts::EMPTY_TESTS[ $operator ] ) && trim( (string) ( $part['value'] ?? '' ) ) === '' ) {
-
-                    $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'The filter on %s has no value.' ), $name );
-                }
-            }
-        }
-
-        return $problems;
-    }
-
-    /**
-     * The filters as the text ResultSetManager reads (ConstraintParts::toText()).
-     *
-     * @param  array<mixed> $dimensionFilters
-     * @param  array<mixed> $metricFilters
-     * @return string
-     */
-    public static function filtersAsText( array $dimensionFilters, array $metricFilters ) {
-
-        $metricParts = array_map( static function ( $part ) {
-
-            $part = (array) $part;
-            $part['dimension'] = $part['metric'] ?? '';
-            unset( $part['metric'] );
-
-            return $part;
-        }, $metricFilters );
-
-        return implode( ',', array_filter( [
-            ConstraintParts::toText( $dimensionFilters ),
-            ConstraintParts::toText( $metricParts ),
-        ], static fn ( $text ) => $text !== '' ) );
+        return new ReportQueryRunner( $values );
     }
 }

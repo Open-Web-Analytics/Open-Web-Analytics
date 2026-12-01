@@ -2,25 +2,31 @@
 namespace OWA\Module\Base\Classes;
 
 /**
- * A filter's two forms, and the one place each is turned into the other.
+ * A filter's two forms, the one place each is turned into the other, and the
+ * one check of a filter's parts (problems()).
  *
- * PARTS are how a definition stores a filter -- a shipped report's JSON, a
- * custom report, a user's version of a shipped report, a funnel:
+ * PARTS are a filter as REST takes it and as every definition stores it -- a
+ * shipped report's JSON, a custom report, a user's version of a shipped
+ * report, a funnel. Dimension filters and metric filters are two lists,
+ * `dimensionFilters` and `metricFilters` (ResultSetManager::FILTER_PARAMS):
  *
- *   [ { "dimension": "sessionMedium", "value": "referral" },
- *     { "dimension": "pageTitle", "operator": "=@", "value": "tent" },
- *     { "dimension": "attributedAd", "operator": "notEmpty" },
- *     { "dimension": "pagePath", "fromParam": "pagePath" } ]
+ *   "dimensionFilters": [ { "dimension": "sessionMedium", "value": "referral" },
+ *                         { "dimension": "pageTitle", "operator": "=@", "value": "tent" },
+ *                         { "dimension": "attributedAd", "operator": "notEmpty" },
+ *                         { "dimension": "pagePath", "fromParam": "pagePath" } ],
+ *   "metricFilters":    [ { "metric": "pageViews", "operator": ">=", "value": 10 } ]
  *
  * `operator` is one of ResultSetManager::CONSTRAINT_OPERATORS, `==` when it is
- * left out, or one of EMPTY_TESTS, which take no value. `fromParam` takes the
- * value from a request parameter the definition declares; only a shipped
- * definition declares one.
+ * left out, or, for a dimension, one of EMPTY_TESTS, which take no value.
+ * `fromParam` takes the value from a request parameter the definition
+ * declares; only a shipped definition declares one.
  *
  * TEXT is how a filter travels on a URL -- a report link, the report table's
- * filter pills, the `constraints` of the heatmap overlay's link -- and what
- * ResultSetManager reads: `name<op>value` clauses joined by commas, each value
- * escaped by ResultSetManager::constraintValue().
+ * filter pills, a segment, the `constraints` of the heatmap overlay's link --
+ * and what ResultSetManager::constraintsStringToArray() reads: `name<op>value`
+ * clauses joined by commas, each value escaped by
+ * ResultSetManager::constraintValue(). It names no kind; a name is a metric's
+ * or a dimension's.
  */
 final class ConstraintParts {
 
@@ -33,6 +39,118 @@ final class ConstraintParts {
         'empty'    => '==(not set)',
         'notEmpty' => '!=(not set)',
     ];
+
+    /** The keys a part of each kind may have; `fromParam` as well where a caller allows it. */
+    const KEYS = [
+        'dimension' => [ 'dimension', 'operator', 'value' ],
+        'metric'    => [ 'metric', 'operator', 'value' ],
+    ];
+
+    /**
+     * Why $parts are not filters of $kind: one message for each part refused,
+     * empty when they are taken.
+     *
+     * The shape alone: whether a name is a dimension or a metric, and of the
+     * Property, is ResultSetManager's to say (setFilters()), and a definition's.
+     *
+     * @param  mixed  $parts
+     * @param  string $kind      'dimension' or 'metric'
+     * @param  bool   $fromParam a part may take its value from a parameter instead
+     * @return list<string>
+     */
+    public static function problems( $parts, $kind, $fromParam = false ) {
+
+        if ( ! isset( self::KEYS[ $kind ] ) ) {
+
+            throw new \InvalidArgumentException( 'A filter is of a dimension or a metric, not ' . $kind . '.' );
+        }
+
+        if ( ! is_array( $parts ) || ! array_is_list( $parts ) ) {
+
+            return [ \OWA\Core\CoreAPI::t( 'Not a list of filters.' ) ];
+        }
+
+        $keys      = array_merge( self::KEYS[ $kind ], $fromParam ? [ 'fromParam' ] : [] );
+        $operators = array_keys( ResultSetManager::CONSTRAINT_OPERATORS );
+        $problems  = [];
+
+        foreach ( $parts as $i => $part ) {
+
+            $n = $i + 1;
+
+            if ( ! is_array( $part ) || ( $part && array_is_list( $part ) ) ) {
+
+                $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'Filter %d is not an object.' ), $n );
+                continue;
+            }
+
+            $unknown = array_diff( array_map( 'strval', array_keys( $part ) ), $keys );
+
+            if ( $unknown ) {
+
+                $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'Filter %1$d has %2$s, which a %3$s filter does not take. It takes %4$s.' ),
+                    $n, implode( ', ', $unknown ), $kind, implode( ', ', $keys ) );
+                continue;
+            }
+
+            $name = $part[ $kind ] ?? null;
+
+            if ( ! is_string( $name ) || trim( $name ) === '' ) {
+
+                $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'Filter %1$d names no %2$s.' ), $n, $kind );
+                continue;
+            }
+
+            $operator = $part['operator'] ?? '==';
+
+            if ( ! is_string( $operator ) || ! ( in_array( $operator, $operators, true )
+                    || ( $kind === 'dimension' && isset( self::EMPTY_TESTS[ $operator ] ) ) ) ) {
+
+                $problems[] = sprintf( \OWA\Core\CoreAPI::t( '%1$s is not an operator a %2$s filter takes.' ),
+                    is_scalar( $operator ) ? (string) $operator : gettype( $operator ), $kind );
+                continue;
+            }
+
+            $hasValue = array_key_exists( 'value', $part );
+            $hasParam = array_key_exists( 'fromParam', $part );
+
+            if ( isset( self::EMPTY_TESTS[ $operator ] ) ) {
+
+                if ( $hasValue || $hasParam ) {
+
+                    $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'The filter on %1$s is %2$s, which takes no value.' ), $name, $operator );
+                }
+
+                continue;
+            }
+
+            if ( $hasValue && $hasParam ) {
+
+                $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'The filter on %s has a value and a parameter; give one.' ), $name );
+                continue;
+            }
+
+            $given = $hasParam ? $part['fromParam'] : ( $part['value'] ?? null );
+
+            if ( ! ( is_string( $given ) || is_int( $given ) || is_float( $given ) ) || trim( (string) $given ) === '' ) {
+
+                $problems[] = sprintf( \OWA\Core\CoreAPI::t( 'The filter on %s has no value.' ), $name );
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * A part's name: its dimension's or its metric's.
+     *
+     * @param  array<mixed> $part
+     * @return string
+     */
+    public static function nameOf( array $part ) {
+
+        return (string) ( $part['dimension'] ?? $part['metric'] ?? '' );
+    }
 
     /**
      * Parts as text.
@@ -57,7 +175,7 @@ final class ConstraintParts {
 
             if ( isset( self::EMPTY_TESTS[ $operator ] ) ) {
 
-                $out[] = $part['dimension'] . self::EMPTY_TESTS[ $operator ];
+                $out[] = self::nameOf( $part ) . self::EMPTY_TESTS[ $operator ];
                 continue;
             }
 
@@ -71,7 +189,7 @@ final class ConstraintParts {
                 $value = isset( $part['value'] ) ? $part['value'] : '';
             }
 
-            $out[] = $part['dimension'] . $operator . ResultSetManager::constraintValue( (string) $value );
+            $out[] = self::nameOf( $part ) . $operator . ResultSetManager::constraintValue( (string) $value );
         }
 
         return implode( ',', $out );

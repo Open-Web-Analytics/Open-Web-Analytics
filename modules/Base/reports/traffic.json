@@ -1,7 +1,7 @@
 {
     "title": "Traffic Sources",
     "description": "Where sessions came from: channels, campaigns, sources, referring sites and landing pages.",
-    "metrics": "sessions",
+    "metrics": [ "sessions" ],
     "widgets": [
         {
             "type": "trend-card",
@@ -9,9 +9,9 @@
             "container": "trend-chart",
             "colspan": 6,
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "sessions,totalUsers"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "sessions", "totalUsers" ]
             },
             "chartMetric": "sessions"
         },
@@ -22,9 +22,9 @@
             "title": "Entry Pages",
             "colspan": 6,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "landingPage",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "landingPage" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "entry-pages"
@@ -37,9 +37,9 @@
             "colspan": 6,
             "chartMetric": "sessions",
             "query": {
-                "metrics": "sessions",
-                "dimensions": "attributedChannel",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "attributedChannel" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "title": "Channels"
         },
@@ -51,11 +51,11 @@
             "colspan": 6,
             "chartMetric": "sessions",
             "query": {
-                "metrics": "sessions",
-                "dimensions": "attributedCampaign",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "attributedCampaign" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "attributedCampaign",
                     "operator": "notEmpty"
@@ -74,9 +74,9 @@
             "title": "Top Sources",
             "colspan": 6,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "attributedSourceMedium",
-                "sort": "sessions-",
+                "metrics": [ "sessions" ],
+                "dimensions": [ "attributedSourceMedium" ],
+                "sort": [ { "name": "sessions", "descending": true } ],
                 "resultsPerPage": 25
             },
             "more": {
@@ -90,14 +90,14 @@
             "title": "Referring Web Sites",
             "colspan": 6,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "sessionSource",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "sessionSource" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "referring-sites"
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "sessionMedium",
                     "value": "referral"

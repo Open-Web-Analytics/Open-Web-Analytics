@@ -271,8 +271,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
              * There is ONE way to constrain a widget, and it adds.
              *
              * `query` is merged over the report-wide defaults with a union, so
-             * a `constraints` key written inside it would win outright and
-             * silently drop the report's -- widening a detail report from one
+             * filters written inside it would win outright and silently drop
+             * the report's -- widening a detail report from one
              * host to every host, which reads as a data bug. Two spellings
              * with opposite meanings and no error between them is worse than
              * either, so the overriding one is refused.
@@ -280,12 +280,15 @@ class ConfiguredReport extends \OWA\Core\ReportController {
              * If a widget ever genuinely needs to escape the report's
              * constraint, that wants to be a key that says so.
              */
-            if ( isset( $widget['query']['constraints'] ) ) {
+            foreach ( [ 'constraints', 'dimensionFilters', 'metricFilters' ] as $key ) {
 
-                return sprintf(
-                    'widget %s puts "constraints" inside "query", which would replace the '
-                    . 'report\'s rather than add to it; declare them on the widget instead',
-                    $i );
+                if ( isset( $widget['query'][ $key ] ) ) {
+
+                    return sprintf(
+                        'widget %s puts "%s" inside "query", which would replace the '
+                        . 'report\'s filters rather than add to them; declare them on the widget instead',
+                        $i, $key );
+                }
             }
 
             /*
@@ -294,9 +297,14 @@ class ConfiguredReport extends \OWA\Core\ReportController {
              * different medium, so what they ask for genuinely differs from
              * one another and from the report's trend.
              */
-            $error = self::constraintsError(
-                isset( $widget['constraints'] ) ? $widget['constraints'] : null,
-                (array) ( $definition['params'] ?? [] ),
+            $error = self::listsError( (array) ( $widget['query'] ?? [] ), sprintf( 'widget %s: ', $i ) );
+
+            if ( $error !== '' ) {
+
+                return $error;
+            }
+
+            $error = self::filtersError( (array) $widget, (array) ( $definition['params'] ?? [] ),
                 sprintf( 'widget %s: ', $i ) );
 
             if ( $error !== '' ) {
@@ -462,84 +470,98 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          * renders every row rather than the one asked for, which reads as a
          * data bug and not as a broken definition.
          */
-        return self::constraintsError(
-            isset( $definition['settings']['constraints'] ) ? $definition['settings']['constraints'] : null,
-            (array) ( $definition['params'] ?? [] ),
-            '' );
+        $error = self::listsError( array_intersect_key( $definition, [ 'metrics' => true ] ), '' );
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
+
+        return self::filtersError( (array) ( $definition['settings'] ?? [] ), (array) ( $definition['params'] ?? [] ), '' );
     }
 
     /**
-     * Check one set of constraint parts, wherever it was authored.
+     * Check the metrics, dimensions and sort a widget's query or a report
+     * declares: the lists REST takes (ResultSetManager::QUERY_PARAMS), by the
+     * same check (Core\Params).
      *
-     * Shared by the report-wide constraint and a widget's own, so the two
-     * cannot drift into accepting different things -- a widget constraint
-     * reading an undeclared parameter fails as loudly as a report's.
-     *
-     * @param mixed $constraints the declared value: parts (Classes\ConstraintParts), or nothing
-     * @param array<mixed> $declared the report's declared params
-     * @param string $where a prefix naming the widget, empty for the report
+     * @param array<mixed> $holder a widget's query, or the definition
+     * @param string       $where  a prefix naming the widget, empty for the report
      * @return string the first problem found, or '' if there is none
      */
-    private static function constraintsError( $constraints, array $declared, $where ) {
+    private static function listsError( array $holder, $where ) {
 
-        if ( $constraints === null ) {
+        $fields   = array_intersect_key( \OWA\Module\Base\Classes\ResultSetManager::QUERY_PARAMS,
+            array_flip( [ 'metrics', 'dimensions', 'sort' ] ) );
+        $problems = \OWA\Core\Params::problems( $fields, array_intersect_key( $holder, $fields ) );
 
-            return '';
+        return $problems ? $where . reset( $problems ) : '';
+    }
+
+    /**
+     * Check the filters a report's settings or a widget declares, wherever
+     * they were authored.
+     *
+     * Their shape is Classes\ConstraintParts::problems()'s, as REST and the
+     * PHP API check it. A definition may also take a value from a parameter
+     * (fromParam), which must be one it declares.
+     *
+     * @param array<mixed> $holder   the settings, or a widget
+     * @param array<mixed> $declared the report's declared params
+     * @param string       $where    a prefix naming the widget, empty for the report
+     * @return string the first problem found, or '' if there is none
+     */
+    private static function filtersError( array $holder, array $declared, $where ) {
+
+        if ( array_key_exists( 'constraints', $holder ) ) {
+
+            return $where . '"constraints" is not a key: filters are "dimensionFilters" and "metricFilters"';
         }
 
-        if ( ! is_array( $constraints ) ) {
+        foreach ( [ 'dimension', 'metric' ] as $kind ) {
 
-            return sprintf( '%s"constraints" must be a list of parts, not %s', $where, gettype( $constraints ) );
-        }
+            $parts = $holder[ $kind . 'Filters' ] ?? null;
 
-        foreach ( $constraints as $i => $part ) {
-
-            if ( ! is_array( $part ) || empty( $part['dimension'] ) ) {
-
-                return sprintf( '%sconstraint %s needs a "dimension"', $where, $i );
-            }
-
-            $operator = $part['operator'] ?? '==';
-
-            if ( ! is_string( $operator ) ) {
-
-                return sprintf( '%sconstraint on "%s" has an operator that is not a string', $where, $part['dimension'] );
-            }
-
-            if ( isset( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
-
-                if ( array_key_exists( 'fromParam', $part ) || array_key_exists( 'value', $part ) ) {
-
-                    return sprintf( '%sconstraint on "%s" is "%s", which takes no value',
-                        $where, $part['dimension'], $part['operator'] );
-                }
+            if ( $parts === null ) {
 
                 continue;
             }
 
-            if ( ! isset( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS[ $operator ] ) ) {
+            $problems = \OWA\Module\Base\Classes\ConstraintParts::problems( $parts, $kind, true );
 
-                return sprintf( '%sconstraint on "%s" has the unknown operator "%s"',
-                    $where, $part['dimension'], $operator );
+            if ( $problems ) {
+
+                return $where . $kind . 'Filters: ' . $problems[0];
             }
 
-            if ( ! array_key_exists( 'fromParam', $part ) && ! array_key_exists( 'value', $part ) ) {
+            foreach ( $parts as $part ) {
 
-                return sprintf( '%sconstraint on "%s" needs either a "value" or a "fromParam"',
-                    $where, $part['dimension'] );
-            }
+                if ( array_key_exists( 'fromParam', $part ) && ! array_key_exists( $part['fromParam'], $declared ) ) {
 
-            if ( array_key_exists( 'fromParam', $part )
-                 && ! array_key_exists( $part['fromParam'], $declared ) ) {
-
-                // Otherwise the constraint silently becomes `dimension==`,
-                // matching nothing, with no clue as to why.
-                return sprintf( '%sconstraint on "%s" reads the undeclared parameter "%s"',
-                    $where, $part['dimension'], $part['fromParam'] );
+                    // Otherwise the filter silently becomes `name==`, matching
+                    // nothing, with no clue as to why.
+                    return sprintf( '%sthe filter on "%s" reads the undeclared parameter "%s"',
+                        $where, $part[ $kind ], $part['fromParam'] );
+                }
             }
         }
 
         return '';
+    }
+
+    /**
+     * A report's or a widget's filters as text, dimension filters first.
+     *
+     * @param  array<mixed>          $holder the settings, or a widget
+     * @param  array<string, string> $values parameter name => value, for a part's fromParam
+     * @return string
+     */
+    private static function filtersText( array $holder, array $values ) {
+
+        return implode( ',', array_filter( [
+            \OWA\Module\Base\Classes\ConstraintParts::toText( (array) ( $holder['dimensionFilters'] ?? [] ), $values ),
+            \OWA\Module\Base\Classes\ConstraintParts::toText( (array) ( $holder['metricFilters'] ?? [] ), $values ),
+        ], static fn ( $text ) => $text !== '' ) );
     }
 
     /**
@@ -798,7 +820,9 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          */
         if ( isset( $d['metrics'] ) ) {
 
-            $this->set( 'metrics', self::interpolate( $d['metrics'], $values ) );
+            // As text, as the widgets' queries carry it (resolveWidgetConstraints()).
+            $this->set( 'metrics', \OWA\Module\Base\Classes\QueryParts::toText( 'metrics', array_map(
+                static fn ( $name ) => self::interpolate( $name, $values ), (array) $d['metrics'] ) ) );
         }
 
         /*
@@ -806,8 +830,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
          * because a widget's own constraint is ADDED to this one and so has to
          * exist before the widgets are.
          */
-        $constraints = \OWA\Module\Base\Classes\ConstraintParts::toText(
-            (array) ( $d['settings']['constraints'] ?? [] ), $values );
+        $constraints = self::filtersText( (array) ( $d['settings'] ?? [] ), $values );
 
         if ( isset( $d['deprecated'] ) ) {
 
@@ -830,22 +853,24 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
         foreach ( (array) ( isset( $d['settings'] ) ? $d['settings'] : [] ) as $key => $value ) {
 
-            if ( $key === 'constraints' ) {
+            if ( $key === 'dimensionFilters' || $key === 'metricFilters' ) {
 
-                // Already resolved above, where the widgets could be given it.
-                $value = $constraints;
-
-            } else {
-
-                // Anywhere else a value is authored, a placeholder means the
-                // same thing. ReportBrowserDetail puts its parameter inside
-                // dimension_properties rather than in the title or the
-                // constraint, and a substitution that only knew about those two
-                // places would leave it holding the literal text "{browserType}".
-                $value = self::interpolateDeep( $value, $values );
+                // Already resolved above, where the widgets could be given them.
+                continue;
             }
 
-            $this->set( $key, $value );
+            // Anywhere else a value is authored, a placeholder means the
+            // same thing. ReportBrowserDetail puts its parameter inside
+            // dimension_properties rather than in the title or the
+            // filters, and a substitution that only knew about those two
+            // places would leave it holding the literal text "{browserType}".
+            $this->set( $key, self::interpolateDeep( $value, $values ) );
+        }
+
+        if ( $constraints !== '' ) {
+
+            // The report's filters as text, as the widgets' queries carry them.
+            $this->set( 'constraints', $constraints );
         }
     }
 
@@ -871,14 +896,11 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
         $names = [];
 
-        $collect = static function ( $constraints ) use ( &$names ) {
+        $collect = static function ( $holder ) use ( &$names ) {
 
-            if ( ! is_array( $constraints ) ) {
+            $holder = (array) $holder;
 
-                return;
-            }
-
-            foreach ( $constraints as $part ) {
+            foreach ( array_merge( (array) ( $holder['dimensionFilters'] ?? [] ), (array) ( $holder['metricFilters'] ?? [] ) ) as $part ) {
 
                 $part = (array) $part;
 
@@ -889,11 +911,11 @@ class ConfiguredReport extends \OWA\Core\ReportController {
             }
         };
 
-        $collect( $definition['settings']['constraints'] ?? null );
+        $collect( $definition['settings'] ?? [] );
 
         foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
-            $collect( ( (array) $widget )['constraints'] ?? null );
+            $collect( $widget );
         }
 
         // Declared params only: a constraint naming something the definition
@@ -1078,7 +1100,8 @@ class ConfiguredReport extends \OWA\Core\ReportController {
     }
 
     /**
-     * Fold each widget's own constraint into its query.
+     * Fold each widget's own filters into its query, and its query's lists
+     * into the text its link carries.
      *
      * ADDED to the report's rather than replacing it: a widget that narrows to
      * one medium still wants every other row the report was already limited
@@ -1102,9 +1125,18 @@ class ConfiguredReport extends \OWA\Core\ReportController {
 
             $widget = (array) $widget;
 
-            if ( isset( $widget['constraints'] ) ) {
+            // The query's lists as text, as its link carries them.
+            foreach ( [ 'metrics', 'dimensions', 'sort' ] as $field ) {
 
-                $own = \OWA\Module\Base\Classes\ConstraintParts::toText( (array) $widget['constraints'], $values );
+                if ( isset( $widget['query'][ $field ] ) && is_array( $widget['query'][ $field ] ) ) {
+
+                    $widget['query'][ $field ] = \OWA\Module\Base\Classes\QueryParts::toText( $field, $widget['query'][ $field ] );
+                }
+            }
+
+            if ( isset( $widget['dimensionFilters'] ) || isset( $widget['metricFilters'] ) ) {
+
+                $own = self::filtersText( $widget, $values );
 
                 $query = (array) ( isset( $widget['query'] ) ? $widget['query'] : [] );
 
@@ -1122,7 +1154,7 @@ class ConfiguredReport extends \OWA\Core\ReportController {
                 // filters for its own (OWA.dataGrid.emptyText).
                 $widget['ownConstraints'] = $own;
 
-                unset( $widget['constraints'] );
+                unset( $widget['dimensionFilters'], $widget['metricFilters'] );
             }
 
             $out[] = $widget;

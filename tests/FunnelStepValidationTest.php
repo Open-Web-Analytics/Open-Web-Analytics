@@ -192,7 +192,7 @@ final class FunnelStepValidationTest extends TestCase
         $this->assertFalse( $this->refuses( $basket, '[]' ) );
         $this->assertTrue( $this->refuses( $basket, '[{"dimension":"notADimension","value":"x"}]' ) );
         $this->assertTrue( $this->refuses( $basket, '[{"dimension":"pagePath","value":""}]' ) );
-        $this->assertSame( [ 'constraints' => 'The funnel does not give its filters as a list.' ],
+        $this->assertSame( [ 'constraints' => 'The funnel: Not a list of filters.' ],
             $this->errors( $basket, 'pagePath=@/blog/' ), 'text' );
     }
 

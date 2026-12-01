@@ -28,7 +28,7 @@ class VisualizationPreview extends VisualizationFunnel {
     }
 
     /**
-     * @return array{name: string, definition: array{steps: list<array<string, mixed>>, constraints: mixed}}
+     * @return array{name: string, definition: array{steps: list<array<string, mixed>>, dimensionFilters: mixed}}
      */
     protected function visualization() {
 
@@ -39,7 +39,7 @@ class VisualizationPreview extends VisualizationFunnel {
             'name'       => '',
             'definition' => [
                 'steps'       => VisualizationSave::stepsFromForm( array_values( array_filter( $posted, 'is_array' ) ) ),
-                'constraints' => VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ) ?? [],
+                'dimensionFilters' => VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ) ?? [],
             ],
         ];
     }
@@ -57,9 +57,9 @@ class VisualizationPreview extends VisualizationFunnel {
             }
         }
 
-        $problem = \OWA\Module\Base\Classes\CustomReports::constraintsProblem(
-            VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ), \OWA\Core\CoreAPI::t( 'The funnel' ),
-            (string) $this->getParam( 'propertyId' ) );
+        $problem = \OWA\Module\Base\Classes\CustomReports::filtersProblem(
+            [ 'dimensionFilters' => VisualizationSave::filterFromForm( $this->getParam( 'funnelFilter' ) ) ],
+            \OWA\Core\CoreAPI::t( 'The funnel' ), (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {
 

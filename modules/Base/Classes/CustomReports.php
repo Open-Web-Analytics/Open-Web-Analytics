@@ -149,7 +149,7 @@ class CustomReports {
      */
     const WIDGET_KEYS = [
         'type', 'id', 'container', 'title', 'showTitle', 'query', 'colspan', 'rowspan',
-        'chartMetric', 'metricSets', 'more', 'link', 'links', 'constraints', 'ownConstraints',
+        'chartMetric', 'metricSets', 'more', 'link', 'links', 'dimensionFilters', 'metricFilters', 'ownConstraints',
         'compare', 'valueLabels', 'formatters', 'rowActions', 'excludeColumns', 'boxWidth',
         'showMetricBoxes', 'showBreakdownGrid', 'breakdownRows', 'plotGridRows', 'pagePath',
     ];
@@ -564,6 +564,13 @@ class CustomReports {
          * tab group, independent of any one widget. Same registry check -- an
          * unresolvable name here takes down every widget rather than one.
          */
+        $error = self::listsProblem( array_intersect_key( $definition, [ 'metrics' => true ] ), \OWA\Core\CoreAPI::t( 'The report metric set' ) );
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
+
         $error = self::validateNames( $definition, 'metrics', 'metric', \OWA\Core\CoreAPI::t( 'The report metric set' ), $property_id );
 
         if ( $error !== '' ) {
@@ -684,11 +691,11 @@ class CustomReports {
     }
 
     /** The settings a saved report may carry: the filter its every widget applies, as a shipped report's. */
-    const SETTINGS_KEYS = [ 'constraints' ];
+    const SETTINGS_KEYS = [ 'dimensionFilters' ];
 
     /**
-     * A saved report's settings: only SETTINGS_KEYS, and its constraints by
-     * names that resolve.
+     * A saved report's settings: only SETTINGS_KEYS, and its filter by
+     * dimensions that resolve.
      *
      * The renderer copies every settings key onto the report's view
      * (ConfiguredReport::action()), which is right for a shipped definition
@@ -696,8 +703,8 @@ class CustomReports {
      * else -- its title actions, its header -- would be theirs to set, on a
      * report others open.
      *
-     * A constraint reads no parameter: a saved report declares none. It
-     * names a dimension, not a metric.
+     * A filter reads no parameter: a saved report declares none. The
+     * report's filter is on dimensions only; it applies to every widget.
      *
      * @param Definition  $definition
      * @param string|null $property_id whose dimensions; see validate()
@@ -718,25 +725,7 @@ class CustomReports {
                 implode( ', ', self::SETTINGS_KEYS ), implode( ', ', $unknown ) );
         }
 
-        $constraints = $definition['settings']['constraints'] ?? null;
-        $where       = \OWA\Core\CoreAPI::t( 'The report filter' );
-        $error       = self::constraintsProblem( $constraints, $where, $property_id );
-
-        if ( $error !== '' ) {
-
-            return $error;
-        }
-
-        // Dimensions only: the report's filter applies to every widget.
-        foreach ( (array) $constraints as $part ) {
-
-            if ( ! self::isDimension( (string) $part['dimension'], $property_id ) ) {
-
-                return sprintf( \OWA\Core\CoreAPI::t( '%s names "%s", which is not a dimension.' ), $where, $part['dimension'] );
-            }
-        }
-
-        return '';
+        return self::filtersProblem( (array) $definition['settings'], \OWA\Core\CoreAPI::t( 'The report filter' ), $property_id );
     }
 
     /**
@@ -755,6 +744,13 @@ class CustomReports {
         $query = isset( $widget['query'] ) ? (array) $widget['query'] : [];
 
         $type = isset( $widget['type'] ) ? (string) $widget['type'] : '';
+
+        $error = self::listsProblem( $query, $where );
+
+        if ( $error !== '' ) {
+
+            return $error;
+        }
 
         foreach ( [
             [ 'metrics',    'metric' ],
@@ -933,23 +929,11 @@ class CustomReports {
             return $error;
         }
 
-        /*
-         * Sorts carry a direction as a trailing '-', which is not part of the
-         * name. Stripping it here rather than validating the whole token is
-         * what lets `visits-` resolve as `visits`; the direction itself never
-         * reaches SQL as text -- sortStringToArray turns it into the literal
-         * ASC or DESC.
-         */
         if ( ! empty( $query['sort'] ) ) {
 
-            foreach ( explode( ',', (string) $query['sort'] ) as $sort ) {
+            foreach ( $query['sort'] as $sort ) {
 
-                $name = rtrim( trim( $sort ), '-' );
-
-                if ( $name === '' ) {
-
-                    continue;
-                }
+                $name = (string) $sort['name'];
 
                 if ( ! self::isKnownName( $name, $property_id ) ) {
 
@@ -978,7 +962,7 @@ class CustomReports {
             return '';
         }
 
-        $names = is_array( $bag[ $key ] ) ? $bag[ $key ] : explode( ',', (string) $bag[ $key ] );
+        $names = self::asNames( $bag[ $key ] );
 
         foreach ( $names as $name ) {
 
@@ -1005,7 +989,7 @@ class CustomReports {
     /**
      * At most $max of one kind of field in one query.
      *
-     * @param string|string[] $fields a comma string or a list
+     * @param mixed  $fields a list of names
      * @param int    $max
      * @param string $kind   metrics|dimensions, for the message
      * @param string $where
@@ -1256,7 +1240,8 @@ class CustomReports {
             return '';
         }
 
-        $charted = self::asNames( $widget['chartMetric'] );
+        // One name, as text: a chart's metric is not a query's list.
+        $charted = array_values( array_filter( array_map( 'trim', explode( ',', (string) $widget['chartMetric'] ) ) ) );
 
         /*
          * ONE. A chart plots a single metric over time; what varies is the
@@ -1409,14 +1394,9 @@ class CustomReports {
 
         $dimensions = [];
 
-        $collect = static function ( $constraints ) use ( &$dimensions, $param ) {
+        $collect = static function ( $holder ) use ( &$dimensions, $param ) {
 
-            if ( ! is_array( $constraints ) ) {
-
-                return;
-            }
-
-            foreach ( $constraints as $part ) {
+            foreach ( (array) ( ( (array) $holder )['dimensionFilters'] ?? [] ) as $part ) {
 
                 $part = (array) $part;
 
@@ -1427,11 +1407,11 @@ class CustomReports {
             }
         };
 
-        $collect( $definition['settings']['constraints'] ?? null );
+        $collect( $definition['settings'] ?? [] );
 
         foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
-            $collect( ( (array) $widget )['constraints'] ?? null );
+            $collect( $widget );
         }
 
         $dimensions = array_values( array_unique( $dimensions ) );
@@ -1566,37 +1546,39 @@ class CustomReports {
     }
 
     /**
-     * A comma string or list, as trimmed non-empty names.
+     * A list of names as its trimmed non-empty names; anything else has none
+     * (listsProblem() refuses it).
      *
-     * @param  string|string[] $value
+     * @param  mixed $value
      * @return list<string>
      */
     private static function asNames( $value ) {
 
-        $names = is_array( $value ) ? $value : explode( ',', (string) $value );
+        $names = is_array( $value ) ? array_filter( $value, 'is_string' ) : [];
 
         return array_values( array_filter( array_map( 'trim', $names ) ) );
     }
 
     /**
-     * The operators a filter part may name: ResultSetManager's, which runs
-     * them, and the empty tests (ConstraintParts::EMPTY_TESTS).
+     * Why the metrics, dimensions and sort a widget's query or a report holds
+     * are not the lists REST takes (ResultSetManager::QUERY_PARAMS, checked by
+     * Core\Params), or ''.
      *
-     * The full set, not the five the builder's picker offers: a definition
-     * written by hand or carried over from an older report may use any operator
-     * the engine can run.
-     *
-     * @return list<string>
+     * @param  array<mixed> $holder
+     * @param  string       $where  human-readable position, for the message
+     * @return string
      */
-    private static function constraintOperators() {
+    private static function listsProblem( array $holder, $where ) {
 
-        return array_merge( array_keys( ResultSetManager::CONSTRAINT_OPERATORS ),
-            array_keys( ConstraintParts::EMPTY_TESTS ) );
+        $fields   = array_intersect_key( ResultSetManager::QUERY_PARAMS, array_flip( [ 'metrics', 'dimensions', 'sort' ] ) );
+        $problems = \OWA\Core\Params::problems( $fields, array_intersect_key( $holder, $fields ) );
+
+        return $problems ? $where . ': ' . reset( $problems ) : '';
     }
 
     /**
      * The report's filter and every widget's, checked the way every other name
-     * in a definition is checked (constraintsProblem()).
+     * in a definition is checked (filtersProblem()).
      *
      * A filter that does not resolve -- `notADimension==direct`, `medium==`
      * -- is refused by ResultSetManager at query time, so the report would
@@ -1623,8 +1605,7 @@ class CustomReports {
                 continue;
             }
 
-            $error = self::constraintsProblem( $widget['constraints'] ?? null,
-                sprintf( \OWA\Core\CoreAPI::t( 'Widget %d' ), (int) $i + 1 ), $property_id );
+            $error = self::filtersProblem( $widget, sprintf( \OWA\Core\CoreAPI::t( 'Widget %d' ), (int) $i + 1 ), $property_id );
 
             if ( $error !== '' ) {
 
@@ -1657,15 +1638,22 @@ class CustomReports {
     ];
 
     /**
-     * Filter parts in words, a part each: "Page Path contains /blog/".
+     * Filters in words, a part each: "Page Path contains /blog/".
      *
-     * @param  mixed       $constraints filter parts (ConstraintParts); anything else has none
+     * @param  mixed       $holder      what holds dimensionFilters and metricFilters (ConstraintParts); anything else has none
      * @param  string|null $property_id whose dimensions' labels, a custom one's among them
      * @return list<string>
      */
-    public static function constraintsInWords( $constraints, $property_id = null ) {
+    public static function filtersInWords( $holder, $property_id = null ) {
 
-        if ( ! is_array( $constraints ) ) {
+        if ( ! is_array( $holder ) ) {
+
+            return [];
+        }
+
+        $parts = array_merge( (array) ( $holder['dimensionFilters'] ?? [] ), (array) ( $holder['metricFilters'] ?? [] ) );
+
+        if ( ! $parts ) {
 
             return [];
         }
@@ -1675,14 +1663,14 @@ class CustomReports {
 
         $out = [];
 
-        foreach ( $constraints as $part ) {
+        foreach ( $parts as $part ) {
 
             if ( ! is_array( $part ) ) {
 
                 continue;
             }
 
-            $name     = (string) ( $part['dimension'] ?? '' );
+            $name     = ConstraintParts::nameOf( $part );
             $label    = $labels[ $name ] ?? $name;
             $operator = (string) ( $part['operator'] ?? '==' );
 
@@ -1701,95 +1689,56 @@ class CustomReports {
         return $out;
     }
 
-    /** The keys a saved filter part may have. */
-    const CONSTRAINT_KEYS = [ 'dimension', 'operator', 'value' ];
-
     /**
-     * What is wrong with a saved definition's filter, or ''.
+     * What is wrong with the filters a saved definition holds -- a widget's,
+     * a report's settings, a funnel's -- or ''.
      *
-     * A filter is stored as parts (ConstraintParts): a list of objects, each
-     * a dimension or metric this Property has, a known operator (`==` when
-     * left out), and a value unless the operator is an empty test. A filter
-     * given as text is refused, as is a part reading a request parameter: a
-     * saved definition declares none. No filter at all is fine.
+     * Their shape is ConstraintParts::problems()'s, as REST and the PHP API
+     * check it; a part reads no request parameter, since a saved definition
+     * declares none. Each name is one this Property has, of its list's kind.
+     * No filter at all is fine.
      *
-     * The check a widget's filter gets, for anything else that stores one --
-     * a report's settings, a funnel.
-     *
-     * @param mixed  $constraints
-     * @param string $where human-readable position, for the message
-     * @param string|null $property_id whose dimensions it may name; see validate()
+     * @param  array<mixed> $holder      holds dimensionFilters and metricFilters
+     * @param  string       $where       human-readable position, for the message
+     * @param  string|null  $property_id whose dimensions it may name; see validate()
      * @return string
      */
-    public static function constraintsProblem( $constraints, $where, $property_id = null ) {
+    public static function filtersProblem( array $holder, $where, $property_id = null ) {
 
-        if ( $constraints === null || $constraints === [] ) {
+        foreach ( [ 'dimension', 'metric' ] as $kind ) {
 
-            return '';
-        }
+            $parts = $holder[ $kind . 'Filters' ] ?? null;
 
-        if ( ! is_array( $constraints ) || ! array_is_list( $constraints ) ) {
-
-            return sprintf( \OWA\Core\CoreAPI::t( '%s does not give its filters as a list.' ), $where );
-        }
-
-        foreach ( $constraints as $i => $part ) {
-
-            if ( ! is_array( $part ) ) {
-
-                return sprintf( \OWA\Core\CoreAPI::t( '%1$s has filter %2$d, which is not an object.' ), $where, $i + 1 );
-            }
-
-            if ( array_key_exists( 'fromParam', $part ) ) {
-
-                return sprintf( \OWA\Core\CoreAPI::t( '%s reads a parameter, which a saved report does not take.' ), $where );
-            }
-
-            $unknown = array_diff( array_map( 'strval', array_keys( $part ) ), self::CONSTRAINT_KEYS );
-
-            if ( $unknown ) {
-
-                return sprintf( \OWA\Core\CoreAPI::t( '%1$s has filter %2$d with unknown keys: %3$s.' ),
-                    $where, $i + 1, implode( ', ', $unknown ) );
-            }
-
-            $name = is_string( $part['dimension'] ?? null ) ? $part['dimension'] : '';
-
-            if ( ! self::isKnownName( $name, $property_id ) ) {
-
-                return sprintf(
-                    \OWA\Core\CoreAPI::t( '%s constrains on "%s", which is not a dimension or a metric.' ),
-                    $where, $name );
-            }
-
-            $operator = $part['operator'] ?? '==';
-
-            if ( ! is_string( $operator ) || ! in_array( $operator, self::constraintOperators(), true ) ) {
-
-                return sprintf(
-                    \OWA\Core\CoreAPI::t( '%1$s constrains on "%2$s" with an unknown operator. Operators: %3$s.' ),
-                    $where, $name, implode( ' ', self::constraintOperators() ) );
-            }
-
-            if ( isset( ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
-
-                if ( array_key_exists( 'value', $part ) ) {
-
-                    return sprintf( \OWA\Core\CoreAPI::t( '%1$s constrains on "%2$s" with %3$s, which takes no value.' ),
-                        $where, $name, $operator );
-                }
+            if ( $parts === null || $parts === [] ) {
 
                 continue;
             }
 
-            $value = $part['value'] ?? null;
+            $problems = ConstraintParts::problems( $parts, $kind );
 
-            if ( ! ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) || trim( (string) $value ) === '' ) {
+            if ( $problems ) {
 
-                // ResultSetManager refuses this at query time; checked here so
-                // a half-filled row is caught before it is stored.
-                return sprintf(
-                    \OWA\Core\CoreAPI::t( '%s constrains on "%s" but gives no value.' ), $where, $name );
+                return $where . ': ' . $problems[0];
+            }
+
+            foreach ( $parts as $part ) {
+
+                $name = (string) $part[ $kind ];
+
+                if ( $kind === 'metric' && ! self::isMetric( $name ) ) {
+
+                    return $where . ': ' . sprintf( \OWA\Core\CoreAPI::t( '%s is not a metric.' ), $name );
+                }
+
+                if ( $kind === 'dimension' && self::isMetric( $name ) ) {
+
+                    return $where . ': ' . sprintf( \OWA\Core\CoreAPI::t( '%s is a metric: filter it in metricFilters.' ), $name );
+                }
+
+                if ( $kind === 'dimension' && ! self::isDimension( $name, $property_id ) ) {
+
+                    return sprintf( \OWA\Core\CoreAPI::t( '%s names "%s", which is not a dimension.' ), $where, $name );
+                }
             }
         }
 

@@ -8,7 +8,8 @@ namespace OWA\Module\Base\Classes;
  * overlay's GET base/overlay/clicks (Controller\OverlayClicks) answer with.
  *
  * Built from the request's values, by the names Traits\ReportQuery
- * declares, and its filters as text (ConstraintParts::toText()).
+ * declares, and its filters: parts (setFilters()), or text where they came
+ * on a link (the overlay's).
  */
 class ReportQueryRunner {
 
@@ -27,8 +28,11 @@ class ReportQueryRunner {
     /** @var array<string, mixed> name => value */
     private $values;
 
-    /** @var string */
+    /** @var string the filters as text, from a link */
     private $constraints;
+
+    /** @var array{0: mixed, 1: mixed}|null dimension and metric filters, as parts */
+    private $filters = null;
 
     /** @var array<string, list<array<string, string>>>|null the filters the result set's query echoes; null for links */
     private $echo_filters = null;
@@ -40,13 +44,27 @@ class ReportQueryRunner {
      * @param array<string, mixed> $values      the request's values: propertyId, siteId, metrics,
      *                                          dimensions, period, startDate, endDate, startTime,
      *                                          endTime, segment, sort, page, resultsPerPage, compare,
-     *                                          compareStartDate, compareEndDate, rowValues
-     * @param string               $constraints the filters as text
+     *                                          compareStartDate, compareEndDate, rowValues; metrics,
+     *                                          dimensions, sort and segment as lists
+     *                                          (ResultSetManager::QUERY_PARAMS)
+     * @param string               $constraints the filters as text, where they came on a link
      */
     public function __construct( array $values, $constraints = '' ) {
 
         $this->values      = $values;
         $this->constraints = (string) $constraints;
+    }
+
+    /**
+     * Filter the query by parts, as ResultSetManager::setFilters() takes them.
+     *
+     * @param  mixed $dimensionFilters
+     * @param  mixed $metricFilters
+     * @return void
+     */
+    public function setFilters( $dimensionFilters, $metricFilters = [] ) {
+
+        $this->filters = [ $dimensionFilters, $metricFilters ];
     }
 
     /**
@@ -255,7 +273,7 @@ class ReportQueryRunner {
         $cmp  = [ $compare['startDate'], $compare['endDate'] ];
 
         // The totals from a query of their own, not restricted to the page.
-        $totals = $this->resultSetManager( $over + [ 'dimensions' => '', 'sort' => '' ] )->getResults();
+        $totals = $this->resultSetManager( $over + [ 'dimensions' => [], 'sort' => [] ] )->getResults();
 
         if ( ! $dims ) {
 
@@ -414,7 +432,7 @@ class ReportQueryRunner {
             return false;
         }
 
-        $rsm->metrics = $rsm->metricsStringToArray( (string) $this->value( 'metrics' ) );
+        $rsm->setMetrics( $this->value( 'metrics' ) );
 
         /*
          * Whose dimensions the request's names are, before the segment and the
@@ -426,7 +444,7 @@ class ReportQueryRunner {
 
         if ( $get( 'dimensions' ) ) {
 
-            $rsm->setDimensions( $rsm->dimensionsStringToArray( $get( 'dimensions' ) ) );
+            $rsm->setDimensions( $get( 'dimensions' ) );
         }
 
         if ( $this->value( 'segment' ) ) {
@@ -441,6 +459,11 @@ class ReportQueryRunner {
             $get( 'startTime' ),
             $get( 'endTime' )
         );
+
+        if ( $this->filters !== null ) {
+
+            $rsm->setFilters( $this->filters[0], $this->filters[1] );
+        }
 
         if ( $this->constraints !== '' ) {
 
@@ -484,7 +507,7 @@ class ReportQueryRunner {
 
         if ( $get( 'sort' ) ) {
 
-            $rsm->setSorts( $rsm->sortStringToArray( $get( 'sort' ) ) );
+            $rsm->setSort( $get( 'sort' ) );
         }
 
         if ( $get( 'resultsPerPage' ) ) {

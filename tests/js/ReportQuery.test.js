@@ -34,7 +34,9 @@ afterEach(() => {
 });
 
 const QUERY = {
-    metrics: 'pageViews', dimensions: 'pagePath', period: 'today', page: 2, resultsPerPage: 10,
+    metrics: ['pageViews'], dimensions: ['pagePath'], period: 'today', page: 2, resultsPerPage: 10,
+    sort: [{ name: 'pageViews', descending: true }, { name: 'pagePath' }],
+    segment: [{ dimension: 'deviceType', value: 'mobile' }],
     rowValues: { pagePath: ['/a', '/b,c'] },
     dimensionFilters: [{ dimension: 'pagePath', operator: '=@', value: '/a,b' }, { dimension: 'pageTitle', operator: 'empty' }],
     metricFilters: [{ metric: 'pageViews', operator: '>', value: '2' }],
@@ -48,11 +50,15 @@ test('a query is a URL on the action, its filters the constraints string', () =>
     expect(url.searchParams.get('constraints')).toBe('pagePath=@/a%2Cb,pageTitle==(not set),pageViews>2');
     expect(url.searchParams.get('rowValues')).toBe('{"pagePath":["/a","/b,c"]}');
     expect(url.searchParams.has('dimensionFilters')).toBe(false);
+    expect([url.searchParams.get('metrics'), url.searchParams.get('sort'), url.searchParams.get('segment')])
+        .toEqual(['pageViews', 'pageViews-,pagePath', 'deviceType==mobile']);
 });
 
 test('its URL is posted as the JSON body the action takes, without the action\'s own parameters, the filters split by kind', () => {
     expect(OWA.reportQuery.body(OWA.reportQuery.url(QUERY) + '&nonce=old')).toEqual({
-        metrics: 'pageViews', dimensions: 'pagePath', period: 'today', page: '2', resultsPerPage: '10',
+        metrics: ['pageViews'], dimensions: ['pagePath'], period: 'today', page: '2', resultsPerPage: '10',
+        sort: [{ name: 'pageViews', descending: true }, { name: 'pagePath' }],
+        segment: [{ dimension: 'deviceType', value: 'mobile' }],
         rowValues: { pagePath: ['/a', '/b,c'] },
         dimensionFilters: [{ dimension: 'pagePath', operator: '=@', value: '/a,b' }, { dimension: 'pageTitle', operator: 'empty' }],
         metricFilters: [{ metric: 'pageViews', operator: '>', value: '2' }],
@@ -75,7 +81,7 @@ test('getJSON posts the body to the action, as JSON', () => {
 
     expect([opts.url, opts.method, opts.contentType, opts.dataType, opts.success])
         .toEqual(['https://owa.test/index.php?owa_do=base.reportQueryAjax', 'POST', 'application/json', 'json', done]);
-    expect(JSON.parse(opts.data)).toEqual({ metrics: 'visits', siteId: 's1', nonce: 'n1' });
+    expect(JSON.parse(opts.data)).toEqual({ metrics: ['visits'], siteId: 's1', nonce: 'n1' });
 });
 
 test('a result set with a query has its URL, and the next and previous pages\'', () => {

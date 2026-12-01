@@ -70,6 +70,23 @@ final class ReportMetricDimensionContractTest extends TestCase
             $src   = file_get_contents($file);
             $label = str_replace($root . '/', '', $file);
 
+            // A JSON definition's query is lists: a scope per widget, as text.
+            if (substr($file, -5) === '.json') {
+                $definition = json_decode($src, true);
+                $text = static fn ($field, $list) => is_array($list)
+                    ? \OWA\Module\Base\Classes\QueryParts::toText($field, $list) : null;
+
+                $out[] = [$label, $text('metrics', $definition['metrics'] ?? null), null, null, null];
+
+                foreach ((array) ($definition['widgets'] ?? []) as $widget) {
+                    $query = (array) ($widget['query'] ?? []);
+                    $out[] = [$label, $text('metrics', $query['metrics'] ?? null), $text('dimensions', $query['dimensions'] ?? null),
+                        $text('sort', $query['sort'] ?? null), null];
+                }
+
+                continue;
+            }
+
             $blocks = [$src];
             if (strpos($label, '/templates/') !== false) {
                 $blocks = preg_match_all('/reportQuery\(\s*\[(.*?)\]\s*,/s', $src, $m)
@@ -304,13 +321,9 @@ final class ReportMetricDimensionContractTest extends TestCase
 
         foreach ($node as $key => $value) {
 
-            if ($key === 'constraints' && is_string($value)) {
-                foreach ($rsm->parseConstraintsString($value) as $c) {
-                    $out[] = $c['name'];
-                }
-            } elseif ($key === 'constraints' && is_array($value)) {
+            if (($key === 'dimensionFilters' || $key === 'metricFilters') && is_array($value)) {
                 foreach ($value as $c) {
-                    $out[] = (string) ($c['dimension'] ?? $c['name'] ?? '');
+                    $out[] = \OWA\Module\Base\Classes\ConstraintParts::nameOf((array) $c);
                 }
             } else {
                 $out = array_merge($out, $this->constraintNames($value, $rsm));
@@ -337,18 +350,12 @@ final class ReportMetricDimensionContractTest extends TestCase
 
             $json = json_decode(file_get_contents($file), true);
 
-            array_walk_recursive($json, function ($value, $key) use (&$bad, $file) {
-                if ($key === 'constraints' && is_string($value) && preg_match('/!=null(,|$)/i', $value)) {
-                    $bad[] = str_replace(\OWA\Core\Env::root() . '/', '', $file) . ": $value";
-                }
-            });
-
             $walk = function ($node) use (&$walk, &$bad, $file) {
                 if (!is_array($node)) {
                     return;
                 }
                 foreach ($node as $key => $value) {
-                    if ($key === 'constraints' && is_array($value)) {
+                    if ($key === 'dimensionFilters' && is_array($value)) {
                         foreach ($value as $c) {
                             if (($c['operator'] ?? '') === '!=' && strtolower((string) ($c['value'] ?? '')) === 'null') {
                                 $bad[] = str_replace(\OWA\Core\Env::root() . '/', '', $file) . ': ' . $c['dimension'] . '!=null';

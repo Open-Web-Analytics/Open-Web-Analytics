@@ -1,16 +1,16 @@
 {
     "title": "Content Overview",
     "description": "What was viewed: top pages, the elements clicked on them, and the pages sessions started and ended on.",
-    "metrics": "sessions,pageViews",
+    "metrics": [ "sessions", "pageViews" ],
     "widgets": [
         {
             "type": "trend-card",
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "pageViews,pageViewsPerSession"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "pageViews", "pageViewsPerSession" ]
             },
             "chartMetric": "pageViews",
             "colspan": 12
@@ -22,9 +22,9 @@
             "title": "Pages",
             "colspan": 6,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "pagePath",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "pagePath" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "pages"
@@ -43,11 +43,11 @@
             "container": "clicked-elements",
             "title": "Most Clicked Elements",
             "query": {
-                "metrics": "eventCount",
-                "dimensions": "domElementId",
-                "sort": "eventCount-"
+                "metrics": [ "eventCount" ],
+                "dimensions": [ "domElementId" ],
+                "sort": [ { "name": "eventCount", "descending": true } ]
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "eventName",
                     "value": "click"
@@ -64,9 +64,9 @@
             "container": "entry-pages",
             "title": "Entry Pages",
             "query": {
-                "metrics": "sessions",
-                "dimensions": "landingPage",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "landingPage" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "entry-pages"
@@ -79,9 +79,9 @@
             "container": "exit-pages",
             "title": "Exit Pages",
             "query": {
-                "metrics": "exits",
-                "dimensions": "pagePath",
-                "sort": "exits-"
+                "metrics": [ "exits" ],
+                "dimensions": [ "pagePath" ],
+                "sort": [ { "name": "exits", "descending": true } ]
             },
             "more": {
                 "reportId": "exit-pages"

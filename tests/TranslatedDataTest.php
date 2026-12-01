@@ -46,12 +46,12 @@ final class TranslatedDataTest extends TestCase
 
         $out = \OWA\Core\ConfiguredReport::translated([
             'title'   => 'Browser Detail: {browserType}',
-            'widgets' => [['type' => 'grid', 'title' => 'Top pages', 'query' => ['dimensions' => 'pagePath']], ['type' => 'trend']],
+            'widgets' => [['type' => 'grid', 'title' => 'Top pages', 'query' => ['dimensions' => [ 'pagePath' ]]], ['type' => 'trend']],
         ]);
 
         $this->assertSame('Browser: {browserType}', $out['title']);
         $this->assertSame('Meistgesehen', $out['widgets'][0]['title']);
-        $this->assertSame(['dimensions' => 'pagePath'], $out['widgets'][0]['query']);
+        $this->assertSame(['dimensions' => [ 'pagePath' ]], $out['widgets'][0]['query']);
         $this->assertSame(['type' => 'trend'], $out['widgets'][1]);
     }
 

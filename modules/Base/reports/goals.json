@@ -1,7 +1,7 @@
 {
     "title": "Goals",
     "description": "Goal events, their value and goal events per session, by day, and each goal event's count and value by channel.",
-    "metrics": "sessions,goalEvents,goalValue,goalEventsPerSession",
+    "metrics": [ "sessions", "goalEvents", "goalValue", "goalEventsPerSession" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,8 +9,8 @@
             "container": "trend-chart",
             "colspan": 12,
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             },
             "chartMetric": "goalEvents"
         },
@@ -21,11 +21,11 @@
             "title": "Goal Events",
             "colspan": 12,
             "query": {
-                "metrics": "goalEvents,goalValue,totalUsers",
-                "dimensions": "eventName,attributedChannel",
-                "sort": "goalEvents-"
+                "metrics": [ "goalEvents", "goalValue", "totalUsers" ],
+                "dimensions": [ "eventName", "attributedChannel" ],
+                "sort": [ { "name": "goalEvents", "descending": true } ]
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "isGoalEvent",
                     "value": "1"

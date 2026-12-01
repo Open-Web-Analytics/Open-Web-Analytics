@@ -116,7 +116,7 @@ final class ReportDefinitionFormatTest extends TestCase
             $this->base( [
                 'titleSuffix' => '{campaign}',
                 'params'      => [ 'campaign' => [ 'lowercase' => true ] ],
-                'settings'    => [ 'constraints' => [
+                'settings'    => [ 'dimensionFilters' => [
                     [ 'dimension' => 'campaign', 'fromParam' => 'campaign' ] ] ],
             ] ),
             [ 'campaign' => 'SpringSALE' ]
@@ -150,7 +150,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $d = $this->declared(
             $this->base( [
                 'params'   => [ 'referralWebSite' => [] ],
-                'settings' => [ 'constraints' => [
+                'settings' => [ 'dimensionFilters' => [
                     [ 'dimension' => 'medium', 'value' => 'organic-search' ],
                     [ 'dimension' => 'referralWebSite', 'fromParam' => 'referralWebSite' ],
                 ] ],
@@ -218,7 +218,7 @@ final class ReportDefinitionFormatTest extends TestCase
             $d = $this->declared(
                 $this->base( [
                     'params'   => [ 'pagePath' => [] ],
-                    'settings' => [ 'constraints' => [
+                    'settings' => [ 'dimensionFilters' => [
                         [ 'dimension' => 'pagePath', 'fromParam' => 'pagePath' ],
                         [ 'dimension' => 'eventName', 'value' => 'click' ],
                     ] ],
@@ -242,7 +242,7 @@ final class ReportDefinitionFormatTest extends TestCase
     public function testAnOperatorOtherThanEqualsIsHonoured(): void
     {
         $d = $this->declared(
-            $this->base( [ 'settings' => [ 'constraints' => [
+            $this->base( [ 'settings' => [ 'dimensionFilters' => [
                 [ 'dimension' => 'ad', 'operator' => '!=', 'value' => 'null' ] ] ] ] ) );
 
         $this->assertSame( 'ad!=null', $d['constraints'] );
@@ -252,7 +252,7 @@ final class ReportDefinitionFormatTest extends TestCase
     public function testTheEmptyTestsBuildTheNotSetForm(): void
     {
         $d = $this->declared(
-            $this->base( [ 'settings' => [ 'constraints' => [
+            $this->base( [ 'settings' => [ 'dimensionFilters' => [
                 [ 'dimension' => 'sessionCampaign', 'operator' => 'notEmpty' ],
                 [ 'dimension' => 'sessionAd', 'operator' => 'empty' ] ] ] ] ) );
 
@@ -263,7 +263,7 @@ final class ReportDefinitionFormatTest extends TestCase
     public function testALiteralValueIsEscaped(): void
     {
         $d = $this->declared(
-            $this->base( [ 'settings' => [ 'constraints' => [
+            $this->base( [ 'settings' => [ 'dimensionFilters' => [
                 [ 'dimension' => 'pageTitle', 'operator' => '=@', 'value' => 'a,b 5%' ] ] ] ] ) );
 
         $this->assertSame( 'pageTitle=@a%2Cb 5%25', $d['constraints'] );
@@ -292,30 +292,27 @@ final class ReportDefinitionFormatTest extends TestCase
                 $base + [ 'widgets' => [ [ 'type' => 'grid', 'compare' => true ] ] ],
                 '"compare" can only be false' ],
 
-            'constraint with no dimension' => [
-                $base + [ 'settings' => [ 'constraints' => [ [ 'value' => 'x' ] ] ] ],
-                'needs a "dimension"' ],
+            // The shape of a filter and of a list is the one check's
+            // (QueryShapeTest has the cases); these show a definition runs it.
+            'a filter the one check refuses' => [
+                $base + [ 'settings' => [ 'dimensionFilters' => [ [ 'value' => 'x' ] ] ] ],
+                'dimensionFilters: Filter 1 names no dimension.' ],
 
-            'empty test given a value' => [
-                $base + [ 'settings' => [ 'constraints' => [
-                    [ 'dimension' => 'ad', 'operator' => 'notEmpty', 'value' => 'x' ] ] ] ],
-                'takes no value' ],
+            'a widget\'s filters as text' => [
+                $base + [ 'widgets' => [ [ 'type' => 'grid', 'dimensionFilters' => 'medium==referral' ] ] ],
+                'widget 0: dimensionFilters: Not a list of filters.' ],
 
-            'constraints as text' => [
-                $base + [ 'settings' => [ 'constraints' => 'medium==referral' ] ],
-                '"constraints" must be a list of parts' ],
+            'filters under the old key' => [
+                $base + [ 'settings' => [ 'constraints' => [ [ 'dimension' => 'ad', 'value' => 'x' ] ] ] ],
+                '"constraints" is not a key: filters are "dimensionFilters" and "metricFilters"' ],
 
-            'a widget\'s constraints as text' => [
-                $base + [ 'widgets' => [ [ 'type' => 'grid', 'constraints' => 'medium==referral' ] ] ],
-                'widget 0: "constraints" must be a list of parts' ],
+            'a widget\'s sort as text' => [
+                $base + [ 'widgets' => [ [ 'type' => 'grid', 'query' => [ 'sort' => 'sessions-' ] ] ] ],
+                'widget 0: sort=sessions-: Not a list of sorts.' ],
 
-            'constraint with an unknown operator' => [
-                $base + [ 'settings' => [ 'constraints' => [ [ 'dimension' => 'ad', 'operator' => '~~', 'value' => 'x' ] ] ] ],
-                'unknown operator "~~"' ],
-
-            'constraint with no value' => [
-                $base + [ 'settings' => [ 'constraints' => [ [ 'dimension' => 'ad' ] ] ] ],
-                'needs either a "value" or a "fromParam"' ],
+            'the report\'s metrics as text' => [
+                $base + [ 'metrics' => 'sessions,pageViews' ],
+                'metrics=sessions,pageViews: Not a list of metric names.' ],
 
             /*
              * The one worth refusing loudest. An undeclared parameter reads as
@@ -323,8 +320,8 @@ final class ReportDefinitionFormatTest extends TestCase
              * nothing and looks like the report has no data rather than like a
              * typo in its definition.
              */
-            'constraint on an undeclared parameter' => [
-                $base + [ 'settings' => [ 'constraints' => [
+            'a filter on an undeclared parameter' => [
+                $base + [ 'settings' => [ 'dimensionFilters' => [
                     [ 'dimension' => 'hostName', 'fromParam' => 'hosName' ] ] ] ],
                 'undeclared parameter' ],
 
@@ -379,8 +376,8 @@ final class ReportDefinitionFormatTest extends TestCase
             'titleSuffix' => '{hostName}',
             'params'      => [ 'hostName' => [ 'lowercase' => false ] ],
             'settings'    => [
-                'metrics'     => 'sessions',
-                'constraints' => [
+                'metrics' => [ 'sessions' ],
+                'dimensionFilters' => [
                     [ 'dimension' => 'hostName', 'fromParam' => 'hostName' ] ],
             ],
         ] ) );
@@ -437,7 +434,7 @@ final class ReportDefinitionFormatTest extends TestCase
             'title'   => 'A Report',
             'widgets' => [ [
                 'type' => 'grid', 'id' => 'g', 'container' => 'g-grid',
-                'query' => [ 'dimensions' => 'pagePath' ],
+                'query' => [ 'dimensions' => [ 'pagePath' ] ],
                 'formatters' => $formatters,
             ] ],
         ];
@@ -502,7 +499,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $d = $this->declared(
             $this->base( [
                 'params'   => [ 'hostName' => [] ],
-                'settings' => [ 'constraints' => [
+                'settings' => [ 'dimensionFilters' => [
                     [ 'dimension' => 'hostName', 'fromParam' => 'hostName' ] ] ],
             ] ),
             []
@@ -525,10 +522,10 @@ final class ReportDefinitionFormatTest extends TestCase
     public function testReportMetricsReachEveryWidget(): void
     {
         $d = $this->declared( $this->base( [
-            'metrics' => 'sessions,pageViews',
+            'metrics' => [ 'sessions', 'pageViews' ],
             'widgets' => [
-                [ 'type' => 'trend', 'id' => 't', 'query' => [ 'dimensions' => 'date' ] ],
-                [ 'type' => 'grid',  'id' => 'g', 'query' => [ 'dimensions' => 'pagePath' ] ],
+                [ 'type' => 'trend', 'id' => 't', 'query' => [ 'dimensions' => [ 'date' ] ] ],
+                [ 'type' => 'grid',  'id' => 'g', 'query' => [ 'dimensions' => [ 'pagePath' ] ] ],
             ],
         ] ) );
 
@@ -569,11 +566,11 @@ final class ReportDefinitionFormatTest extends TestCase
     public function testAnOverridingWidgetKeepsItsOwnMetricsInTheDefinition(): void
     {
         $d = $this->declared( $this->base( [
-            'metrics' => 'sessions,pageViews',
+            'metrics' => [ 'sessions', 'pageViews' ],
             'widgets' => [
-                [ 'type' => 'trend', 'id' => 't', 'query' => [ 'dimensions' => 'date' ] ],
+                [ 'type' => 'trend', 'id' => 't', 'query' => [ 'dimensions' => [ 'date' ] ] ],
                 [ 'type' => 'grid',  'id' => 'g', 'query' => [
-                    'metrics' => 'transactionRevenue', 'dimensions' => 'pagePath' ] ],
+                    'metrics' => [ 'transactionRevenue' ], 'dimensions' => [ 'pagePath' ] ] ],
             ],
         ] ) );
 
@@ -594,10 +591,10 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         $d = $this->declared(
             $this->base( [
-                'metrics' => 'sessions',
+                'metrics' => [ 'sessions' ],
                 'params'  => [ 'm' => [] ],
                 'widgets' => [ [ 'type' => 'grid', 'id' => 'g',
-                    'query' => [ 'metrics' => '{m}', 'dimensions' => 'pagePath' ] ] ],
+                    'query' => [ 'metrics' => '{m}', 'dimensions' => [ 'pagePath' ] ] ] ],
             ] ),
             [ 'm' => 'bounces' ] );
 
@@ -630,13 +627,13 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $controller->setDefinition( [
             'title'   => 'Override',
-            'metrics' => 'sessions,pageViews',
+            'metrics' => [ 'sessions', 'pageViews' ],
             'widgets' => [
                 [ 'type' => 'trend', 'id' => 'trend', 'container' => 'trend-chart',
-                       'query' => [ 'dimensions' => 'date', 'sort' => 'date' ] ],
+                       'query' => [ 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ] ],
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'metrics' => 'transactionRevenue',
-                                         'dimensions' => 'pagePath', 'sort' => 'transactionRevenue-' ] ],
+                       'query' => [ 'metrics' => [ 'transactionRevenue' ],
+                                         'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'transactionRevenue', 'descending' => true ] ] ] ],
             ],
         ] );
 
@@ -1005,10 +1002,10 @@ final class ReportDefinitionFormatTest extends TestCase
                     static function ( $w ) { return ( $w['type'] ?? '' ) === 'grid'; } );
 
                 $groups = array_map( static function ( $w ) {
-                    return (string) ( $w['query']['dimensions'] ?? '' );
+                    return (array) ( $w['query']['dimensions'] ?? [] );
                 }, $grids );
 
-                if ( ! in_array( (string) ( $widget['query']['dimensions'] ?? '' ), $groups, true ) ) {
+                if ( ! in_array( (array) ( $widget['query']['dimensions'] ?? [] ), $groups, true ) ) {
 
                     $differ[] = sprintf( '%s by %s -> %s by %s', $card,
                         $widget['query']['dimensions'] ?? '(none)', $target, implode( ' / ', $groups ) );
@@ -1038,9 +1035,9 @@ final class ReportDefinitionFormatTest extends TestCase
                 'title'       => 'Visits',
                 'chartMetric' => 'sessions',
                 'query'       => [
-                    'metrics'    => 'sessions,totalUsers',
-                    'dimensions' => 'date',
-                    'sort'       => 'date',
+                    'metrics' => [ 'sessions', 'totalUsers' ],
+                    'dimensions' => [ 'date' ],
+                    'sort' => [ [ 'name' => 'date' ] ],
                 ],
             ] ],
         ];
@@ -1213,6 +1210,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $day  = self::period( '20261030', '20261030' );
         $week = self::period( '20261024', '20261030' );
 
+        // As the template holds it: text, as the widget's link carries it.
         $trend = [ 'metrics' => 'sessions', 'dimensions' => 'date', 'sort' => 'date' ];
 
         $this->assertSame(
@@ -1231,7 +1229,7 @@ final class ReportDefinitionFormatTest extends TestCase
         }
 
         $broken = \OWA\Core\ConfiguredReport::trendQuery(
-            [ 'dimensions' => 'date, medium', 'sort' => 'date-' ], $day );
+            [ 'dimensions' => 'date,medium', 'sort' => 'date-' ], $day );
 
         $this->assertSame( 'dateHour,medium', $broken['dimensions'] );
         $this->assertSame( 'dateHour-', $broken['sort'] );
@@ -1330,10 +1328,10 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'Pie',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'pie', 'id' => 'medium', 'container' => 'traffic-sources', 'chartMetric' => 'sessions',
-                       'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ],
+                       'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ],
             ],
         ], [], [ 'period' => 'last_28_days', 'compare' => 'previous_year' ] );
 
@@ -1352,11 +1350,11 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->requireDbAsAdmin();
 
         $grid = fn ( string $id, array $extra ) => $extra + [ 'type' => 'grid', 'id' => $id, 'container' => $id,
-            'query' => [ 'metrics' => 'sessions', 'dimensions' => 'medium', 'sort' => 'sessions-' ] ];
+            'query' => [ 'metrics' => [ 'sessions' ], 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ];
 
         $html = $this->renderedWith( [
             'title'   => 'Grids',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [ $grid( 'visits', [ 'compare' => false ] ), $grid( 'media', [] ) ],
         ], [], [ 'period' => 'last_28_days', 'compare' => 'date_range',
             'compareStartDate' => '20250101', 'compareEndDate' => '20250131' ] );
@@ -1427,11 +1425,12 @@ final class ReportDefinitionFormatTest extends TestCase
                     continue;
                 }
 
-                $dimensions = array_filter( explode( ',', (string) ( $query['dimensions'] ?? '' ) ) );
+                $dimensions = (array) ( $query['dimensions'] ?? [] );
 
-                foreach ( explode( ',', (string) $query['sort'] ) as $sort ) {
+                foreach ( (array) $query['sort'] as $item ) {
 
-                    $column = rtrim( $sort, '-' );
+                    $column = (string) $item['name'];
+                    $sort   = $column . ( empty( $item['descending'] ) ? '' : '-' );
 
                     if ( in_array( $column, $dimensions, true ) ) {
 
@@ -1452,7 +1451,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $this->assertGreaterThan( 40, $checked, 'too few metric sorts read, so this proves nothing' );
         $this->assertSame( [], $ascending, 'these widgets rank their smallest rows first' );
-        $this->assertSame( 'sessions-', self::shippedWidget( 'sources', 'dim' )['query']['sort'] ?? null );
+        $this->assertSame( [ [ 'name' => 'sessions', 'descending' => true ] ], self::shippedWidget( 'sources', 'dim' )['query']['sort'] ?? null );
     }
 
     /** An order list holds single orders, which a comparison period cannot match. */
@@ -1462,7 +1461,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
             $widget = self::shippedWidget( $report, $id );
 
-            $this->assertSame( 'transactionId', $widget['query']['dimensions'] ?? null, "$report $id" );
+            $this->assertSame( [ 'transactionId' ], $widget['query']['dimensions'] ?? null, "$report $id" );
             $this->assertFalse( $widget['compare'] ?? null, "$report $id" );
         }
     }
@@ -1508,8 +1507,8 @@ final class ReportDefinitionFormatTest extends TestCase
      */
     public function testEntryAndExitPagesHaveFixedMetrics(): void
     {
-        foreach ( [ 'entry-pages' => [ 'sessions,bounceRate,engagementRate', 'sessions-' ],
-                    'exit-pages'  => [ 'pageViews,exits,exitRate', 'exits-' ] ] as $report => [ $metrics, $sort ] ) {
+        foreach ( [ 'entry-pages' => [ [ 'sessions', 'bounceRate', 'engagementRate' ], [ [ 'name' => 'sessions', 'descending' => true ] ] ],
+                    'exit-pages'  => [ [ 'pageViews', 'exits', 'exitRate' ], [ [ 'name' => 'exits', 'descending' => true ] ] ] ] as $report => [ $metrics, $sort ] ) {
 
             $definition = self::shippedById()[ $report ];
 
@@ -1553,9 +1552,9 @@ final class ReportDefinitionFormatTest extends TestCase
         $definitions = self::shippedById();
 
         $this->assertSame( [ [ 'dimension' => 'attributedAd', 'operator' => 'notEmpty' ] ],
-            $definitions['creative-performance']['settings']['constraints'] ?? null );
-        $this->assertSame( $definitions['ads']['settings']['constraints'] ?? null,
-            $definitions['creative-performance']['settings']['constraints'] ?? null );
+            $definitions['creative-performance']['settings']['dimensionFilters'] ?? null );
+        $this->assertSame( $definitions['ads']['settings']['dimensionFilters'] ?? null,
+            $definitions['creative-performance']['settings']['dimensionFilters'] ?? null );
     }
 
     /** A stand-in for a TimePeriod: only its two dates are read. */
@@ -1583,7 +1582,7 @@ final class ReportDefinitionFormatTest extends TestCase
      */
     public function testRowActionsAreAListOfNames(): void
     {
-        $grid = ['type' => 'grid', 'query' => ['dimensions' => 'pagePathPlusQuery']];
+        $grid = ['type' => 'grid', 'query' => ['dimensions' => [ 'pagePathPlusQuery' ]]];
 
         $this->assertSame('', \OWA\Core\ConfiguredReport::getDefinitionError(
             ['title' => 'T', 'widgets' => [$grid + ['rowActions' => ['heatmap', 'clicks']]]]));
@@ -1662,9 +1661,9 @@ final class ReportDefinitionFormatTest extends TestCase
     private static function threeSets(): array
     {
         return [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions', 'chartMetric' => 'sessions' ],
-            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => 'transactions', 'chartMetric' => 'transactions' ],
-            'goals'      => [ 'label' => 'Goals', 'metrics' => 'goalValueAll', 'chartMetric' => 'sessions' ],
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ], 'chartMetric' => 'sessions' ],
+            'ecommerce'  => [ 'label' => 'e-commerce', 'metrics' => [ 'transactions' ], 'chartMetric' => 'transactions' ],
+            'goals'      => [ 'label' => 'Goals', 'metrics' => [ 'goalValueAll' ], 'chartMetric' => 'sessions' ],
         ];
     }
 
@@ -1678,7 +1677,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $html = $this->renderedWith( [
             'title'   => 'Browsers',
             'widgets' => [ [ 'type' => 'grid', 'id' => 'dim',
-                'container' => 'dimension-grid', 'query' => [ 'dimensions' => 'browserType' ] ] ],
+                'container' => 'dimension-grid', 'query' => [ 'dimensions' => [ 'browserType' ] ] ] ],
         ], self::threeSets() );
 
         $containers = [];
@@ -1718,9 +1717,9 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'Web Pages',
-            'metrics' => 'pageViews,sessions',
+            'metrics' => [ 'pageViews', 'sessions' ],
             'widgets' => [ [ 'type' => 'grid', 'id' => 'dim',
-                'container' => 'dimension-grid', 'query' => [ 'dimensions' => 'pagePath' ] ] ],
+                'container' => 'dimension-grid', 'query' => [ 'dimensions' => [ 'pagePath' ] ] ] ],
         ], self::threeSets() );
 
         $queries = \OWA\Tests\ReportRenderHarness::queriesIn( $html );
@@ -1741,10 +1740,10 @@ final class ReportDefinitionFormatTest extends TestCase
             'title'   => 'Browsers',
             'widgets' => [
                 [ 'type' => 'grid', 'id' => 'all', 'container' => 'all-grid',
-                       'query' => [ 'dimensions' => 'browserType' ] ],
+                       'query' => [ 'dimensions' => [ 'browserType' ] ] ],
                 [ 'type' => 'grid', 'id' => 'rev', 'container' => 'rev-grid',
                        'metricSets' => [ 'ecommerce' ],
-                       'query' => [ 'dimensions' => 'browserType' ] ],
+                       'query' => [ 'dimensions' => [ 'browserType' ] ] ],
             ],
         ], self::threeSets() );
 
@@ -1777,9 +1776,9 @@ final class ReportDefinitionFormatTest extends TestCase
             'title'   => 'Browsers',
             'widgets' => [
                 [ 'type' => 'trend', 'id' => 'trend', 'container' => 'trend-chart',
-                       'query' => [ 'dimensions' => 'date' ] ],
+                       'query' => [ 'dimensions' => [ 'date' ] ] ],
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'dimensions' => 'browserType' ] ],
+                       'query' => [ 'dimensions' => [ 'browserType' ] ] ],
             ],
         ], self::threeSets() );
 
@@ -1809,9 +1808,9 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'R',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [ [ 'type' => 'grid', 'id' => 'g', 'container' => 'g-grid',
-                'title' => 'Transaction Roster', 'query' => [ 'dimensions' => 'pagePath' ] ] ],
+                'title' => 'Transaction Roster', 'query' => [ 'dimensions' => [ 'pagePath' ] ] ] ],
         ], [] );
 
         $this->assertStringContainsString( 'Transaction Roster', $html );
@@ -1823,10 +1822,10 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $definition = [
             'title'   => 'R',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [ [ 'type' => 'grid', 'id' => 'g', 'container' => 'g-grid',
                 'title' => 'Transaction Roster', 'showTitle' => false,
-                'query' => [ 'dimensions' => 'pagePath' ] ] ],
+                'query' => [ 'dimensions' => [ 'pagePath' ] ] ] ],
         ];
 
         $html = $this->renderedWith( $definition, [] );
@@ -1848,9 +1847,9 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'R',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [ [ 'type' => 'grid', 'id' => 'g', 'container' => 'g-grid',
-                'query' => [ 'dimensions' => 'pagePath' ] ] ],
+                'query' => [ 'dimensions' => [ 'pagePath' ] ] ] ],
         ], [] );
 
         $this->assertStringNotContainsString( 'owa_reportSectionHeader', $html );
@@ -1904,16 +1903,16 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         $definition = [
             'title'   => 'Constrained',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ] + $widgetExtra,
+                       'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ] + $widgetExtra,
             ],
         ];
 
         if ( $reportConstraints !== null ) {
 
-            $definition['settings'] = [ 'constraints' => $reportConstraints ];
+            $definition['settings'] = [ 'dimensionFilters' => $reportConstraints ];
         }
 
         return $this->queryFor(
@@ -1933,7 +1932,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->requireDbAsAdmin();
 
         $query = $this->constraintReport(
-            [ 'constraints' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ],
+            [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ],
             [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] );
 
         $this->assertSame( 'host==example.com,medium==organic-search', $query['constraints'] ?? null,
@@ -1963,7 +1962,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->requireDbAsAdmin();
 
         $query = $this->constraintReport(
-            [ 'constraints' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ] );
+            [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ] );
 
         $this->assertSame( 'medium==organic-search', $query['constraints'] ?? null,
             'an absent report constraint must not contribute an empty clause' );
@@ -1976,12 +1975,12 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $definition = [
             'title'   => 'Constrained',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'params'  => [ 'host' => [] ],
             'widgets' => [
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ],
-                       'constraints' => [ [ 'dimension' => 'host', 'fromParam' => 'host' ] ] ],
+                       'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ],
+                       'dimensionFilters' => [ [ 'dimension' => 'host', 'fromParam' => 'host' ] ] ],
             ],
         ];
 
@@ -1993,8 +1992,8 @@ final class ReportDefinitionFormatTest extends TestCase
         // here has to account for the encode on the way out and the decode on
         // the way back in, and getting that wrong looks like a passing test.
         $reportWide = $definition;
-        $reportWide['settings'] = [ 'constraints' => $reportWide['widgets'][0]['constraints'] ];
-        unset( $reportWide['widgets'][0]['constraints'] );
+        $reportWide['settings'] = [ 'dimensionFilters' => $reportWide['widgets'][0]['dimensionFilters'] ];
+        unset( $reportWide['widgets'][0]['dimensionFilters'] );
 
         $viaReport = $this->queryFor(
             $this->renderedWith( $reportWide, [], [ 'host' => 'a b&c' ] ), 'dimurl' );
@@ -2016,7 +2015,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $error = \OWA\Core\ConfiguredReport::getDefinitionError( [
             'title'   => 'Constrained',
             'widgets' => [
-                [ 'type' => 'grid', 'constraints' => $constraints ],
+                [ 'type' => 'grid', 'dimensionFilters' => $constraints ],
             ],
         ] );
 
@@ -2030,11 +2029,7 @@ final class ReportDefinitionFormatTest extends TestCase
         return [
             'no dimension' => [
                 [ [ 'value' => 'organic-search' ] ],
-                'a constraint with nothing to constrain matches everything',
-            ],
-            'neither value nor fromParam' => [
-                [ [ 'dimension' => 'medium' ] ],
-                'the constraint would become `medium==`, matching nothing',
+                'refused by the one check of a filter',
             ],
             'undeclared parameter' => [
                 [ [ 'dimension' => 'host', 'fromParam' => 'host' ] ],
@@ -2056,12 +2051,12 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'Boxes',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'metric-boxes', 'id' => 'fromsearch',
                        'container' => 'trend-metrics-search',
                        'title' => 'Visits From Search Engines',
-                       'query' => [ 'dimensions' => 'date', 'sort' => 'date' ] ],
+                       'query' => [ 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ] ],
             ],
         ], [] );
 
@@ -2089,7 +2084,7 @@ final class ReportDefinitionFormatTest extends TestCase
             'widgets' => [
                 [ 'type' => 'metric-boxes', 'id' => 'totals', 'container' => 'totals',
                        'title' => 'Totals',
-                       'query' => [ 'metrics' => 'sessions, pageViews' ] ],
+                       'query' => [ 'metrics' => [ 'sessions', 'pageViews' ] ] ],
             ],
         ], [] );
 
@@ -2114,11 +2109,11 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'Pie',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'pie', 'id' => 'medium', 'container' => 'traffic-sources',
                        'chartMetric' => 'sessions',
-                       'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ],
+                       'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ],
             ],
         ], [] );
 
@@ -2146,10 +2141,10 @@ final class ReportDefinitionFormatTest extends TestCase
     private function sets(): array
     {
         return [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions',
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ],
                                    'chartMetric' => 'sessions' ],
             'ecommerce'  => [ 'label' => 'e-commerce',
-                                   'metrics' => 'sessions,transactions',
+                                   'metrics' => [ 'sessions', 'transactions' ],
                                    'chartMetric' => 'transactions' ],
         ];
     }
@@ -2157,7 +2152,7 @@ final class ReportDefinitionFormatTest extends TestCase
     private function grid(): array
     {
         return [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                      'query' => [ 'dimensions' => 'campaign', 'sort' => 'sessions-' ] ];
+                      'query' => [ 'dimensions' => [ 'campaign' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ];
     }
 
     /**
@@ -2210,7 +2205,7 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         $out = $this->resolveSets(
             [ 'roi' => [ 'label' => 'Return',
-                                   'metrics' => 'transactionRevenue,sessions' ] ],
+                                   'metrics' => [ 'transactionRevenue', 'sessions' ] ] ],
             $this->sets() );
 
         $this->assertArrayNotHasKey( 'chartMetric', $out['roi'],
@@ -2220,7 +2215,7 @@ final class ReportDefinitionFormatTest extends TestCase
     public function testADeclaredChartMetricIsLeftAlone(): void
     {
         $out = $this->resolveSets(
-            [ 'roi' => [ 'label' => 'Return', 'metrics' => 'sessions,transactions',
+            [ 'roi' => [ 'label' => 'Return', 'metrics' => [ 'sessions', 'transactions' ],
                                    'chartMetric' => 'transactions' ] ],
             $this->sets() );
 
@@ -2229,7 +2224,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
     public function testADeclaredSetReplacesTheSitesRatherThanAddingToThem(): void
     {
-        $roi = [ 'label' => 'Return', 'metrics' => 'sessions,transactionRevenue',
+        $roi = [ 'label' => 'Return', 'metrics' => [ 'sessions', 'transactionRevenue' ],
                       'chartMetric' => 'transactionRevenue' ];
 
         $out = $this->resolveSets( [ 'roi' => $roi ], $this->sets() );
@@ -2251,7 +2246,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $controller = new \OWA\Core\ConfiguredReport( [] );
         $controller->setDefinition( [
             'title'      => 'R',
-            'metricSets' => [ 'roi' => [ 'label' => 'Return', 'metrics' => 'sessions' ] ],
+            'metricSets' => [ 'roi' => [ 'label' => 'Return', 'metrics' => [ 'sessions' ] ] ],
             'widgets'    => [ $this->grid() ],
         ] );
 
@@ -2274,7 +2269,7 @@ final class ReportDefinitionFormatTest extends TestCase
             'title'      => 'R',
             'params'     => [ 'campaign' => [] ],
             'metricSets' => [ 'c' => [
-                'label' => 'Campaign {campaign}', 'metrics' => 'sessions' ] ],
+                'label' => 'Campaign {campaign}', 'metrics' => [ 'sessions' ] ] ],
             'widgets'    => [ $this->grid() ],
         ] );
 
@@ -2302,10 +2297,10 @@ final class ReportDefinitionFormatTest extends TestCase
             'not an array'   => [ 'site_usage', 'must be a non-empty list' ],
             'empty'          => [ [], 'must be a non-empty list' ],
             'list of objects' => [
-                [ [ 'label' => 'x', 'metrics' => 'sessions' ] ],
+                [ [ 'label' => 'x', 'metrics' => [ 'sessions' ] ] ],
                 'a set is declared by writing it as an object instead' ],
             'declared with no label' => [
-                [ 'roi' => [ 'metrics' => 'sessions' ] ],
+                [ 'roi' => [ 'metrics' => [ 'sessions' ] ] ],
                 'needs a "label" and "metrics"' ],
             'declared with no metrics' => [
                 [ 'roi' => [ 'label' => 'Return' ] ],
@@ -2320,7 +2315,7 @@ final class ReportDefinitionFormatTest extends TestCase
              */
             'alongside metrics' => [
                 [ 'site_usage' ], 'cannot both be declared',
-                [ 'metrics' => 'sessions' ] ],
+                [ 'metrics' => [ 'sessions' ] ] ],
         ];
     }
 
@@ -2344,15 +2339,15 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->requireDbAsAdmin();
 
         $sets = [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions',
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ],
                                    'chartMetric' => 'sessions' ],
             'ecommerce'  => [ 'label' => 'e-commerce',
-                                   'metrics' => 'sessions,transactions,transactionRevenue',
+                                   'metrics' => [ 'sessions', 'transactions', 'transactionRevenue' ],
                                    'chartMetric' => 'transactions' ],
         ];
 
         $grid = [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'dimensions' => 'campaign', 'sort' => 'sessions-' ] ];
+                       'query' => [ 'dimensions' => [ 'campaign' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ];
 
         $tabbed = $this->renderedWith(
             [ 'title' => 'Campaigns', 'widgets' => [ $grid ] ], $sets );
@@ -2363,7 +2358,7 @@ final class ReportDefinitionFormatTest extends TestCase
             'including the e-commerce set, which is where its metrics now live' );
 
         $single = $this->renderedWith(
-            [ 'title' => 'Campaigns', 'metrics' => 'sessions,pageViews,bounces',
+            [ 'title' => 'Campaigns', 'metrics' => [ 'sessions', 'pageViews', 'bounces' ],
                    'widgets' => [ $grid ] ], $sets );
 
         $this->assertStringNotContainsString( 'id="report-tabs"', $single,
@@ -2383,11 +2378,11 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $trend = [ 'type' => 'trend', 'id' => 'trend', 'container' => 'trend-chart',
                         'chartMetric' => 'sessions',
-                        'query' => [ 'dimensions' => 'date', 'sort' => 'date' ] ];
+                        'query' => [ 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ] ];
 
         $definition = [
             'title'   => 'Trend',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
         ];
 
         $with = $this->renderedWith( $definition + [ 'widgets' => [ $trend ] ], [] );
@@ -2414,7 +2409,7 @@ final class ReportDefinitionFormatTest extends TestCase
     {
         return $this->renderedWith( [
             'title'   => 'Links',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'report-links', 'title' => 'Related Reports',
                        'links' => [
@@ -2471,15 +2466,15 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $widgets = [
             'trend'        => [ 'type' => 'trend', 'id' => 'trend', 'container' => 'trend-chart',
-                                     'query' => [ 'dimensions' => 'date', 'sort' => 'date' ] ],
+                                     'query' => [ 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ] ],
             'grid'         => [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                                     'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ],
+                                     'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ],
             'pie'          => [ 'type' => 'pie', 'id' => 'pie', 'container' => 'pie-chart',
                                      'chartMetric' => 'sessions',
-                                     'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ],
+                                     'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ],
             'metric-boxes' => [ 'type' => 'metric-boxes', 'id' => 'boxes',
                                      'container' => 'boxes-metrics',
-                                     'query' => [ 'dimensions' => 'date', 'sort' => 'date' ] ],
+                                     'query' => [ 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ] ],
             'report-links' => [ 'type' => 'report-links',
                                      'links' => [ [ 'reportId' => 'keywords', 'label' => 'Keywords' ] ] ],
         ];
@@ -2488,7 +2483,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
             $html = $this->renderedWith( [
                 'title'   => 'One Title',
-                'metrics' => 'sessions',
+                'metrics' => [ 'sessions' ],
                 'widgets' => [ $widget + [ 'title' => 'A Widget Title' ] ],
             ], [] );
 
@@ -2513,10 +2508,10 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $controller->setDefinition( [
             'title'   => 'No Renderer Named',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ],
+                       'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ],
             ],
         ] );
 
@@ -2623,11 +2618,11 @@ final class ReportDefinitionFormatTest extends TestCase
             'a widget that adds nothing keeps the report constraint' );
 
         $this->assertSame( 'medium==organic-search',
-            $this->constraintReport( [ 'constraints' => $own ], null )['constraints'] ?? null,
+            $this->constraintReport( [ 'dimensionFilters' => $own ], null )['constraints'] ?? null,
             'a widget constraint stands alone when the report has none' );
 
         $this->assertSame( 'host==example.com,medium==organic-search',
-            $this->constraintReport( [ 'constraints' => $own ], $report )['constraints'] ?? null,
+            $this->constraintReport( [ 'dimensionFilters' => $own ], $report )['constraints'] ?? null,
             'and is ADDED to the report constraint, never substituted for it' );
     }
 
@@ -2645,12 +2640,12 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'    => 'Constrained',
-            'metrics'  => 'sessions',
-            'settings' => [ 'constraints' => [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] ],
+            'metrics'  => [ 'sessions' ],
+            'settings' => [ 'dimensionFilters' => [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] ],
             'widgets'  => [
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ],
-                       'constraints' => [ [ 'dimension' => 'medium', 'value' => '</script>' ] ] ],
+                       'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ],
+                       'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => '</script>' ] ] ],
             ],
         ], [] );
 
@@ -2675,7 +2670,7 @@ final class ReportDefinitionFormatTest extends TestCase
             'title'   => 'Overrides',
             'widgets' => [
                 [ 'type' => 'grid',
-                       'query' => [ 'dimensions' => 'medium',
+                       'query' => [ 'dimensions' => [ 'medium' ],
                                          'constraints' => 'medium==organic-search' ] ],
             ],
         ] );
@@ -2719,10 +2714,10 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'Excluding',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
-                       'query' => [ 'dimensions' => 'pageUrl', 'sort' => 'sessions-' ],
+                       'query' => [ 'dimensions' => [ 'pageUrl' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ],
                        'excludeColumns' => [ "pageUrl'];alert(1);//" ] ],
             ],
         ], [] );
@@ -2787,7 +2782,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'More',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [ $widget + [
                 'more' => [ 'reportId' => 'pages', 'label' => 'View Full Report' ] ] ],
         ], [] );
@@ -2807,10 +2802,10 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'More',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [ [ 'type' => 'grid-card', 'id' => 'c', 'container' => 'card',
                 'title' => 'Top pages',
-                'query' => [ 'dimensions' => 'pagePath', 'sort' => 'pageViews-' ],
+                'query' => [ 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ] ],
                 'more'  => [ 'reportId' => 'pages' ] ] ],
         ], [] );
 
@@ -2831,10 +2826,10 @@ final class ReportDefinitionFormatTest extends TestCase
 
         $html = $this->renderedWith( [
             'title'   => 'More',
-            'metrics' => 'sessions',
+            'metrics' => [ 'sessions' ],
             'widgets' => [ [ 'type' => 'grid', 'id' => 'g', 'container' => 'dimension-grid',
                 'title' => 'Mediums',
-                'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ],
+                'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ],
                 'more'  => [ 'reportId' => 'pages', 'label' => 'View Full Report' ] ] ],
         ], [] );
 
@@ -2885,11 +2880,10 @@ final class ReportDefinitionFormatTest extends TestCase
         return $found;
     }
 
-    /** A comma string as trimmed, non-empty names. */
+    /** A list of names as trimmed, non-empty names. */
     private function fieldNames( $value ): array
     {
-        return array_values( array_filter( array_map( 'trim',
-            explode( ',', (string) $value ) ) ) );
+        return array_values( array_filter( array_map( 'trim', (array) $value ) ) );
     }
 
     /**
@@ -3043,15 +3037,15 @@ final class ReportDefinitionFormatTest extends TestCase
         return [
             'trend' => [ [ 'type' => 'trend', 'id' => 't', 'container' => 'trend-chart',
                 'chartMetric' => 'sessions',
-                'query' => [ 'dimensions' => 'date', 'sort' => 'date' ] ] ],
+                'query' => [ 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ] ] ],
             'grid' => [ [ 'type' => 'grid', 'id' => 'g', 'container' => 'dimension-grid',
-                'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ] ],
+                'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ] ],
             'pie' => [ [ 'type' => 'pie', 'id' => 'p', 'container' => 'pie',
                 'chartMetric' => 'sessions',
-                'query' => [ 'dimensions' => 'medium', 'sort' => 'sessions-' ] ] ],
+                'query' => [ 'dimensions' => [ 'medium' ], 'sort' => [ [ 'name' => 'sessions', 'descending' => true ] ] ] ] ],
             'metric-boxes' => [ [ 'type' => 'metric-boxes', 'id' => 'm', 'container' => 'mb',
                 'title' => 'Boxes',
-                'query' => [ 'dimensions' => 'date', 'sort' => 'date' ] ] ],
+                'query' => [ 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ] ] ] ],
             'report-links' => [ [ 'type' => 'report-links', 'title' => 'R',
                 'links' => [ [ 'reportId' => 'pages', 'label' => 'Pages' ] ] ] ],
         ];

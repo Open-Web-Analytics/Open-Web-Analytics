@@ -91,6 +91,7 @@ return [
     'public_path' => '',
     'public_url' => '',
     'query_string_filters' => '',
+    'query_text_before_111' => [],
     'queue_tracking_events' => false,
     'raw_retention_months' => null,
     'report_wrapper' => 'wrapper_default.php',

@@ -65,6 +65,10 @@ OWA.reportQuery = {
                 return;
             }
 
+            if ( OWA.reportQuery.LISTS.indexOf( key ) !== -1 && Array.isArray( value ) ) {
+                value = OWA.reportQuery.listText( key, value );
+            }
+
             url.searchParams.set( key, typeof value === 'object' ? JSON.stringify( value ) : String( value ) );
         } );
 
@@ -113,6 +117,53 @@ OWA.reportQuery = {
         return part;
     },
 
+    /** The query fields that are lists (ResultSetManager::QUERY_PARAMS), and text on a URL. */
+    LISTS : [ 'metrics', 'dimensions', 'sort', 'segment' ],
+
+    /** A list field as a URL carries it (QueryParts::toText()). */
+    listText : function ( key, list ) {
+
+        if ( key === 'sort' ) {
+            return list.map( function ( s ) {
+                return typeof s === 'string' ? s : s.name + ( s.descending ? '-' : '' );
+            } ).join( ',' );
+        }
+
+        if ( key === 'segment' ) {
+            return OWA.dataGrid.formatConstraints( list.map( function ( part ) {
+                return OWA.reportQuery.clause( part, 'dimension' );
+            } ) );
+        }
+
+        return list.join( ',' );
+    },
+
+    /** A list field from a URL's text, as the action takes it (QueryParts::fromText()). */
+    listFrom : function ( key, text ) {
+
+        if ( key === 'segment' ) {
+            return OWA.dataGrid.parseConstraints( String( text ).replace( /^dynamic::/, '' ) ).map( function ( c ) {
+                return OWA.reportQuery.part( c, 'dimension' );
+            } );
+        }
+
+        var items = String( text ).split( ',' ).map( function ( i ) {
+            return i.trim();
+        } ).filter( function ( i ) {
+            return i !== '';
+        } );
+
+        if ( key !== 'sort' ) {
+            return items;
+        }
+
+        return items.map( function ( item ) {
+            return item.length > 1 && item.slice( -1 ) === '-'
+                ? { name: item.slice( 0, -1 ), descending: true }
+                : { name: item };
+        } );
+    },
+
     /** The action's URL (report_query_url). */
     action : function () {
 
@@ -159,6 +210,11 @@ OWA.reportQuery = {
                     body[ key ] = value;
                 }
 
+                return;
+            }
+
+            if ( OWA.reportQuery.LISTS.indexOf( key ) !== -1 ) {
+                body[ key ] = OWA.reportQuery.listFrom( key, value );
                 return;
             }
 

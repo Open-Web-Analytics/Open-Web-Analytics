@@ -174,6 +174,13 @@ class OverlayClicks extends \OWA\Core\Controller\Rest\Overlay {
             $values[ $name ] = $this->param( $name );
         }
 
+        // The link carries them as text; the query takes lists.
+        foreach ( [ 'metrics', 'dimensions', 'sort' ] as $name ) {
+
+            $values[ $name ] = (string) $values[ $name ] !== ''
+                ? \OWA\Module\Base\Classes\QueryParts::fromText( $name, (string) $values[ $name ] ) : null;
+        }
+
         return new \OWA\Module\Base\Classes\ReportQueryRunner( $values, (string) $this->param( 'constraints' ) );
     }
 }

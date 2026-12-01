@@ -1,7 +1,7 @@
 {
     "title": "Latest Visits",
     "description": "Visits, the most recent first: when each started, the visitor's address, landing page, source / medium, location and number of prior sessions.",
-    "metrics": "sessions,pageViewsPerSession",
+    "metrics": [ "sessions", "pageViewsPerSession" ],
     "widgets": [
         {
             "type": "grid",
@@ -10,11 +10,11 @@
             "title": "Latest Visits Profile",
             "compare": false,
             "query": {
-                "dimensions": "sessionStartTime,ipAddress,landingPage,sessionSourceMedium,city,country,priorSessionCount",
-                "sort": "sessionStartTime-",
+                "dimensions": [ "sessionStartTime", "ipAddress", "landingPage", "sessionSourceMedium", "city", "country", "priorSessionCount" ],
+                "sort": [ { "name": "sessionStartTime", "descending": true } ],
                 "resultsPerPage": 30
             },
-            "constraints": [
+            "dimensionFilters": [
                 {
                     "dimension": "sessionStartTime",
                     "operator": "notEmpty"

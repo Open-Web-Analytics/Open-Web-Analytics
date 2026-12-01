@@ -56,13 +56,17 @@ export function say( pattern ) {
 /** A comma string from the definition, as an array of names. */
 export function names( value ) {
 
-    if ( ! value ) {
-        return [];
-    }
-
-    return ( Array.isArray( value ) ? value : String( value ).split( ',' ) )
+    return ( Array.isArray( value ) ? value : [] )
         .map( function ( n ) { return String( n ).trim(); } )
         .filter( Boolean );
+}
+
+/** A query's sort ({name, descending} items) as the first item's name and direction. */
+export function firstSort( sort ) {
+
+    var first = Array.isArray( sort ) && sort.length ? sort[0] : null;
+
+    return first ? { name: String( first.name || '' ), descending: !! first.descending } : { name: '', descending: false };
 }
 
 /** The metric names one widget asks for. */
@@ -236,8 +240,8 @@ export function newWidget( rules, index, type ) {
     var fixed = rules.fixedDimension( type );
 
     if ( fixed !== null ) {
-        widget.query.dimensions = fixed;
-        widget.query.sort       = fixed;
+        widget.query.dimensions = [ fixed ];
+        widget.query.sort       = [ { name: fixed } ];
     }
 
     return widget;
@@ -257,7 +261,7 @@ export function newWidget( rules, index, type ) {
  *
  * @param  {Object[]} widgets
  * @param  {string}   name           the report name as typed
- * @param  {string}   reportMetrics  the stored report-level metric set
+ * @param  {string[]|string} reportMetrics  the stored report-level metric set; '' for none
  * @return {string}
  */
 export function reportProblem( widgets, name, reportMetrics ) {
@@ -297,7 +301,7 @@ export function reportProblem( widgets, name, reportMetrics ) {
  * @param  {string}   type
  * @param  {string[]} metrics        chosen in the panel
  * @param  {string[]} dimensions     chosen in the panel
- * @param  {string}   reportMetrics
+ * @param  {string[]|string} reportMetrics  '' for none
  * @return {string}
  */
 export function panelProblem( rules, type, metrics, dimensions, reportMetrics ) {
@@ -325,7 +329,7 @@ export function panelProblem( rules, type, metrics, dimensions, reportMetrics ) 
  * @param {Object} config  the template's data (linkTargets, moreLabel)
  * @param {Object} widget  changed in place
  * @param {Object} panel   { index, title, colspan, rowspan, metrics, dimensions
- *                         (as picked), sort, sortDesc, constraints (parts),
+ *                         (as picked), sort, sortDesc, constraints (the pills' parts),
  *                         linkTo, moreTo, moreLabel }
  * @return {Object} the widget
  */
@@ -362,30 +366,37 @@ export function applyPanel( rules, config, widget, panel ) {
 
     // A fixed-dimension type orders by that dimension; an ungrouped one has no rows to order.
     var sort = fixed !== null
-        ? fixed
+        ? [ { name: fixed } ]
         : ( rules.picksDimensions( widget.type ) && panel.sort
-            ? panel.sort + ( panel.sortDesc ? '-' : '' )
-            : '' );
+            ? [ panel.sortDesc ? { name: panel.sort, descending: true } : { name: panel.sort } ]
+            : [] );
 
     if ( metrics.length ) {
-        query.metrics = metrics.join( ',' );
+        query.metrics = metrics.slice();
     }
 
     if ( dimensions.length ) {
-        query.dimensions = dimensions.join( ',' );
+        query.dimensions = dimensions;
     }
 
-    if ( sort ) {
+    if ( sort.length ) {
         query.sort = sort;
     }
 
     widget.query = query;
 
-    if ( panel.constraints && panel.constraints.length ) {
-        widget.constraints = panel.constraints;
-    } else {
-        delete widget.constraints;
-    }
+    // Stored as REST takes them: dimensionFilters and metricFilters.
+    var kinds = OWA.filterPills.byKind( panel.constraints || [] );
+
+    delete widget.constraints;
+
+    [ 'dimensionFilters', 'metricFilters' ].forEach( function ( key ) {
+        if ( kinds[ key ].length ) {
+            widget[ key ] = kinds[ key ];
+        } else {
+            delete widget[ key ];
+        }
+    } );
 
     // A chart draws ONE metric, and the renderer reads which from chartMetric.
     if ( rules.isChart( widget.type ) && metrics.length ) {
@@ -439,7 +450,7 @@ export function applyPanel( rules, config, widget, panel ) {
 /**
  * The report-level keys the builder has no control for, passed through from
  * the definition it opened on. A shipped report carries them: its
- * description, and the filter its every widget applies (settings.constraints:
+ * description, and the filter its every widget applies (settings.dimensionFilters:
  * Clicks counts only clicks). Saving the reader's version without them would
  * quietly change what it counts.
  */
@@ -453,7 +464,7 @@ export const PASSED_THROUGH = [ 'description', 'settings' ];
  *
  * @param  {string}   name
  * @param  {Object[]} widgets
- * @param  {string}   reportMetrics
+ * @param  {string[]|string} reportMetrics  '' for none
  * @param  {Object}   [opened]  the definition the builder opened on
  * @return {Object}
  */
@@ -553,7 +564,8 @@ export function start( config ) {
      * silently strip it. Read once, written back on submit, never looked at in
      * between.
      */
-    var reportMetrics = ( definition && definition.metrics ) ? definition.metrics : '';
+    // The stored report-level metric set, a list; '' for none.
+    var reportMetrics = ( definition && names( definition.metrics ).length ) ? names( definition.metrics ) : '';
 
     var editing = null;   // index of the widget the panel is open on
 
@@ -942,7 +954,7 @@ export function start( config ) {
 
         var parts = [ dims.length ? say( OWA.l( '%1$s by %2$s' ), metrics.join( ', ' ), dims.join( ', ' ) ) : metrics.join( ', ' ) ];
 
-        var filters = OWA.filterPills.fromParts( widget.constraints || [] ).map( filterWords );
+        var filters = OWA.filterPills.fromParts( OWA.filterPills.partsOf( widget ) ).map( filterWords );
 
         if ( filters.length ) {
             parts.push( say( OWA.l( 'filtered: %s' ), filters.join( ', ' ) ) );
@@ -1044,13 +1056,13 @@ export function start( config ) {
         dialogRowspan = Number( widget.rowspan ) || 1;
         renderSpanChoices();
 
-        var sort = String( query.sort || '' );
+        var sort = firstSort( query.sort );
 
-        dialogSortDesc = /-$/.test( sort );
-        dialogSort     = sort.replace( /-$/, '' );
+        dialogSortDesc = sort.descending;
+        dialogSort     = sort.name;
         sortTouched    = false;
 
-        filters.setParts( widget.constraints || [] );
+        filters.setParts( OWA.filterPills.partsOf( widget ) );
 
         fillChoices( jQuery( '#dlgMetrics' ), METRICS, names( query.metrics ) );
         /*

@@ -71,10 +71,10 @@ describe('the words', () => {
         expect(reportProblem([], 'R', '')).toBe('Erst ein Widget.');
     });
 
-    test('a comma string is a list of names', () => {
-        expect(names(' visits, pageViews ,,')).toEqual(['visits', 'pageViews']);
-        expect(names(['a', ' b'])).toEqual(['a', 'b']);
-        expect(names('')).toEqual([]);
+    test('a list of names, trimmed; anything else has none', () => {
+        expect(names(['a', ' b', ''])).toEqual(['a', 'b']);
+        expect(names('visits,pageViews')).toEqual([]);
+        expect(names(undefined)).toEqual([]);
     });
 });
 
@@ -121,14 +121,14 @@ describe('what each type decides', () => {
 
         expect(newWidget(rules, 1, 'trend')).toEqual({
             type: 'trend', title: 'Widget 2', rowspan: 1, colspan: 12,
-            query: { dimensions: 'date', sort: 'date' },
+            query: { dimensions: ['date'], sort: [{ name: 'date' }] },
         });
     });
 });
 
 describe('what stops a save', () => {
 
-    const ready = [{ type: 'grid', title: 'Pages', query: { metrics: 'pageViews' } }];
+    const ready = [{ type: 'grid', title: 'Pages', query: { metrics: ['pageViews'] } }];
 
     test('a widget, a name, then every widget\'s metrics', () => {
         expect(reportProblem([], 'R', '')).toBe('Add at least one widget before saving.');
@@ -139,7 +139,7 @@ describe('what stops a save', () => {
     });
 
     test('a stored report metric set lets a widget inherit, as the server does', () => {
-        expect(reportProblem([{ type: 'grid', query: {} }], 'R', 'visits')).toBe('');
+        expect(reportProblem([{ type: 'grid', query: {} }], 'R', ['visits'])).toBe('');
     });
 
     test('the panel asks for a metric, then the one dimension a card needs', () => {
@@ -164,7 +164,7 @@ describe('the widget the panel writes', () => {
 
         expect(widget).toEqual({
             type: 'grid-card', title: 'Top browsers', colspan: 6, rowspan: 2,
-            query: { metrics: 'visits,pageViews', dimensions: 'browserType', sort: 'visits-' },
+            query: { metrics: ['visits', 'pageViews'], dimensions: ['browserType'], sort: [{ name: 'visits', descending: true }] },
         });
     });
 
@@ -172,7 +172,7 @@ describe('the widget the panel writes', () => {
         const widget = applyPanel(rules, CONFIG, { type: 'trend' },
             panel({ colspan: 0, dimensions: ['browserType'], sort: 'visits' }));
 
-        expect(widget.query).toEqual({ metrics: 'visits,pageViews', dimensions: 'date,browserType', sort: 'date' });
+        expect(widget.query).toEqual({ metrics: ['visits', 'pageViews'], dimensions: ['date', 'browserType'], sort: [{ name: 'date' }] });
         expect(widget.chartMetric).toBe('visits');
         expect(widget.colspan).toBe(12);
     });
@@ -180,7 +180,7 @@ describe('the widget the panel writes', () => {
     test('a row of totals has no dimensions and no sort', () => {
         const widget = applyPanel(rules, CONFIG, { type: 'metric-boxes' }, panel({ colspan: 0 }));
 
-        expect(widget.query).toEqual({ metrics: 'visits,pageViews' });
+        expect(widget.query).toEqual({ metrics: ['visits', 'pageViews'] });
         expect(widget.colspan).toBe(12);
     });
 
@@ -197,19 +197,26 @@ describe('the widget the panel writes', () => {
     test('a link, filters and a full-report link the panel no longer holds are dropped', () => {
         const widget = applyPanel(rules, CONFIG, {
             type: 'grid',
-            link: { linkColumn: 'x' }, constraints: [{ dimension: 'a', value: 'b' }], more: { reportId: 'r' },
+            link: { linkColumn: 'x' }, dimensionFilters: [{ dimension: 'a', value: 'b' }], constraints: [], more: { reportId: 'r' },
         }, panel({ linkTo: 'browser-detail' }));
 
         expect(widget.link).toBeUndefined();
+        expect(widget.dimensionFilters).toBeUndefined();
         expect(widget.constraints).toBeUndefined();
         expect(widget.more).toBeUndefined();
         expect(widget.colspan).toBeUndefined();
     });
 
-    test('the filters are written as the parts the panel holds', () => {
-        const parts = [{ dimension: 'sessionMedium', value: 'referral' }, { dimension: 'sessionStartTime', operator: 'notEmpty' }];
+    test('the filters are written as REST takes them: dimension filters, and metric filters keyed metric', () => {
+        OWA.setSetting('metric_names', ['visits', 'pageViews']);
 
-        expect(applyPanel(rules, CONFIG, { type: 'grid' }, panel({ constraints: parts })).constraints).toEqual(parts);
+        const parts = [{ dimension: 'sessionMedium', value: 'referral' }, { dimension: 'pageViews', operator: '>', value: '5' },
+            { dimension: 'sessionStartTime', operator: 'notEmpty' }];
+        const widget = applyPanel(rules, CONFIG, { type: 'grid' }, panel({ constraints: parts }));
+
+        expect(widget.dimensionFilters).toEqual([parts[0], parts[2]]);
+        expect(widget.metricFilters).toEqual([{ metric: 'pageViews', operator: '>', value: '5' }]);
+        expect(OWA.filterPills.partsOf(widget).map((p) => p.dimension || p.metric)).toEqual(['sessionMedium', 'sessionStartTime', 'pageViews']);
     });
 
     test('a full-report link says the default unless the author wrote other words', () => {
@@ -233,9 +240,9 @@ describe('the definition posted', () => {
     test('widgets in order, addressed w1, w2..., the stored metric set passed through', () => {
         const widgets = [{ type: 'grid', title: 'A' }, { type: 'pie', title: 'B' }];
 
-        expect(buildDefinition('My report', widgets, 'visits')).toEqual({
+        expect(buildDefinition('My report', widgets, ['visits'])).toEqual({
             title: 'My report',
-            metrics: 'visits',
+            metrics: ['visits'],
             widgets: [
                 { type: 'grid', title: 'A', id: 'w1', container: 'w1' },
                 { type: 'pie', title: 'B', id: 'w2', container: 'w2' },
@@ -248,14 +255,14 @@ describe('the definition posted', () => {
 
     test('a shipped report\'s description and filter are kept, nothing else of it', () => {
         const opened = {
-            title: 'Clicks', description: 'Every click.', metrics: 'eventCount',
-            settings: { constraints: [{ dimension: 'eventName', value: 'click' }] },
+            title: 'Clicks', description: 'Every click.', metrics: ['eventCount'],
+            settings: { dimensionFilters: [{ dimension: 'eventName', value: 'click' }] },
             params: { pagePath: {} },
         };
 
-        expect(buildDefinition('My clicks', [], 'eventCount', opened)).toEqual({
-            title: 'My clicks', widgets: [], metrics: 'eventCount', description: 'Every click.',
-            settings: { constraints: [{ dimension: 'eventName', value: 'click' }] },
+        expect(buildDefinition('My clicks', [], ['eventCount'], opened)).toEqual({
+            title: 'My clicks', widgets: [], metrics: ['eventCount'], description: 'Every click.',
+            settings: { dimensionFilters: [{ dimension: 'eventName', value: 'click' }] },
         });
     });
 });
@@ -275,7 +282,7 @@ describe('a card moves left and right', () => {
             <input id="dlgFilterValue"><button id="dlgFilterAdd"></button><button id="dlgFilterCancel"></button></div></div>
         </form>`;
 
-    const widget = (title) => ({ type: 'grid', title, query: { metrics: 'pageViews' } });
+    const widget = (title) => ({ type: 'grid', title, query: { metrics: ['pageViews'] } });
 
     function open(...titles) {
         document.body.innerHTML = MARKUP;

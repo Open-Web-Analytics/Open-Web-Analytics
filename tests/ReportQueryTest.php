@@ -37,7 +37,7 @@ final class ReportQueryTest extends RestControllerTestCase
 
     public function testASignedOutRequestIsRefused(): void
     {
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'today']);
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'today']);
 
         $this->assertSame(401, $resp['status']);
         $this->assertNull($resp['data']);
@@ -100,7 +100,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'today', 'siteId' => $this->profile(true)]);
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'today', 'siteId' => $this->profile(true)]);
 
         $this->assertSame(200, $resp['status'], $resp['raw']);
         $this->assertSame(['data', 'error'], array_keys($resp['json']));
@@ -116,7 +116,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'today', 'siteId' => $this->profile(false)]
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'today', 'siteId' => $this->profile(false)]
         );
 
         $this->assertSame(409, $resp['status']);
@@ -130,7 +130,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'today', 'siteId' => $this->profile(true)],
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'today', 'siteId' => $this->profile(true)],
             ReportQueryWithARefusedStatement::class);
 
         $this->assertSame(503, $resp['status']);
@@ -147,7 +147,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'today']
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'today']
         );
 
         $this->assertSame(422, $resp['status'], $resp['raw']);
@@ -158,7 +158,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'not-a-real-period-' . $this->tok, 'siteId' => $this->profile(false)]
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'not-a-real-period-' . $this->tok, 'siteId' => $this->profile(false)]
         );
 
         $this->assertSame(400, $resp['status'],
@@ -176,7 +176,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(array_merge( ['metrics' => 'pageViews', 'siteId' => $this->profile(false)], $params )
+        $resp = $this->ask(array_merge( ['metrics' => [ 'pageViews' ], 'siteId' => $this->profile(false)], $params )
         );
 
         $this->assertSame($status, $resp['status'],
@@ -199,7 +199,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'siteId' => $this->profile(false), 'startDate' => 'a"b', 'endDate' => '20260810']
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'siteId' => $this->profile(false), 'startDate' => 'a"b', 'endDate' => '20260810']
         );
 
         $this->assertSame(400, $resp['status']);
@@ -222,7 +222,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'startDate' => '20260801', 'endDate' => '20260810', 'siteId' => $this->profile(true)]
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'startDate' => '20260801', 'endDate' => '20260810', 'siteId' => $this->profile(true)]
         );
 
         $this->assertNotSame(422, $resp['status'],
@@ -239,7 +239,7 @@ final class ReportQueryTest extends RestControllerTestCase
         $site = $this->profile(false);
 
         foreach (['constraints' => 'pagePath==/a', 'report_name' => 'visit', 'format' => 'json'] as $name => $value) {
-            $resp = $this->ask(['metrics' => 'pageViews', 'siteId' => $site, $name => $value]);
+            $resp = $this->ask(['metrics' => [ 'pageViews' ], 'siteId' => $site, $name => $value]);
 
             $this->assertSame(400, $resp['status'], $name);
             $this->assertStringContainsString("$name is not a parameter of this route", $resp['error']);
@@ -259,30 +259,34 @@ final class ReportQueryTest extends RestControllerTestCase
             ['dimensionFilters' => [['name' => 'pagePath', 'value' => '/a']]],
             ['metricFilters' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '1']]],
         ] as $filters) {
-            $resp = $this->ask(['metrics' => 'pageViews', 'siteId' => $site] + $filters);
+            $resp = $this->ask(['metrics' => [ 'pageViews' ], 'siteId' => $site] + $filters);
 
             $this->assertSame(400, $resp['status'], json_encode($filters));
         }
     }
 
     /**
-     * A dimension filter names a dimension, a metric filter a metric, each
-     * with an operator it takes and a value; refused (422) otherwise.
+     * A filter's shape is the one check's (QueryShapeTest has the cases),
+     * refused as the parameter's form (400); a dimension filter naming a
+     * metric, or a metric filter naming something else, is refused by the
+     * query (422).
      */
     public function testAFilterNamesItsKindWithAnOperatorAndAValue(): void
     {
         $this->authenticateAs('admin');
         $site = $this->profile(true);
 
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'siteId' => $site,
+            'dimensionFilters' => [['dimension' => 'pagePath', 'operator' => '~~', 'value' => '/a']]]);
+
+        $this->assertSame(400, $resp['status']);
+        $this->assertStringContainsString('dimensionFilters: ~~ is not an operator a dimension filter takes.', (string) $resp['error']);
+
         foreach ([
-            'is a metric: filter it in metricFilters' => ['dimensionFilters' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '1']]],
-            'pagePath is not a metric.'               => ['metricFilters' => [['metric' => 'pagePath', 'value' => '/a']]],
-            'is not an operator a dimension filter'   => ['dimensionFilters' => [['dimension' => 'pagePath', 'operator' => '~~', 'value' => '/a']]],
-            'is not an operator a metric filter'      => ['metricFilters' => [['metric' => 'pageViews', 'operator' => 'empty']]],
-            'The filter on pagePath has no value.'    => ['dimensionFilters' => [['dimension' => 'pagePath', 'operator' => '!=']]],
-            'names a dimension'                       => ['dimensionFilters' => [['value' => '/a']]],
+            'pageViews is a metric: filter it in metricFilters.' => ['dimensionFilters' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '1']]],
+            'pagePath is not a metric.'                          => ['metricFilters' => [['metric' => 'pagePath', 'value' => '/a']]],
         ] as $message => $filters) {
-            $resp = $this->ask(['metrics' => 'pageViews', 'siteId' => $site] + $filters);
+            $resp = $this->ask(['metrics' => [ 'pageViews' ], 'siteId' => $site] + $filters);
 
             $this->assertSame(422, $resp['status'], $message);
             $this->assertStringContainsString($message, (string) $resp['error']);
@@ -304,7 +308,7 @@ final class ReportQueryTest extends RestControllerTestCase
         $this->seedPageViews($site, [[$day, '/a', 3], [$day, '/b', 1], [$day, '/b,c', 2], [$day, null, 4]]);
 
         $paths = function (array $filters) use ($site): array {
-            $resp = $this->ask(['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pagePath',
+            $resp = $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pagePath' ] ],
                 'period' => 'today', 'siteId' => $site] + $filters);
 
             $this->assertSame(200, $resp['status'], $resp['raw']);
@@ -320,7 +324,7 @@ final class ReportQueryTest extends RestControllerTestCase
 
         $filters = ['dimensionFilters' => [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/b']],
                     'metricFilters'    => [['metric' => 'pageViews', 'operator' => '>=', 'value' => '2']]];
-        $resp    = $this->ask(['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'period' => 'today', 'siteId' => $site] + $filters);
+        $resp    = $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'period' => 'today', 'siteId' => $site] + $filters);
 
         $this->assertSame(['/b,c'], array_map(fn ($r) => $r['pagePath']['value'], $resp['data']['resultsRows']));
         $this->assertSame($filters['dimensionFilters'], $resp['data']['query']['dimensionFilters']);
@@ -381,7 +385,7 @@ final class ReportQueryTest extends RestControllerTestCase
             [$week, '/a', 1], [$week, '/b', 2], [$week, '/c', 5],
         ]);
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pageViews-', 'resultsPerPage' => 1,
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ], 'resultsPerPage' => 1,
              'period' => 'date_range', 'startDate' => $day, 'endDate' => $day,
              'compare' => 'previous_period_dow', 'siteId' => $site]
         );
@@ -418,7 +422,7 @@ final class ReportQueryTest extends RestControllerTestCase
             [$d(3), '/a', 1], [$d(2), '/a', 3],
         ]);
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'dimensions' => 'date', 'sort' => 'date',
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ],
              'period' => 'date_range', 'startDate' => $d(1), 'endDate' => $d(0),
              'compare' => 'previous_period', 'siteId' => $site]
         );
@@ -451,7 +455,7 @@ final class ReportQueryTest extends RestControllerTestCase
 
         $this->seedPageViews($site, [[$d(7), '/a', 2], [$d(5), '/a', 4]]);
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'dimensions' => 'date', 'sort' => 'date',
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ],
              'period' => 'date_range', 'startDate' => $d(0), 'endDate' => $d(0),
              'compare' => 'date_range', 'compareStartDate' => $d(7), 'compareEndDate' => $d(1), 'siteId' => $site]
         );
@@ -470,7 +474,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'today', 'siteId' => $this->profile(true)]
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'today', 'siteId' => $this->profile(true)]
         );
 
         $this->assertSame(200, $resp['status']);
@@ -482,7 +486,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'period' => 'today', 'compare' => 'same_month_last_year', 'siteId' => $this->profile(true)]
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'period' => 'today', 'compare' => 'same_month_last_year', 'siteId' => $this->profile(true)]
         );
 
         $this->assertSame(400, $resp['status']);
@@ -507,7 +511,7 @@ final class ReportQueryTest extends RestControllerTestCase
             [$week, '/a', 1], [$week, '/z', 4],
         ]);
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'dimensions' => 'date,pagePath', 'sort' => 'date', 'resultsPerPage' => 100,
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'date', 'pagePath' ], 'sort' => [ [ 'name' => 'date' ] ], 'resultsPerPage' => 100,
              'period' => 'date_range', 'startDate' => $day, 'endDate' => $day,
              'compare' => 'previous_period_dow', 'siteId' => $site,
              'rowValues' => ['pagePath' => ['/a', '/b,c']]]
@@ -528,7 +532,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $this->authenticateAs('admin');
 
-        $resp = $this->ask(['metrics' => 'pageViews', 'dimensions' => 'date', 'period' => 'today', 'siteId' => $this->profile(true),
+        $resp = $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'date' ], 'period' => 'today', 'siteId' => $this->profile(true),
              'rowValues' => ['pagePath' => ['/a']]]
         );
 
@@ -540,7 +544,7 @@ final class ReportQueryTest extends RestControllerTestCase
     {
         $day  = date('Ymd');
 
-        $resp = $this->ask($params + ['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pageViews-', 'resultsPerPage' => 10,
+        $resp = $this->ask($params + ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ], 'resultsPerPage' => 10,
              'period' => 'date_range', 'startDate' => $day, 'endDate' => $day,
              'compare' => 'previous_period_dow', 'siteId' => $site]
         );
@@ -582,7 +586,7 @@ final class ReportQueryTest extends RestControllerTestCase
             [$week, '/a', 1], [$week, '/d', 2], [$week, '/c', 5],
         ]);
 
-        $data = $this->comparedGrid($site, ['metrics' => 'pageViews,totalUsers']);
+        $data = $this->comparedGrid($site, ['metrics' => [ 'pageViews', 'totalUsers' ]]);
 
         $this->assertSame([['/a', 3, 1], ['/b', 1, null], ['/c', 0, 5], ['/d', 0, 2]], self::compared($data));
         $this->assertSame(4, (int) $data['resultsTotal']);
@@ -599,9 +603,9 @@ final class ReportQueryTest extends RestControllerTestCase
 
         // Sorted by the path, the comparison's rows by the path too.
         $this->assertSame(['/a', '/b', '/c', '/d'], array_map(fn ($r) => $r['pagePath']['value'],
-            $this->comparedGrid($site, ['sort' => 'pagePath'])['resultsRows']));
+            $this->comparedGrid($site, ['sort' => [ [ 'name' => 'pagePath' ] ]])['resultsRows']));
         $this->assertSame(['/b', '/a', '/d', '/c'], array_map(fn ($r) => $r['pagePath']['value'],
-            $this->comparedGrid($site, ['sort' => 'pagePath-'])['resultsRows']));
+            $this->comparedGrid($site, ['sort' => [ [ 'name' => 'pagePath', 'descending' => true ] ]])['resultsRows']));
     }
 
     /**
@@ -649,7 +653,7 @@ final class ReportQueryTest extends RestControllerTestCase
         $day  = date('Ymd');
         $this->seedPageViews($site, array_map(fn ($i) => [$day, sprintf('/p%02d', $i), 1], range(1, 25)));
 
-        $grid = fn (int $page) => $this->ask(['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pagePath', 'period' => 'today',
+        $grid = fn (int $page) => $this->ask(['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pagePath' ] ], 'period' => 'today',
              'siteId' => $site, 'resultsPerPage' => 2, 'page' => $page])['data'];
 
         $first = $grid(1);
@@ -707,7 +711,7 @@ final class ReportQueryTest extends RestControllerTestCase
             [$week, null, 1, 'page_view'], [$week, '/a', 6, 'click'], [$week, '/a', 4, 'page_view'], [$week, null, 5, 'click'],
         ]);
 
-        $data = $this->comparedGrid($site, ['metrics' => 'eventCount', 'dimensions' => 'pagePath,eventName', 'sort' => 'eventCount-']);
+        $data = $this->comparedGrid($site, ['metrics' => [ 'eventCount' ], 'dimensions' => [ 'pagePath', 'eventName' ], 'sort' => [ [ 'name' => 'eventCount', 'descending' => true ] ]]);
 
         $this->assertSame([
             [null, 'page_view', 3, 1], ['/a', 'page_view', 2, 4],
@@ -743,9 +747,9 @@ final class ReportQueryTest extends RestControllerTestCase
 /** The report query, with a statement the database refuses while the answer is built. */
 final class ReportQueryWithARefusedStatement extends ReportQueryAjax
 {
-    protected function reportQueryRunner(array $values, $constraints)
+    protected function reportQueryRunner(array $values)
     {
-        return new class($values, $constraints) extends \OWA\Module\Base\Classes\ReportQueryRunner {
+        return new class($values) extends \OWA\Module\Base\Classes\ReportQueryRunner {
 
             public function getResultSet()
             {

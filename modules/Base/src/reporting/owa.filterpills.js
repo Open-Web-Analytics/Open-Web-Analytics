@@ -15,7 +15,8 @@ import './owa.fieldchooser.js';
  *
  * Two forms of what they hold. A definition STORES a filter as parts
  * ({dimension, operator, value}; ConstraintParts on the server): fromParts()
- * and toParts(), through setParts() and getParts(). A URL carries it as the
+ * and toParts(), through setParts() and getParts(); partsOf() and byKind()
+ * between them and a definition's dimensionFilters and metricFilters. A URL carries it as the
  * constraints string -- `name==value`, comma separated: parse() and
  * stringify(), through set() and get(). Those are the only places either is
  * read or written, so neither syntax is something an author has to know.
@@ -203,12 +204,55 @@ OWA.filterPills.fromParts = function ( parts ) {
 
         var op = String( part.operator || '==' );
 
+        var name = String( part.dimension || part.metric || '' );
+
         if ( tests.hasOwnProperty( op ) ) {
-            return { name: String( part.dimension || '' ), op: tests[ op ], value: '' };
+            return { name: name, op: tests[ op ], value: '' };
         }
 
-        return { name: String( part.dimension || '' ), op: op, value: String( part.value === undefined ? '' : part.value ) };
+        return { name: name, op: op, value: String( part.value === undefined ? '' : part.value ) };
     } );
+};
+
+/** A definition's (or a widget's) dimensionFilters and metricFilters, as one list of parts for the pills. */
+OWA.filterPills.partsOf = function ( holder ) {
+
+    holder = holder || {};
+
+    return ( Array.isArray( holder.dimensionFilters ) ? holder.dimensionFilters : [] )
+        .concat( Array.isArray( holder.metricFilters ) ? holder.metricFilters : [] );
+};
+
+/**
+ * The pills' parts as a definition stores them: dimensionFilters, and
+ * metricFilters keyed `metric` for a name that is a metric's (metric_names).
+ */
+OWA.filterPills.byKind = function ( parts ) {
+
+    var metrics = OWA.getSetting( 'metric_names' ) || [];
+    var out     = { dimensionFilters: [], metricFilters: [] };
+
+    ( Array.isArray( parts ) ? parts : [] ).forEach( function ( part ) {
+
+        var name = part.dimension || part.metric || '';
+
+        if ( metrics.indexOf( name ) === -1 ) {
+            out.dimensionFilters.push( part );
+            return;
+        }
+
+        var metric = { metric: name };
+
+        Object.keys( part ).forEach( function ( key ) {
+            if ( key !== 'dimension' && key !== 'metric' ) {
+                metric[ key ] = part[ key ];
+            }
+        } );
+
+        out.metricFilters.push( metric );
+    } );
+
+    return out;
 };
 
 /** Pills as stored parts: `==` left out, an empty test by its name and with no value. */
