@@ -27,7 +27,7 @@ class FunnelRowsAjax extends \OWA\Core\Controller\Ajax {
 
     protected function rowsController( array $params ) {
 
-        return new VisualizationFunnelRows( $params + [ 'do' => 'base.visualizationFunnel' ] );
+        return new VisualizationFunnel( $params + [ 'do' => 'base.visualizationFunnel' ] );
     }
 
     protected function tableName() {

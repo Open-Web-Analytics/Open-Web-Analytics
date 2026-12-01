@@ -36,7 +36,8 @@ final class FunnelBuilderTest extends TestCase
         $segment = function ( array $saved, array $reader ) {
 
             // The reader's, as base.funnelRowsAjax gives them.
-            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnelRows( $reader + [ 'period' => 'last_thirty_days' ] );
+            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'period' => 'last_thirty_days' ] );
+            $funnel->setReaderFilters( $reader + [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
 
             $this->setPrivate( $funnel, \OWA\Module\Base\Controller\VisualizationFunnel::class,
                 'savedFilters', $saved + [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
@@ -67,7 +68,8 @@ final class FunnelBuilderTest extends TestCase
      */
     public function testWithNoPeriodTheSegmentUsesTheReportsOwn(): void
     {
-        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnelRows( [ 'dimensionFilters' => [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/' ] ] ] );
+        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [] );
+        $funnel->setReaderFilters( [ 'dimensionFilters' => [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/' ] ], 'metricFilters' => [] ] );
 
         // What pre() does on a request with no period: the default one.
         $funnel->period = \OWA\Core\CoreAPI::makeTimePeriod( null, [] );

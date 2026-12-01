@@ -22,7 +22,7 @@ class RecordingsRowsAjax extends \OWA\Core\Controller\Ajax {
 
     protected function rowsController( array $params ) {
 
-        return new ReportDomstreamsRows( $params + [ 'do' => 'domstream.reportDomstreams' ] );
+        return new ReportDomstreams( $params + [ 'do' => 'domstream.reportDomstreams' ] );
     }
 
     protected function tableName() {

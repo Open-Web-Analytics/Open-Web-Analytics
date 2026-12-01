@@ -11,6 +11,10 @@ namespace OWA\Module\Base\Controller;
 
 class VisualizationFunnel extends \OWA\Core\ReportController {
 
+    /** @var array{dimensionFilters: mixed, metricFilters: mixed} the reader's filters (setReaderFilters()) */
+    private $readerFilters = [ 'dimensionFilters' => [], 'metricFilters' => [] ];
+
+
     /**
      * How the funnel is counted: one visitor's whole history, or one visit.
      *
@@ -141,7 +145,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
         /*
          * The filter control: what it may offer, and what is applied. The
          * page applies none; a filter is sent to the rows action
-         * (VisualizationFunnelRows), which answers the rows again.
+         * (base.funnelRowsAjax), which answers the funnel again.
          */
         $filter = $this->filterOptions();
 
@@ -896,14 +900,26 @@ class VisualizationFunnel extends \OWA\Core\ReportController {
     }
 
     /**
-     * The reader's filters. The page takes none from its URL; the rows
-     * action takes them from its JSON body.
+     * The reader's filters: none on the page, which takes none from its URL;
+     * those base.funnelRowsAjax gives (setReaderFilters()).
      *
      * @return array{dimensionFilters: mixed, metricFilters: mixed}
      */
     protected function readerFilters() {
 
-        return [ 'dimensionFilters' => [], 'metricFilters' => [] ];
+        return $this->readerFilters;
+    }
+
+    /**
+     * The reader's filters, as base.funnelRowsAjax took them from its JSON body
+     * (Controller\Traits\ReportRows): checked there as every query's are.
+     *
+     * @param  array{dimensionFilters: mixed, metricFilters: mixed} $filters
+     * @return void
+     */
+    public function setReaderFilters( array $filters ) {
+
+        $this->readerFilters = $filters;
     }
 
     /**

@@ -425,8 +425,9 @@ final class TemplateScriptDataTest extends TestCase
             'the scope from the link state, and no filter' );
 
         // Given the filters, as the rows action gives them, the recordings are of them.
-        $rows = (array) ( new \OWA\Module\Domstream\Controller\ReportDomstreamsRows(
-            [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days', 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ] ] ) )->doAction();
+        $rows = new \OWA\Module\Domstream\Controller\ReportDomstreams( [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days' ] );
+        $rows->setReaderFilters( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ], 'metricFilters' => [] ] );
+        $rows = (array) $rows->doAction();
 
         $this->assertSame( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ], 'metricFilters' => [] ],
             $rows['domstreams_filters'] );

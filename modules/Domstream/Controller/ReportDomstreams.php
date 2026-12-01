@@ -25,6 +25,10 @@ namespace OWA\Module\Domstream\Controller;
  */
 class ReportDomstreams extends \OWA\Core\ReportController {
 
+    /** @var array{dimensionFilters: mixed, metricFilters: mixed} the reader's filters (setReaderFilters()) */
+    private $readerFilters = [ 'dimensionFilters' => [], 'metricFilters' => [] ];
+
+
     const PER_PAGE = 50;
 
     const SCOPE = 'session';
@@ -98,14 +102,26 @@ class ReportDomstreams extends \OWA\Core\ReportController {
     }
 
     /**
-     * The reader's filters. The page takes none from its URL; the rows
-     * action (ReportDomstreamsRows) takes them from its JSON body.
+     * The reader's filters: none on the page, which takes none from its URL;
+     * those domstream.recordingsRowsAjax gives (setReaderFilters()).
      *
      * @return array{dimensionFilters: mixed, metricFilters: mixed}
      */
     protected function readerFilters() {
 
-        return [ 'dimensionFilters' => [], 'metricFilters' => [] ];
+        return $this->readerFilters;
+    }
+
+    /**
+     * The reader's filters, as domstream.recordingsRowsAjax took them from its JSON body
+     * (Controller\Traits\ReportRows): checked there as every query's are.
+     *
+     * @param  array{dimensionFilters: mixed, metricFilters: mixed} $filters
+     * @return void
+     */
+    public function setReaderFilters( array $filters ) {
+
+        $this->readerFilters = $filters;
     }
 
     /**

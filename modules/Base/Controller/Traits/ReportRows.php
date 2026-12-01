@@ -9,8 +9,9 @@ use OWA\Module\Base\Classes\ResultSetManager;
  * the report's scope and the filters in its JSON body. No URL carries a
  * filter, and the report's page reads none.
  *
- * The report's own controller computes the rows, given the filters
- * (rowsController()), and its subview is rendered as the page renders it.
+ * The report's own controller computes the rows (rowsController()), given
+ * the filters (setReaderFilters()), and its subview is rendered as the page
+ * renders it.
  * Answers {data: {html, table}}: the report's body, to be put in place of
  * the page's `[data-ui="rows-report:body"]`, and the grid's rows.
  */
@@ -48,10 +49,10 @@ trait ReportRows {
     abstract protected static function reportParams();
 
     /**
-     * The report's controller, for these parameters and filters.
+     * The report's controller, for these parameters.
      *
      * @param  array<string, mixed> $params
-     * @return \OWA\Core\Controller
+     * @return \OWA\Module\Base\Controller\VisualizationFunnel|\OWA\Module\Domstream\Controller\ReportDomstreams
      */
     abstract protected function rowsController( array $params );
 
@@ -77,7 +78,13 @@ trait ReportRows {
             }
         }
 
-        $data = (array) $this->rowsController( $given )->doAction();
+        $report = $this->rowsController( array_diff_key( $given, ResultSetManager::FILTER_PARAMS ) );
+        $report->setReaderFilters( [
+            'dimensionFilters' => $given['dimensionFilters'] ?? [],
+            'metricFilters'    => $given['metricFilters'] ?? [],
+        ] );
+
+        $data = (array) $report->doAction();
 
         if ( empty( $data['subview'] ) ) {
 
