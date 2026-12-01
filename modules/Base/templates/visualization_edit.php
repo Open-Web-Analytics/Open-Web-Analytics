@@ -52,7 +52,7 @@ $owa_shownErrors = [ 'name' => true, 'dimensionFilters' => true ];
     <?php // The saved funnel opens on this Property, as a saved report does. ?>
     <input type="hidden" name="propertyId" value="<?php $view->out( $view->get( 'propertyId' ) );?>">
     <?php // The filter, written by the script from its pills. ?>
-    <input type="hidden" name="dimensionFilters" id="owa_funnelFilters"
+    <input type="hidden" name="dimensionFilters" id="owa_funnelFilterParts"
            value="<?php $view->out( (string) $view->dimensionFilters );?>">
 
     <div class="owa_editorHead">
