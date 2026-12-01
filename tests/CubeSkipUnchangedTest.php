@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/PropertyFixtures.php';
+require_once __DIR__ . '/CapturesLog.php';
 
 use OWA\Module\Base\Classes\Cube\Builder;
 use OWA\Module\Base\Classes\Cube\Cubes;
@@ -23,6 +24,8 @@ use OWA\Module\Base\Controller\CubeRebuildCli;
  */
 final class CubeSkipUnchangedTest extends TestCase
 {
+    use CapturesLog;
+
     const PROPERTY = 7785000000000001;
     const SITE     = 'cube-skip-fixture';
     const VISITOR  = 8897000000000001;
@@ -251,15 +254,30 @@ final class CubeSkipUnchangedTest extends TestCase
         $settled = $arrived + $this->session();
         $this->setBuiltAt($settled);
 
-        $this->build([]);
+        $log = $this->logDuring(fn () => $this->build([]));
 
         $this->assertSame($settled, $this->builtAt(), 'the routine run skipped it');
+        $this->assertStringContainsString('1 unchanged since their last build', $log);
 
         $this->seedRaw();
         $this->build([]);
 
         $this->assertNotSame($settled, $this->builtAt(), 'a new arrival makes the next run rebuild it');
         $this->assertSame(2, $this->cubeRows(), 'and the new row is in the cube');
+    }
+
+    /**
+     * A partition with nothing in raw and nothing built is skipped as having
+     * no data -- what a first build says of its empty years -- not as
+     * unchanged since a build it never had.
+     */
+    public function testAnEmptyPartitionIsSkippedAsHavingNoData(): void
+    {
+        $yesterday = date('Ymd', strtotime('-1 day'));
+        $log       = $this->logDuring(fn () => $this->build(['from' => $yesterday, 'to' => $yesterday]));
+
+        $this->assertStringContainsString('0 partitions across 1 cube rebuilt. Skipped: 1 with no data.', $log);
+        $this->assertStringNotContainsString('unchanged since their last build', $log);
     }
 
     /** A range an operator names is built as named, current or not. */
