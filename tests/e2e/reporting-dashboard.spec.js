@@ -1348,8 +1348,15 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
         expect((await link.boundingBox()).y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
 
         // The same query from the first row, one more row, the sort kept.
-        const asked = page.waitForRequest((r) => isReportQuery(r) && queryOf(r).resultsPerPage === '2'
-            && queryOf(r).page === '1' && /^pageViews-/.test(queryOf(r).sort || ''));
+        const asked = page.waitForRequest((r) => {
+            if (!isReportQuery(r)) {
+                return false;
+            }
+            const q = queryOf(r);
+            const first = (q.sort || [])[0] || {};
+            return String(q.resultsPerPage) === '2' && String(q.page) === '1'
+                && first.name === 'pageViews' && first.descending === true;
+        });
         await more.focus();
         await page.keyboard.press('Enter');
         await asked;
