@@ -69,6 +69,9 @@ final class CubeSkipUnchangedTest extends TestCase
         if (!Cubes::create(self::PROPERTY)) {
             throw new \RuntimeException('creating the fixture cube failed');
         }
+
+        // Yesterday has a day partition on any date, the 1st of a month too.
+        owa_test_daily_partitions(Cubes::tableFor(self::PROPERTY), (int) date('Ymd', strtotime('-1 day')));
     }
 
     public static function tearDownAfterClass(): void

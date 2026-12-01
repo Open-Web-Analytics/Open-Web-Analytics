@@ -75,6 +75,10 @@ final class CubeWindowSpanSessionsTest extends TestCase
             throw new \RuntimeException('creating the fixture cube failed');
         }
 
+        // The span three days back is a day partition on any date, early in a
+        // month too.
+        owa_test_daily_partitions(Cubes::tableFor(self::PROPERTY), (int) date('Ymd', strtotime('-3 days')));
+
         self::$seeded = true;
     }
 
