@@ -1,12 +1,4 @@
 {
-    "aggregates": {
-        "type": "object",
-        "description": "The totals over every row: metric name => cell."
-    },
-    "resultsRows": {
-        "type": "list",
-        "description": "The rows of this page, each name => cell. Empty without dimensions."
-    },
     "page": {
         "type": "integer",
         "description": "This page, from 1: rows (page - 1) * resultsPerPage + 1 to page * resultsPerPage."
@@ -26,6 +18,14 @@
     "totalCapped": {
         "type": "boolean",
         "description": "true when the count stopped ten pages past this one, and totalRows is a lower bound."
+    },
+    "aggregates": {
+        "type": "object",
+        "description": "The totals over every row: metric name => cell."
+    },
+    "resultsRows": {
+        "type": "list",
+        "description": "The rows of this page, each name => cell. Empty without dimensions."
     },
     "query": {
         "type": "object|null",

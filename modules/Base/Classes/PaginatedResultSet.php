@@ -26,13 +26,13 @@ class PaginatedResultSet implements \JsonSerializable {
      * reader meets them.
      */
     const FIELDS = [
-        'aggregates'        => [ 'type' => 'object', 'description' => 'The totals over every row: metric name => cell.' ],
-        'resultsRows'       => [ 'type' => 'list', 'description' => 'The rows of this page, each name => cell. Empty without dimensions.' ],
         'page'              => [ 'type' => 'integer', 'description' => 'This page, from 1: rows (page - 1) * resultsPerPage + 1 to page * resultsPerPage.' ],
         'resultsPerPage'    => [ 'type' => 'integer|null', 'description' => 'Rows a page. null when the result set is not paged.' ],
         'more'              => [ 'type' => 'boolean|null', 'description' => 'true when a row exists past this page.' ],
         'totalRows'         => [ 'type' => 'integer|null', 'description' => 'The rows of the result, counted up to ten pages past this one. null when the result set is not paged.' ],
         'totalCapped'       => [ 'type' => 'boolean', 'description' => 'true when the count stopped ten pages past this one, and totalRows is a lower bound.' ],
+        'aggregates'        => [ 'type' => 'object', 'description' => 'The totals over every row: metric name => cell.' ],
+        'resultsRows'       => [ 'type' => 'list', 'description' => 'The rows of this page, each name => cell. Empty without dimensions.' ],
         'query'             => [ 'type' => 'object|null', 'description' => 'The request as it was taken, the defaults filled: its parameters, with page and resultsPerPage. Post it again with another page for that page.' ],
         'timePeriod'        => [ 'type' => 'object|null', 'description' => 'period, startDate, endDate, startTime, endTime, label, currentHour, axisEndDate.' ],
         'labels'            => [ 'type' => 'object|null', 'description' => 'Name => label for each metric and dimension of the query, rows or none.' ],

@@ -28,7 +28,7 @@ OWA.resultSet = function( attributes ) {
 
 /** The response's fields, as PaginatedResultSet::FIELDS declares them (tests/fixtures/result_set_contract.json). */
 OWA.resultSet.FIELDS = [
-    'aggregates', 'resultsRows', 'page', 'resultsPerPage', 'more', 'totalRows', 'totalCapped', 'query',
+    'page', 'resultsPerPage', 'more', 'totalRows', 'totalCapped', 'aggregates', 'resultsRows', 'query',
     'timePeriod', 'labels', 'compare', 'asOf', 'currencyExponent', 'relatedDimensions', 'relatedMetrics',
     'notReady', 'unavailable', 'errors', 'request_errors', 'guid'
 ];

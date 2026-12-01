@@ -185,7 +185,8 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
          * labels, which name the request's dimensions -- so an EMPTY result
          * set contains every one of them, and asserting on them passes whether
          * or not a single click was found. The total is the response's first
-         * field (PaginatedResultSet::FIELDS), so a prefix of the body holds it.
+         * field group, before the rows (PaginatedResultSet::FIELDS), so a prefix of the
+         * body holds it, and totalRows with it.
          */
         const body = String(call.body);
 
@@ -218,9 +219,14 @@ test.describe('overlays fetch cross-origin @selfhost-only', () => {
             'the overlay fixture no longer reports how many distinct points it seeded'
         ).toBeGreaterThan(0);
 
-        expect(Number(total[1]),
+        // The grouped rows, counted apart from the page (PaginatedResultSet::FIELDS totalRows).
+        const rows = body.match(/"totalRows"\s*:\s*(\d+)/);
+
+        expect(rows, `the response carried no totalRows\n${failure}`).not.toBeNull();
+
+        expect(Number(rows[1]),
             `the heatmap returned a row per CLICK rather than per POINT, so the points carry `
-            + `no weight -- ${fx.clicks} clicks came back as ${total[1]} rows and should have `
+            + `no weight -- ${fx.clicks} clicks came back as ${rows[1]} rows and should have `
             + `come back as ${fx.click_points}\n${failure}`
         ).toBe(fx.click_points);
 
