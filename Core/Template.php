@@ -254,7 +254,7 @@ class Template extends TemplateEngine {
 
 
     /**
-     * A page of OWA's documentation: DOCS_URL/<page>, such as v2-Home.
+     * A page of OWA's documentation: DOCS_URL/<page>, such as Home.
      *
      * @param  string $page the wiki page's name
      * @return string

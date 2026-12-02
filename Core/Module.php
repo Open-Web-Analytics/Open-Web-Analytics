@@ -1010,7 +1010,7 @@ abstract class Module {
      * install() runs it. So do cmd=core-install on an installed system and
      * the upgrade cycle (tests/tools/upgrade_cycle.php), before the pending
      * updates: an update gives the same result when the tables this creates
-     * were there before it ran (v2-Schema-Updater).
+     * were there before it ran (Schema-Updater).
      *
      * createTable() is CREATE TABLE IF NOT EXISTS and returns true either way,
      * so whether a table was there is asked first.

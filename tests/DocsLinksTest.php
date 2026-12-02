@@ -7,8 +7,8 @@ require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
  * Every documentation link goes through Template::makeWikiLink(), which puts
- * the page after Template::DOCS_URL, and names a 2.0 page: v2-*, or
- * Upgrading-from-1.x.
+ * the page after Template::DOCS_URL, and names a 2.0 page by its plain name:
+ * never a v1- or v2- page, which the wiki uses only for an archived release.
  */
 final class DocsLinksTest extends TestCase
 {
@@ -38,7 +38,7 @@ final class DocsLinksTest extends TestCase
         $template = (new ReflectionClass(Template::class))->newInstanceWithoutConstructor();
 
         $this->assertSame('https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki', Template::DOCS_URL);
-        $this->assertSame(Template::DOCS_URL . '/v2-Home', $template->makeWikiLink('v2-Home'));
+        $this->assertSame(Template::DOCS_URL . '/Home', $template->makeWikiLink('Home'));
         $this->assertSame(Template::DOCS_URL . '/Upgrading-from-1.x', $template->makeWikiLink('Upgrading-from-1.x'));
     }
 
@@ -60,14 +60,14 @@ final class DocsLinksTest extends TestCase
                 $arg = trim($arg);
                 $this->assertMatchesRegularExpression("/^'[^']+'$/", $arg, "$path passes makeWikiLink() something other than a page name");
                 $page = trim($arg, "'");
-                $this->assertTrue(strpos($page, 'v2-') === 0 || $page === 'Upgrading-from-1.x', "$path links to $page");
+                $this->assertDoesNotMatchRegularExpression('/^v[0-9]+-/', $page, "$path links to $page");
                 $pages[$path][] = $page;
             }
         }
 
-        $this->assertSame(['v2-Home'], $pages['modules/Base/templates/header.php'] ?? null);
-        $this->assertSame(['v2-Installation'], $pages['modules/Base/templates/install_start.php'] ?? null);
-        $this->assertSame(['v2-Javascript-Tracker'], $pages['modules/Base/templates/sites_invocation.php'] ?? null);
+        $this->assertSame(['Home'], $pages['modules/Base/templates/header.php'] ?? null);
+        $this->assertSame(['Installation'], $pages['modules/Base/templates/install_start.php'] ?? null);
+        $this->assertSame(['Javascript-Tracker'], $pages['modules/Base/templates/sites_invocation.php'] ?? null);
     }
 
     /** No documentation URL is written out but Template::DOCS_URL. */
