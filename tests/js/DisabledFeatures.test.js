@@ -120,8 +120,8 @@ describe('the features the tracker starts by itself', () => {
         expect(s.trackClicks).not.toHaveBeenCalled();
     });
 
-    test('the option defaults are defaults.json, which the Profile settings read too', () => {
-        const DEFAULTS = require('../../modules/Base/src/tracker/defaults.json');
+    test('the option defaults are tracker_defaults.json, which the Profile settings read too', () => {
+        const DEFAULTS = require('../../modules/Base/config/tracker_defaults.json');
         const q = new CommandQueue();
         q.push(['setSiteId', 'abc123']);
 

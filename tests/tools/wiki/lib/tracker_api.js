@@ -264,7 +264,7 @@ function blocksIn( src ) {
 }
 
 /**
- * A default the tracker takes from defaults.json (`DEFAULTS.name.slice()`) is
+ * A default the tracker takes from tracker_defaults.json (`DEFAULTS.name.slice()`) is
  * that file's value; any other is the literal as written.
  */
 function sharedDefault( value ) {
@@ -275,7 +275,7 @@ function sharedDefault( value ) {
         return value;
     }
 
-    const defaults = JSON.parse( fs.readFileSync( path.join( ROOT, 'modules/Base/src/tracker/defaults.json' ), 'utf8' ) );
+    const defaults = JSON.parse( fs.readFileSync( path.join( ROOT, 'modules/Base/config/tracker_defaults.json' ), 'utf8' ) );
 
     return JSON.stringify( defaults[ m[1] ] ).replace( /,/g, ', ' );
 }

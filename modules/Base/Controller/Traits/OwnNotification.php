@@ -17,6 +17,7 @@ trait OwnNotification {
 
         // Any signed-in user (NotificationsAjax).
         $this->setRequiredCapability( 'view_site_list' );
+        $this->setSignInRequired();
 
         parent::__construct( $params );
     }

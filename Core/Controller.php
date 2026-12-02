@@ -85,6 +85,17 @@ class Controller extends \OWA\Core\Base {
     public $is_nonce_required = false;
 
     /**
+     * Whether only a signed-in user may use this controller, even when the
+     * everyone role holds its capability. See setSignInRequired().
+     *
+     * @var bool
+     */
+    protected $is_sign_in_required = false;
+
+    /** What a REST 401 answers in WWW-Authenticate (setResponseStatus()). */
+    const WWW_AUTHENTICATE = 'Bearer realm="OWA"';
+
+    /**
      * The authentication methods this controller declares, or null for its
      * class's default. See setAuthMethods() and acceptedAuthMethods().
      *
@@ -653,12 +664,22 @@ class Controller extends \OWA\Core\Base {
      * @return bool
      */
     protected function checkCapabilityAndAuthenticateUser($capability) {
-        $needs_user = ! empty( $capability ) && ! \OWA\Core\CoreAPI::isEveryoneCapable( $capability );
+        $needs_user = $this->is_sign_in_required
+            || ( ! empty( $capability ) && ! \OWA\Core\CoreAPI::isEveryoneCapable( $capability ) );
 
         $carries_session = \OWA\Core\Auth::requestTakes( 'cookies' )
             && \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p');
 
-        if ( $needs_user || $carries_session ) {
+        /*
+         * A REST request that carries a credential -- an application
+         * password, or the refused legacy API key or signature -- is judged
+         * on it, on a route the everyone role may use too: one that does not
+         * hold is answered 401, never served as everyone.
+         */
+        $carries_credential = \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST )
+            && ( \OWA\Core\Auth::carriesLegacyApiKey() || \OWA\Core\Auth::get_instance()->carriesAppPassword() );
+
+        if ( $needs_user || $carries_session || $carries_credential ) {
             /* PERFORM AUTHENTICATION */
             $auth = \OWA\Core\Auth::get_instance();
             if (!\OWA\Core\CoreAPI::isCurrentUserAuthenticated()) {
@@ -672,7 +693,7 @@ class Controller extends \OWA\Core\Base {
                      * loop. The cookie is cleared and the request goes on signed
                      * out.
                      */
-                    if ( ! $needs_user ) {
+                    if ( ! $needs_user && ! $carries_credential ) {
                         if ( ! $auth->refusedLegacyApiKey() ) {
                             $auth->deleteCredentials();
                         }
@@ -699,6 +720,13 @@ class Controller extends \OWA\Core\Base {
             }
 
             $currentUser = \OWA\Core\CoreAPI::getCurrentUser();
+
+            // Signed in as no account: the anonymous everyone role.
+            if ( $this->is_sign_in_required && $currentUser->isAnonymousUser() ) {
+                $this->notAuthenticatedAction();
+                return false;
+            }
+
             if ( ! $this->isCurrentUserCapable( $currentUser ) ) {
                 \OWA\Core\CoreAPI::debug('User does not have capability required by this controller.');
                 $this->authenticatedButNotCapableAction();
@@ -979,7 +1007,7 @@ class Controller extends \OWA\Core\Base {
      */
     protected function restResponse( $status, $key = '' ) {
 
-        \OWA\Core\Response::current()->setStatus( $status );
+        self::setResponseStatus( $status );
         $this->setView( 'base.restApi' );
 
         if ( $key !== '' ) {
@@ -1317,7 +1345,7 @@ class Controller extends \OWA\Core\Base {
             $this->set('error_msg', ['headline' => \OWA\Core\CoreAPI::t( 'Not authenticated.' ), 'msg' => $auth->refusedLegacyApiKey()
                 ? self::legacyApiKeyMessage()
                 : ( $auth->carriesAppPassword() ? self::refusedAppPasswordMessage() : self::notAuthenticatedMessage() )] );
-            \OWA\Core\Response::current()->setStatus(401);
+            self::setResponseStatus( 401 );
         } else {
             $this->setRedirectAction('base.loginForm');
 
@@ -1392,6 +1420,23 @@ class Controller extends \OWA\Core\Base {
     }
 
     /**
+     * The response's status. A REST 401 carries WWW-Authenticate: a client
+     * tells a 2.0 server by it, as 1.x never sends it.
+     *
+     * @param  int $status
+     * @return void
+     */
+    public static function setResponseStatus( $status ) {
+
+        $response = \OWA\Core\Response::current()->setStatus( (int) $status );
+
+        if ( (int) $status === 401 && \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            $response->setHeader( 'WWW-Authenticate', self::WWW_AUTHENTICATE );
+        }
+    }
+
+    /**
      * Sets nonce flag for the controller.
      *
      * @return void
@@ -1399,6 +1444,19 @@ class Controller extends \OWA\Core\Base {
     public function setNonceRequired() {
 
         $this->is_nonce_required = true;
+    }
+
+    /**
+     * Only a signed-in user may use this controller: a visitor who is not
+     * signed in is sent to the login form (notAuthenticatedAction()), even
+     * when the everyone role holds the required capability. For screens about
+     * the user's own account.
+     *
+     * @return void
+     */
+    public function setSignInRequired() {
+
+        $this->is_sign_in_required = true;
     }
 
     /**

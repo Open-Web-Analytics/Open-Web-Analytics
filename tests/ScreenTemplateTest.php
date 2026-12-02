@@ -93,6 +93,8 @@ final class ScreenTemplateTest extends TestCase
 
         $user = \OWA\Core\CoreAPI::getCurrentUser();
         $user->setRole( 'admin' );
+        // An account: the own-account screens refuse a user without one.
+        $user->setUserData( 'user_id', 'owatest-screens-admin' );
         $user->setAuthStatus( true );
     }
 

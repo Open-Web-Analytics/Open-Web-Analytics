@@ -16,12 +16,15 @@ class MyProfile extends \OWA\Core\AdminController {
 
         /*
          * view_site_list is what every signed-in role carries -- admin,
-         * analyst and viewer -- and nothing else does. Editing your own account
-         * is not an administrative act, so gating this on edit_users or
-         * edit_settings would leave most users with no way to change their own
-         * name.
+         * analyst and viewer. Editing your own account is not an
+         * administrative act, so gating this on edit_users or edit_settings
+         * would leave most users with no way to change their own name.
+         *
+         * An install may grant view_site_list to the anonymous everyone role
+         * (OWA_ROLE_CAPABILITIES), so signing in is required as well.
          */
         $this->setRequiredCapability( 'view_site_list' );
+        $this->setSignInRequired();
 
         parent::__construct( $params );
     }
