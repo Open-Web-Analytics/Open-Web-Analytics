@@ -1,7 +1,7 @@
 <?php
 
 use OWA\Core\Params;
-use OWA\Module\Base\Classes\ConstraintParts;
+use OWA\Module\Base\Classes\FilterParts;
 use OWA\Module\Base\Classes\ResultSetManager;
 use PHPUnit\Framework\TestCase;
 
@@ -123,11 +123,11 @@ final class QueryShapeTest extends TestCase
     {
         $part = [ [ 'dimension' => 'pagePath', 'fromParam' => 'pagePath' ] ];
 
-        $this->assertSame( [], ConstraintParts::problems( $part, 'dimension', true ) );
+        $this->assertSame( [], FilterParts::problems( $part, 'dimension', true ) );
         $this->assertSame( [ 'The filter on pagePath has a value and a parameter; give one.' ],
-            ConstraintParts::problems( [ $part[0] + [ 'value' => '/a' ] ], 'dimension', true ) );
+            FilterParts::problems( [ $part[0] + [ 'value' => '/a' ] ], 'dimension', true ) );
         $this->assertSame( [ 'The filter on pagePath has no value.' ],
-            ConstraintParts::problems( [ [ 'dimension' => 'pagePath', 'fromParam' => '' ] ], 'dimension', true ) );
+            FilterParts::problems( [ [ 'dimension' => 'pagePath', 'fromParam' => '' ] ], 'dimension', true ) );
     }
 
     /** A declaration of a list of filters or names says which kind. */

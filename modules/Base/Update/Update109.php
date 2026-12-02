@@ -6,7 +6,7 @@ namespace OWA\Module\Base\Update;
  *
  * A filter in a saved definition was a constraints string, `name<op>value`
  * clauses joined by commas. It is now a list of parts
- * (Classes\ConstraintParts), as the shipped reports write it:
+ * (Classes\FilterParts), as the shipped reports write it:
  *
  *   "sessionMedium==referral,pageTitle=@tent,attributedAd!=(not set)"
  *     -> [ { dimension: sessionMedium, value: referral },
@@ -434,9 +434,9 @@ class Update109 extends \OWA\Core\Update {
             $part     = (array) $part;
             $operator = isset( $part['operator'] ) ? (string) $part['operator'] : '==';
 
-            if ( isset( \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $operator ] ) ) {
+            if ( isset( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS[ $operator ] ) ) {
 
-                $out[] = \OWA\Module\Base\Classes\ConstraintParts::nameOf( $part ) . \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS[ $operator ];
+                $out[] = \OWA\Module\Base\Classes\FilterParts::nameOf( $part ) . \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS[ $operator ];
                 continue;
             }
 
@@ -450,7 +450,7 @@ class Update109 extends \OWA\Core\Update {
                 $value = isset( $part['value'] ) ? $part['value'] : '';
             }
 
-            $out[] = \OWA\Module\Base\Classes\ConstraintParts::nameOf( $part ) . $operator . self::escape( (string) $value );
+            $out[] = \OWA\Module\Base\Classes\FilterParts::nameOf( $part ) . $operator . self::escape( (string) $value );
         }
 
         return implode( ',', $out );
@@ -486,7 +486,7 @@ class Update109 extends \OWA\Core\Update {
             }
 
             $part = [ 'dimension' => trim( $c['name'] ) ];
-            $test = array_search( $c['operator'] . trim( $c['value'] ), \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS, true );
+            $test = array_search( $c['operator'] . trim( $c['value'] ), \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS, true );
 
             if ( $test !== false ) {
 
@@ -513,7 +513,7 @@ class Update109 extends \OWA\Core\Update {
      * operator follows a name.
      *
      * At the first operator, in the order of ResultSetManager::
-     * CONSTRAINT_OPERATORS, found after the clause's first character; the
+     * FILTER_OPERATORS, found after the clause's first character; the
      * value may hold one too. The value has escape()'s escapes read
      * back. The name and the value are as written.
      *
@@ -524,7 +524,7 @@ class Update109 extends \OWA\Core\Update {
 
         $clause = (string) $clause;
 
-        foreach ( array_keys( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS ) as $operator ) {
+        foreach ( array_keys( \OWA\Module\Base\Classes\ResultSetManager::FILTER_OPERATORS ) as $operator ) {
 
             if ( strpos( $clause, $operator ) ) {
 

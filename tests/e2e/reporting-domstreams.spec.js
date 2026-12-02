@@ -38,7 +38,7 @@ async function openDomstreams(page, filters, extra = '') {
 
     if (filters && filters.length) {
         await requeriedBy(page, () => page.evaluate(
-            (parts) => window.OWA.items.domstreamConstraints.apply(parts), filters));
+            (parts) => window.OWA.items.domstreamFilters.apply(parts), filters));
     }
 }
 
@@ -173,10 +173,10 @@ test.describe('reporting: domstreams', () => {
         });
 
         /**
-         * A refused constraint SAYS SO. An empty list with no explanation reads
+         * A refused filter SAYS SO. An empty list with no explanation reads
          * as "nothing was recorded", which is a different claim.
          */
-        test('says so when the constraint names nothing real', async ({ page }) => {
+        test('says so when the filter names nothing real', async ({ page }) => {
             await openDomstreams(page, [{ dimension: 'notADimension', value: 'x' }]);
 
             await expect(page.locator('.notice')).toContainText('notADimension');

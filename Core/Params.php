@@ -33,7 +33,7 @@ namespace OWA\Core;
  * class, as ResultSetManager's setters check them (QUERY_PARAMS): `names`, a
  * list of metric or dimension names, and `sorts`, a list of { name,
  * descending } (Classes\QueryParts); `filters`, a list of filter parts of
- * one kind (Classes\ConstraintParts::problems()). None is read from a query
+ * one kind (Classes\FilterParts::problems()). None is read from a query
  * string: each takes a JSON body's value.
  *
  * Each type is checked with Core\Validation classes (validators()). A
@@ -96,7 +96,7 @@ class Params {
             }
 
             if ( in_array( $d['type'] ?? null, [ 'filters', 'names' ], true )
-                 && ! isset( \OWA\Module\Base\Classes\ConstraintParts::KEYS[ $d['kind'] ?? '' ] ) ) {
+                 && ! isset( \OWA\Module\Base\Classes\FilterParts::KEYS[ $d['kind'] ?? '' ] ) ) {
 
                 throw new \LogicException( sprintf( 'Parameter %s: %s declare a kind, dimension or metric.', $key, $d['type'] ) );
             }
@@ -435,7 +435,7 @@ class Params {
 
             case 'filters':
 
-                return \OWA\Module\Base\Classes\ConstraintParts::problems( $value, (string) $d['kind'] );
+                return \OWA\Module\Base\Classes\FilterParts::problems( $value, (string) $d['kind'] );
 
             case 'names':
 

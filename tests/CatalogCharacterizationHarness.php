@@ -306,7 +306,7 @@ final class CatalogCharacterizationHarness
      * so changing the registry's shape changes what it sees without any
      * accessor being involved. A shape change can halve its answer while every
      * unit test and both accessors stay byte-identical, and the reports it
-     * breaks fail by dropping constraints, silently.
+     * breaks fail by dropping filters, silently.
      *
      * @return array<string,array<string,array<int,string>>>
      */

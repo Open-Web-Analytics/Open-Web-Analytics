@@ -14,7 +14,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * widened with `OR col IS NULL`, which would keep every row "is set" is asked
  * to drop.
  */
-final class EmptyTestConstraintTest extends TestCase
+final class EmptyTestFilterTest extends TestCase
 {
     private function clause( $operator, $name = 'campaign', $type = 'WHERE' )
     {
@@ -53,7 +53,7 @@ final class EmptyTestConstraintTest extends TestCase
 
     public function testARangeValueIsNotTheEmptyTest(): void
     {
-        // Every report's date range is a BETWEEN constraint holding an array;
+        // Every report's date range is a BETWEEN filter holding an array;
         // casting it to a string raised "Array to string conversion".
         $this->assertSame( '', ResultSetManager::emptyTestFor( [
             'name' => 'yyyymmdd', 'operator' => 'BETWEEN',
@@ -105,7 +105,7 @@ final class EmptyTestConstraintTest extends TestCase
         }
 
         $rsm = new ResultSetManager;
-        $rsm->applyConstraint( [ 'name' => 'sessions', 'operator' => '!=', 'value' => '(not set)' ],
+        $rsm->applyFilter( [ 'name' => 'sessions', 'operator' => '!=', 'value' => '(not set)' ],
             \OWA\Core\CoreAPI::dbSingleton() );
 
         $p = new \ReflectionProperty( $rsm, 'errors' );

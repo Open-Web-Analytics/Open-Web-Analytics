@@ -49,7 +49,7 @@ foreach ( $owa_steps as $owa_s ) {
         /*
          * The segment: WHICH people the funnel is drawn for, as filter pills.
          * The choices come from the reporting stack (ReportSegment::options()),
-         * so the funnel offers exactly the constraints every other report
+         * so the funnel offers exactly the filters every other report
          * accepts.
          */
     ?>
@@ -196,7 +196,7 @@ foreach ( $owa_steps as $owa_s ) {
         'reportId'    => \OWA\Module\Base\Controller\Report::CUSTOM_PREFIX . $view->get( 'visualization_id' ),
         'funnelScope' => (string) $owa_scope,
     ] ),
-    'filter'   => [ 'ids' => 'funnel', 'item' => 'funnelConstraints' ]
+    'filter'   => [ 'ids' => 'funnel', 'item' => 'funnelFilters' ]
         + (array) $view->get( 'funnel_filter' ),
     'reloadOn' => [
         [ 'input' => 'funnel-scope-visitor', 'params' => [ 'owa_funnelScope' => 'visitor' ] ],

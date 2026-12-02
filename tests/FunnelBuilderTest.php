@@ -241,8 +241,8 @@ final class FunnelBuilderTest extends TestCase
             \OWA\Core\Strings::useTranslations( null );
         }
 
-        $operators = array_keys( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS );
-        $this->assertSame( [], array_diff( $operators, array_keys( \OWA\Module\Base\Classes\CustomReports::CONSTRAINT_WORDS ) ),
+        $operators = array_keys( \OWA\Module\Base\Classes\ResultSetManager::FILTER_OPERATORS );
+        $this->assertSame( [], array_diff( $operators, array_keys( \OWA\Module\Base\Classes\CustomReports::FILTER_WORDS ) ),
             'an operator the parser reads with no words' );
     }
 }

@@ -18,7 +18,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  * of rows is never a count of sessions.
  *
  * NO TWO ROWS OF A GRID ALIKE, and the largest is never first alphabetically
- * or last, so a wrong grouping, sort or constraint cannot pass by coincidence.
+ * or last, so a wrong grouping, sort or filter cannot pass by coincidence.
  * Where a report reads one of two similar columns (the attributed channel or
  * the session's own, the first channel or the attributed one), the fixture
  * gives them different values.

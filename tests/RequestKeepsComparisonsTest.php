@@ -5,11 +5,11 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
- * A request's constraints reach the controller with their comparisons.
+ * A request value reaches the controller with its comparisons.
  *
  * Request values have markup stripped. A < that starts no tag is not markup,
- * so pageViews<5 and pageViews<=5 arrive as sent, from a report URL and over
- * REST alike; a tag in the same value is still removed.
+ * so x<5 and y<=1 arrive as sent, from a report URL and over REST alike; a
+ * tag in the same value is still removed.
  */
 final class RequestKeepsComparisonsTest extends TestCase
 {
@@ -44,21 +44,21 @@ final class RequestKeepsComparisonsTest extends TestCase
         \OWA\Core\CoreAPI::setSetting( 'base', 'tracking_mode', $this->trackingMode );
     }
 
-    public function testLessThanConstraintsArriveAsSent(): void
+    public function testComparisonsInAValueArriveAsSent(): void
     {
-        $_GET = [ 'do' => 'base.report', 'constraints' => 'pageViews<5,bounces<=1' ];
+        $_GET = [ 'do' => 'base.report', 'note' => 'x<5 and y<=1 and z==2' ];
 
         $r = new \OWA\Core\RequestContainer();
 
-        $this->assertSame( 'pageViews<5,bounces<=1', $r->getParam( 'constraints' ) );
+        $this->assertSame( 'x<5 and y<=1 and z==2', $r->getParam( 'note' ) );
     }
 
-    public function testATagInAConstraintIsStillStripped(): void
+    public function testATagBesideAComparisonIsStillStripped(): void
     {
-        $_GET = [ 'do' => 'base.report', 'constraints' => 'pageTitle==a<script>b' ];
+        $_GET = [ 'do' => 'base.report', 'note' => 'a == b<script>c' ];
 
         $r = new \OWA\Core\RequestContainer();
 
-        $this->assertSame( 'pageTitle==ab', $r->getParam( 'constraints' ) );
+        $this->assertSame( 'a == bc', $r->getParam( 'note' ) );
     }
 }

@@ -36,8 +36,8 @@ class GoalEventDefinition extends \OWA\Core\Entity {
      * this page", "contains", or anything numeric at all.
      *
      * Named rather than symbolic (== and =@ in the report builder's
-     * constraints) because these are stored and read back by a UI, where a name
-     * survives being looked at. The LABELS match the constraint builder's, so
+     * filters) because these are stored and read back by a UI, where a name
+     * survives being looked at. The LABELS match the filter builder's, so
      * the same comparison reads the same wherever it appears.
      */
     const MATCH_EXACT    = 'exact';

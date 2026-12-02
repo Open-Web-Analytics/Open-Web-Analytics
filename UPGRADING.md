@@ -359,6 +359,22 @@ For module authors:
   | `Params::listValue()` | none: a list is taken from a JSON body as it is |
   | `OWA.dataGrid.parseConstraints()`, `formatConstraints()`, `parseClause()`, `constraintValue()`, `readConstraintValue()`, `operators()` | `OWA.reportQuery.filters()`, `withFilters()` |
   | `OWA.filterPills.parse()`, `stringify()`, `split()`, and a pill set's `set()` and `get()` | `setParts()`, `getParts()`, `partsOf()`, `byKind()` |
+- Renamed from constraint to filter, with nothing else changed:
+
+  | Was | Is |
+  |---|---|
+  | `OWA\Module\Base\Classes\ConstraintParts` | `FilterParts` |
+  | `ResultSetManager::CONSTRAINT_OPERATORS`, `$constraint_operators` | `FILTER_OPERATORS`, `$filter_operators` |
+  | `ResultSetManager::setConstraint()` | `addFilter()` |
+  | `ResultSetManager::getConstraint()`, `getConstraints()` | `getFilter()`, `getFilters()` |
+  | `ResultSetManager::applyConstraint()`, `applyConstraints()` | `applyFilter()`, `applyFilters()` |
+  | `ResultSetManager::booleanConstraint()`, `metricConstraints()` | `booleanFilter()`, `metricFilters()` |
+  | `ResultSetManager::getDimensionsFromConstraints()`, `getMetricNamesFromConstraints()` | `getDimensionsFromFilters()`, `getMetricNamesFromFilters()` |
+  | `ConfiguredReport::constraintParams()` | `filterParams()` |
+  | `CustomReports::CONSTRAINT_WORDS` | `FILTER_WORDS` |
+  | The page setting `constraint_empty_tests` | `filter_empty_tests` |
+  | A grid's `constraint_change` event, `OWA.dataGrid` `constraints()`, an explorer's `changeConstraints()` | `filter_change`, `filters()`, `changeFilters()` |
+  | The classes `constraintList`, `constraintRow`, `constraintDimensionPicker`, `constraintOperatorPicker`, `constraintValueField`, `constraintAddButton`, `constraintRemoveButton` | `filterList`, `filterRow`, `filterDimensionPicker`, `filterOperatorPicker`, `filterValueField`, `filterAddButton`, `filterRemoveButton` |
 
 ### A result set answers with its declared fields
 

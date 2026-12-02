@@ -548,7 +548,7 @@ test.describe('custom reports', () => {
         test('a filter started and not added stops Apply', async ({ page }) => {
 
             await openBuilder(page);
-            await page.fill('#customReportName', reportName('Constraint'));
+            await page.fill('#customReportName', reportName('Filter'));
 
             await startWidget(page, 'grid');
             await chooseField(page, 'dlgMetrics', 'pageViews');
@@ -1050,7 +1050,7 @@ test.describe('custom reports', () => {
          * reached the database rather than what the form is holding.
          */
         test('a filter survives a save and reopens as a pill', async ({ page }) => {
-            const name = reportName('constraint-rows');
+            const name = reportName('filter-rows');
 
             await openBuilder(page);
             await page.fill('#customReportName', name);
@@ -1088,7 +1088,7 @@ test.describe('custom reports', () => {
             await expect(page.locator('.owa_builderBlockSummary').first())
                 .toContainText('filtered:');
 
-            // A pill's X removes it, and Apply stores no constraint.
+            // A pill's X removes it, and Apply stores no filter.
             await pill.locator('.owa_filterPillRemove').click();
             await expect(pill).toHaveCount(0);
             await dialogSave(page).click();
@@ -1998,7 +1998,7 @@ test.describe('custom reports', () => {
         /**
          * The row-link destinations are per dimension, and derived.
          *
-         * A detail report declares the constraint it is read under, so a card
+         * A detail report declares the filter it is read under, so a card
          * grouped by pagePath is offered the reports that read a pagePath and
          * nothing else -- offering "Browser Detail" would build a link to a
          * report that answers 400 for a parameter it never gets.
@@ -2024,7 +2024,7 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * The link BELOW the widget follows the same rule, minus the constraint.
+         * The link BELOW the widget follows the same rule, minus the filter.
          *
          * Scoped to the dimension the same way -- a card of top pages leads to
          * the full Top Pages report -- but the destination must read no value,

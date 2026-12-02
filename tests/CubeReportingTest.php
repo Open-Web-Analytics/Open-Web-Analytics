@@ -562,7 +562,7 @@ final class CubeReportingTest extends TestCase
      * The two names the ENGINE requires do resolve against the cube, because
      * without them it refuses every cube query.
      */
-    public function testTheCubeCarriesTheDimensionsEveryQueryConstrainsOn(): void
+    public function testTheCubeCarriesTheDimensionsEveryQueryFiltersOn(): void
     {
         $registry = \OWA\Core\CoreAPI::serviceSingleton();
 

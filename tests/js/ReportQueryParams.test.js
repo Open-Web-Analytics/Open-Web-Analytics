@@ -42,7 +42,7 @@ const QUERY = {
 
 beforeEach( () => {
     OWA.setSetting( 'metric_names', [ 'visits', 'pageViews' ] );
-    OWA.setSetting( 'constraint_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' } );
+    OWA.setSetting( 'filter_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' } );
 } );
 
 /** QUERY with these set and those removed. */
@@ -59,7 +59,7 @@ afterEach( () => jest.restoreAllMocks() );
 describe( 'a value read from a result set\'s query', () => {
 
     test( 'the filters are read as the query gave them, + % , and all', () => {
-        expect( OWA.dataGrid.prototype.constraints( { query: QUERY } ) ).toEqual( [
+        expect( OWA.dataGrid.prototype.filters( { query: QUERY } ) ).toEqual( [
             { name: 'medium', operator: '==', value: 'referral' },
             { name: 'pageUrl', operator: '=@', value: 'a+b c' },
             { name: 'city', operator: '==', value: 'Zürich' },
@@ -71,7 +71,7 @@ describe( 'a value read from a result set\'s query', () => {
     test( 'a query without filters has none', () => {
         const query = { dimensions: [ 'date' ] };
 
-        expect( OWA.dataGrid.prototype.constraints( { query: query } ) ).toEqual( [] );
+        expect( OWA.dataGrid.prototype.filters( { query: query } ) ).toEqual( [] );
         expect( OWA.dataGrid.emptyText( { query: query }, null ) ).toBe( 'No data for this period.' );
     } );
 
@@ -161,7 +161,7 @@ describe( 'the query a grid asks for next', () => {
         const list = [ { name: 'pageUrl', operator: '=@', value: 'a+b c' }, { name: 'n', operator: '==', value: '1;2&3=4#5*~!\'(),x' },
             { name: 'visits', operator: '>', value: '2' } ];
 
-        explorer.changeConstraints( list );
+        explorer.changeFilters( list );
         expect( requested ).toEqual( params( {
             dimensionFilters: [ { dimension: 'pageUrl', operator: '=@', value: 'a+b c' }, { dimension: 'n', value: '1;2&3=4#5*~!\'(),x' } ],
             metricFilters: [ { metric: 'visits', operator: '>', value: '2' } ],

@@ -200,7 +200,7 @@ final class OverlayLauncherTest extends TestCase
         $this->assertTrue(\OWA\Core\OverlayToken::permits($q['overlayToken'] ?? '', 'clicks',
             static fn($name) => (string) ($q[$name] ?? '')), 'the token does not accept its own data request');
 
-        // The query string travels to the page and into the constraint. No
+        // The query string travels to the page and into the filter. No
         // click recorded it, so the domain's own scheme is used.
         $withQuery = $this->launchPage('/pricing?ref=a');
         $this->assertStringStartsWith('http://www.example.test/pricing?ref=a#owa_overlay.', $withQuery);

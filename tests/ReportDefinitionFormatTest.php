@@ -108,7 +108,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
     /**
      * A parameter for a dimension stored lowercased is lowercased before it is
-     * constrained on, or "SpringSALE" would match no row stored as "springsale".
+     * filtered on, or "SpringSALE" would match no row stored as "springsale".
      */
     public function testADeclaredParameterCanBeLowercased(): void
     {
@@ -301,7 +301,7 @@ final class ReportDefinitionFormatTest extends TestCase
 
             /*
              * The one worth refusing loudest. An undeclared parameter reads as
-             * empty, so the constraint becomes `hostName==` -- which matches
+             * empty, so the filter becomes `hostName==` -- which matches
              * nothing and looks like the report has no data rather than like a
              * typo in its definition.
              */
@@ -476,10 +476,10 @@ final class ReportDefinitionFormatTest extends TestCase
     }
 
     /**
-     * A missing request parameter must not produce a constraint that silently
+     * A missing request parameter must not produce a filter that silently
      * matches everything.
      */
-    public function testAnAbsentParameterStillConstrains(): void
+    public function testAnAbsentParameterStillFilters(): void
     {
         $d = $this->declared(
             $this->base( [
@@ -750,10 +750,10 @@ final class ReportDefinitionFormatTest extends TestCase
     }
 
     /**
-     * A link must carry the parameters its TARGET is constrained on.
+     * A link must carry the parameters its TARGET is filtered on.
      *
      * The link-resolution test above proves the target exists. This proves the
-     * link is usable once you follow it: a report that enumerates a constraint
+     * link is usable once you follow it: a report that enumerates a filter
      * is refused outright when the value is missing, so a link that names the
      * right report and hands it the wrong parameter lands on a 400. The render
      * golden records each report's queries and commands but not its link
@@ -774,7 +774,7 @@ final class ReportDefinitionFormatTest extends TestCase
             $def = json_decode( (string) file_get_contents( $file ), true );
 
             $declared[ basename( $file, '.json' ) ] =
-                \OWA\Core\ConfiguredReport::constraintParams( (array) $def );
+                \OWA\Core\ConfiguredReport::filterParams( (array) $def );
 
             $accepted[ basename( $file, '.json' ) ] = array_keys( (array) ( $def['params'] ?? [] ) );
         }
@@ -1883,10 +1883,10 @@ final class ReportDefinitionFormatTest extends TestCase
         $this->fail( "no widget named '$name' was handed over" );
     }
 
-    private function constraintReport( array $widgetExtra, $reportConstraints = null ): array
+    private function filterReport( array $widgetExtra, $reportFilters = null ): array
     {
         $definition = [
-            'title'   => 'Constrained',
+            'title'   => 'Filtered',
             'metrics' => [ 'sessions' ],
             'widgets' => [
                 [ 'type' => 'grid', 'id' => 'dim', 'container' => 'dimension-grid',
@@ -1894,9 +1894,9 @@ final class ReportDefinitionFormatTest extends TestCase
             ],
         ];
 
-        if ( $reportConstraints !== null ) {
+        if ( $reportFilters !== null ) {
 
-            $definition['settings'] = [ 'dimensionFilters' => $reportConstraints ];
+            $definition['settings'] = [ 'dimensionFilters' => $reportFilters ];
         }
 
         return $this->queryFor(
@@ -1907,15 +1907,15 @@ final class ReportDefinitionFormatTest extends TestCase
      * A widget narrows the report further; it does not start again.
      *
      * `traffic` is the case: three metric boxes, each measuring a different
-     * medium. If a widget's constraint REPLACED the report's, a widget on a
+     * medium. If a widget's filter REPLACED the report's, a widget on a
      * detail report would quietly widen from "this one host" to every host --
      * a data bug that reads as a reporting error, not a definition one.
      */
-    public function testAWidgetConstraintIsAddedToTheReports(): void
+    public function testAWidgetFilterIsAddedToTheReports(): void
     {
         $this->requireDbAsAdmin();
 
-        $query = $this->constraintReport(
+        $query = $this->filterReport(
             [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ],
             [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] );
 
@@ -1924,13 +1924,13 @@ final class ReportDefinitionFormatTest extends TestCase
     }
 
     /**
-     * The report's constraint still applies to a widget that adds none.
+     * The report's filter still applies to a widget that adds none.
      */
-    public function testAWidgetWithoutAConstraintKeepsTheReports(): void
+    public function testAWidgetWithoutAFilterKeepsTheReports(): void
     {
         $this->requireDbAsAdmin();
 
-        $query = $this->constraintReport( [],
+        $query = $this->filterReport( [],
             [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] );
 
         $this->assertSame( [ [ 'dimension' => 'host', 'value' => 'example.com' ] ], $query['dimensionFilters'] ?? null );
@@ -1941,24 +1941,24 @@ final class ReportDefinitionFormatTest extends TestCase
      * joined on would emit `,medium==organic-search` -- an empty first clause,
      * one malformed string among others that look alike.
      */
-    public function testAWidgetConstraintDoesNotLeadWithACommaWhenTheReportHasNone(): void
+    public function testAWidgetFilterDoesNotLeadWithACommaWhenTheReportHasNone(): void
     {
         $this->requireDbAsAdmin();
 
-        $query = $this->constraintReport(
+        $query = $this->filterReport(
             [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ] ] );
 
         $this->assertSame( [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ], $query['dimensionFilters'] ?? null,
             'an absent report filter must not contribute an empty one' );
     }
 
-    /** A widget's constraint encodes a request value, like the report's does. */
-    public function testAWidgetConstraintEncodesARequestValue(): void
+    /** A widget's filter encodes a request value, like the report's does. */
+    public function testAWidgetFilterEncodesARequestValue(): void
     {
         $this->requireDbAsAdmin();
 
         $definition = [
-            'title'   => 'Constrained',
+            'title'   => 'Filtered',
             'metrics' => [ 'sessions' ],
             'params'  => [ 'host' => [] ],
             'widgets' => [
@@ -1971,7 +1971,7 @@ final class ReportDefinitionFormatTest extends TestCase
         $viaWidget = $this->queryFor(
             $this->renderedWith( $definition, [], [ 'host' => 'a b&c' ] ), 'dimurl' );
 
-        // The same constraint, declared report-wide instead. Asserting the two
+        // The same filter, declared report-wide instead. Asserting the two
         // agree checks the encoding without restating it: a literal written
         // here has to account for the encode on the way out and the decode on
         // the way back in, and getting that wrong looks like a passing test.
@@ -1990,16 +1990,16 @@ final class ReportDefinitionFormatTest extends TestCase
     }
 
     /**
-     * A widget's constraint is checked exactly as the report's is.
+     * A widget's filter is checked exactly as the report's is.
      *
-     * @dataProvider badWidgetConstraintProvider
+     * @dataProvider badWidgetFilterProvider
      */
-    public function testABadWidgetConstraintIsRefused( array $constraints, string $because ): void
+    public function testABadWidgetFilterIsRefused( array $filters, string $because ): void
     {
         $error = \OWA\Core\ConfiguredReport::getDefinitionError( [
-            'title'   => 'Constrained',
+            'title'   => 'Filtered',
             'widgets' => [
-                [ 'type' => 'grid', 'dimensionFilters' => $constraints ],
+                [ 'type' => 'grid', 'dimensionFilters' => $filters ],
             ],
         ] );
 
@@ -2008,7 +2008,7 @@ final class ReportDefinitionFormatTest extends TestCase
             'the error must name the widget, or an author cannot find it' );
     }
 
-    public static function badWidgetConstraintProvider(): array
+    public static function badWidgetFilterProvider(): array
     {
         return [
             'no dimension' => [
@@ -2586,11 +2586,11 @@ final class ReportDefinitionFormatTest extends TestCase
     /**
      * A widget narrows; it never widens.
      *
-     * Stated as a table because the question "does a widget constraint add to
+     * Stated as a table because the question "does a widget filter add to
      * the report's or replace it?" has to have exactly one answer, and the
      * answer is visible only in the emitted query.
      */
-    public function testAWidgetConstraintAlwaysNarrows(): void
+    public function testAWidgetFilterAlwaysNarrows(): void
     {
         $this->requireDbAsAdmin();
 
@@ -2598,32 +2598,32 @@ final class ReportDefinitionFormatTest extends TestCase
         $own    = [ [ 'dimension' => 'medium', 'value' => 'organic-search' ] ];
 
         $this->assertSame( $report,
-            $this->constraintReport( [], $report )['dimensionFilters'] ?? null,
-            'a widget that adds nothing keeps the report constraint' );
+            $this->filterReport( [], $report )['dimensionFilters'] ?? null,
+            'a widget that adds nothing keeps the report filter' );
 
         $this->assertSame( $own,
-            $this->constraintReport( [ 'dimensionFilters' => $own ], null )['dimensionFilters'] ?? null,
-            'a widget constraint stands alone when the report has none' );
+            $this->filterReport( [ 'dimensionFilters' => $own ], null )['dimensionFilters'] ?? null,
+            'a widget filter stands alone when the report has none' );
 
         $this->assertSame( array_merge( $report, $own ),
-            $this->constraintReport( [ 'dimensionFilters' => $own ], $report )['dimensionFilters'] ?? null,
-            'and is ADDED to the report constraint, never substituted for it' );
+            $this->filterReport( [ 'dimensionFilters' => $own ], $report )['dimensionFilters'] ?? null,
+            'and is ADDED to the report filter, never substituted for it' );
     }
 
     /**
-     * The page tells a grid which of its constraints are its own.
+     * The page tells a grid which of its filters are its own.
      *
      * An empty widget says "No data matches these filters" only when the
      * READER filtered (OWA.dataGrid.emptyText). Top Referrers is sessions
      * whose medium is referral, and with no referrals it blamed a filter
      * nobody set.
      */
-    public function testAGridIsToldWhichConstraintsAreItsOwn(): void
+    public function testAGridIsToldWhichFiltersAreItsOwn(): void
     {
         $this->requireDbAsAdmin();
 
         $html = $this->renderedWith( [
-            'title'    => 'Constrained',
+            'title'    => 'Filtered',
             'metrics'  => [ 'sessions' ],
             'settings' => [ 'dimensionFilters' => [ [ 'dimension' => 'host', 'value' => 'example.com' ] ] ],
             'widgets'  => [

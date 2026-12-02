@@ -97,13 +97,13 @@ test.describe('every configured report renders in a browser', () => {
     });
 
     /**
-     * The Forms report constrains on a regular expression,
+     * The Forms report filters on a regular expression,
      * eventName=~^form_(start|submit)$, the only shipped report that does. The
      * pattern rides the widgets' queries to base.reportQueryAjax as a
      * dimension filter, so this watches those requests: each must carry the
      * pattern intact and come back without an error.
      */
-    test('the Forms report queries through its pattern constraint', async ({ page }) => {
+    test('the Forms report queries through its pattern filter', async ({ page }) => {
 
         const queries = [];
 
@@ -120,7 +120,7 @@ test.describe('every configured report renders in a browser', () => {
         await openConfiguredReport(page, { reportId: 'forms' });
         await page.waitForLoadState('networkidle');
 
-        expect(queries.length, 'no request carried the Forms constraint').toBeGreaterThan(0);
+        expect(queries.length, 'no request carried the Forms filter').toBeGreaterThan(0);
 
         for (const q of queries) {
 
@@ -216,8 +216,8 @@ test.describe('every configured report renders in a browser', () => {
      * The widget types that only Traffic uses.
      *
      * Traffic is the only report
-     * whose widgets each constrain to different rows, so it exercises the
-     * per-widget constraint path end to end.
+     * whose widgets each filter to different rows, so it exercises the
+     * per-widget filter path end to end.
      */
     test.describe('the traffic report draws its widgets', () => {
 
@@ -311,7 +311,7 @@ test.describe('every configured report renders in a browser', () => {
          * The three cards, each showing the fixture's own traffic.
          *
          * Content rather than mere presence: a card that lost its dimension or
-         * its constraint still builds a grid, and these are the four dimensions
+         * its filter still builds a grid, and these are the four dimensions
          * -- entry page, referring site, country -- that separate "the widget
          * rendered" from "the widget rendered the right query".
          */
@@ -371,8 +371,8 @@ test.describe('every configured report renders in a browser', () => {
         });
 
         /*
-         * That a widget's declared constraint reaches its query is measured on
-         * the dashboard, where #top-referers is constrained to medium==referral and
+         * That a widget's declared filter reaches its query is measured on
+         * the dashboard, where #top-referers is filtered to medium==referral and
          * the assertion is its row COUNT -- of the four seeded visits only the
          * referral may arrive. That a links block prints its heading once is
          * measured on the goals report.

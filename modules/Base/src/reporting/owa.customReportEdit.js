@@ -329,7 +329,7 @@ export function panelProblem( rules, type, metrics, dimensions, reportMetrics ) 
  * @param {Object} config  the template's data (linkTargets, moreLabel)
  * @param {Object} widget  changed in place
  * @param {Object} panel   { index, title, colspan, rowspan, metrics, dimensions
- *                         (as picked), sort, sortDesc, constraints (the pills' parts),
+ *                         (as picked), sort, sortDesc, filters (the pills' parts),
  *                         linkTo, moreTo, moreLabel }
  * @return {Object} the widget
  */
@@ -386,8 +386,9 @@ export function applyPanel( rules, config, widget, panel ) {
     widget.query = query;
 
     // Stored as REST takes them: dimensionFilters and metricFilters.
-    var kinds = OWA.filterPills.byKind( panel.constraints || [] );
+    var kinds = OWA.filterPills.byKind( panel.filters || [] );
 
+    // "constraints" is the old stored key; it is not written back.
     delete widget.constraints;
 
     [ 'dimensionFilters', 'metricFilters' ].forEach( function ( key ) {
@@ -1553,7 +1554,7 @@ export function start( config ) {
             dimensions:  jQuery( '#dlgDimensions' ).val() || [],
             sort:        dialogSort,
             sortDesc:    dialogSortDesc,
-            constraints: filters.getParts(),
+            filters: filters.getParts(),
             linkTo:      jQuery( '#dlgLinkReport' ).val() || '',
             moreTo:      jQuery( '#dlgMoreReport' ).val() || '',
             moreLabel:   jQuery.trim( jQuery( '#dlgMoreLabel' ).val() || '' )

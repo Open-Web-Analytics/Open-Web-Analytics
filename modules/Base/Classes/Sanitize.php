@@ -142,7 +142,7 @@ class Sanitize {
             // A tag is a < followed by a letter, /, ! or ?, as an HTML parser
             // reads one; it runs to the next > or, unclosed, to the end. Any
             // other < is text: strip_tags() treated "<5" as an unclosed tag, so
-            // the constraint pageViews<5 arrived as "pageViews".
+            // the filter pageViews<5 arrived as "pageViews".
             $output = (string) preg_replace( '/<!--.*?(?:-->|$)|<[a-zA-Z\/!?][^>]*(?:>|$)/s', '', $input );
         }
 

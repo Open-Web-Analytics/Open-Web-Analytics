@@ -749,7 +749,7 @@ final class CustomDimensionBuildTest extends TestCase
         $this->assertSame(1, (int) $rows[0]['pageViews']['value']);
 
         $this->assertSame([], (array) $this->report('cd_tier', [['dimension' => 'cd_tier', 'value' => 'silver']])->getResultsRows(),
-            'a constraint on it is applied, not dropped');
+            'a filter on it is applied, not dropped');
     }
 
     /** The grid's picker reads related dimensions, and offers it under custom. */

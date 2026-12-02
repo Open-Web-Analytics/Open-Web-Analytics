@@ -37,7 +37,7 @@ final class RedirectTargetTest extends TestCase
             'root relative'         => ['/owa/index.php'],
             'query only'            => ['?owa_do=base.reportDashboard'],
             // Login decodes its target once more, so a space can arrive.
-            'a decoded space'       => ['index.php?owa_do=base.report&owa_constraints=pagePath==/a b'],
+            'a decoded space'       => ['index.php?owa_do=base.report&owa_reportId=a b'],
         ];
     }
 

@@ -17,7 +17,7 @@
  *   by source:  google 8, bing 2, facebook 1
  *   by medium:  organic 7, cpc 3, referral 1
  *
- * That matters. With equal counts, a query that ignored its constraint, or
+ * That matters. With equal counts, a query that ignored its filter, or
  * grouped by the wrong column, or returned the aggregate for every row, could
  * still produce the expected figure and pass. Here every wrong answer is a
  * number the fixture does not contain.

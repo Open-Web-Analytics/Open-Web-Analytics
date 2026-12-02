@@ -24,7 +24,7 @@ beforeEach(() => {
     OWA.setSetting('report_query_url', ACTION);
     OWA.setSetting('report_query_nonce', 'n1');
     OWA.setSetting('metric_names', ['pageViews', 'visits']);
-    OWA.setSetting('constraint_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' });
+    OWA.setSetting('filter_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' });
 });
 
 afterEach(() => {

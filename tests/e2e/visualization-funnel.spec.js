@@ -7,7 +7,7 @@
  * and dimensions expresses. That is why it has a controller of its own, and
  * why it is a visualization rather than a report. The stages come from the
  * visualization's own definition, and the counting assertions below protect
- * that no stage is constrained on something that matches nothing.
+ * that no stage is filtered on something that matches nothing.
  *
  * So this asserts CONTENT, not that a page rendered: the stage names, their
  * paths, and a non-zero count on every one.
@@ -80,7 +80,7 @@ async function openFunnel(page, extra = '') {
  */
 async function applyFilters(page, parts) {
     return requeriedBy(page, () => page.evaluate(
-        (p) => window.OWA.items.funnelConstraints.apply(p), parts));
+        (p) => window.OWA.items.funnelFilters.apply(p), parts));
 }
 
 /** Each stage's count, in step order. */
@@ -132,7 +132,7 @@ test.describe('visualization: funnel', () => {
         await expect(page.locator('.owa_funnelStepColumn')).toHaveCount(VIZ.steps.length);
     });
 
-    test('every stage counts users, so none constrained on nothing', async ({ page }) => {
+    test('every stage counts users, so none filtered on nothing', async ({ page }) => {
         await openFunnel(page);
 
         const counts = await page.locator('.funnelStepCount').allTextContents();
@@ -141,7 +141,7 @@ test.describe('visualization: funnel', () => {
         expect(counts.every((c) => /\d+\s*users/.test(c))).toBe(true);
 
         // The fixture walks one visitor through every step in order, so every
-        // stage MUST count somebody. Zero means a stage is constrained on a
+        // stage MUST count somebody. Zero means a stage is filtered on a
         // path that matches nothing, or the ordering dropped someone who really
         // did go through.
         expect(counts.some((c) => /^0\s*users/.test(c.trim()))).toBe(false);

@@ -3,7 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 /**
- * A constraint a caller asked for is applied, or refused -- never dropped.
+ * A filter a caller asked for is applied, or refused -- never dropped.
  *
  * Two causes of the same failure:
  *
@@ -11,12 +11,12 @@ use PHPUnit\Framework\TestCase;
  *                           stripping owa_source, say)
  *   - `bogusDimension==x`   a name does not resolve
  *
- * A query run WITHOUT the constraint answers with the unconstrained total. That
+ * A query run WITHOUT the filter answers with the unfiltered total. That
  * is the worst available default for reporting: a lost parameter becomes
  * indistinguishable from a request for everything, and unfiltered numbers look
  * real.
  */
-final class ConstraintRefusalTest extends TestCase
+final class FilterRefusalTest extends TestCase
 {
     public static function setUpBeforeClass(): void
     {
@@ -39,25 +39,25 @@ final class ConstraintRefusalTest extends TestCase
         return (array) $p->getValue($rsm);
     }
 
-    /** The names a caller sent, as the manager will actually constrain on them. */
+    /** The names a caller sent, as the manager will actually filter on them. */
     private function appliedNames($rsm): array
     {
-        return array_keys((array) $rsm->getConstraints());
+        return array_keys((array) $rsm->getFilters());
     }
 
     /**
      * A filter's value is read as written. It was entity-decoded, to match
      * values ingest had escaped, so "Tom &amp; Jerry" filtered on "Tom & Jerry".
      */
-    public function testAConstraintValueIsReadAsWritten(): void
+    public function testAFilterValueIsReadAsWritten(): void
     {
         $rsm = $this->rsm();
         $rsm->setFilters([['dimension' => 'pageTitle', 'value' => 'Tom &amp; Jerry']]);
 
-        $this->assertSame('Tom &amp; Jerry', $rsm->getConstraint('pageTitle')['value'] ?? null);
+        $this->assertSame('Tom &amp; Jerry', $rsm->getFilter('pageTitle')['value'] ?? null);
     }
 
-    public function testAValidDimensionConstraintIsApplied(): void
+    public function testAValidDimensionFilterIsApplied(): void
     {
         $rsm = $this->rsm();
         $rsm->setFilters( [ [ 'dimension' => 'sessionMedium', 'value' => 'direct' ] ] );
@@ -66,7 +66,7 @@ final class ConstraintRefusalTest extends TestCase
         $this->assertSame([], $this->errorsOf($rsm));
     }
 
-    public function testAValidMetricConstraintIsApplied(): void
+    public function testAValidMetricFilterIsApplied(): void
     {
         $rsm = $this->rsm();
         $rsm->setFilters( [], [ [ 'metric' => 'pageViews', 'operator' => '>=', 'value' => '5' ] ] );
@@ -114,13 +114,13 @@ final class ConstraintRefusalTest extends TestCase
     }
 
     /** A calculated metric has no aggregate to test, so it is refused, not dropped. */
-    public function testAConstraintOnACalculatedMetricIsRefused(): void
+    public function testAFilterOnACalculatedMetricIsRefused(): void
     {
         $rsm = $this->rsm();
         $rsm->setFilters( [], [ [ 'metric' => 'pageViewsPerSession', 'operator' => '>', 'value' => '2' ] ] );
 
         $this->assertTrue($rsm->hasRequestErrors());
-        $this->assertSame(['"pageViewsPerSession" is calculated from other metrics, so it cannot be constrained on.'],
+        $this->assertSame(['"pageViewsPerSession" is calculated from other metrics, so it cannot be filtered on.'],
             $rsm->request_errors);
         $this->assertNotContains('pageViewsPerSession', $this->appliedNames($rsm));
     }
@@ -147,7 +147,7 @@ final class ConstraintRefusalTest extends TestCase
     /**
      * The case this file was written for: a name that resolves to nothing.
      */
-    public function testAnUnknownConstraintNameIsRefused(): void
+    public function testAnUnknownFilterNameIsRefused(): void
     {
         $rsm = $this->rsm();
         $rsm->setFilters( [ [ 'dimension' => 'bogusDimension', 'value' => 'direct' ] ] );
@@ -158,13 +158,13 @@ final class ConstraintRefusalTest extends TestCase
         $errors = $this->errorsOf($rsm);
 
         $this->assertCount(1, $errors,
-            'an unknown constraint name must be reported exactly once');
+            'an unknown filter name must be reported exactly once');
         $this->assertStringContainsString('bogusDimension', $errors[0]);
         $this->assertStringContainsString('not a request for everything', $errors[0]);
     }
 
     /** The half that already worked, pinned so the two cannot drift apart. */
-    public function testAConstraintWithNoValueIsRefused(): void
+    public function testAFilterWithNoValueIsRefused(): void
     {
         $rsm = $this->rsm();
         $rsm->setFilters( [ [ 'dimension' => 'sessionMedium', 'value' => '' ] ] );
@@ -196,12 +196,12 @@ final class ConstraintRefusalTest extends TestCase
     }
 
     /**
-     * A refusal must not take the good constraints with it.
+     * A refusal must not take the good filters with it.
      *
      * Reporting a bad name by abandoning the whole query would trade a silent
      * wrong answer for a loud missing one.
      */
-    public function testAGoodConstraintSurvivesABadOneBesideIt(): void
+    public function testAGoodFilterSurvivesABadOneBesideIt(): void
     {
         $rsm = $this->rsm();
         $rsm->setFilters( [ [ 'dimension' => 'sessionMedium', 'value' => 'direct' ], [ 'dimension' => 'bogusDimension', 'value' => 'x' ] ] );
@@ -218,7 +218,7 @@ final class ConstraintRefusalTest extends TestCase
      * got the complaint AND a full set of numbers computed without the filter
      * they asked for. Numbers that look right are worse than none.
      */
-    public function testARefusedConstraintMeansNoQueryRuns(): void
+    public function testARefusedFilterMeansNoQueryRuns(): void
     {
         $rsm = $this->rsm();
         $rsm->setSiteId(md5('owa-test-site'));
@@ -268,7 +268,7 @@ final class ConstraintRefusalTest extends TestCase
     }
 
     /**
-     * siteId is set as a constraint internally, so the name check must not
+     * siteId is set as a filter internally, so the name check must not
      * reject it -- it is a registered dimension, and site scoping runs through
      * exactly this path.
      */

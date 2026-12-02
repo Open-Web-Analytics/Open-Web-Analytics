@@ -359,8 +359,8 @@ final class JoinedDimensionTest extends TestCase
         $this->assertSame(2, $rows['/pricing'] ?? null);
     }
 
-    /** It can be CONSTRAINED on, not merely grouped by. */
-    public function testAJoinedDimensionCanBeConstrained(): void
+    /** It can be FILTERED on, not merely grouped by. */
+    public function testAJoinedDimensionCanBeFiltered(): void
     {
         $rsm = $this->manager('pagePathPlusQuery');
         $rsm->setFilters( [ [ 'dimension' => 'pagePathPlusQuery', 'value' => '/pricing?plan=pro' ] ] );
@@ -371,7 +371,7 @@ final class JoinedDimensionTest extends TestCase
 
         $rows = $rs->getResultsRows();
 
-        $this->assertCount(1, $rows, 'the constraint matched the joined value itself');
+        $this->assertCount(1, $rows, 'the filter matched the joined value itself');
         $this->assertSame('/pricing?plan=pro', $rows[0]['pagePathPlusQuery']['value']);
         $this->assertSame(2, (int) $rows[0]['pageViews']['value']);
     }

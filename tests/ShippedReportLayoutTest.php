@@ -156,7 +156,7 @@ final class ShippedReportLayoutTest extends TestCase
     {
         $definitions = self::definitions();
 
-        $constraints = [
+        $filters = [
             'campaigns'      => $definitions['campaigns']['settings']['dimensionFilters'],
             'traffic.Campaigns' => null,
         ];
@@ -165,15 +165,15 @@ final class ShippedReportLayoutTest extends TestCase
 
             if ( ( $widget['title'] ?? '' ) === 'Campaigns' ) {
 
-                $constraints['traffic.Campaigns'] = $widget['dimensionFilters'];
+                $filters['traffic.Campaigns'] = $widget['dimensionFilters'];
             }
         }
 
         $placeholders = array_merge( array_values( CampaignStep::PLACEHOLDERS ), [ CampaignStep::FALLBACK ] );
 
-        foreach ( $constraints as $where => $parts ) {
+        foreach ( $filters as $where => $parts ) {
 
-            $this->assertIsArray( $parts, "$where has no constraints" );
+            $this->assertIsArray( $parts, "$where has no filters" );
 
             $exclusion = null;
 

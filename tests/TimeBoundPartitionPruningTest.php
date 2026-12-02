@@ -25,10 +25,10 @@ use PHPUnit\Framework\TestCase;
  *
  * THE REVERSE DIRECTION IS A CORRECTNESS BUG, NOT A PERFORMANCE ONE
  * A partial-day period such as last_hour must carry a timestamp bound. Without
- * one its constraint is the same as `today` -- date BETWEEN D AND D -- and the
+ * one its filter is the same as `today` -- date BETWEEN D AND D -- and the
  * query asks for all 1,440 minutes of the day: a wrong answer, silently.
  *
- * These assert the CONSTRAINTS rather than the SQL, because that is the contract
+ * These assert the FILTERS rather than the SQL, because that is the contract
  * the builder owes: whatever the storage engine, a time bound implies a date
  * bound and a partial-day period implies a time bound.
  */
@@ -52,23 +52,23 @@ final class TimeBoundPartitionPruningTest extends TestCase
         $end   = time();
         $start = $end - 1800;
 
-        $constraints = $this->rsmForTimeRange($start, $end)->getConstraints();
+        $filters = $this->rsmForTimeRange($start, $end)->getFilters();
 
-        $this->assertArrayHasKey('timestamp', $constraints, 'the time bound itself is missing');
-        $this->assertArrayHasKey('date', $constraints,
+        $this->assertArrayHasKey('timestamp', $filters, 'the time bound itself is missing');
+        $this->assertArrayHasKey('date', $filters,
             'a time bound produced no date bound, so the query cannot prune partitions');
     }
 
     /**
      * The time bound reaches the query, on the cube's `ts` in microseconds.
-     * `timestamp` is no dimension, and applyConstraint() applied nothing for it.
+     * `timestamp` is no dimension, and applyFilter() applied nothing for it.
      */
     public function testTheTimeBoundIsAppliedToTheCubesClock(): void
     {
         $start = mktime(10, 0, 0, 3, 14, 2026);
         $end   = mktime(10, 30, 0, 3, 14, 2026);
 
-        $constraint = $this->rsmForTimeRange($start, $end)->getConstraints()['timestamp'];
+        $filter = $this->rsmForTimeRange($start, $end)->getFilters()['timestamp'];
 
         $db = new class {
             public $wheres = [];
@@ -84,7 +84,7 @@ final class TimeBoundPartitionPruningTest extends TestCase
             }
         };
 
-        (new \OWA\Module\Base\Classes\ResultSetManager)->applyConstraint($constraint, $db, $entity);
+        (new \OWA\Module\Base\Classes\ResultSetManager)->applyFilter($filter, $db, $entity);
 
         $this->assertSame(
             [['event.ts', ['start' => $start * 1000000, 'end' => $end * 1000000 + 999999], 'BETWEEN']],
@@ -97,7 +97,7 @@ final class TimeBoundPartitionPruningTest extends TestCase
         $end   = time();
         $start = $end - 1800;
 
-        $date = $this->rsmForTimeRange($start, $end)->getConstraints()['date'];
+        $date = $this->rsmForTimeRange($start, $end)->getFilters()['date'];
 
         $this->assertSame('BETWEEN', $date['operator'],
             'the date bound must be a closed range, not an open comparison');
@@ -110,7 +110,7 @@ final class TimeBoundPartitionPruningTest extends TestCase
         $start = mktime(10, 0, 0, 3, 14, 2026);
         $end   = mktime(11, 0, 0, 3, 14, 2026);
 
-        $date = $this->rsmForTimeRange($start, $end)->getConstraints()['date'];
+        $date = $this->rsmForTimeRange($start, $end)->getFilters()['date'];
 
         $this->assertSame(date('Ymd', $start), $date['value']['start']);
         $this->assertSame(date('Ymd', $end), $date['value']['end']);
@@ -126,7 +126,7 @@ final class TimeBoundPartitionPruningTest extends TestCase
         $start = mktime(23, 45, 0, 3, 14, 2026);
         $end   = mktime(0, 15, 0, 3, 15, 2026);
 
-        $date = $this->rsmForTimeRange($start, $end)->getConstraints()['date'];
+        $date = $this->rsmForTimeRange($start, $end)->getFilters()['date'];
 
         $this->assertSame(date('Ymd', $start), $date['value']['start']);
         $this->assertSame(date('Ymd', $end), $date['value']['end']);
@@ -140,13 +140,13 @@ final class TimeBoundPartitionPruningTest extends TestCase
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
         $rsm->setTimePeriod('', '20260301', '20260331', '', '');
 
-        $constraints = $rsm->getConstraints();
+        $filters = $rsm->getFilters();
 
-        $this->assertArrayHasKey('date', $constraints);
-        $this->assertSame('BETWEEN', $constraints['date']['operator']);
-        $this->assertSame('20260301', $constraints['date']['value']['start']);
-        $this->assertSame('20260331', $constraints['date']['value']['end']);
-        $this->assertArrayNotHasKey('timestamp', $constraints,
+        $this->assertArrayHasKey('date', $filters);
+        $this->assertSame('BETWEEN', $filters['date']['operator']);
+        $this->assertSame('20260301', $filters['date']['value']['start']);
+        $this->assertSame('20260331', $filters['date']['value']['end']);
+        $this->assertArrayNotHasKey('timestamp', $filters,
             'a date range should not invent a timestamp bound');
     }
 
@@ -161,12 +161,12 @@ final class TimeBoundPartitionPruningTest extends TestCase
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
         $rsm->setTimePeriod($period, '', '', '', '');
 
-        $constraints = $rsm->getConstraints();
+        $filters = $rsm->getFilters();
 
-        $this->assertArrayHasKey('timestamp', $constraints,
+        $this->assertArrayHasKey('timestamp', $filters,
             "$period bounded only the date, so it reports the whole day");
 
-        $span = $constraints['timestamp']['value']['end'] - $constraints['timestamp']['value']['start'];
+        $span = $filters['timestamp']['value']['end'] - $filters['timestamp']['value']['start'];
 
         $this->assertLessThan(86400, $span, "$period did not narrow to less than a day");
     }
@@ -189,7 +189,7 @@ final class TimeBoundPartitionPruningTest extends TestCase
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
         $rsm->setTimePeriod($period, '', '', '', '');
 
-        $this->assertArrayNotHasKey('timestamp', $rsm->getConstraints(),
+        $this->assertArrayNotHasKey('timestamp', $rsm->getFilters(),
             "$period gained a time bound and would return fewer rows than before");
     }
 

@@ -231,7 +231,7 @@ final class ReportQueryTest extends RestControllerTestCase
 
     /**
      * A parameter it does not declare is refused, not ignored: v1's
-     * constraints string among them.
+     * filters string among them.
      */
     public function testAParameterItDoesNotTakeIsRefused(): void
     {

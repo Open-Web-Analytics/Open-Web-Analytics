@@ -9,7 +9,7 @@ use OWA\Module\Base\Classes\V2Event;
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
- * A constraint is applied as its dimension's type and stored values need:
+ * A filter is applied as its dimension's type and stored values need:
  *
  *   - the empty test of a number column is NULL alone ('' compares as 0), and
  *     a Yes/No dimension refuses it (false is NULL);
@@ -20,10 +20,10 @@ require_once __DIR__ . '/bootstrap_owa.php';
  *   - a date typed into a date-and-time dimension is the day's span of epoch
  *     seconds.
  *
- * What the constraint becomes is read off a Db that records it; which rows it
- * selects is TypedConstraintRowsTest's business.
+ * What the filter becomes is read off a Db that records it; which rows it
+ * selects is TypedFilterRowsTest's business.
  */
-final class TypedConstraintTest extends TestCase
+final class TypedFilterTest extends TestCase
 {
     protected function tearDown(): void
     {
@@ -54,13 +54,13 @@ final class TypedConstraintTest extends TestCase
         };
     }
 
-    /** [ conditions, errors ] for one constraint. */
+    /** [ conditions, errors ] for one filter. */
     private function applied(string $name, string $operator, string $value): array
     {
         $rsm = new ResultSetManager();
         $db  = self::recorder();
 
-        $rsm->applyConstraint([ 'name' => $name, 'operator' => $operator, 'value' => $value ], $db,
+        $rsm->applyFilter([ 'name' => $name, 'operator' => $operator, 'value' => $value ], $db,
             \OWA\Core\CoreAPI::entityFactory('base.event'));
 
         $errors = new \ReflectionProperty($rsm, 'errors');
@@ -122,14 +122,14 @@ final class TypedConstraintTest extends TestCase
         }
     }
 
-    /** From a request it is a 400, like any other malformed constraint. */
+    /** From a request it is a 400, like any other malformed filter. */
     public function testAYesNoDimensionsNotSetIsARequestError(): void
     {
         $rsm = new ResultSetManager();
         $rsm->setFilters( [ [ 'dimension' => 'isOutbound', 'operator' => 'empty' ] ] );
 
         $this->assertTrue($rsm->hasRequestErrors());
-        $this->assertNotContains('isOutbound', array_keys((array) $rsm->getConstraints()));
+        $this->assertNotContains('isOutbound', array_keys((array) $rsm->getFilters()));
     }
 
     // ---- (unknown) ---------------------------------------------------------

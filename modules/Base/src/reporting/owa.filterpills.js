@@ -13,7 +13,7 @@ import './owa.fieldchooser.js';
  * filters of the funnel and recordings reports, over the markup in
  * filter_pills.php.
  *
- * They hold filter parts ({dimension, operator, value}; ConstraintParts on
+ * They hold filter parts ({dimension, operator, value}; FilterParts on
  * the server): fromParts() and toParts(), through setParts() and getParts();
  * partsOf() and byKind() between them and the dimensionFilters and
  * metricFilters a definition, a query or a URL carries.
@@ -153,7 +153,7 @@ OWA.filterPills.choices = function ( dimensions, metrics ) {
  */
 OWA.filterPills.partTests = function () {
 
-    return OWA.getSetting( 'constraint_empty_tests' ) || {};
+    return OWA.getSetting( 'filter_empty_tests' ) || {};
 };
 
 /** Stored parts as pills. `==` when a part names no operator; an empty test has no value. */

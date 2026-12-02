@@ -89,7 +89,7 @@ import './owa.appmode.js';
 // The add-a-Profile form: shows only the fields the answers make relevant.
 import './owa.profileform.js';
 // The funnel builder's steps, and the + and X of repeatable condition rows: the
-// constraint rows' buttons are bound per row inside the report builder, so
+// filter rows' buttons are bound per row inside the report builder, so
 // reusing the markup does not reuse the behaviour. Each step's conditions use
 // the goal event definition form's condition builder (owa.goalbuilder.js).
 import './owa.funnelbuilder.js';

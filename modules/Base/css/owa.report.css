@@ -563,7 +563,7 @@ p.owa_metricInfoboxLargeNumber, span.owa_metricInfoboxLargeNumber {
  * The width was 700px flat, which is wider than a half-row widget's whole
  * panel. A filter row has to fit wherever the grid it filters fits.
  */
-li.constraintRow {
+li.filterRow {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -575,8 +575,8 @@ li.constraintRow {
     background-color: transparent;
 }
 
-.constraintRow .constraintOperatorPicker,
-.constraintRow .constraintDimensionPicker {
+.filterRow .filterOperatorPicker,
+.filterRow .filterDimensionPicker {
     float: none;
     margin-right: 0;
 }
@@ -588,7 +588,7 @@ li.constraintRow {
  * third part of the same sentence. White rather than grey because it is the one
  * part a reader TYPES into, and the fill is what says so.
  */
-.owa .constraintRow .constraintValueField {
+.owa .filterRow .filterValueField {
     flex: 1 1 140px;
     min-width: 120px;
     height: 22px;
@@ -603,12 +603,12 @@ li.constraintRow {
     color: #303030;
 }
 
-.owa .constraintRow .constraintValueField:focus {
+.owa .filterRow .filterValueField:focus {
     border-color: #1874CD;
     outline: none;
 }
 
-.owa .constraintRow .constraintValueField:focus-visible {
+.owa .filterRow .filterValueField:focus-visible {
     outline: 2px solid var(--owa-focus, #1874CD);
     outline-offset: 1px;
 }
@@ -619,8 +619,8 @@ li.constraintRow {
  * are the smallest things in the row, and a third and fourth kind of chrome
  * there is noise.
  */
-.owa .constraintRow .constraintAddButton,
-.owa .constraintRow .constraintRemoveButton {
+.owa .filterRow .filterAddButton,
+.owa .filterRow .filterRemoveButton {
     float: none;
     margin-right: 0;
     flex: 0 0 auto;
@@ -638,18 +638,18 @@ li.constraintRow {
     cursor: pointer;
 }
 
-.owa .constraintRow .constraintRemoveButton:hover,
-.owa .constraintRow .constraintRemoveButton:focus {
+.owa .filterRow .filterRemoveButton:hover,
+.owa .filterRow .filterRemoveButton:focus {
     opacity: 1;
     color: #c0392b;
 }
 
-.owa .constraintRow .constraintAddButton {
+.owa .filterRow .filterAddButton {
     font-size: 0.9375rem;
 }
 
-.owa .constraintRow .constraintAddButton:hover,
-.owa .constraintRow .constraintAddButton:focus {
+.owa .filterRow .filterAddButton:hover,
+.owa .filterRow .filterAddButton:focus {
     opacity: 1;
     color: #1874CD;
 }
@@ -2359,7 +2359,7 @@ li.constraintRow {
     list-style: none;
 }
 
-.owa .owa_funnelConditions .constraintRow {
+.owa .owa_funnelConditions .filterRow {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2367,13 +2367,13 @@ li.constraintRow {
     margin: 0 0 8px;
 }
 
-.owa .owa_funnelConditions .constraintValueField {
+.owa .owa_funnelConditions .filterValueField {
     flex: 1 1 120px;
     min-width: 0;
 }
 
-.owa .owa_funnelConditions .constraintAddButton,
-.owa .owa_funnelConditions .constraintRemoveButton {
+.owa .owa_funnelConditions .filterAddButton,
+.owa .owa_funnelConditions .filterRemoveButton {
     flex: 0 0 auto;
     width: 28px;
     height: 28px;
@@ -3969,7 +3969,7 @@ dialog.owa_typeDialogFrame {
  * Goal event definitions
  * ------------------------------------------------------------------
  *
- * The condition rows are .constraintRow, the funnel steps' condition rows, so
+ * The condition rows are .filterRow, the funnel steps' condition rows, so
  * nothing here restyles them. Naming a condition is the same act in both places
  * and it should look the same. These rules cover only what a funnel step has no
  * equivalent of.
@@ -4048,15 +4048,15 @@ dialog.owa_typeDialogFrame {
 
 /* The condition row.
  *
- * In a settings pane .constraintRow needs its own measure or the value field
+ * In a settings pane .filterRow needs its own measure or the value field
  * takes whatever is left and the row reads as three unrelated controls. */
-.owa_hierarchyContent #panel .constraintList {
+.owa_hierarchyContent #panel .filterList {
     list-style: none;
     margin: 0;
     padding: 0;
 }
 
-.owa_hierarchyContent #panel .constraintRow {
+.owa_hierarchyContent #panel .filterRow {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -4064,11 +4064,11 @@ dialog.owa_typeDialogFrame {
     padding: 0;
 }
 
-.owa_hierarchyContent #panel .constraintRow select {
+.owa_hierarchyContent #panel .filterRow select {
     max-width: 220px;
 }
 
-.owa_hierarchyContent #panel .constraintRow .constraintValueField {
+.owa_hierarchyContent #panel .filterRow .filterValueField {
     flex: 1 1 auto;
     min-width: 120px;
     max-width: 320px;
@@ -4078,8 +4078,8 @@ dialog.owa_typeDialogFrame {
  *
  * Given a target worth clicking in the settings pane, and pushed to the end of
  * the flex row rather than left wherever the text ran out. */
-.owa_hierarchyContent #panel .constraintRow .constraintAddButton,
-.owa_hierarchyContent #panel .constraintRow .constraintRemoveButton {
+.owa_hierarchyContent #panel .filterRow .filterAddButton,
+.owa_hierarchyContent #panel .filterRow .filterRemoveButton {
     flex: 0 0 auto;
     display: inline-block;
     width: 22px;
@@ -4095,14 +4095,14 @@ dialog.owa_typeDialogFrame {
     user-select: none;
 }
 
-.owa_hierarchyContent #panel .constraintRow .constraintAddButton:hover,
-.owa_hierarchyContent #panel .constraintRow .constraintAddButton:focus {
+.owa_hierarchyContent #panel .filterRow .filterAddButton:hover,
+.owa_hierarchyContent #panel .filterRow .filterAddButton:focus {
     border-color: #9f9f9f;
     color: #333333;
 }
 
-.owa_hierarchyContent #panel .constraintRow .constraintRemoveButton:hover,
-.owa_hierarchyContent #panel .constraintRow .constraintRemoveButton:focus {
+.owa_hierarchyContent #panel .filterRow .filterRemoveButton:hover,
+.owa_hierarchyContent #panel .filterRow .filterRemoveButton:focus {
     border-color: #d9b8b1;
     background: #99321f;
     color: #ffffff;
@@ -4774,7 +4774,7 @@ dialog.owa_typeDialogFrame {
    then the conditions. The event decides which properties exist, so it opens
    the builder instead of sitting in a section of its own above it.
 
-   The rows are .constraintRow and take that row's pills; what is added here is
+   The rows are .filterRow and take that row's pills; what is added here is
    the sentence, the description under each row, and a drop wide enough for a
    property's description to be read in the list.
    --------------------------------------------------------------------------- */
@@ -4805,14 +4805,14 @@ dialog.owa_typeDialogFrame {
 }
 
 /* The rows indent under the sentence that opens them. Scoped like the settings
-   pane's own row rules (`.owa_hierarchyContent #panel .constraintRow`), which
+   pane's own row rules (`.owa_hierarchyContent #panel .filterRow`), which
    set the margin and would otherwise win. */
 .owa .owa_goalBuilder .owa_goalEventCondition {
     margin: 0;
     list-style: none;
 }
 
-.owa_hierarchyContent #panel .owa_goalBuilder .constraintRow {
+.owa_hierarchyContent #panel .owa_goalBuilder .filterRow {
     flex-wrap: wrap;
     margin: 0 0 10px 18px;
 }
@@ -4858,7 +4858,7 @@ dialog.owa_typeDialogFrame {
         padding: 12px;
     }
 
-    .owa_hierarchyContent #panel .owa_goalBuilder .constraintRow {
+    .owa_hierarchyContent #panel .owa_goalBuilder .filterRow {
         margin-left: 0;
     }
 }

@@ -47,7 +47,7 @@ final class SanitizeStripHtmlTest extends TestCase
     }
 
     /**
-     * A constraint compares with < and <=. Neither starts a tag, so neither is
+     * A filter compares with < and <=. Neither starts a tag, so neither is
      * stripped, nor is anything after it.
      *
      * @dataProvider textWithALessThanSign
@@ -63,7 +63,7 @@ final class SanitizeStripHtmlTest extends TestCase
         return [
             'less than'           => [ 'pageViews<5' ],
             'less than or equal'  => [ 'pageViews<=5' ],
-            'two constraints'     => [ 'pageViews<5,bounces<=1' ],
+            'two filters'     => [ 'pageViews<5,bounces<=1' ],
             'a spaced comparison' => [ 'a < b' ],
             'a negative number'   => [ 'revenue<-1' ],
         ];

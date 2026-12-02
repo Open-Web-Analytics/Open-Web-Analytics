@@ -237,7 +237,7 @@ test.describe('a broken-out trend and its companion grid', () => {
 
     /**
      * A filter is a statement about who is being counted, so it travels to
-     * both. Asserted in both directions -- a constraint that matches nothing
+     * both. Asserted in both directions -- a filter that matches nothing
      * and one that matches some -- because a filter that merely reloaded the
      * chart would pass a one-directional test.
      */
@@ -246,7 +246,7 @@ test.describe('a broken-out trend and its companion grid', () => {
 
         /*
          * The one filter there is: whatever is on is taken off first, so the
-         * constraint asserted below is this filter alone.
+         * filter asserted below is this filter alone.
          */
         const setFilter = async (value) => {
 

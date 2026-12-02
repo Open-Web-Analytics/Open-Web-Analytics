@@ -144,15 +144,15 @@ class Report extends \OWA\Core\AdminController {
         }
 
         /*
-         * A constraint parameter the request did not supply.
+         * A filter parameter the request did not supply.
          *
          * 400 rather than 500: the definition is fine, the request is not. And
          * refused rather than rendered, because both silent outcomes are worse
-         * than an error -- see ConfiguredReport::constraintParams().
+         * than an error -- see ConfiguredReport::filterParams().
          */
         $missing = [];
 
-        foreach ( \OWA\Core\ConfiguredReport::constraintParams( $definition ) as $name ) {
+        foreach ( \OWA\Core\ConfiguredReport::filterParams( $definition ) as $name ) {
 
             if ( (string) $this->getParam( $name ) === '' ) {
 
@@ -163,7 +163,7 @@ class Report extends \OWA\Core\AdminController {
         if ( $missing ) {
 
             return $this->reportNotResolved( $id,
-                sprintf( 'is constrained on %s, which the request did not supply',
+                sprintf( 'is filtered on %s, which the request did not supply',
                     implode( ', ', $missing ) ),
                 400 );
         }
@@ -382,7 +382,7 @@ class Report extends \OWA\Core\AdminController {
 
         $missing = [];
 
-        foreach ( \OWA\Core\ConfiguredReport::constraintParams( $definition ) as $name ) {
+        foreach ( \OWA\Core\ConfiguredReport::filterParams( $definition ) as $name ) {
 
             if ( (string) $this->getParam( $name ) === '' ) {
 
@@ -393,7 +393,7 @@ class Report extends \OWA\Core\AdminController {
         if ( $missing ) {
 
             return $this->reportNotResolved( $id,
-                sprintf( 'is constrained on %s, which the request did not supply',
+                sprintf( 'is filtered on %s, which the request did not supply',
                     implode( ', ', $missing ) ),
                 400 );
         }

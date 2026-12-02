@@ -45,7 +45,7 @@ const SCRATCH_DB_SENTINEL = 'owa_e2e_selfhost';
 const FIXTURE_TAG         = 'e2e-overlay';
 const OVERLAY_DOMAIN      = 'http://localhost';
 
-// The page the heatmap is drawn over, and the constraint that selects its
+// The page the heatmap is drawn over, and the filter that selects its
 // clicks. Held as constants so the fixture, the token and the spec cannot
 // disagree about which page is being asked for.
 const OVERLAY_PAGE_PATH  = '/overlay-e2e-page';
@@ -159,7 +159,7 @@ function provision(): array
      * NO DOCUMENT ROW, and no owa_click rows either.
      *
      * The heatmap is an ordinary dimensional query -- eventCount grouped by clickX
-     * and clickY, constrained on pagePath and eventName -- and every one of those
+     * and clickY, filtered on pagePath and eventName -- and every one of those
      * is a COLUMN on the click row itself, so there is nothing to join to and
      * nothing to pre-create.
      *

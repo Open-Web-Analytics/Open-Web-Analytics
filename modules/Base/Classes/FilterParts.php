@@ -15,16 +15,16 @@ namespace OWA\Module\Base\Classes;
  *                         { "dimension": "pagePath", "fromParam": "pagePath" } ],
  *   "metricFilters":    [ { "metric": "pageViews", "operator": ">=", "value": 10 } ]
  *
- * `operator` is one of ResultSetManager::CONSTRAINT_OPERATORS, `==` when it is
+ * `operator` is one of ResultSetManager::FILTER_OPERATORS, `==` when it is
  * left out, or, for a dimension, one of EMPTY_TESTS, which take no value.
  * `fromParam` takes the value from a request parameter the definition
  * declares; only a shipped definition declares one.
  */
-final class ConstraintParts {
+final class FilterParts {
 
     /**
-     * The empty tests a part may name, and the clause tail each is as text.
-     * ResultSetManager::emptyTestFor() reads that tail back as the empty
+     * The empty tests a part may name, each as the operator and value it filters with.
+     * ResultSetManager::emptyTestFor() reads that pair back as the empty
      * test; "(not set)" is the label for NULL and '', never a stored value.
      */
     const EMPTY_TESTS = [
@@ -63,7 +63,7 @@ final class ConstraintParts {
         }
 
         $keys      = array_merge( self::KEYS[ $kind ], $fromParam ? [ 'fromParam' ] : [] );
-        $operators = array_keys( ResultSetManager::CONSTRAINT_OPERATORS );
+        $operators = array_keys( ResultSetManager::FILTER_OPERATORS );
         $problems  = [];
 
         foreach ( $parts as $i => $part ) {

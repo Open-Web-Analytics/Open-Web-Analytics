@@ -11,7 +11,7 @@
  * WHAT THE ROWS LOOK LIKE
  *
  * The heatmap is an ordinary dimensional query -- eventCount grouped by clickX
- * and clickY, constrained to eventName==click -- so identical coordinates arrive
+ * and clickY, filtered to eventName==click -- so identical coordinates arrive
  * ALREADY GROUPED with a count, instead of one row per click. The count is the
  * weight a point is drawn with, so the metric's NAME is load-bearing: a reader
  * looking for a key the request never asked for silently weighs every point 1

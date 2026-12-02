@@ -42,7 +42,7 @@ class OverlayLauncher extends \OWA\Core\Controller {
      * campaign) on one page.
      *
      * NOTHING TO LOOK UP. The url is the Profile's domain with the path and the
-     * query string; the clicks drawn are constrained to that same
+     * query string; the clicks drawn are filtered to that same
      * pagePathPlusQuery for the report's period.
      *
      * The data link is minted here, at the click, because a row only exists in

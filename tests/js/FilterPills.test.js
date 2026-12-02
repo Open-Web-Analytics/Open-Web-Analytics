@@ -21,14 +21,14 @@ require('../../modules/Base/src/reporting/owa.filterpills.js');
  * into pills, and how a pill is added, changed and removed.
  */
 
-/* What config_dom.php sets from ConstraintParts::EMPTY_TESTS. */
+/* What config_dom.php sets from FilterParts::EMPTY_TESTS. */
 const SERVER_EMPTY_TESTS = { empty: '==(not set)', notEmpty: '!=(not set)' };
 
 beforeEach(() => {
-    OWA.setSetting('constraint_empty_tests', SERVER_EMPTY_TESTS);
+    OWA.setSetting('filter_empty_tests', SERVER_EMPTY_TESTS);
 });
 
-/** A grid's constraint {name, operator, value}, in the pills' shape. */
+/** A grid's clause {name, operator, value}, in the pills' shape. */
 function asTheGridReadsIt(c) {
     return { name: c.name, op: c.operator, value: c.value };
 }

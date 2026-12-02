@@ -13,7 +13,7 @@ $owa_config = [
     'rest_api_endpoint'    => (string) \OWA\Core\CoreAPI::getSetting( 'base', 'rest_api_url' ),
     'link_template'        => (string) \OWA\Core\CoreAPI::getSetting( 'base', 'link_template' ),
     // A filter part's empty tests, and the condition each is in the grid and the pills (OWA.reportQuery.clause()).
-    'constraint_empty_tests' => \OWA\Module\Base\Classes\ConstraintParts::EMPTY_TESTS,
+    'filter_empty_tests' => \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS,
     // The most rows one report request returns (OWA.dataGrid.maxRows()).
     'max_results_per_page' => (int) \OWA\Module\Base\Classes\ReportQueryRunner::MAX_RESULTS_PER_PAGE,
     // Where the report widgets ask for their data, and its nonce (OWA.reportQuery).
