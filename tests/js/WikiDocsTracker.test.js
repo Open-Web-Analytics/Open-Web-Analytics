@@ -33,9 +33,9 @@ function objectKeys( src, marker ) {
     const start = src.indexOf( '{', at );
     const literal = src.slice( start, api.literalEnd( src, start ) );
 
-    // A literal may read the tracker's defaults.json, imported as DEFAULTS.
+    // A literal may read the tracker's tracker_defaults.json, imported as DEFAULTS.
     // eslint-disable-next-line no-new-func
-    return Object.keys( new Function( 'DEFAULTS', 'return ' + literal )( JSON.parse( read( 'modules/Base/src/tracker/defaults.json' ) ) ) );
+    return Object.keys( new Function( 'DEFAULTS', 'return ' + literal )( JSON.parse( read( 'modules/Base/config/tracker_defaults.json' ) ) ) );
 }
 
 describe( 'wiki tracker reference', () => {
@@ -114,9 +114,9 @@ describe( 'wiki tracker reference', () => {
         expect( [ ...names ].filter( ( name ) => ! isDeclaredOption( name ) ) ).toEqual( [] );
     } );
 
-    test( 'a default taken from defaults.json is documented as that file\'s value', () => {
+    test( 'a default taken from tracker_defaults.json is documented as that file\'s value', () => {
 
-        const defaults = JSON.parse( read( 'modules/Base/src/tracker/defaults.json' ) );
+        const defaults = JSON.parse( read( 'modules/Base/config/tracker_defaults.json' ) );
         const option = ( name ) => declared.options.find( ( o ) => o.name === name );
 
         expect( option( 'downloadExtensions' ).default ).toContain( '"wma"' );

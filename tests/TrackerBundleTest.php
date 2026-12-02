@@ -116,7 +116,7 @@ final class TrackerBundleTest extends TestCase
             $config['options'], 'every feature but Domstream and route changes, on by default');
     }
 
-    /** The Profile's defaults are the tracker's: both read defaults.json. */
+    /** The Profile's defaults are the tracker's: both read tracker_defaults.json. */
     public function testTheProfilesDefaultsAreTheTrackers(): void
     {
         $settings = (require \OWA\Core\Env::root() . '/modules/Base/settings.php')['settings'];

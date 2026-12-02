@@ -11,7 +11,7 @@
  *   - A module's: its Module class's FEATURE_SETTINGS, the same shape.
  *   - The labels: TrackerBundle::FEATURE_LABELS through the
  *     tracker_feature_labels filter, as trackedEvents() reads them.
- *   - The default list: TrackerDefaults, from modules/Base/src/tracker/defaults.json.
+ *   - The default list: TrackerDefaults, from modules/Base/config/tracker_defaults.json.
  *   - Each setting's own label: the settings registry.
  *
  * A labelled command or a default feature with no setting here is an error.

@@ -6,13 +6,13 @@ namespace OWA\Module\Base\Classes;
  * The tracker's defaults: what it starts and the option values it uses when
  * nothing sets them.
  *
- * ONE LIST, modules/Base/src/tracker/defaults.json. The tracker imports it and
+ * ONE LIST, modules/Base/config/tracker_defaults.json. The tracker imports it and
  * webpack builds it in; the Profile's tracker_* settings take their defaults
  * from it here. A page overrides any of them with setOption.
  */
 class TrackerDefaults {
 
-    const FILE = 'modules/Base/src/tracker/defaults.json';
+    const FILE = 'modules/Base/config/tracker_defaults.json';
 
     /** @var array<string, mixed>|null the file, read once per process */
     private static $defaults;

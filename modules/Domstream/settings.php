@@ -26,7 +26,7 @@ return [
     'settings' => [
         'record' => [
             // Off, like every feature the tracker does not start by itself
-            // (modules/Base/src/tracker/defaults.json): a Profile turns it on.
+            // (modules/Base/config/tracker_defaults.json): a Profile turns it on.
             'default'  => \OWA\Module\Base\Classes\TrackerDefaults::starts( 'trackDomStream' ),
             'storable' => true,
             'scopes'   => [ 'install', 'property', 'profile' ],

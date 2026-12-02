@@ -11,7 +11,7 @@ import { Util } from '../common/Util.js';
 import { OwaEvent } from './OwaEvent.js';
 import { toWire } from './WireNames.js';
 import { ElementAnchor } from './ElementAnchor.js';
-import DEFAULTS from './defaults.json';
+import DEFAULTS from '../../config/tracker_defaults.json';
 
 /*
  * The shared page values (OWATracker.ROUTE_SCOPED_VALUES) the first tracker to
