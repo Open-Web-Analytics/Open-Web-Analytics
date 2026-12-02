@@ -24,8 +24,10 @@ final class RestUnauthorizedTest extends RestControllerTestCase
 
     protected function setUp(): void
     {
-        parent::setUp();
+        // First: parent::setUp() skips the test without a database, and
+        // tearDown() still restores the snapshot.
         $this->snapshotSettings();
+        parent::setUp();
     }
 
     protected function tearDown(): void
