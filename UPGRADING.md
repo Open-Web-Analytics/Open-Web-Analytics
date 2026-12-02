@@ -563,7 +563,13 @@ setting's stored rows at every scope. Its down() puts them back.
 `X-API-KEY` header) and an HMAC of the request URL (`signature`, or
 `X-SIGNATURE`). **2.0 accepts neither.** A request that carries one is answered
 401 with a message naming application passwords, and is not signed in by any
-other credential it also carries.
+other credential it also carries. So is a request with an application password
+that does not hold, on every route, including one the `everyone` role may use:
+neither is answered as an anonymous visitor.
+
+Every 401 from the REST API carries `WWW-Authenticate: Bearer realm="OWA"`.
+1.x sends no such header, so a client can tell a 2.0 server from a 1.x one by
+sending `GET base/v1/sites` with any Bearer token.
 
 **Instead.** An application password, sent in the `Authorization` header
 (`Bearer <token>`, or Basic with the user name and the token). Each user makes

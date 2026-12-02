@@ -148,6 +148,8 @@ final class SignInRequiredTest extends TestCase
             $r = $this->ajax(new $class(['do' => $action, 'nonce' => self::nonceFor($action), 'notificationId' => '1']));
 
             $this->assertSame(401, $r['status'], $class);
+            // Not a REST request: no WWW-Authenticate (Controller::setResponseStatus()).
+            $this->assertSame([], \OWA\Core\Response::current()->headerValues('WWW-Authenticate'), $class);
             $this->assertNotNull($r['json']['error'] ?? null, $class);
             $this->assertNull($r['json']['data'] ?? null, $class);
         }

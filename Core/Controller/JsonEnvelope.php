@@ -46,7 +46,7 @@ trait JsonEnvelope {
             $error = (string) ( $error['message'] ?? '' );
         }
 
-        \OWA\Core\Response::current()->setStatus( (int) $status );
+        \OWA\Core\Controller::setResponseStatus( (int) $status );
 
         $this->set( 'ajax_error', $error );
         $this->set( 'ajax_data', $data );

@@ -3313,7 +3313,7 @@ class CoreAPI {
 
         $error_msg = isset( $messages[ $code ] ) ? $messages[ $code ] : $messages[ 400 ];
 
-        \OWA\Core\Response::current()->setStatus( $code );
+        \OWA\Core\Controller::setResponseStatus( $code );
 
         if ( $version === \OWA\Core\Controller\Rest\Overlay::VERSION ) {
 
