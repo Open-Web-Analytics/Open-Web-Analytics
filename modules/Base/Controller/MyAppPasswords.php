@@ -17,6 +17,7 @@ class MyAppPasswords extends \OWA\Core\AdminController {
 
         // Every signed-in role makes its own; see base.myProfile.
         $this->setRequiredCapability( 'view_site_list' );
+        $this->setSignInRequired();
 
         parent::__construct( $params );
     }

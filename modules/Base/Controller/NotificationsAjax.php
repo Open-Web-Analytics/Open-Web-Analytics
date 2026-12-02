@@ -16,10 +16,12 @@ class NotificationsAjax extends \OWA\Core\Controller\Ajax {
     public function __construct( $params ) {
 
         /*
-         * view_site_list: held by every signed-in role and not by `everyone`.
-         * A notification is about no Property, so no access list is checked.
+         * view_site_list: held by every signed-in role. An install may grant
+         * it to `everyone` too, so signing in is required as well. A
+         * notification is about no Property, so no access list is checked.
          */
         $this->setRequiredCapability( 'view_site_list' );
+        $this->setSignInRequired();
 
         parent::__construct( $params );
     }

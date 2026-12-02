@@ -19,6 +19,7 @@ class MyAppPasswordCreateAjax extends \OWA\Core\Controller\Ajax {
 
         // Every signed-in role makes its own; see base.myProfile.
         $this->setRequiredCapability( 'view_site_list' );
+        $this->setSignInRequired();
 
         parent::__construct( $params );
     }

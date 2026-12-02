@@ -85,6 +85,14 @@ class Controller extends \OWA\Core\Base {
     public $is_nonce_required = false;
 
     /**
+     * Whether only a signed-in user may use this controller, even when the
+     * everyone role holds its capability. See setSignInRequired().
+     *
+     * @var bool
+     */
+    protected $is_sign_in_required = false;
+
+    /**
      * The authentication methods this controller declares, or null for its
      * class's default. See setAuthMethods() and acceptedAuthMethods().
      *
@@ -653,7 +661,8 @@ class Controller extends \OWA\Core\Base {
      * @return bool
      */
     protected function checkCapabilityAndAuthenticateUser($capability) {
-        $needs_user = ! empty( $capability ) && ! \OWA\Core\CoreAPI::isEveryoneCapable( $capability );
+        $needs_user = $this->is_sign_in_required
+            || ( ! empty( $capability ) && ! \OWA\Core\CoreAPI::isEveryoneCapable( $capability ) );
 
         $carries_session = \OWA\Core\Auth::requestTakes( 'cookies' )
             && \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p');
@@ -699,6 +708,13 @@ class Controller extends \OWA\Core\Base {
             }
 
             $currentUser = \OWA\Core\CoreAPI::getCurrentUser();
+
+            // Signed in as no account: the anonymous everyone role.
+            if ( $this->is_sign_in_required && $currentUser->isAnonymousUser() ) {
+                $this->notAuthenticatedAction();
+                return false;
+            }
+
             if ( ! $this->isCurrentUserCapable( $currentUser ) ) {
                 \OWA\Core\CoreAPI::debug('User does not have capability required by this controller.');
                 $this->authenticatedButNotCapableAction();
@@ -1399,6 +1415,19 @@ class Controller extends \OWA\Core\Base {
     public function setNonceRequired() {
 
         $this->is_nonce_required = true;
+    }
+
+    /**
+     * Only a signed-in user may use this controller: a visitor who is not
+     * signed in is sent to the login form (notAuthenticatedAction()), even
+     * when the everyone role holds the required capability. For screens about
+     * the user's own account.
+     *
+     * @return void
+     */
+    public function setSignInRequired() {
+
+        $this->is_sign_in_required = true;
     }
 
     /**

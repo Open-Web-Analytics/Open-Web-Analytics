@@ -990,9 +990,10 @@ class Template extends TemplateEngine {
         /*
          * Settings, at the foot. Everyone signed in has a settings screen of
          * their own (My preferences), so the gear is there for every reader and
-         * opens the first screen they may use.
+         * opens the first screen they may use. A visitor who is not signed in
+         * has none, even where the everyone role holds view_site_list.
          */
-        if ( $user->isCapable( 'view_site_list' ) ) {
+        if ( $user->isAuthenticated() && $user->isCapable( 'view_site_list' ) ) {
 
             $rail[] = [
                 'id'      => 'settings',

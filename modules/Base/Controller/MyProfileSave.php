@@ -30,7 +30,9 @@ class MyProfileSave extends \OWA\Core\AdminController {
 
     public function __construct( $params ) {
 
+        // See base.myProfile.
         $this->setRequiredCapability( 'view_site_list' );
+        $this->setSignInRequired();
         $this->setNonceRequired();
 
         parent::__construct( $params );
