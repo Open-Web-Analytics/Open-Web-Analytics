@@ -19,7 +19,7 @@ final class Env {
      * The release. The Release Packager (.github/workflows/main.yml) writes
      * the version into this line; a source checkout says 'master'.
      */
-    const VERSION = 'master';
+    const VERSION = '2.0.0';
 
     /**
      * The oldest release this release installs over, by hand or
