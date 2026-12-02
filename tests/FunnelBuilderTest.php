@@ -29,22 +29,35 @@ final class FunnelBuilderTest extends TestCase
      */
     public function testTheSavedFilterAndTheReadersAreBothApplied(): void
     {
-        $segment = function ( string $saved, string $reader ) {
+        $blog    = [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ];
+        $organic = [ 'dimension' => 'sessionMedium', 'value' => 'organic' ];
+        $big     = [ 'metric' => 'pageViews', 'operator' => '>', 'value' => '2' ];
 
-            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel(
-                [ 'constraints' => $reader, 'period' => 'last_thirty_days' ] );
+        $segment = function ( array $saved, array $reader ) {
+
+            // The reader's, as base.funnelRowsAjax gives them.
+            $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'period' => 'last_thirty_days' ] );
+            $funnel->setReaderFilters( $reader + [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
 
             $this->setPrivate( $funnel, \OWA\Module\Base\Controller\VisualizationFunnel::class,
-                'savedConstraints', $saved );
+                'savedFilters', $saved + [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
 
-            return $this->call( $funnel, 'segment' )->getConstraints();
+            return $this->call( $funnel, 'segment' )->getFilters();
         };
 
-        $this->assertSame( 'pagePath=@/blog/,sessionMedium==organic',
-            $segment( 'pagePath=@/blog/', 'sessionMedium==organic' ) );
-        $this->assertSame( 'pagePath=@/blog/', $segment( 'pagePath=@/blog/', '' ) );
-        $this->assertSame( 'sessionMedium==organic', $segment( '', 'sessionMedium==organic' ) );
-        $this->assertSame( '', $segment( '', '' ) );
+        $this->assertSame( [ 'dimensionFilters' => [ $blog, $organic ], 'metricFilters' => [ $big ] ],
+            $segment( [ 'dimensionFilters' => [ $blog ] ], [ 'dimensionFilters' => [ $organic ], 'metricFilters' => [ $big ] ] ) );
+        $this->assertSame( [ 'dimensionFilters' => [ $blog ], 'metricFilters' => [] ], $segment( [ 'dimensionFilters' => [ $blog ] ], [] ) );
+        $this->assertSame( [ 'dimensionFilters' => [ $organic ], 'metricFilters' => [] ], $segment( [], [ 'dimensionFilters' => [ $organic ] ] ) );
+        $this->assertSame( [ 'dimensionFilters' => [], 'metricFilters' => [] ], $segment( [], [] ) );
+
+        // The page reads none from its URL.
+        $page = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'period' => 'last_thirty_days',
+            'dimensionFilters' => json_encode( [ $organic ] ) ] );
+        $this->setPrivate( $page, \OWA\Module\Base\Controller\VisualizationFunnel::class,
+            'savedFilters', [ 'dimensionFilters' => [], 'metricFilters' => [] ] );
+
+        $this->assertSame( [ 'dimensionFilters' => [], 'metricFilters' => [] ], $this->call( $page, 'segment' )->getFilters() );
     }
 
     /**
@@ -55,7 +68,8 @@ final class FunnelBuilderTest extends TestCase
      */
     public function testWithNoPeriodTheSegmentUsesTheReportsOwn(): void
     {
-        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [ 'constraints' => 'pagePath=@/' ] );
+        $funnel = new \OWA\Module\Base\Controller\VisualizationFunnel( [] );
+        $funnel->setReaderFilters( [ 'dimensionFilters' => [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/' ] ], 'metricFilters' => [] ] );
 
         // What pre() does on a request with no period: the default one.
         $funnel->period = \OWA\Core\CoreAPI::makeTimePeriod( null, [] );
@@ -90,8 +104,8 @@ final class FunnelBuilderTest extends TestCase
         ];
 
         $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [
-            'steps'        => json_encode( $sent ),
-            'funnelFilter' => 'pagePath=@/blog/',
+            'steps'            => $sent,
+            'dimensionFilters' => [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ] ],
         ] );
 
         $visualization = $this->call( $preview, 'visualization' );
@@ -107,10 +121,11 @@ final class FunnelBuilderTest extends TestCase
                 'conditions' => [], 'step_number' => 3 ],
         ], $visualization['definition']['steps'] );
 
-        $this->assertSame( 'pagePath=@/blog/', $visualization['definition']['constraints'] );
+        $this->assertSame( [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ] ],
+            $visualization['definition']['dimensionFilters'] );
 
         $many = new \OWA\Module\Base\Controller\VisualizationPreview( [
-            'steps' => json_encode( array_fill( 0, 15, self::page( '/x' ) ) ),
+            'steps' => array_fill( 0, 15, self::page( '/x' ) ),
         ] );
 
         $this->assertCount( \OWA\Module\Base\Controller\VisualizationSave::MAX_STEPS,
@@ -131,7 +146,7 @@ final class FunnelBuilderTest extends TestCase
             [ 'property' => 'page_path', 'operator' => 'exact', 'value' => '/x' ] );
 
         $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [
-            'steps' => json_encode( [ [ 'event' => 'page_view', 'match' => 'all', 'conditions' => $conditions ] ] ),
+            'steps' => [ [ 'event' => 'page_view', 'match' => 'all', 'conditions' => $conditions ] ],
         ] );
         $preview->action();
 
@@ -142,19 +157,51 @@ final class FunnelBuilderTest extends TestCase
     /** Anything but a list of steps is no steps, not an error. */
     public function testThePreviewIgnoresStepsThatAreNotAList(): void
     {
-        foreach ( [ '', 'not json', '"a string"', '{"kind":"path"}', '[1,2]' ] as $steps ) {
+        foreach ( [ '', 'text, as a URL would carry it', [ 'kind' => 'path' ], [ 1, 2 ] ] as $steps ) {
 
             $preview = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps ] );
 
-            $this->assertSame( [], $this->call( $preview, 'visualization' )['definition']['steps'], $steps );
+            $this->assertSame( [], $this->call( $preview, 'visualization' )['definition']['steps'], json_encode( $steps ) );
         }
+    }
+
+    /**
+     * The preview's filter is parts, as a save stores it; text is refused
+     * before anything is counted. Counted, the parts narrow the segment.
+     */
+    public function testThePreviewFilterIsPartsAndReachesTheSegment(): void
+    {
+        $steps = [ self::page( '/blog/' ) ];
+
+        $text = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'dimensionFilters' => 'pagePath=@/blog/' ] );
+        $text->action();
+
+        $this->assertSame( 'The funnel: Not a list of filters.', $text->data['ajax_error'] ?? null );
+        $this->assertArrayNotHasKey( 'funnel', $text->data, 'nothing was counted' );
+
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'counting the preview reads the cube' );
+        }
+
+        $filters = [ [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/a,b' ], [ 'dimension' => 'sessionMedium', 'operator' => 'notEmpty' ] ];
+
+        $parts = new \OWA\Module\Base\Controller\VisualizationPreview( [ 'steps' => $steps, 'period' => 'last_thirty_days',
+            'dimensionFilters' => $filters ] );
+        $parts->action();
+
+        $saved = new ReflectionProperty( \OWA\Module\Base\Controller\VisualizationFunnel::class, 'savedFilters' );
+
+        $this->assertSame( [ 'dimensionFilters' => $filters, 'metricFilters' => [] ], $saved->getValue( $parts ) );
     }
 
     /** A funnel says what its own filter is, in words. */
     public function testASavedFilterReadsAsWords(): void
     {
-        $words = \OWA\Module\Base\Classes\CustomReports::constraintsInWords(
-            'pagePath=@/blog/,sessionCampaign!=(not set),pagePath!=/x' );
+        $words = \OWA\Module\Base\Classes\CustomReports::filtersInWords( [ 'dimensionFilters' => [
+            [ 'dimension' => 'pagePath', 'operator' => '=@', 'value' => '/blog/' ],
+            [ 'dimension' => 'sessionCampaign', 'operator' => 'notEmpty' ],
+            [ 'dimension' => 'pagePath', 'operator' => '!=', 'value' => '/x' ],
+        ] ] );
 
         $this->assertSame( [
             'Page Path contains /blog/',
@@ -163,7 +210,10 @@ final class FunnelBuilderTest extends TestCase
         ], $words );
 
         $this->assertStringEndsWith( ' has a value', $words[1] );
-        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::constraintsInWords( '' ) );
+        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::filtersInWords( [] ) );
+        $this->assertSame( [], \OWA\Module\Base\Classes\CustomReports::filtersInWords( null ) );
+        $this->assertSame( [ 'pageViews greater than 5' ], \OWA\Module\Base\Classes\CustomReports::filtersInWords(
+            [ 'metricFilters' => [ [ 'metric' => 'pageViews', 'operator' => '>', 'value' => '5' ] ] ] ), 'a metric filter' );
     }
 
     /** Every operator reads as its pill does, translated, and a value reads as it was typed. */
@@ -174,20 +224,25 @@ final class FunnelBuilderTest extends TestCase
             'Page Path matches ^/a',
             'Page Path is /a,b',
             'Page Path at least 5%',
-        ], \OWA\Module\Base\Classes\CustomReports::constraintsInWords(
-            'pagePath!@/blog/,pagePath=~^/a,pagePath==/a%2Cb,pagePath>=5%25' ) );
+        ], \OWA\Module\Base\Classes\CustomReports::filtersInWords( [ 'dimensionFilters' => [
+            [ 'dimension' => 'pagePath', 'operator' => '!@', 'value' => '/blog/' ],
+            [ 'dimension' => 'pagePath', 'operator' => '=~', 'value' => '^/a' ],
+            [ 'dimension' => 'pagePath', 'value' => '/a,b' ],
+            [ 'dimension' => 'pagePath', 'operator' => '>=', 'value' => '5%' ],
+        ] ] ) );
 
         \OWA\Core\Strings::useTranslations( [ 'does not contain' => 'ne contient pas' ] );
 
         try {
             $this->assertSame( [ 'Page Path ne contient pas /x' ],
-                \OWA\Module\Base\Classes\CustomReports::constraintsInWords( 'pagePath!@/x' ) );
+                \OWA\Module\Base\Classes\CustomReports::filtersInWords( [ 'dimensionFilters' => [
+                    [ 'dimension' => 'pagePath', 'operator' => '!@', 'value' => '/x' ] ] ] ) );
         } finally {
             \OWA\Core\Strings::useTranslations( null );
         }
 
-        $operators = array_keys( \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS );
-        $this->assertSame( [], array_diff( $operators, array_keys( \OWA\Module\Base\Classes\CustomReports::CONSTRAINT_WORDS ) ),
+        $operators = array_keys( \OWA\Module\Base\Classes\ResultSetManager::FILTER_OPERATORS );
+        $this->assertSame( [], array_diff( $operators, array_keys( \OWA\Module\Base\Classes\CustomReports::FILTER_WORDS ) ),
             'an operator the parser reads with no words' );
     }
 }

@@ -27,7 +27,7 @@ final class ReportRegistryTest extends TestCase
     /** Report-defining keys: what a report IS, as opposed to request scaffolding. */
     private const DEFINING = [
         'subview', 'view_method', 'metrics', 'dimensions', 'sort', 'resultsPerPage',
-        'constraints', 'trendChartMetric', 'gridTitle',
+        'filters', 'trendChartMetric', 'gridTitle',
         'excludeColumns', 'dimensionLink', 'dimension', 'title', 'titleSuffix',
     ];
 
@@ -116,7 +116,7 @@ final class ReportRegistryTest extends TestCase
             }
         }
 
-        $this->assertArrayHasKey( \OWA\Core\Env::modulesDir() . 'Base/Controller/ReportsRest.php', $files,
+        $this->assertArrayHasKey( \OWA\Core\Env::modulesDir() . 'Base/Controller/ReportQueryAjax.php', $files,
             'no controllers were found -- this asserts nothing without them' );
 
         foreach ( $files as $file => $module_name ) {
@@ -127,9 +127,10 @@ final class ReportRegistryTest extends TestCase
              * ReportingHome matches Report*.php but is not a report -- it
              * resolves which Profile to open and redirects to base.report. It
              * has no id because it is not something you can navigate TO by id;
-             * it is what decides the id.
+             * it is what decides the id. The ReportQuery classes answer
+             * queries; they are not reports.
              */
-            if ( in_array( $name, [ 'ReportsRest', 'Report', 'ReportingHome' ], true ) ) {
+            if ( in_array( $name, [ 'ReportQueryAjax', 'ReportQueryRestV2', 'Report', 'ReportingHome' ], true ) ) {
                 continue;
             }
 
@@ -262,32 +263,32 @@ final class ReportRegistryTest extends TestCase
             'pagePath' => Harness::SENTINEL,
         ] ) )->doAction();
 
-        $this->assertStringContainsString( Harness::SENTINEL, (string) ( $viaId['constraints'] ?? '' ),
-            'the delegated report built its constraint without the parameter' );
+        $this->assertStringContainsString( Harness::SENTINEL, (string) json_encode( $viaId['filters'] ?? [] ),
+            'the delegated report built its filter without the parameter' );
     }
 
     public function testAnUnknownIdIsRefusedRatherThanDispatched(): void
     {
-        $before = http_response_code();
+        \OWA\Core\Response::begin();
 
         ( new \OWA\Module\Base\Controller\Report( [ 'reportId' => 'no-such-report' ] ) )
             ->doAction();
 
-        $this->assertSame( 404, http_response_code(),
+        $this->assertSame( 404, \OWA\Core\Response::current()->status(),
             'an unknown report id must 404 rather than fall through to something' );
 
-        http_response_code( $before ?: 200 );
+        \OWA\Core\Response::begin();
     }
 
     public function testAMissingIdIsRefused(): void
     {
-        $before = http_response_code();
+        \OWA\Core\Response::begin();
 
         ( new \OWA\Module\Base\Controller\Report( [] ) )->doAction();
 
-        $this->assertSame( 400, http_response_code() );
+        $this->assertSame( 400, \OWA\Core\Response::current()->status() );
 
-        http_response_code( $before ?: 200 );
+        \OWA\Core\Response::begin();
     }
 
     /**
@@ -302,15 +303,10 @@ final class ReportRegistryTest extends TestCase
     {
         $module = new class extends \OWA\Core\Module {
 
+            const NAME = 'owatest_lazy_reports';
+
             /** @var int */
             public static $asked = 0;
-
-            public function __construct() {
-
-                $this->name = 'owatest_lazy_reports';
-
-                parent::__construct();
-            }
 
             public function registerReports() {
 
@@ -366,10 +362,10 @@ final class ReportRegistryTest extends TestCase
     /**
      * The dispatcher must not add a gate of its own.
      *
-     * Asserted structurally rather than through a role, and the reason is worth
-     * recording: view_reports is in capabilitiesThatRequireSiteAccess, so any
-     * non-admin identity is refused for lack of a site assignment long before a
-     * second capability could matter. Every role available without database
+     * Asserted structurally rather than through a role: a report needs
+     * view_reports and access to its Property, so any non-admin identity is
+     * refused for lack of access long before a second capability could
+     * matter. Every role available without database
      * fixtures therefore produces the same answer whether the dispatcher gates
      * or not, which makes a role-based test look like it passes while proving
      * nothing.
@@ -399,7 +395,7 @@ final class ReportRegistryTest extends TestCase
         // was silently dropped and the name stayed null all the way into
         // moduleDirName(). Set the property, as a real module does.
         $module = new class extends \OWA\Core\Module {
-            public function __construct() { $this->name = 'base'; parent::__construct(); }
+            const NAME = 'base';
             public function takeIt() { return $this->registerReport( 'pages', 'x.json' ); }
         };
 

@@ -47,7 +47,6 @@ final class ControllerCapabilityContractTest extends TestCase
         // they cannot require a login by definition.
         'ProcessEvent',
         'ProcessRequest',
-        'NotifyNewSession',
 
         // Authentication entry points -- these are how a session is
         // established in the first place.
@@ -65,6 +64,9 @@ final class ControllerCapabilityContractTest extends TestCase
         'UsersSetPassword',
         'UsersPasswordEntry',
         'UsersNewAccount',
+        // The mail to an account's previous address after its address
+        // changed: run in-process by its event handler, never by a request.
+        'UsersEmailChanged',
 
         // Application password revoke link: the e-mailed key is the
         // credential (AppPasswords::forRevokeLink()), and it must work signed
@@ -91,7 +93,6 @@ final class ControllerCapabilityContractTest extends TestCase
 
         // CLI-only. Core\Controller\Cli::__construct() exits unless
         // request_type === 'cli', so these are not web-reachable.
-        'InstallCli',
         'CoreUpdateSchemaCli',
         // Publishes Profiles' tracking bundles; the scheduler and the shell only.
         'TrackerPublishCli',
@@ -100,6 +101,9 @@ final class ControllerCapabilityContractTest extends TestCase
         // What the code is (release.php), from the files alone: run before
         // OWA boots, so there is no user.
         'VersionInfoCli',
+        // Archives and restores a Property from the shell, where cli.php
+        // runs as the administrator.
+        'PropertyCli',
 
         // Public/embeddable UI surfaces.
         'OverlayLauncher',
@@ -203,8 +207,10 @@ final class ControllerCapabilityContractTest extends TestCase
         $root = dirname(__DIR__);
         $files = array_merge(
             glob($root . '/modules/*/Controller/*.php') ?: [],
+            glob($root . '/modules/*/Controller/Traits/*.php') ?: [],
             glob($root . '/Core/*.php') ?: [],
-            glob($root . '/Core/Controller/*.php') ?: []
+            glob($root . '/Core/Controller/*.php') ?: [],
+            glob($root . '/Core/Controller/Rest/*.php') ?: []
         );
 
         $classes = [];
@@ -214,12 +220,16 @@ final class ControllerCapabilityContractTest extends TestCase
                 continue;
             }
 
-            if (! preg_match('/^\s*(?:abstract\s+)?class\s+(\w+)(?:\s+extends\s+([\\\\\w]+))?/m', $src, $m)) {
+            if (! preg_match('/^\s*(?:abstract\s+)?(class|trait)\s+(\w+)(?:\s+extends\s+([\\\\\w]+))?/m', $src, $m)) {
                 continue;
             }
 
-            $name   = $m[1];
-            $parent = isset($m[2]) ? substr(strrchr('\\' . $m[2], '\\'), 1) : '';
+            $name   = $m[2];
+            $parent = isset($m[3]) ? substr(strrchr('\\' . $m[3], '\\'), 1) : '';
+
+            // The traits it uses, a route's own among them: a capability set in one is the class's.
+            preg_match_all('/^[ \t]+use\s+([\\\\\w]+)\s*[;{,]/m', $src, $uses);
+            $traits = array_map(static fn ($t) => substr(strrchr('\\' . $t, '\\'), 1), $uses[1]);
 
             // Only real CALLS on $this -- never the method definition in the
             // base class, and never a variable argument.
@@ -230,8 +240,10 @@ final class ControllerCapabilityContractTest extends TestCase
 
             $classes[$name] = [
                 'parent'        => $parent,
+                'traits'        => $traits,
                 'capability'    => $capability,
-                'is_controller' => strpos($file, '/Controller/') !== false
+                'is_controller' => $m[1] === 'class'
+                                   && strpos($file, '/Controller/') !== false
                                    && strpos($file, '/modules/') !== false,
             ];
         }
@@ -252,7 +264,18 @@ final class ControllerCapabilityContractTest extends TestCase
         }
         $seen[$name] = true;
 
-        return $classes[$name]['capability']
-            ?? $this->effectiveCapability($classes[$name]['parent'], $classes, $seen);
+        if ($classes[$name]['capability'] !== null) {
+            return $classes[$name]['capability'];
+        }
+
+        foreach ($classes[$name]['traits'] as $trait) {
+            $capability = $this->effectiveCapability($trait, $classes, $seen);
+
+            if ($capability !== null) {
+                return $capability;
+            }
+        }
+
+        return $this->effectiveCapability($classes[$name]['parent'], $classes, $seen);
     }
 }

@@ -21,6 +21,8 @@ $config = [
 
 $owa = new owa( $config );
 
+$response = \OWA\Core\Response::current();
+
 if (!$owa->isOwaInstalled()) {
     // redirect to install
     \OWA\Core\Lib::redirectBrowser(\OWA\Core\CoreAPI::getSetting('base','public_url').'install.php');
@@ -28,29 +30,27 @@ if (!$owa->isOwaInstalled()) {
 
 if ( $owa->isEndpointEnabled( basename( __FILE__ ) ) ) {
 
-    /*
-     * Every page this answers is the admin or the reports, for whoever is
-     * signed in. Without this a host's page cache could store one user's page
-     * and serve it to the next request for the same URL.
-     */
-    header( 'Cache-Control: private, no-store' );
-
-    // Framed by OWA's own pages only, so no other site can draw one under a
-    // decoy and steer a signed-in user's clicks. Nothing of OWA's is framed
-    // elsewhere: the overlay launcher frames the tracked site, not the reverse.
-    header( "Content-Security-Policy: frame-ancestors 'self'" );
-    header( 'X-Frame-Options: SAMEORIGIN' );
-
-    
     $params = [];
     
     $do = \OWA\Core\CoreAPI::getRequestParam('do');
+
+    /*
+     * The headers of a response no view renders (a redirect, a request
+     * refused before its controller runs): an Ajax action's are JSON's. The
+     * view that renders the page names its own (View::responseKind()).
+     */
+    $response->setKind( \OWA\Core\Response::kindForAction( $do ) );
     
     if ( ! $do ) {
     
         $params['do'] = $owa->getSetting('base', 'start_page');
     }
     // run controller or view and echo page content
-    echo $owa->handleRequest( $params );
+    $page = $owa->handleRequest( $params );
+
+    $response->emit();
+    echo $page;
     
 }
+
+$response->emit();

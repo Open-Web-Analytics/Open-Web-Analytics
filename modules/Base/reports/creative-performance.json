@@ -1,14 +1,14 @@
 {
     "title": "Creative Performance",
-    "description": "Sessions by attributed ad and the landing page it led to.",
+    "description": "Sessions by attributed ad and the landing page it led to, for sessions credited to an ad.",
     "widgets": [
         {
             "type": "trend",
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             }
         },
         {
@@ -16,10 +16,18 @@
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "attributedAd,landingPage",
-                "sort": "sessions-",
+                "dimensions": [ "attributedAd", "landingPage" ],
+                "sort": [ { "name": "sessions", "descending": true } ],
                 "resultsPerPage": 25
             }
         }
-    ]
+    ],
+    "settings": {
+        "dimensionFilters": [
+            {
+                "dimension": "attributedAd",
+                "operator": "notEmpty"
+            }
+        ]
+    }
 }

@@ -39,7 +39,6 @@ let OrigImage;
 
 beforeEach(() => {
     setDocumentDomain('cv.example');
-    OWA.setSetting('ns', 'owa_');
     OWA.setSetting('cookie_domain', '.cv.example');
     OWA.setSetting('hashCookiesToDomain', false);
     OWA.setSetting('loggerPause', false);
@@ -315,6 +314,26 @@ describe('clickEventHandler builds the click event', () => {
         expect(beacons[0]).toMatch(/click/);
     });
 
+    test('the click beacon carries the viewport\'s width and height as p_w and p_h', () => {
+        const [width, height] = [window.innerWidth, window.innerHeight];
+        window.innerWidth = 1280;
+        window.innerHeight = 800;
+        try {
+            const t = newTracker();
+            t.setOption('logClicksAsTheyHappen', true);
+            document.body.innerHTML = '<button id="v">x</button>';
+
+            t.clickEventHandler(clickOn(document.getElementById('v')));
+
+            const q = new URLSearchParams(beacons[0].split('?')[1]);
+            expect(q.get('p_w')).toBe('1280');
+            expect(q.get('p_h')).toBe('800');
+        } finally {
+            window.innerWidth = width;
+            window.innerHeight = height;
+        }
+    });
+
     test('a click is announced to anything compiled in (tracker.click)', () => {
         const t = newTracker();
         const heard = [];
@@ -325,5 +344,27 @@ describe('clickEventHandler builds the click event', () => {
         t.clickEventHandler(clickOn(document.getElementById('announced')));
 
         expect(heard).toEqual(['announced']);
+    });
+});
+
+describe('the click\'s page_location', () => {
+
+    afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+    test('is the page\'s URL without the fragment', () => {
+        window.history.replaceState({}, '', '/docs?tab=2#access_token=secret');
+
+        const t = newTracker();
+        const sent = [];
+        t.logEvent = (properties) => { sent.push(properties); return true; };
+        t.trackClicks();
+        document.body.innerHTML = '<button id="b">Go</button>';
+
+        t.clickEventHandler(clickOn(document.getElementById('b')));
+
+        const click = sent.find((p) => p.event_type === 'click');
+
+        expect(click.page_location).toMatch(/\/docs\?tab=2$/);
+        expect(click.page_location).not.toContain('#');
     });
 });

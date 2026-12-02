@@ -2,6 +2,8 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PropertyFixtures.php';
+
 /**
  * Shared base for the documented REST API endpoint tests
  * (routes registered in modules/base/module.php:563-569).
@@ -85,6 +87,12 @@ abstract class RestControllerTestCase extends TestCase
         // Delete in LIFO order so relations go before the rows they reference.
         foreach (array_reverse($this->cleanup) as $row) {
             try {
+                // A Property goes with its Profiles and its cube.
+                if ($row['entity'] === 'base.property' && $row['col'] === 'id') {
+                    owa_test_remove_property($row['value']);
+                    continue;
+                }
+
                 \OWA\Core\CoreAPI::entityFactory($row['entity'])->delete($row['value'], $row['col']);
             } catch (\Throwable $ex) {
                 // best-effort
@@ -231,8 +239,43 @@ abstract class RestControllerTestCase extends TestCase
             require_once($path);
         }
         $ctrl = new $class($params);
-        $data = $ctrl->doAction();
+
+        // A Controller\Rest takes the method its route registers it under, and a
+        // v2 write a JSON body: the request is given them, as the router's would be.
+        $request = \OWA\Core\CoreAPI::serviceSingleton()->request;
+        $was     = [$request->request_type, $request->server];
+
+        if ($ctrl instanceof \OWA\Core\Controller\Rest) {
+            $request->request_type = self::registeredMethod($class);
+            $request->server       = array_merge((array) $request->server, ['CONTENT_TYPE' => $ctrl instanceof \OWA\Core\Controller\Rest\V2
+                ? 'application/json' : 'application/x-www-form-urlencoded']);
+        }
+
+        try {
+            $data = $ctrl->doAction();
+        } finally {
+            [$request->request_type, $request->server] = $was;
+        }
+
         return is_array($data) ? $data : [];
+    }
+
+    /** The method a REST route registers the class under. */
+    protected static function registeredMethod(string $class): string
+    {
+        foreach ((array) \OWA\Core\CoreAPI::serviceSingleton()->getAllRestApiRoutes() as $versions) {
+            foreach ((array) $versions as $routes) {
+                foreach ((array) $routes as $methods) {
+                    foreach ((array) $methods as $method => $route) {
+                        if (is_a($class, (string) ($route['class_name'] ?? ''), true)) {
+                            return (string) $method;
+                        }
+                    }
+                }
+            }
+        }
+
+        return 'GET';
     }
 
     /**
@@ -240,8 +283,9 @@ abstract class RestControllerTestCase extends TestCase
      * and return the decoded response array:
      *   ['status' => int, 'json' => array, 'raw' => string, 'data' => mixed]
      *
-     * 'json' is the decoded top-level envelope (requestId/httpResponse/error/data),
-     * 'data' is the payload (json['data']).
+     * 'json' is the decoded top-level envelope (requestId/httpResponse/error/data,
+     * or data/error), 'data' is the payload (json['data']). 'status' is the
+     * v1 envelope's, else the response's.
      */
     protected function callEndpoint(string $class, string $controllerFile, array $params): array
     {
@@ -258,7 +302,7 @@ abstract class RestControllerTestCase extends TestCase
         $json = json_decode($raw, true);
 
         return [
-            'status'    => is_array($json) ? ($json['httpResponse']['status_code'] ?? null) : null,
+            'status'    => is_array($json) ? ($json['httpResponse']['status_code'] ?? \OWA\Core\Response::current()->status()) : null,
             'json'      => is_array($json) ? $json : [],
             'raw'       => $raw,
             'data'      => is_array($json) ? ($json['data'] ?? null) : null,

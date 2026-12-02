@@ -27,6 +27,10 @@
  * the ones a feature queries and a person would not group by: the heatmap's
  * coordinates and element anchor.
  *
+ * `label_set` names the words the cube build stores as the value (channel,
+ * newVsReturning): a report shows them translated and a filter accepts the
+ * translated word (Classes\StoredLabels).
+ *
  * A COLUMN THAT IS NOT THERE FAILS SILENTLY: the result set carries no error,
  * the aggregate is still right, and the breakdown comes back empty --
  * MySQL refuses the dimensional query with "Unknown column" and that refusal is
@@ -41,9 +45,9 @@ return [
 
         /*
          * `date` and `siteId` are not here because a report asks for them: the
-         * ENGINE requires them. Every query constrains on the period, a REST
-         * query naming a Profile constrains on the site too, and
-         * applyConstraints() resolves both through the dimension registry --
+         * ENGINE requires them. Every query filters on the period, a REST
+         * query naming a Profile filters on the site too, and
+         * applyFilters() resolves both through the dimension registry --
          * without them the cube refuses every query with "date is not a
          * registered dimension".
          *
@@ -188,7 +192,7 @@ return [
             'sessionCampaign' => [ 'column' => 'campaign', 'label' => 'Campaign',
                 'family' => 'traffic source', 'description' => 'The campaign this session was tagged with. An untagged session is (direct), (organic), (referral) or (ai-agent), after its medium; a tagged one without a campaign is (not set).' ],
             'sessionChannel' => [ 'column' => 'channel', 'label' => 'Channel',
-                'family' => 'traffic source', 'description' => "What kind of traffic this session was, from the channel rules in conf/channels.php: Direct, Organic Search, Organic Social, Referral, Email, Paid Search, AI Agent and the rest." ],
+                'family' => 'traffic source', 'label_set' => 'channel', 'description' => "What kind of traffic this session was, from the channel rules in conf/channels.php: Direct, Organic Search, Organic Social, Referral, Email, Paid Search, AI Agent and the rest." ],
             'sessionAd' => [ 'column' => 'ad', 'label' => 'Ad',
                 'family' => 'traffic source', 'description' => 'The ad this session was tagged with.' ],
             'sessionSearchTerms' => [ 'column' => 'search_terms', 'label' => 'Search Terms',
@@ -205,7 +209,7 @@ return [
             'attributedCampaign' => [ 'column' => 'attributed_campaign', 'label' => 'Attributed Campaign',
                 'family' => 'traffic source', 'description' => 'The campaign of the attributed source, or the placeholder for an untagged one.' ],
             'attributedChannel' => [ 'column' => 'attributed_channel', 'label' => 'Attributed Channel',
-                'family' => 'traffic source', 'description' => 'What kind of traffic the attributed source is, by the channel rules in conf/channels.php.' ],
+                'family' => 'traffic source', 'label_set' => 'channel', 'description' => 'What kind of traffic the attributed source is, by the channel rules in conf/channels.php.' ],
             'attributedAd' => [ 'column' => 'attributed_ad', 'label' => 'Attributed Ad',
                 'family' => 'traffic source', 'description' => 'The ad of the attributed source.' ],
             'attributedSourceMedium' => [ 'parts' => [ 'attributed_source', 'attributed_medium' ],
@@ -220,7 +224,7 @@ return [
             'firstCampaign' => [ 'column' => 'acq_campaign', 'label' => 'First Campaign',
                 'family' => 'traffic source', 'description' => 'The campaign that acquired the user, or the placeholder for how they arrived untagged.' ],
             'firstChannel' => [ 'column' => 'acq_channel', 'label' => 'First Channel',
-                'family' => 'traffic source', 'description' => 'What kind of traffic acquired the user, by the same channel rules.' ],
+                'family' => 'traffic source', 'label_set' => 'channel', 'description' => 'What kind of traffic acquired the user, by the same channel rules.' ],
             'firstAd' => [ 'column' => 'acq_ad', 'label' => 'First Ad',
                 'family' => 'traffic source', 'description' => 'The ad that acquired the user.' ],
             'firstSearchTerms' => [ 'column' => 'acq_search_terms', 'label' => 'First Search Terms',
@@ -230,12 +234,13 @@ return [
                 'family' => 'traffic source', 'description' => 'Where the user came from and how they arrived on the session that acquired them, as one value.' ],
 
             // ---- the tags as collected, before anything classified them ----
-            'taggedSource' => [ 'column' => 'tagged_source', 'label' => 'Tagged Source',
-                'family' => 'traffic source', 'description' => 'The source named by the landing URL, as collected.' ],
-            'taggedMedium' => [ 'column' => 'tagged_medium', 'label' => 'Tagged Medium',
-                'family' => 'traffic source', 'description' => 'The medium named by the landing URL, as collected.' ],
-            'taggedCampaign' => [ 'column' => 'tagged_campaign', 'label' => 'Tagged Campaign',
-                'family' => 'traffic source', 'description' => 'The campaign named by the landing URL, as collected.' ],
+            // At session scope: on every row of the session, from its first event.
+            'taggedSource' => [ 'column' => 'session_tagged_source', 'label' => 'Tagged Source',
+                'family' => 'traffic source', 'description' => 'The source named by the session\'s landing URL, as collected.' ],
+            'taggedMedium' => [ 'column' => 'session_tagged_medium', 'label' => 'Tagged Medium',
+                'family' => 'traffic source', 'description' => 'The medium named by the session\'s landing URL, as collected.' ],
+            'taggedCampaign' => [ 'column' => 'session_tagged_campaign', 'label' => 'Tagged Campaign',
+                'family' => 'traffic source', 'description' => 'The campaign named by the session\'s landing URL, as collected.' ],
 
             // ---- who ------------------------------------------------------
             'clientId' => [ 'column' => 'visitor_id', 'label' => 'Client ID',
@@ -257,7 +262,7 @@ return [
              * buckets at all.
              */
             'newVsReturning' => [ 'column' => 'new_vs_returning', 'label' => 'New vs Returning',
-                'family' => 'visitor',
+                'family' => 'visitor', 'label_set' => 'newVsReturning',
                 'description' => 'Whether the session was the user\'s first.' ],
             'isEngagedSession' => [ 'column' => 'is_engaged_session', 'label' => 'Engaged Session',
                 'family' => 'visit',
@@ -374,17 +379,21 @@ return [
                 'family' => 'event',
                 'description' => 'What the user searched this site for.' ],
             /*
-             * HOW FAR DOWN THE PAGE, as the threshold passed: 25, 50, 75 or 90 by
-             * default. A scroll event is raised for EVERY threshold a page view
-             * crosses, so counting scroll events grouped by this reads directly as
-             * "how many reached at least this far" -- a depth funnel -- and a
-             * visitor who jumps straight to the bottom still counts at every level.
+             * HOW FAR DOWN THE PAGE, as the deepest threshold passed: 25, 50, 75
+             * or 90 by default. A page view sends one scroll event at the deepest
+             * threshold it reached, and another, deeper, if it is hidden, shown
+             * again and scrolled further. isDeepestScroll marks the deepest of
+             * them, so counting scroll events under it grouped by this reads as
+             * "where each page view stopped" (the Scroll Depth report).
              *
              * Integer, so it sorts as a number and 90 comes after 75.
              */
             'scrollDepth' => [ 'column' => 'scroll_depth', 'label' => 'Scroll Depth',
                 'family' => 'event', 'data_type' => 'integer',
-                'description' => 'How far down the page the visitor scrolled: the deepest percentage threshold reached on the page view.' ],
+                'description' => 'How far down the page the visitor scrolled: the deepest percentage threshold the scroll event reported.' ],
+            'isDeepestScroll' => [ 'column' => 'is_deepest_scroll', 'label' => 'Deepest Scroll',
+                'family' => 'event', 'data_type' => 'boolean',
+                'description' => 'Whether this scroll event is the deepest of its page view. Counting scroll events where it is Yes counts each page view that scrolled once.' ],
 
             /*
              * THE CLICK'S COORDINATES, which the heatmap groups by: its fetch asks

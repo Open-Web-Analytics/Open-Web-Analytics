@@ -72,15 +72,15 @@ describe( 'the grid\'s rows, more than a page of them', () => {
         };
         const asked = [];
 
-        jest.spyOn( $, 'getJSON' ).mockImplementation( ( u, d, done ) => {
-            asked.push( u );
-            done( { data: pages[ new URL( u ).searchParams.get( 'page' ) || 1 ] } );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( q, done ) => {
+            asked.push( q );
+            done( { data: pages[ q.page || 1 ] } );
 
             return $.Deferred().resolve().promise();
         } );
 
         const chart = new OWA.areaChart();
-        chart.explorer = { resultSet: { self: 'https://owa.test/api/index.php?metrics=visits&dimensions=date&sort=visits-' } };
+        chart.explorer = { resultSet: { query: { metrics: [ 'visits' ], dimensions: [ 'date' ], sort: [ { name: 'visits', descending: true } ] } } };
         chart.xDimension = 'date';
         chart.redraw = jest.fn();
 
@@ -92,9 +92,9 @@ describe( 'the grid\'s rows, more than a page of them', () => {
         }
 
         expect( asked ).toHaveLength( 2 );
-        expect( new URL( asked[0] ).searchParams.get( 'sort' ) ).toBe( 'date,browserType' );
-        expect( new URL( asked[0] ).searchParams.get( 'resultsPerPage' ) ).toBe( '2' );
-        expect( new URL( asked[1] ).searchParams.get( 'page' ) ).toBe( '2' );
+        expect( asked[0].sort ).toEqual( [ { name: 'date' }, { name: 'browserType' } ] );
+        expect( asked[0].resultsPerPage ).toBe( 2 );
+        expect( asked[1].page ).toBe( 2 );
 
         expect( chart.rowsResultSet.resultsRows.map( ( r ) => r.visits.value ) ).toEqual( [ 1, 2, 3 ] );
         expect( chart.rowsResultSet.compare.rows.map( ( r ) => r.visits.value ) ).toEqual( [ 7, 8 ] );

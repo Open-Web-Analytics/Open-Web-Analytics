@@ -29,8 +29,8 @@ OWA.shareChart = function ( options ) {
         // Raw dimension value -> row label, set by a report definition.
         valueLabels: null,
 
-        // The widget's own constraints; see OWA.dataGrid.emptyText.
-        ownConstraints: ''
+        // The widget's own filters; see OWA.dataGrid.emptyText.
+        ownFilters: null
     };
 
     if ( options ) {
@@ -163,7 +163,7 @@ OWA.shareChart.prototype = {
         if ( ! rows.length || max <= 0 ) {
 
             $box.append( jQuery( '<p class="owa_gridEmpty"></p>' )
-                .text( OWA.dataGrid.emptyText( resultSet, this.options.ownConstraints ) ) );
+                .text( OWA.dataGrid.emptyText( resultSet, this.options.ownFilters ) ) );
             return;
         }
 

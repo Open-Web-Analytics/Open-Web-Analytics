@@ -10,7 +10,7 @@
 ?>
 <h1 class="panel_headline"><?php $view->out( $view->headline );?></h1>
 <div id="panel">
-<div class="owa_panelIntro"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'A goal event definition counts one thing visitors do, such as reaching a page or taking an action: every event that matches its condition is counted, or every one of an event of your own. Goal event definitions belong to the %s, so they count the same way in all of its Observation Profiles.' ), '<strong>' . $view->escape( (string) \OWA\Core\CoreAPI::t( 'Property' ) ) . '</strong>' ); ?></div>
+<div class="owa_panelIntro"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'A goal event definition counts one thing visitors do, such as reaching a page or taking an action: every event that matches its condition is counted, or every one of a custom event. Goal event definitions belong to the %s, so they count the same way in all of its Observation Profiles.' ), '<strong>' . $view->escape( (string) \OWA\Core\CoreAPI::t( 'Property' ) ) . '</strong>' ); ?></div>
 
 <?php
 /*
@@ -63,7 +63,7 @@
                         <?php if ( $owa_i ):?>
                         <span class="owa_goalEventJoin"><?php $view->out( $owa_ke['condition_match'] === 'any' ? \OWA\Core\CoreAPI::t( 'or' ) : \OWA\Core\CoreAPI::t( 'and' ) );?></span>
                         <?php endif;?>
-                        <span class="owa_goalEventProperty"><?php $view->out( $owa_cond['property'] );?></span>
+                        <span class="owa_goalEventProperty"><?php $view->out( \OWA\Module\Base\Classes\GoalVocabulary::label( $owa_cond['property'] ) );?></span>
                         <span class="owa_goalEventOperator"><?php $view->out(
                             \OWA\Module\Base\Entity\GoalEventDefinition::operators()[ $owa_cond['operator'] ] ?? $owa_cond['operator'] );?></span>
                         <span class="owa_goalEventValue"><?php $view->out( $owa_cond['value'] );?></span>

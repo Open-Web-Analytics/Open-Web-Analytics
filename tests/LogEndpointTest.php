@@ -133,7 +133,10 @@ PHP;
         return $split === false ? [$out, ''] : [substr($out, 0, $split), substr($out, $split + 4)];
     }
 
-    /** Nothing ahead of the finish call loads an OWA class, so nothing there reads a setting. */
+    /**
+     * Nothing ahead of the finish call loads an OWA class, so nothing there
+     * reads a setting, and updater.php is asked before any OWA file loads.
+     */
     public function testNothingBeforeTheFinishReadsASetting(): void
     {
         $at = $this->runLogPhp('fastcgi_finish_request');
@@ -158,7 +161,43 @@ PHP;
         $this->assertSame(strlen($body), (int) $m[1]);
     }
 
-    /** The tracking path does not ask whether updates are pending: nothing there acts on the answer. */
+    /** The pixel's headers are the response's pixel set, its length and no content encoding. */
+    public function testThePixelsHeaders(): void
+    {
+        list($headers) = $this->cgi('GET');
+
+        $sent = [];
+        foreach (array_slice(preg_split('/\r?\n/', $headers), 0) as $line) {
+            if (preg_match('/^([A-Za-z-]+):\s*(.*)$/', $line, $m) && strcasecmp($m[1], 'X-Powered-By') !== 0) {
+                $sent[strtolower($m[1])] = $m[2];
+            }
+        }
+        ksort($sent);
+
+        $expected = array_change_key_case(\OWA\Core\Response::SETS[\OWA\Core\Response::PIXEL]) + [
+            'content-encoding' => 'none',
+            'content-length'   => '43',
+        ];
+        ksort($expected);
+
+        $this->assertSame($expected, $sent, $headers);
+    }
+
+    /** A POST beacon's 204 carries no pixel headers. */
+    public function testAPostCarriesNoPixelHeaders(): void
+    {
+        list($headers) = $this->cgi('POST');
+
+        $this->assertDoesNotMatchRegularExpression('/^(Content-Length|Cache-Control|Content-Type: image)/mi', $headers);
+        $this->assertMatchesRegularExpression('/^Content-Encoding: none\r?$/mi', $headers);
+    }
+
+    /**
+     * The tracking path does not ask whether updates are pending: nothing there acts on the answer.
+     *
+     * @covers-setting base.tracking_mode
+     * @covers-setting base.tracker_build
+     */
     public function testTheTrackingBootDoesNotCheckForUpdates(): void
     {
         $c    = \OWA\Core\CoreAPI::configSingleton();

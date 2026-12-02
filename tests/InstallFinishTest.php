@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/CliControllerTestCase.php';
+require_once __DIR__ . '/bootstrap_owa.php';
 
 use OWA\Module\Base\Classes\AutoUpdate\Finish;
 use OWA\Module\Base\Classes\AutoUpdate\InstallLock;
@@ -35,7 +36,7 @@ final class InstallFinishTest extends CliControllerTestCase
         parent::tearDown();
     }
 
-    /** After an install: the failure record, and every tarball but this release's, which the next install puts back if it fails. */
+    /** After an install: the failure record, and the tarballs. An installation that is current holds none; a pending one newer than it stays. */
     public function testTheCleanUp(): void
     {
         $d      = new Downloads($this->tmp . '/updates');
@@ -50,7 +51,13 @@ final class InstallFinishTest extends CliControllerTestCase
 
         Finish::cleanup($d, '2.0.3');
         $this->assertNull($d->failure());
-        $this->assertSame(['2.0.3'], $d->versions());
+        $this->assertSame([], $d->versions(), 'the installed release\'s tarball goes too');
+        $this->assertSame([], glob($this->tmp . '/updates/owa_*'));
+
+        $tarred('2.0.3');
+        $tarred('2.0.4');
+        Finish::cleanup($d, '2.0.3');
+        $this->assertSame(['2.0.4'], $d->versions(), 'the pending release, newer, until it installs or a higher one replaces it');
     }
 
     /** One notice per failed release; what it says depends on whether the new release had booted. */
@@ -101,6 +108,8 @@ final class InstallFinishTest extends CliControllerTestCase
     /** cmd=core-update-schema by hand waits for an install and takes no lock of its own; the installer itself runs it. */
     public function testCoreUpdateSchemaWaitsForAnInstall(): void
     {
+        $this->requireCurrentDb();
+
         $h = fopen(InstallLock::$path, 'c');
         flock($h, LOCK_EX);
 
@@ -129,6 +138,8 @@ final class InstallFinishTest extends CliControllerTestCase
     /** A Finish killed during the schema updates left their lease held for an hour: the next takes it back, and no other run's. */
     public function testAKilledFinishsLeaseIsTakenBack(): void
     {
+        $this->requireCurrentDb();
+
         $lock = \OWA\Module\Base\Controller\UpdatesApply::LOCK;
         $dead = new \OWA\Module\Base\Classes\JobLease($lock, 'aaaaaaaaaaaaaaaa');
         $this->assertTrue($dead->acquire(3600));
@@ -159,9 +170,13 @@ final class InstallFinishTest extends CliControllerTestCase
      * public_path), the self-test (its listing unreachable, as a network
      * failure it shrugs off), the notice and the clean-up; a step that fails
      * again is recorded at that step, the install's log carried on.
+     *
+     * @covers-setting base.updates_dir
      */
     public function testAHandRunThatCompletesClearsTheFailedFinish(): void
     {
+        $this->requireCurrentDb();
+
         \OWA\Core\CoreAPI::setSetting('base', 'updates_dir', $this->tmp . '/updates');
         $was = [\OWA\Core\CoreAPI::getSetting('base', 'public_path'), \OWA\Core\CoreAPI::getSetting('base', 'auto_update_releases_url')];
         mkdir($this->tmp . '/public', 0755);
@@ -216,6 +231,17 @@ final class InstallFinishTest extends CliControllerTestCase
     private function failed(Downloads $d, array $failure): void
     {
         file_put_contents($d->root() . '/' . Downloads::FAILURE, json_encode(['format' => 1] + $failure));
+    }
+
+    /**
+     * cmd=core-update-schema applies whatever the database is missing: it runs
+     * only on a database at the code's schema (owa_test_db_available()).
+     */
+    private function requireCurrentDb(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('needs a database at the code\'s schema');
+        }
     }
 
     private function updates(array $params): \OWA\Module\Base\Controller\CoreUpdateSchemaCli

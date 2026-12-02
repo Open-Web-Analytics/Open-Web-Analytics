@@ -7,7 +7,8 @@
  * modules add through the report_row_actions filter. An action a module adds is
  * attributed to that module by asking each of the filter's listeners on its own.
  * "Offered on" is every shipped report definition's widgets that name the
- * action in `rowActions`.
+ * action in `rowActions`, less a card whose dimension is not the one the action
+ * needs first.
  *
  * Every shipped module is active when the generator runs (generate.php), so a
  * module's actions and reports are present.
@@ -59,13 +60,23 @@ return function () {
 
         foreach ( (array) ( $d['widgets'] ?? [] ) as $widget ) {
 
+            $card  = ( $widget['type'] ?? '' ) === 'grid-card';
+            $first = (string) ( ( (array) ( $widget['query']['dimensions'] ?? [] ) )[0] ?? '' );
+
             foreach ( (array) ( $widget['rowActions'] ?? [] ) as $name ) {
+
+                // A card cannot be regrouped: an action needing another first dimension never shows on it.
+                $needs = $actions[ $name ]['first'] ?? '';
+
+                if ( $card && $needs !== '' && $needs !== $first ) {
+                    continue;
+                }
 
                 $where = '**' . $title . '**';
 
                 if ( ! empty( $widget['title'] ) ) {
                     $where .= ': the **' . $widget['title'] . '** '
-                            . ( ( $widget['type'] ?? '' ) === 'grid-card' ? 'card' : 'table' );
+                            . ( $card ? 'card' : 'table' );
                 }
 
                 $offered[ $name ][] = $where;

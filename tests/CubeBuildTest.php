@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * A build, end to end: raw rows in, cube rows out of one Property's cube.
@@ -170,15 +171,14 @@ final class CubeBuildTest extends TestCase
         }
 
         foreach ([self::PROPERTY, self::FOREIGN_PROPERTY] as $property_id) {
-            $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-                \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), $property_id));
+            owa_test_remove_property($property_id);
 
             // The cube goes with the Property, and so do its working tables.
             // One per Property means a fixture that leaves its own behind
             // leaves seventy partitions on the developer's installation.
             $cube = \OWA\Module\Base\Classes\Cube\Cubes::tableFor($property_id);
 
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $cube, $suffix));
             }
         }
@@ -203,7 +203,7 @@ final class CubeBuildTest extends TestCase
             $property->setProperties([
                 'id'            => $property_id,
                 'name'          => 'Cube build fixture',
-                'domain'        => 'example.test',
+                'domain'        => owa_test_property_domain($property_id),
                 'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
                 'creation_date' => time(),
             ]);
@@ -681,14 +681,16 @@ final class CubeBuildTest extends TestCase
 
         // Except what the cube entity deliberately leaves out: created_at, when
         // a row reached raw, which is ingest provenance and no report reads, and
-        // the stamped prior touch, which attributed_* is the reading of, and the
-        // spam score, which is about the request (Update082 is raw only).
+        // the stamped prior touch, which attributed_* is the reading of, the
+        // spam score, which is about the request (Update082 is raw only), and a
+        // goal event's trigger, which the build reads on raw (Update105).
         // Anything else missing is an update that forgot the cubes.
         $dropped = array_diff(\OWA\Core\CoreAPI::entityFactory('base.event_raw')->getColumns(),
                               \OWA\Module\Base\Classes\Cube\Cubes::entityFor(self::PROPERTY)->getColumns());
 
         $this->assertSame(['created_at', 'prior_touch_source', 'prior_touch_medium', 'prior_touch_campaign',
-            'prior_touch_ad', 'prior_touch_referer_host', 'prior_touch_ts', 'spam_score', 'spam_rules'], array_values($dropped),
+            'prior_touch_ad', 'prior_touch_referer_host', 'prior_touch_ts', 'spam_score', 'spam_rules',
+            'goal_trigger_event_name'], array_values($dropped),
             'the cube leaves out exactly the columns it means to');
 
         $expected = array_values($dropped);
@@ -1329,6 +1331,26 @@ final class CubeBuildTest extends TestCase
             $this->assertNull($row['tagged_source'],
                 'raw still says what it observed: no tags on a mid-session row');
         }
+
+        // The tags as collected, at session scope: on every row, the landing included.
+        foreach ([
+            ['page_view', $t],
+            ['page_view', $t + 60000000],
+            ['click', $t + 120000000],
+        ] as [$type, $ts]) {
+
+            $row = $this->built($type, self::VISITOR_TAGGED, 8881000000000001, $ts);
+
+            $this->assertSame(['newsletter', 'email', 'spring'],
+                [$row['session_tagged_source'], $row['session_tagged_medium'], $row['session_tagged_campaign']],
+                "$type at $ts");
+        }
+
+        $untagged = $this->built('page_view', self::VISITOR_REFERRED, 8881000000000002, $t);
+
+        $this->assertSame([null, null, null],
+            [$untagged['session_tagged_source'], $untagged['session_tagged_medium'], $untagged['session_tagged_campaign']],
+            'an untagged session has none');
     }
 
     public function testTheLandingPageIsStampedOnEveryRowOfTheSession(): void
@@ -1354,6 +1376,30 @@ final class CubeBuildTest extends TestCase
         $this->assertSame('organic', $row['medium'], 'the medium of a recognised search engine');
         $this->assertSame('(organic)', $row['campaign'], 'an untagged campaign mirrors the medium');
         $this->assertSame('Organic Search', $row['channel']);
+    }
+
+    /**
+     * WEBMAIL IS A REFERRAL. mail.google.com matches the search list's `google`,
+     * but the webmail list's longer entry decides: an untagged click from an
+     * email is not organic search, and only a tagged one is Email.
+     */
+    public function testAnUntaggedWebmailReferrerIsAReferral(): void
+    {
+        $this->seed('page_view', 7771000000000061, 8881000000000061, $this->t0, [
+            'page_location' => 'https://example.test/from-mail',
+            'page_path'     => '/from-mail',
+            'referer_url'   => 'https://mail.google.com/mail/u/0/',
+            'referer_host'  => 'mail.google.com',
+        ]);
+
+        $this->rebuild();
+
+        $row = $this->built('page_view', 7771000000000061, 8881000000000061, $this->t0);
+
+        $this->assertSame('mail.google.com', $row['source']);
+        $this->assertSame('referral', $row['medium'], 'not organic');
+        $this->assertSame('(referral)', $row['campaign']);
+        $this->assertSame('Referral', $row['channel']);
     }
 
     /**
@@ -1509,6 +1555,7 @@ final class CubeBuildTest extends TestCase
         // a value, not "unresolved" -- and the ad is an ordinary absence.
         $this->assertSame('(direct)', $row['acq_campaign']);
         $this->assertNull($row['acq_ad']);
+        $this->assertNull($row['acq_search_terms'], 'captured without terms: an ordinary absence');
         $this->assertNotSame($sentinel, $row['acq_campaign']);
 
         // The two that RESOLVE still do: no referring host is (direct) /
@@ -1573,10 +1620,35 @@ final class CubeBuildTest extends TestCase
         $this->assertSame($sentinel, $row['acq_medium']);
         $this->assertSame($sentinel, $row['acq_campaign']);
         $this->assertSame($sentinel, $row['acq_ad']);
+        $this->assertSame($sentinel, $row['acq_search_terms'],
+            'no acquisition is (unknown), as the other acquisition columns are');
+    }
 
-        // NULL and the sentinel are different statements, and the row makes
-        // both: nothing was observed, and nothing could be resolved.
-        $this->assertNull($row['acq_search_terms']);
+    /** An acquisition's search terms are stamped as stored, the engine's included. */
+    public function testAnAcquisitionsSearchTermsAreStamped(): void
+    {
+        $visitor = 7771000000000081;
+
+        $entity = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
+        $entity->setProperties([
+            'visitor_id'       => $visitor,
+            'site_id'          => self::SITE,
+            'acq_search_terms' => 'open web analytics',
+            'acq_referer_host' => 'yandex.ru',
+            'acq_ts'           => $this->t0,
+            'last_seen'        => (int) substr((string) $this->yyyymmdd, 0, 6),
+        ]);
+
+        $this->assertTrue($entity->create(), 'seeding an organic acquisition');
+
+        $this->seed('page_view', $visitor, 8881000000000081, $this->t0, ['page_path' => '/later']);
+
+        $this->rebuild();
+
+        $row = $this->built('page_view', $visitor, 8881000000000081, $this->t0);
+
+        $this->assertSame('open web analytics', $row['acq_search_terms']);
+        $this->assertSame('organic', $row['acq_medium']);
     }
 
     public function testAReferrerThatIsNotAUrlResolvesToDirect(): void
@@ -1613,6 +1685,48 @@ final class CubeBuildTest extends TestCase
             'the + separators and %-escapes decode, which is the half SQL cannot do');
     }
 
+    /**
+     * ONCE PER SESSION: the engine's terms are read from the session's first
+     * row and stamped on every row of it, as the tags are.
+     */
+    public function testEngineTermsAreTheSessionsOnEveryRow(): void
+    {
+        $t = $this->t0;
+
+        $this->seed('page_view', 7771000000000071, 8881000000000071, $t, [
+            'page_path'     => '/found',
+            'referer_url'   => 'https://yandex.ru/search/?text=open+web+analytics',
+            'referer_host'  => 'yandex.ru',
+            'referer_query' => 'text=open+web+analytics',
+        ]);
+        // The next page's referrer is the site's own page.
+        $this->seed('page_view', 7771000000000071, 8881000000000071, $t + 60000000, [
+            'page_path'     => '/next',
+            'referer_url'   => 'https://example.test/found?q=internal',
+            'referer_host'  => 'example.test',
+            'referer_query' => 'q=internal',
+        ]);
+        $this->seed('click', 7771000000000071, 8881000000000071, $t + 90000000, ['page_path' => '/next']);
+
+        // `live` is a search engine; olive.example is not.
+        $this->seed('page_view', 7771000000000072, 8881000000000072, $t, [
+            'page_path'     => '/olive',
+            'referer_url'   => 'https://olive.example/?q=x',
+            'referer_host'  => 'olive.example',
+            'referer_query' => 'q=x',
+        ]);
+
+        $this->rebuild();
+
+        foreach ([['page_view', $t], ['page_view', $t + 60000000], ['click', $t + 90000000]] as [$type, $ts]) {
+            $this->assertSame('open web analytics',
+                $this->built($type, 7771000000000071, 8881000000000071, $ts)['search_terms'], "$type at $ts");
+        }
+
+        $this->assertNull($this->built('page_view', 7771000000000072, 8881000000000072, $t)['search_terms'],
+            'engines match as whole labels');
+    }
+
     public function testCandidatesArePagedRatherThanCapped(): void
     {
         // A busy partition has more candidates than one query should return.
@@ -1646,6 +1760,126 @@ final class CubeBuildTest extends TestCase
             $row = $this->built('page_view', $visitor, $session, $this->t0);
             $this->assertSame($term, $row['search_terms'], "the candidate searching for $term");
         }
+    }
+
+    /**
+     * The site lists classify each distinct value once, in PHP, a page of
+     * values at a time. A page of one value puts each host on its own page,
+     * and every page's values must still reach the medium and the channel:
+     * a session host (medium, in the build statement), a visitor's
+     * acquisition host (acq_medium), and the sources the channel rules read
+     * after it.
+     */
+    public function testSiteListValuesArePagedRatherThanCapped(): void
+    {
+        $hosts = [
+            'chatgpt.com'       => ['ai-agent', 'AI Agent'],
+            'gemini.google.com' => ['ai-agent', 'AI Agent'],
+            'mail.google.com'   => ['referral', 'Referral'],
+            'm.facebook.com'    => ['referral', 'Organic Social'],
+            'www.bing.com'      => ['organic', 'Organic Search'],
+            'blog.example'      => ['referral', 'Referral'],
+        ];
+
+        $i = 0;
+        foreach (array_keys($hosts) as $host) {
+            $visitor = 7771000000000101 + $i;
+            $entity  = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
+            $entity->setProperties([
+                'visitor_id'       => $visitor,
+                'site_id'          => self::SITE,
+                'acq_source'       => null,
+                'acq_medium'       => null,
+                'acq_campaign'     => null,
+                'acq_ad'           => null,
+                'acq_referer_host' => $host,
+                'acq_ts'           => $this->t0,
+                'last_seen'        => (int) substr((string) $this->yyyymmdd, 0, 6),
+            ]);
+            $this->assertTrue($entity->create(), "seeding visitor $visitor");
+
+            $this->seed('page_view', $visitor, 8881000000000101 + $i, $this->t0, [
+                'page_location' => 'https://example.test/listed',
+                'page_path'     => '/listed',
+                'referer_url'   => 'https://' . $host . '/',
+                'referer_host'  => $host,
+            ]);
+            $i++;
+        }
+
+        $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
+        $builder->list_page = 1;
+
+        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+            $this->assertTrue($builder->rebuild($span)['ok'], 'rebuild of ' . $span['name'] . ' failed');
+        }
+
+        $i = 0;
+        foreach ($hosts as $host => [$medium, $channel]) {
+            $row = $this->built('page_view', 7771000000000101 + $i, 8881000000000101 + $i, $this->t0);
+            $this->assertSame($medium, $row['medium'], "medium from $host");
+            $this->assertSame($channel, $row['channel'], "channel from $host");
+            $this->assertSame($medium, $row['acq_medium'], "acq_medium from $host");
+            $this->assertSame($channel, $row['acq_channel'], "acq_channel from $host");
+            $i++;
+        }
+    }
+
+    /** The lists table is a working table: dropped after a build, as staging is. */
+    public function testTheListsTableIsDroppedAfterABuild(): void
+    {
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        $this->assertSame([], (array) $db->get_results(sprintf("SHOW TABLES LIKE '%s'",
+            $db->prepare($this->cube() . \OWA\Module\Base\Classes\Cube\Builder::LISTS_SUFFIX))));
+    }
+
+    /** A values query the database refuses fails the build, and the cube is unchanged. */
+    public function testARefusedSiteListQueryFailsTheBuild(): void
+    {
+        $before = $this->built('page_view', self::VISITOR_REFERRED, 8881000000000002, $this->t0)['built_at'];
+
+        $builder = new class(self::PROPERTY) extends \OWA\Module\Base\Classes\Cube\Builder {
+
+            protected function sourceSelects(array $span, array $sources)
+            {
+                return ['SELECT no_such_column_phpunit AS list_value FROM ' . $this->tables['raw']];
+            }
+        };
+
+        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+            $result = $builder->rebuild($span);
+            $this->assertFalse($result['ok']);
+            $this->assertSame('classifying the site list values failed', $result['error']);
+        }
+
+        $this->assertSame($before,
+            $this->built('page_view', self::VISITOR_REFERRED, 8881000000000002, $this->t0)['built_at'],
+            'the cube is unchanged');
+    }
+
+    /**
+     * A lookup of a value the build does not collect would read every row as
+     * on no list. The build refuses it.
+     */
+    public function testALookupTheBuildDoesNotCollectIsRefused(): void
+    {
+        $builder = new class(self::PROPERTY) extends \OWA\Module\Base\Classes\Cube\Builder {
+
+            public function collected(array $listed)
+            {
+                return $this->collectedLists($listed);
+            }
+        };
+
+        $this->assertArrayHasKey('session.referer_host',
+            $builder->collected(['LOWER(s.s_referer_host)' => true]));
+        $this->assertSame([], $builder->collected([]), 'nothing looked up, nothing to collect');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('LOWER(r.page_path)');
+
+        $builder->collected(['LOWER(r.page_path)' => true]);
     }
 
     /** A candidate page the database refuses fails the build, and the cube is unchanged; it read as the last page. */
@@ -1760,24 +1994,85 @@ final class CubeBuildTest extends TestCase
     }
 
     /**
-     * A goal event makes a session engaged -- unless it is on a materialized
-     * event. A goal triggered by first_visit marks a session that merely belonged
-     * to a new visitor.
+     * A goal event makes a session engaged -- unless a materialized event met it.
+     * A goal triggered by session_start or first_visit marks a session that
+     * merely began, or belonged to a new visitor.
+     *
+     * Seeded as ingest writes them (GoalMarking::goalEvent()): the trigger and
+     * its materialized events at is_goal_event 0, and a goal row of its own,
+     * named by the definition, carrying the trigger's ts and event type.
      */
-    public function testAGoalEngagesASessionButNotOnAMaterializedEvent(): void
+    public function testAGoalEngagesASessionUnlessAMaterializedEventMetIt(): void
     {
         $t = $this->t0;
 
-        $this->seed('page_view', 7771000000000053, 8881000000000053, $t, ['page_path' => '/thanks', 'is_goal_event' => 1]);
+        // A page_view goal: one page view, and the goal row it met.
+        $this->seed('page_view', 7771000000000053, 8881000000000053, $t, ['page_path' => '/thanks']);
+        $this->seed('Thanks_page', 7771000000000053, 8881000000000053, $t, ['page_path' => '/thanks',
+            'is_goal_event' => 1, 'goal_trigger_event_name' => 'page_view']);
 
+        // A session_start goal: the landing page view, the session_start
+        // materialized beside it, and the goal row session_start met.
         $this->seed('page_view', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing']);
-        $this->seed('first_visit', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing', 'is_goal_event' => 1]);
+        $this->seed('session_start', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing']);
+        $this->seed('Any_session', 7771000000000054, 8881000000000054, $t, ['page_path' => '/landing',
+            'is_goal_event' => 1, 'goal_trigger_event_name' => 'session_start']);
+
+        // The same for first_visit.
+        $this->seed('page_view', 7771000000000055, 8881000000000055, $t, ['page_path' => '/landing']);
+        $this->seed('first_visit', 7771000000000055, 8881000000000055, $t, ['page_path' => '/landing']);
+        $this->seed('New_visitor', 7771000000000055, 8881000000000055, $t, ['page_path' => '/landing',
+            'is_goal_event' => 1, 'goal_trigger_event_name' => 'first_visit']);
+
+        // A goal row stored before Update105, with no trigger recorded: read by
+        // its own event type, which is the definition's name, so it engages.
+        $this->seed('page_view', 7771000000000056, 8881000000000056, $t, ['page_path' => '/old']);
+        $this->seed('Old_goal', 7771000000000056, 8881000000000056, $t, ['page_path' => '/old',
+            'is_goal_event' => 1]);
 
         $this->rebuild();
 
-        $this->assertSame(1, (int) $this->built('page_view', 7771000000000053, 8881000000000053, $t)['is_engaged_session']);
-        $this->assertSame(0, (int) $this->built('page_view', 7771000000000054, 8881000000000054, $t)['is_engaged_session'],
-            'a goal on first_visit is not engagement');
+        $engaged = fn (int $visitor, int $session): int =>
+            (int) $this->built('page_view', $visitor, $session, $t)['is_engaged_session'];
+
+        $this->assertSame(1, $engaged(7771000000000053, 8881000000000053), 'a page_view goal engages');
+        $this->assertSame(0, $engaged(7771000000000054, 8881000000000054), 'a goal met by session_start does not');
+        $this->assertSame(0, $engaged(7771000000000055, 8881000000000055), 'a goal met by first_visit does not');
+        $this->assertSame(1, $engaged(7771000000000056, 8881000000000056), 'a goal row with no trigger engages');
+
+        $this->assertSame(0, (int) $this->built('Any_session', 7771000000000054, 8881000000000054, $t)['is_engaged_session'],
+            'stamped on every row of the session, the goal row included');
+    }
+
+    /**
+     * THE DEEPEST SCROLL OF EACH PAGE VIEW. A page view hidden and shown again
+     * sends a second, deeper scroll; only the deepest is flagged, per page view,
+     * so the Scroll Depth report counts each page view once.
+     */
+    public function testTheDeepestScrollOfEachPageViewIsFlagged(): void
+    {
+        $t = $this->t0;
+        $v = 7771000000000091;
+        $s = 8881000000000091;
+
+        $this->seed('page_view', $v, $s, $t, ['page_path' => '/long', 'event_seq' => 1]);
+        $this->seed('scroll', $v, $s, $t + 1000000, ['page_path' => '/long', 'scroll_depth' => 25, 'event_seq' => 2]);
+        $this->seed('scroll', $v, $s, $t + 2000000, ['page_path' => '/long', 'scroll_depth' => 75, 'event_seq' => 3]);
+
+        $this->seed('page_view', $v, $s, $t + 3000000, ['page_path' => '/next', 'event_seq' => 4]);
+        // Two at one depth: one of them, the first, is the deepest.
+        $this->seed('scroll', $v, $s, $t + 4000000, ['page_path' => '/next', 'scroll_depth' => 50, 'event_seq' => 5]);
+        $this->seed('scroll', $v, $s, $t + 5000000, ['page_path' => '/next', 'scroll_depth' => 50, 'event_seq' => 6]);
+
+        $this->rebuild();
+
+        $flag = fn (string $type, int $ts): int => (int) $this->built($type, $v, $s, $ts)['is_deepest_scroll'];
+
+        $this->assertSame(0, $flag('scroll', $t + 1000000), 'the shallower scroll of /long');
+        $this->assertSame(1, $flag('scroll', $t + 2000000), 'the deeper scroll of /long');
+        $this->assertSame(1, $flag('scroll', $t + 4000000), 'the first of two at the same depth');
+        $this->assertSame(0, $flag('scroll', $t + 5000000));
+        $this->assertSame(0, $flag('page_view', $t), 'only scroll events are flagged');
     }
 
     /** The session's first event is its entrance, and only that one. */

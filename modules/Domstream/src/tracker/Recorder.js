@@ -37,43 +37,56 @@ const EVENT_NAME = 'domstream';
  * characters -- less a sample's room, as a chunk is sent once it reaches the
  * limit, not before -- the longest gap a sample may record, and the longest
  * text. A site's options are held to these; DomstreamLimitsTest compares them.
+ * domstreamFlushInterval is held to the longest recording. A value that is
+ * not a positive number is the default.
+ *
+ * domstreamMaxChars is also held to what a browser sends: the chunk goes as a
+ * form-urlencoded body, about twice its characters once encoded, and a
+ * keepalive fetch or sendBeacon refuses a body over 64 KiB.
  */
 const LIMITS = {
     domstreamMaxSamples: 1000,
-    domstreamMaxChars: 64000,
+    domstreamMaxChars: 28000,
     domstreamMaxDurationMsec: 3600000,
+    domstreamFlushInterval: 3600000,
 };
 
 const MAX_TEXT = 255;
 
+/* The most chunks the server takes of one recording (Chunk::MAX_SEQ): the recording ends with the last. */
+const MAX_CHUNKS = 3600;
+
 const DEFAULTS = {
     /**
      * Percent of page loads recorded, 0-100. setDomstreamSampleRate() sets it.
+     * A value that is not a number records nothing; one outside 0-100 is
+     * held to it.
      *
      * @option
      */
     domstreamSampleRate: 100,
     /**
-     * Milliseconds between the chunks of a recording.
+     * Milliseconds between the chunks of a recording, at most 3600000.
      *
      * @option
      */
     domstreamFlushInterval: 3000,
     /**
-     * Samples per chunk. A chunk is sent early when it reaches this.
+     * Samples per chunk, at most 1000. A chunk is sent early when it reaches
+     * this.
      *
      * @option
      */
     domstreamMaxSamples: 200,
     /**
-     * Maximum serialised size of a chunk, in characters.
+     * Maximum serialised size of a chunk, in characters, at most 28000.
      * A chunk is sent early when it reaches this.
      *
      * @option
      */
     domstreamMaxChars: 24000,
     /**
-     * Milliseconds after which a recording stops.
+     * Milliseconds after which a recording stops, at most 3600000.
      *
      * @option
      */
@@ -107,6 +120,7 @@ class Recorder {
         this.timer       = null;
         this.recording   = false;
         this.pageViewSeq = null;
+        this.sessionId   = null;
         this.listeners   = [];
     }
 
@@ -119,7 +133,8 @@ class Recorder {
         // A site's own value, held to what the server accepts (LIMITS).
         if ( LIMITS[ name ] !== undefined ) {
 
-            value = Math.min( Number( value ) || DEFAULTS[ name ], LIMITS[ name ] );
+            value = Number( value ) > 0 ? Number( value ) : DEFAULTS[ name ];
+            value = Math.min( value, LIMITS[ name ] );
         }
 
         return value;
@@ -130,15 +145,39 @@ class Recorder {
         return Date.now();
     }
 
+    /** @return {number|null} domstreamSampleRate held to 0-100, or null when not a number */
+    sampleRate() {
+
+        var value = this.option( 'domstreamSampleRate' );
+        var rate  = typeof value === 'number' || ( typeof value === 'string' && value.trim() !== '' )
+            ? Number( value ) : NaN;
+
+        if ( ! isFinite( rate ) ) {
+
+            return null;
+        }
+
+        return Math.min( 100, Math.max( 0, rate ) );
+    }
+
     /** Start recording this page load, if it falls in the sample. */
     start() {
 
-        if ( this.recording || ! this.tracker.active ) {
+        if ( this.recording || ! this.tracker.active || this.tracker.overlayPaused ) {
 
             return false;
         }
 
-        if ( Math.random() * 100 >= Number( this.option( 'domstreamSampleRate' ) ) ) {
+        var rate = this.sampleRate();
+
+        if ( rate === null ) {
+
+            OWA.debug( 'domstream: domstreamSampleRate is not a number; nothing is recorded.' );
+
+            return false;
+        }
+
+        if ( Math.random() * 100 >= rate ) {
 
             OWA.debug( 'domstream: this page load is outside the sample.' );
 
@@ -320,6 +359,16 @@ class Recorder {
             return false;
         }
 
+        if ( this.seq >= MAX_CHUNKS ) {
+
+            this.samples    = [];
+            this.chars      = 0;
+            this.chunkStart = null;
+            this.stop();
+
+            return false;
+        }
+
         this.seq++;
 
         var event    = this.tracker.makeEvent();
@@ -337,6 +386,13 @@ class Recorder {
         if ( this.pageViewSeq !== null ) {
 
             event.set( 'page_view_seq', this.pageViewSeq );
+        }
+
+        // The session of the page view the chunk belongs to, which a session
+        // restarted since by another event does not change.
+        if ( this.sessionId ) {
+
+            event.set( 'session_id', this.sessionId );
         }
 
         this.samples    = [];
@@ -366,6 +422,9 @@ OWATracker.registerPlugin( {
     name: 'domstream',
 
     reservedEventNames: [ EVENT_NAME ],
+
+    // A chunk carries no engagement and never starts or restarts a session.
+    passiveEventNames: [ EVENT_NAME ],
 
     methods: {
 
@@ -403,10 +462,13 @@ OWATracker.registerPlugin( {
             return seq === undefined || seq === null || seq === '' ? null : Number( seq );
         };
 
+        var sessionOf = ( event ) => ( event && event.get( 'session_id' ) ) || null;
+
         // Loaded as a chunk after the page view was sent: pick that one up.
         if ( tracker.lastPageView ) {
 
             recorder.pageViewSeq = seqOf( tracker.lastPageView );
+            recorder.sessionId   = sessionOf( tracker.lastPageView );
         }
 
         // The page view a chunk belongs to: the latest this tracker sent.
@@ -415,6 +477,7 @@ OWATracker.registerPlugin( {
             if ( o && o.tracker === tracker ) {
 
                 recorder.pageViewSeq = seqOf( o.event );
+                recorder.sessionId   = sessionOf( o.event );
             }
         } );
 
@@ -428,4 +491,4 @@ OWATracker.registerPlugin( {
     },
 } );
 
-export { Recorder, recorderFor, EVENT_NAME };
+export { Recorder, recorderFor, EVENT_NAME, MAX_CHUNKS };

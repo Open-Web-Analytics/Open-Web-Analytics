@@ -44,7 +44,6 @@ function newTracker(options) {
 
 beforeEach(() => {
     setDocumentDomain('cv.example');
-    OWA.setSetting('ns', 'owa_');
     OWA.setSetting('cookie_domain', '.cv.example');
     OWA.setSetting('hashCookiesToDomain', false);
     OWA.setSetting('loggerPause', false);
@@ -159,9 +158,9 @@ describe('page-property convenience setters', () => {
          * it is recorded with when it was set.
          */
         const t = newTracker();
-        t.setUserName(' bob ');
+        t.setUserName(' colleague ');
 
-        expect(OWA.getState('d', 'vps_user_name')).toBe('bob');
+        expect(OWA.getState('d', 'vps_user_name')).toBe('colleague');
         expect(OWA.getState('v', 'user_name')).toBeFalsy();
     });
 
@@ -169,7 +168,7 @@ describe('page-property convenience setters', () => {
         // The reason for the move, stated as a test.
         const first = newTracker();
         first.setPageTitle('Pricing');
-        first.setUserName('bob');
+        first.setUserName('colleague');
 
         const second = newTracker();
         const event = new OwaEvent();
@@ -178,7 +177,7 @@ describe('page-property convenience setters', () => {
         expect(event.get('page_title')).toBe('Pricing');
         // Prefixed now: user_name is a custom USER property, and the page store
         // is what keeps it shared across trackers without a cookie.
-        expect(event.get('vps_user_name')).toBe('bob');
+        expect(event.get('vps_user_name')).toBe('colleague');
     });
 
     test('the page store overrides the DOM, which is the base layer', () => {
@@ -392,5 +391,66 @@ describe('page-scoped values and page views an SPA sends itself', () => {
 
         expect(sentOne[1].page_title).toBe('Route B');
         expect(sentTwo[1].page_title).toBe('Route B');
+    });
+});
+
+describe('consent state and user id on the beacon', () => {
+
+    let beacons;
+    let OrigImage;
+
+    beforeEach(() => {
+        window.owa_baseUrl = 'https://owa.example.test/';
+        beacons = [];
+        OrigImage = global.Image;
+        global.Image = class { set src(v) { beacons.push(v); } };
+    });
+
+    afterEach(() => {
+        global.Image = OrigImage;
+        delete window.owa_baseUrl;
+    });
+
+    function nextBeacon(t) {
+        t.trackPageView('https://cv.example/p');
+        return new URLSearchParams(beacons[beacons.length - 1].split('?')[1]);
+    }
+
+    test('setConsentState trims and lower-cases granted onto the next beacon', () => {
+        const t = newTracker();
+
+        t.setConsentState(' Granted ');
+
+        expect(nextBeacon(t).get('v_cs')).toBe('granted');
+    });
+
+    test('a consent state other than granted or denied is not sent', () => {
+        const t = newTracker();
+
+        t.setConsentState('maybe');
+        t.setConsentState(undefined);
+
+        expect(nextBeacon(t).has('v_cs')).toBe(false);
+    });
+
+    test('a consent state other than granted or denied keeps the earlier one', () => {
+        const t = newTracker();
+        t.setConsentState('denied');
+
+        t.setConsentState('maybe');
+        t.setConsentState(undefined);
+
+        expect(nextBeacon(t).get('v_cs')).toBe('denied');
+    });
+
+    test.each(['', null, undefined])('setUserId(%p) clears the id from the beacon and the visitor store', (value) => {
+        const t = newTracker();
+        t.setUserId('person-1');
+        expect(nextBeacon(t).get('u_id')).toBe('person-1');
+
+        t.setUserId(value);
+
+        expect(nextBeacon(t).has('u_id')).toBe(false);
+        expect(OWA.getState('v', 'user_id')).toBeFalsy();
     });
 });

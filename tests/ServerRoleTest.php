@@ -27,6 +27,9 @@ final class ServerRoleTest extends TestCase
         'OWA_PUBLIC_URL' => 'https://owa.example.test/',
     ];
 
+    /** OWA_SECRET, which every role needs. */
+    private const SECRET = ['OWA_SECRET' => 'owatest-private-files-0123456789abcdef'];
+
     protected function setUp(): void
     {
         $this->savedRole = \OWA\Core\CoreAPI::getSetting('base', 'server_role');
@@ -40,13 +43,11 @@ final class ServerRoleTest extends TestCase
     /** @return iterable<string, array{string, string[], bool, bool}> */
     public static function matrix(): iterable
     {
-        yield 'full'        => ['full',        ['tracking', 'ui', 'rest', 'cli', 'install'], true,  true];
-        yield 'collector'   => ['collector',   ['tracking', 'cli'],                          false, false];
-        yield 'worker'      => ['worker',      ['cli'],                                      true,  true];
-        yield 'console'     => ['console',     ['ui', 'cli'],                                false, true];
-        yield 'api'         => ['api',         ['rest', 'cli'],                              false, true];
-        yield 'console,api' => ['console,api', ['ui', 'rest', 'cli'],                        false, true];
-        yield 'blank'       => ['',            ['tracking', 'ui', 'rest', 'cli', 'install'], true,  true];
+        yield 'full'          => ['full',          ['tracking', 'ui', 'rest', 'cli', 'install'], true,  true];
+        yield 'collector'     => ['collector',     ['tracking', 'cli'],                          false, false];
+        yield 'api'           => ['api',           ['rest', 'cli'],                              false, true];
+        yield 'collector,api' => ['collector,api', ['tracking', 'rest', 'cli'],                  false, true];
+        yield 'blank'         => ['',              ['tracking', 'ui', 'rest', 'cli', 'install'], true,  true];
     }
 
     /** @dataProvider matrix */
@@ -65,36 +66,55 @@ final class ServerRoleTest extends TestCase
 
     public function testFullIsEveryRoleAndAListIsNormalised(): void
     {
-        $this->assertSame(['full'], (new ServerRole('console, FULL'))->roles());
-        $this->assertSame(['console', 'api'], (new ServerRole(' Console ,api,console'))->roles());
-        $this->assertSame('console,api', (new ServerRole('console,api'))->name());
+        $this->assertSame(['full'], (new ServerRole('api, FULL'))->roles());
+        $this->assertSame(['collector', 'api'], (new ServerRole(' Collector ,api,collector'))->roles());
+        $this->assertSame('collector,api', (new ServerRole('collector,api'))->name());
+    }
+
+    public function testTheRolesAreFullCollectorAndApi(): void
+    {
+        $this->assertSame(['full', 'collector', 'api'], ServerRole::ALL);
+        $this->assertSame(['full'], ServerRole::SCHEDULER);
+        $this->assertSame(['full', 'collector', 'api'], array_keys(ServerRole::SERVES));
+        $this->assertFalse(defined(ServerRole::class . '::WORKER'));
+        $this->assertFalse(defined(ServerRole::class . '::CONSOLE'));
     }
 
     public function testUnknownNamesAreKeptForTheRefusal(): void
     {
-        $role = new ServerRole('colector,console');
+        $role = new ServerRole('colector,api');
 
         $this->assertSame(['colector'], $role->unknown());
-        $this->assertSame(['console'], $role->roles());
+        $this->assertSame([], $role->removed());
+        $this->assertSame(['api'], $role->roles());
+    }
+
+    public function testRemovedRolesAreKeptApartFromUnknownNames(): void
+    {
+        $role = new ServerRole('Worker,console,colector,api');
+
+        $this->assertSame(['worker', 'console'], $role->removed());
+        $this->assertSame(['colector'], $role->unknown());
+        $this->assertSame(['api'], $role->roles());
+        $this->assertSame(['full'], (new ServerRole('worker'))->roles(), 'nothing left: full, and boot refuses it');
     }
 
     public function testOnlyACollectorQueuesWhateverTheSetting(): void
     {
         $this->assertTrue((new ServerRole('collector'))->queuesTrackingEvents());
         $this->assertFalse((new ServerRole('full'))->queuesTrackingEvents());
-        $this->assertTrue((new ServerRole('collector,worker'))->hasDatabase(), 'combined with a database role');
+        $this->assertTrue((new ServerRole('collector,api'))->hasDatabase(), 'combined with a database role');
     }
 
     public function testFullRunsEveryCommandAndOtherRolesOnlyTheirs(): void
     {
         $default = \OWA\Core\Controller\Cli::serverRoles();
 
-        $this->assertSame(['full', 'worker'], $default);
-        $this->assertTrue((new ServerRole('full'))->mayRun(['console']));
-        $this->assertTrue((new ServerRole('worker'))->mayRun($default));
-        $this->assertFalse((new ServerRole('console'))->mayRun($default));
+        $this->assertSame(['full'], $default);
+        $this->assertTrue((new ServerRole('full'))->mayRun(['api']));
+        $this->assertFalse((new ServerRole('api'))->mayRun($default));
         $this->assertFalse((new ServerRole('collector'))->mayRun($default));
-        $this->assertTrue((new ServerRole('console,api'))->mayRun(['api']));
+        $this->assertTrue((new ServerRole('collector,api'))->mayRun(['api']));
         $this->assertSame(['full'], \OWA\Module\Base\Controller\CoreInstallCli::serverRoles(), 'a release installs from a full server only');
     }
 
@@ -104,15 +124,15 @@ final class ServerRoleTest extends TestCase
 
     public function testARoleWithADatabaseNeedsItsConstants(): void
     {
-        foreach (['full', 'worker', 'console', 'api'] as $value) {
+        foreach (['full', 'api'] as $value) {
             $this->assertSame([], (new ServerRole($value))->configProblems(self::DATABASE, []), $value);
         }
 
         $defined = self::DATABASE;
         unset($defined['OWA_DB_HOST'], $defined['OWA_AUTH_KEY']);
 
-        $this->assertSame(['Role worker needs OWA_DB_HOST, OWA_AUTH_KEY in owa-config.php.'],
-            (new ServerRole('worker'))->configProblems($defined, []));
+        $this->assertSame(['Role api needs OWA_DB_HOST, OWA_AUTH_KEY in owa-config.php.'],
+            (new ServerRole('api'))->configProblems($defined, []));
     }
 
     /** OWA_PUBLIC_URL, not empty, on every role with a database; a collector builds no links. */
@@ -126,35 +146,109 @@ final class ServerRoleTest extends TestCase
                 unset($defined['OWA_PUBLIC_URL']);
             }
 
-            foreach (['full', 'worker', 'console', 'api'] as $value) {
+            foreach (['full', 'api'] as $value) {
                 $this->assertSame(["Role $value needs OWA_PUBLIC_URL in owa-config.php."],
                     (new ServerRole($value))->configProblems($defined, []), $value);
             }
         }
 
         $this->assertSame([], (new ServerRole('collector'))->configProblems(
-            ['OWA_PUBLIC_URL' => ''], ['sqs' => 'OWA_SQS_QUEUE_URL']));
+            ['OWA_PUBLIC_URL' => ''] + self::SECRET, ['sqs' => 'OWA_SQS_QUEUE_URL']));
     }
 
     public function testACollectorNeedsAQueueBackendAndNoDatabase(): void
     {
         $collector = new ServerRole('collector');
 
-        $this->assertSame([], $collector->configProblems([], ['sqs' => 'OWA_SQS_QUEUE_URL']));
+        $this->assertSame([], $collector->configProblems(self::SECRET, ['sqs' => 'OWA_SQS_QUEUE_URL']));
         $this->assertSame(['Role collector needs a queue backend to send beacons to: set OWA_SQS_QUEUE_URL.'],
-            $collector->configProblems([], [], ['OWA_SQS_QUEUE_URL']));
+            $collector->configProblems(self::SECRET, [], ['OWA_SQS_QUEUE_URL']));
+    }
+
+    private const MISSING_SECRET = 'OWA_SECRET is not defined in owa-config.php. Add define(\'OWA_SECRET\', \'RANDOM\'); with a random string of at least 32 characters in place of RANDOM. This prints one: php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"';
+
+    /** A role without a database has no schema version to read: it needs OWA_SECRET always, for every request. */
+    public function testACollectorNeedsOwaSecret(): void
+    {
+        $this->assertSame([self::MISSING_SECRET],
+            (new ServerRole('collector'))->configProblems([], ['sqs' => 'OWA_SQS_QUEUE_URL']));
+
+        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'collector');
+        $queue = ['OWA_SQS_QUEUE_URL' => 'https://sqs.us-east-1.amazonaws.com/123456789012/owa-test'];
+
+        foreach ([RequestType::TRACKING, RequestType::CLI] as $type) {
+            $problem = ServerRole::bootProblem($type, $queue, true, false);
+
+            $this->assertSame(503, $problem['status'] ?? null, $type);
+            $this->assertSame(self::MISSING_SECRET, $problem['message'], $type);
+            $this->assertNull(ServerRole::bootProblem($type, $queue + self::SECRET, true, false), $type);
+        }
+
+        $this->assertNull(ServerRole::settingsProblem(106, $queue), 'boot has asked already');
+    }
+
+    /**
+     * A role with a database: only once Base's schema is at Update106, which
+     * writes OWA_SECRET. Before it, the pending update stops every request
+     * but the update commands.
+     */
+    public function testARoleWithADatabaseNeedsOwaSecretOnlyFromUpdate106(): void
+    {
+        $this->assertSame(106, ServerRole::SECRET_SCHEMA_VERSION);
+
+        $defined = self::DATABASE + ['OWA_SQS_QUEUE_URL' => 'https://sqs.us-east-1.amazonaws.com/123456789012/owa-test'];
+
+        foreach (['full', 'api', 'collector,api'] as $value) {
+            \OWA\Core\CoreAPI::setSetting('base', 'server_role', $value);
+
+            $this->assertSame([], (new ServerRole($value))->configProblems($defined, ['sqs' => 'OWA_SQS_QUEUE_URL']), $value . ': not at boot');
+            $this->assertNull(ServerRole::bootProblem(RequestType::CLI, $defined, true, false), $value);
+
+            $this->assertNull(ServerRole::settingsProblem(105, $defined), $value . ': before Update106');
+            $this->assertNull(ServerRole::settingsProblem(null, $defined), $value . ': no schema recorded');
+            $this->assertSame(['status' => 503, 'message' => self::MISSING_SECRET],
+                ServerRole::settingsProblem(106, $defined), $value);
+            $this->assertSame(['status' => 503, 'message' => self::MISSING_SECRET],
+                ServerRole::settingsProblem('107', $defined), $value);
+            $this->assertNull(ServerRole::settingsProblem(106, $defined + self::SECRET), $value);
+        }
+    }
+
+    /** The placeholder, or a value too short, is refused as the other secrets are, on every role. */
+    public function testAWeakOwaSecretIsRefusedOnEveryRole(): void
+    {
+        $queue = ['OWA_SQS_QUEUE_URL' => 'https://sqs.us-east-1.amazonaws.com/123456789012/owa-test'];
+
+        foreach (['yoursecretgoeshere', 'short', ''] as $weak) {
+            foreach (['full' => [RequestType::UI, self::DATABASE], 'collector' => [RequestType::TRACKING, $queue]] as $role => [$type, $defined]) {
+                \OWA\Core\CoreAPI::setSetting('base', 'server_role', $role);
+                $defined['OWA_SECRET'] = $weak;
+
+                $problem = ServerRole::bootProblem($type, $defined, true, false);
+
+                $this->assertSame(503, $problem['status'] ?? null, "$role / $weak");
+                $this->assertSame('OWA_SECRET in owa-config.php must be a random string of at least 32 characters, not empty and not the example value. This prints one: php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"',
+                    $problem['message'], "$role / $weak");
+                $this->assertNull(ServerRole::bootProblem(RequestType::CLI, $defined, true, false), 'the command line warns');
+                $this->assertStringStartsWith('Warning: OWA_SECRET in owa-config.php', (string) ServerRole::secretsWarning('schedule-run', $defined));
+                $this->assertSame([], ServerRole::weakSecrets($defined), 'not one reset-secrets writes');
+            }
+        }
     }
 
     public function testTwoQueueBackendsAreRefusedOnEveryRole(): void
     {
         $two = ['sqs' => 'OWA_SQS_QUEUE_URL', 'zzq' => 'OWA_ZZQ_URL'];
 
-        foreach (['full', 'collector', 'worker'] as $value) {
+        foreach (['full', 'collector', 'api'] as $value) {
             $this->assertContains('Two queue backends are configured (OWA_SQS_QUEUE_URL, OWA_ZZQ_URL): set one.',
                 (new ServerRole($value))->configProblems(self::DATABASE, $two), $value);
         }
     }
 
+    /**
+     * @covers-setting base.server_role
+     */
     public function testBootRefusesARequestTheRoleDoesNotServeWith404(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'collector');
@@ -167,10 +261,10 @@ final class ServerRoleTest extends TestCase
 
     public function testBootChecksTheConfigurationOnlyOnceThereIsOne(): void
     {
-        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'worker');
+        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'api');
 
         // Installing stated, not read: OWA_INSTALLING is process-global, and
-        // InstallCli defines it for the rest of a suite run.
+        // the web installer's controllers define it for the rest of a suite run.
         $this->assertNull(ServerRole::bootProblem('cli', [], false, false), 'before install: nothing to check');
         $this->assertNull(ServerRole::bootProblem('cli', [], true, true), 'the installer writes the configuration');
         $this->assertSame(503, ServerRole::bootProblem('cli', [], true, false)['status']);
@@ -214,7 +308,7 @@ final class ServerRoleTest extends TestCase
     /** Every command but reset-secrets warns of a weak secret, so a scheduler's log says it. */
     public function testACommandWarnsOfAWeakSecret(): void
     {
-        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'worker');
+        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'full');
 
         $weak = ['OWA_NONCE_SALT' => 'yournoncesaltgoeshere'] + self::DATABASE;
 
@@ -241,6 +335,20 @@ final class ServerRoleTest extends TestCase
         $this->assertSame('base.resetSecretsCli', \OWA\Core\CoreAPI::getCliCommandClass(ServerRole::RESET_SECRETS_COMMAND));
     }
 
+    /** The boot refuses a missing OWA_SECRET once the stored settings, and with them the schema version, are read. */
+    public function testBootAsksAboutOwaSecretOnceTheStoredSettingsAreRead(): void
+    {
+        $caller = (string) file_get_contents(__DIR__ . '/../Core/Caller.php');
+
+        $load  = strpos($caller, "\$this->c->load( \$this->c->get( 'base', 'configuration_id' ) );");
+        $asked = strpos($caller, "ServerRole::settingsProblem( \$this->c->get( 'base', 'schema_version' ) )");
+
+        $this->assertNotFalse($load);
+        $this->assertNotFalse($asked);
+        $this->assertGreaterThan($load, $asked);
+        $this->assertLessThan(strpos($caller, '$this->overloadConfig( $config );'), $asked);
+    }
+
     public function testEachExampleSecretIsWeak(): void
     {
         $dist = (string) file_get_contents(__DIR__ . '/../owa-config-dist.php');
@@ -250,8 +358,12 @@ final class ServerRoleTest extends TestCase
             $this->assertSame([$constant], ServerRole::weakSecrets([$constant => $m[1]]), $constant);
         }
 
+        $this->assertSame(1, preg_match("/define\\('OWA_SECRET', '([^']*)'\\)/", $dist, $m));
+        $this->assertTrue(ServerRole::isWeakSecret($m[1]), 'OWA_SECRET\'s');
+
         $this->assertSame([], ServerRole::weakSecrets(self::DATABASE));
         $this->assertNull(ServerRole::bootProblem(RequestType::UI, self::DATABASE, true, false));
+        $this->assertNull(ServerRole::bootProblem(RequestType::UI, self::DATABASE + self::SECRET, true, false));
     }
 
     public function testBootRefusesAnUnknownRoleForEveryRequest(): void
@@ -261,6 +373,32 @@ final class ServerRoleTest extends TestCase
         foreach (RequestType::ALL as $type) {
             $this->assertSame(503, ServerRole::bootProblem($type, self::DATABASE, true, false)['status'], $type);
         }
+
+        $this->assertSame('OWA_SERVER_ROLE names nonsense, which is not a role. The roles are full, collector, api.',
+            ServerRole::bootProblem(RequestType::UI, self::DATABASE, true, false, [])['message']);
+    }
+
+    /** worker and console are refused with their own message, naming the roles there are. */
+    public function testBootRefusesARemovedRoleForEveryRequest(): void
+    {
+        foreach (['worker', 'console', 'console,api', 'worker,nonsense'] as $value) {
+
+            \OWA\Core\CoreAPI::setSetting('base', 'server_role', $value);
+
+            foreach (RequestType::ALL as $type) {
+                $problem = ServerRole::bootProblem($type, self::DATABASE, true, false, []);
+
+                $this->assertSame(503, $problem['status'], "$value / $type");
+                $this->assertStringContainsString('which OWA no longer has. The roles are full, collector, api;',
+                    $problem['message'], "$value / $type");
+            }
+        }
+
+        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'worker,console');
+
+        $this->assertSame('OWA_SERVER_ROLE names worker, console, which OWA no longer has. The roles are full, collector, api; '
+            . 'the scheduler and the admin and report screens run on the full server.',
+            ServerRole::bootProblem(RequestType::CLI, self::DATABASE, true, false, [])['message']);
     }
 
     public function testRetiredConstantsGetAnUpgradeNotice(): void
@@ -283,25 +421,41 @@ final class ServerRoleTest extends TestCase
         $this->assertStringContainsString('OWA_DEBUG', $notices['OWA_LOG_PHP_ERRORS']);
     }
 
-    public function testTheOneXStaticSwitchOnlyStopsTheStoredSettingsRead(): void
+    /** OWA_NS is not read: the prefix is CoreAPI::NS. */
+    public function testTheNsConstantGetsAnUpgradeNotice(): void
     {
-        $saved = \OWA\Core\CoreAPI::getSetting('base', 'skip_stored_settings');
+        $notices = ServerRole::upgradeNotices(['OWA_NS' => 'zz_']);
 
-        try {
-            \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'full');
-            \OWA\Core\CoreAPI::setSetting('base', 'skip_stored_settings', true);
+        $this->assertSame(['OWA_NS'], array_keys($notices));
+        $this->assertStringContainsString('No longer read', $notices['OWA_NS']);
+        $this->assertFalse(\OWA\Core\CoreAPI::configSingleton()->isRegistered('base', 'ns'));
+    }
 
-            $this->assertFalse(ServerRole::readsStoredSettings());
-            $this->assertTrue(ServerRole::current()->hasDatabase(), 'still a full server with its database');
+    /** OWA_LOG_VISITOR_PII is not read: the identity fields are stored as sent. */
+    public function testTheVisitorPiiConstantGetsAnUpgradeNotice(): void
+    {
+        $notices = ServerRole::upgradeNotices(['OWA_LOG_VISITOR_PII' => false]);
 
-            \OWA\Core\CoreAPI::setSetting('base', 'skip_stored_settings', false);
-            $this->assertTrue(ServerRole::readsStoredSettings());
+        $this->assertSame(['OWA_LOG_VISITOR_PII'], array_keys($notices));
+        $this->assertStringContainsString('No longer read', $notices['OWA_LOG_VISITOR_PII']);
+        $this->assertFalse(\OWA\Core\CoreAPI::configSingleton()->isRegistered('base', 'log_visitor_pii'));
+    }
 
-            \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'collector');
-            $this->assertFalse(ServerRole::readsStoredSettings());
-        } finally {
-            \OWA\Core\CoreAPI::setSetting('base', 'skip_stored_settings', $saved);
+    /** The boot itself, with OWA_USE_STATIC_CONFIG_ONLY defined, is StaticConfigBootTest's. */
+    public function testStoredSettingsAreReadOnEveryRoleWithADatabase(): void
+    {
+        foreach (['full' => true, 'api' => true, 'collector' => false, 'collector,api' => true, '' => true] as $role => $reads) {
+            \OWA\Core\CoreAPI::setSetting('base', 'server_role', $role);
+            $this->assertSame($reads, ServerRole::readsStoredSettings(), $role);
         }
+    }
+
+    public function testTheStaticSwitchNoticeSaysItAppliesOnlyToCollectors(): void
+    {
+        $notice = ServerRole::upgradeNotices(['OWA_USE_STATIC_CONFIG_ONLY' => true])['OWA_USE_STATIC_CONFIG_ONLY'];
+
+        $this->assertStringContainsString('applies only to collectors', $notice);
+        $this->assertStringContainsString('on a role with a database it is ignored', $notice);
     }
 
     // ---------------------------------------------------------------------
@@ -329,13 +483,14 @@ final class ServerRoleTest extends TestCase
     {
         yield 'server-check'         => ['server-check',         ServerRole::ALL];
         yield 'instance-info'        => ['instance-info',        ServerRole::ALL];
-        yield 'drain-tracker-ingest' => ['drain-tracker-ingest', ['full', 'worker', 'collector']];
-        yield 'change-password'      => ['change-password',      ['full', 'worker', 'console']];
-        yield 'app-password-create'  => ['app-password-create',  ['full', 'worker', 'console']];
-        yield 'add-site'             => ['add-site',             ['full', 'worker', 'console']];
-        yield 'schedule-status'      => ['schedule-status',      ['full', 'worker', 'console']];
-        yield 'schedule-run'         => ['schedule-run',         ['full', 'worker']];
-        yield 'core-update-schema'   => ['core-update-schema',   ['full', 'worker']];
+        yield 'drain-tracker-ingest' => ['drain-tracker-ingest', ['full', 'collector']];
+        yield 'change-password'      => ['change-password',      ['full']];
+        yield 'app-password-create'  => ['app-password-create',  ['full']];
+        yield 'add-site'             => ['add-site',             ['full']];
+        yield 'activate'             => ['activate',             ['full']];
+        yield 'schedule-status'      => ['schedule-status',      ['full']];
+        yield 'schedule-run'         => ['schedule-run',         ['full']];
+        yield 'core-update-schema'   => ['core-update-schema',   ['full']];
     }
 
     /** @dataProvider marks */
@@ -350,9 +505,9 @@ final class ServerRoleTest extends TestCase
     {
         $action = \OWA\Core\CoreAPI::getCliCommandClass('schedule-run');
 
-        $this->assertSame('cmd=schedule-run does not run on this server: its role is collector, and the command runs on full, worker.',
+        $this->assertSame('cmd=schedule-run does not run on this server: its role is collector, and the command runs on full.',
             (new ServerRole('collector'))->commandProblem('schedule-run', $action));
-        $this->assertNull((new ServerRole('worker'))->commandProblem('schedule-run', $action));
+        $this->assertNull((new ServerRole('full'))->commandProblem('schedule-run', $action));
     }
 
     // ---------------------------------------------------------------------

@@ -8,7 +8,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
  * ResultSetManager::getSiteId() answers the Profile the query is narrowed to.
  *
  * It read $params['siteId'], which nothing sets: setSiteId() writes a siteId
- * constraint, so getSiteId() answered nothing after it.
+ * filter, so getSiteId() answered nothing after it.
  */
 final class ResultSetSiteIdTest extends TestCase
 {
@@ -20,13 +20,13 @@ final class ResultSetSiteIdTest extends TestCase
         $this->assertSame('zz-site-id-probe', $rsm->getSiteId());
     }
 
-    /** A siteId constraint the request carried narrows the query the same way. */
-    public function testItAnswersASiteIdConstraint(): void
+    /** A siteId filter the request carried narrows the query the same way. */
+    public function testItAnswersASiteIdFilter(): void
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-        $rsm->setConstraint('siteId', 'zz-constraint-probe');
+        $rsm->addFilter('siteId', 'zz-filter-probe');
 
-        $this->assertSame('zz-constraint-probe', $rsm->getSiteId());
+        $this->assertSame('zz-filter-probe', $rsm->getSiteId());
     }
 
     public function testNothingWithoutOne(): void

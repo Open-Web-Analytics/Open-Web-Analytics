@@ -5,7 +5,7 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
- * cmd=install leaves the data directory as a split setup needs it: writable
+ * cmd=core-install leaves the data directory as a split setup needs it: writable
  * by its owner only, so the overrides in its conf/ are run (Core\Overrides),
  * but for logs/, which the web server writes: group-writable and setgid.
  */
@@ -53,9 +53,7 @@ final class InstallSecureDataDirTest extends TestCase
 
     private function secure(string $group = ''): array
     {
-        $cli = (new ReflectionClass(\OWA\Module\Base\Controller\InstallCli::class))->newInstanceWithoutConstructor();
-
-        return (new ReflectionMethod($cli, 'secureDataDir'))->invoke($cli, $group);
+        return (new \OWA\Module\Base\Classes\InstallManager())->secureDataDir($group);
     }
 
     public function testOnlyLogsStaysWritableByTheWebServersGroup(): void
@@ -73,5 +71,29 @@ final class InstallSecureDataDirTest extends TestCase
         $this->assertContains($this->data . ' is now writable by its owner only.', $said);
 
         $this->assertSame([], $this->secure($mine), 'nothing more to change');
+    }
+
+    /** The tracking bundles' directory is written by publish-trackers only: its owner's alone. */
+    public function testTheBundleDirectoryIsItsOwnersOnly(): void
+    {
+        $was = \OWA\Module\Base\Classes\TrackerBundle::$outDir;
+        $dir = $this->data . '/tracker';
+
+        $old = umask(0);
+        mkdir($dir, 0775);
+        umask($old);
+
+        \OWA\Module\Base\Classes\TrackerBundle::$outDir = $dir . '/';
+
+        try {
+            $said = $this->secure();
+
+            clearstatcache();
+            $this->assertSame(0, fileperms($dir) & 0022, 'tracker/: its owner only');
+            $this->assertContains($dir . ' is now writable by its owner only.', $said);
+        } finally {
+            \OWA\Module\Base\Classes\TrackerBundle::$outDir = $was;
+            @rmdir($dir);
+        }
     }
 }

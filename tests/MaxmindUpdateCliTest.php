@@ -202,20 +202,95 @@ final class MaxmindUpdateCliTest extends TestCase {
      * they disagree is quiet: Country gets downloaded, the reader goes looking
      * for City, and lookups fail against a database sitting right there in the
      * directory.
+     *
+     * For each edition the setting can name, a dry run of geoip-update-db (no
+     * request made, writability not checked) must ask MaxMind for that edition
+     * and name as its destination the file the reader opens.
      */
     public function testTheReaderAndTheDownloaderAgreeOnTheEdition(): void {
 
-        $this->assertSame(
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::edition(),
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::edition(),
-            'both consult Maxmind::edition(), so there is one answer by construction'
-        );
+        $config   = \OWA\Core\CoreAPI::configSingleton();
+        $previous = \OWA\Core\CoreAPI::getSetting( 'maxmind_geoip', 'db_edition' );
 
-        $this->assertContains(
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::edition(),
-            \OWA\Module\MaxmindGeoip\Classes\Maxmind::EDITIONS,
-            'the resolved edition must be one the module can read'
-        );
+        try {
+
+            foreach ( \OWA\Module\MaxmindGeoip\Classes\Maxmind::EDITIONS as $edition ) {
+
+                $config->set( 'maxmind_geoip', 'db_edition', $edition );
+
+                $reader = new \OWA\Module\MaxmindGeoip\Classes\Maxmind();
+                $reader->isDbReady();
+
+                $this->assertSame( $edition . '.mmdb', basename( (string) $reader->db_file_path ),
+                    "the reader opens the $edition file" );
+
+                $cli = $this->dryRun();
+
+                $this->assertSame( 'refused', $cli->getCliOutcome()['outcome'], "a dry run of $edition stops before the transfer" );
+                $this->assertCount( 1, $cli->checked, "a dry run of $edition asks MaxMind once" );
+                $this->assertStringContainsString( 'edition_id=' . $edition . '&', $cli->checked[0],
+                    "the downloader asks MaxMind for $edition" );
+                $this->assertStringContainsString( 'and write ' . $reader->db_file_path . '.', $cli->said,
+                    "the downloader writes $edition where the reader opens it" );
+            }
+        } finally {
+
+            $config->set( 'maxmind_geoip', 'db_edition', $previous );
+        }
+    }
+
+    /**
+     * geoip-update-db run with dry-run=1 and a licence key, its requests and
+     * outcome recorded instead of made.
+     */
+    private function dryRun() {
+
+        $cli = new class( [ 'license-key' => 'fixture-key-not-a-real-one', 'dry-run' => 1 ] )
+            extends \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli {
+
+            /** @var string[] the URLs a HEAD request was asked for */
+            public $checked = [];
+
+            /** @var string the outcome's message */
+            public $said = '';
+
+            public function __construct( array $params ) {
+
+                $this->params = $params;
+                $this->data   = [];
+            }
+
+            protected function whyNotWritable( $dir, $edition = 'GeoLite2-City' ) { return null; }
+
+            protected function lastModified( $url ) {
+
+                $this->checked[] = $url;
+
+                return 0;
+            }
+
+            protected function download( $url, $destination ) { return 'no transfer in a test'; }
+
+            protected function write( $lines ) {}
+
+            protected function refuse( $msg ) { return $this->outcome( 'refused', $msg ); }
+
+            protected function fail( $msg, $final = false ) { return $this->outcome( 'failed', $msg ); }
+
+            protected function skip( $msg ) { return $this->outcome( 'ok', $msg ); }
+
+            private function outcome( $outcome, $msg ) {
+
+                $this->cli_outcome = $outcome;
+                $this->said        = (string) $msg;
+
+                return null;
+            }
+        };
+
+        $cli->action();
+
+        return $cli;
     }
 
     public function testCityIsTheDefaultWhenNothingIsConfigured(): void {
@@ -237,6 +312,8 @@ final class MaxmindUpdateCliTest extends TestCase {
      * Country is the reason this is configurable: a fraction of the size, for
      * an installation whose reports never go below country level. It works
      * because getLocation() reads the finer fields behind isset() guards.
+     *
+     * @covers-setting maxmind_geoip.db_edition
      */
     public function testCountryIsAcceptedAsAnEdition(): void {
 

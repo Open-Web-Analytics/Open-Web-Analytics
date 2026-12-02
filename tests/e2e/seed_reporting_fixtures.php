@@ -277,17 +277,9 @@ if (!isset($_SERVER['HTTP_USER_AGENT'])) {
 $_SERVER['REMOTE_ADDR'] = $_SERVER['REMOTE_ADDR'] ?? '203.0.113.10';
 
 require_once($owa_root . 'owa.php');
+require_once(dirname(__DIR__) . '/PropertyFixtures.php');
 require_once(dirname(__DIR__) . '/DomstreamFixtures.php');
 new owa(['tracking_mode' => true, 'request_type' => 'tracking']);
-
-// If the live install has new-session announcements enabled (announce_visitors +
-// notice_email), seeding a fixture pageview fires base.new_session and its notify
-// handler sends mail. We deliberately DON'T suppress that: announcements are off
-// by default, so if they're on it's an operator's choice and the seed should
-// behave like any other tracked hit -- including on a localhost install with the
-// shipped 'owa@localhost' mailer-from. owa_mailer now guards an invalid From and
-// never lets a mail failure fatal the request (modules/base/classes/mailer.php),
-// so no override is needed here; the seed exercises that real path.
 
 $cmd = $argv[1] ?? 'info';
 
@@ -349,9 +341,8 @@ function seed(): array
     }
 
     // 2a. Admin user with a known password (idempotent). No site grant needed:
-    //     the admin role's edit_* capabilities are not in
-    //     capabilitiesThatRequireSiteAccess, so the admin-actions suite can log
-    //     in and reach every options/users/sites/modules screen without one.
+    //     an admin has every Property, so the admin-actions suite can log in
+    //     and reach every options/users/sites/modules screen without one.
     $a = \OWA\Core\CoreAPI::entityFactory('base.user');
     $a->load(E2E_ADMIN_ID, 'user_id');
     if (!$a->get('id')) {
@@ -359,8 +350,8 @@ function seed(): array
         $a->createNewUser(E2E_ADMIN_ID, E2E_ADMIN_ROLE, E2E_ADMIN_PASS, E2E_ADMIN_ID, E2E_ADMIN_NAME);
     }
 
-    // 2b. Grant the user access to the fixture site. The analyst role's
-    //     view_reports capability is in capabilitiesThatRequireSiteAccess, so
+    // 2b. Grant the user access to the fixture site. Reports need
+    //     view_reports and access to the Property, so
     //     without a base.site_user relation the login succeeds but every report
     //     page is denied. The relation is keyed by INTERNAL ids (not the md5
     //     site_id / user_id string), mirroring siteAddAllowedUserRestController.
@@ -648,9 +639,9 @@ function seedOthersReport(): array
                 'container' => 'pages',
                 'title'     => 'Pages',
                 'query'     => [
-                    'metrics'    => 'pageViews',
-                    'dimensions' => 'pagePath',
-                    'sort'       => 'pageViews-',
+                    'metrics'    => [ 'pageViews' ],
+                    'dimensions' => [ 'pagePath' ],
+                    'sort'       => [ [ 'name' => 'pageViews', 'descending' => true ] ],
                 ],
             ]],
         ],
@@ -695,9 +686,9 @@ function seedBreakdownReport(): array
                     // date first is the axis, pagePath second is the breakdown:
                     // a line per page over the filled total, and the grid of
                     // those pages underneath.
-                    'metrics'    => 'sessions,pageViews',
-                    'dimensions' => 'date,pagePath',
-                    'sort'       => 'date',
+                    'metrics'    => [ 'sessions', 'pageViews' ],
+                    'dimensions' => [ 'date', 'pagePath' ],
+                    'sort'       => [ [ 'name' => 'date' ] ],
                 ],
             ]],
         ],
@@ -737,7 +728,7 @@ function seedBoxesReport(): array
                 'title'     => 'Totals',
                 'showTitle' => true,
                 'query'     => [
-                    'metrics' => 'sessions,pageViews',
+                    'metrics' => [ 'sessions', 'pageViews' ],
                 ],
             ]],
         ],
@@ -1035,7 +1026,7 @@ function unseedPropertyIfEmpty($propertyId): void
         return;
     }
 
-    \OWA\Core\CoreAPI::entityFactory('base.property')->delete($propertyId, 'id');
+    owa_test_remove_property($propertyId);
 }
 
 /** Remove the fixture notifications and every per-user state row pointing at them. */
@@ -1381,7 +1372,7 @@ function teardown(): array
             // creating one and swapping it leaves them behind, and the next
             // build derives staging from the live cube's DDL rather than from
             // whatever is sitting there.
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $table, $suffix));
             }
 

@@ -2,8 +2,8 @@
 
 /**
  * Runs a web entry point (index.php, api/index.php, install.php) as a GET
- * request would, and prints its status and body as one JSON line, also when
- * the entry point exits (tests/ServerRoleBootTest.php).
+ * request would, and prints its status, body and headers (Core\Response's)
+ * as one JSON line, also when the entry point exits (tests/ServerRoleBootTest.php).
  *
  *   php -d auto_prepend_file=role_constants_prepend.php web_entry_probe.php index.php
  */
@@ -23,7 +23,10 @@ register_shutdown_function( static function () {
 
     $body = (string) ob_get_clean();
 
-    echo 'PROBE ' . json_encode( [ 'status' => http_response_code(), 'body' => $body ] ) . "\n";
+    // The headers as the response holds them: the CLI keeps no headers_list().
+    $headers = class_exists( \OWA\Core\Response::class, false ) ? \OWA\Core\Response::current()->headers() : [];
+
+    echo 'PROBE ' . json_encode( [ 'status' => http_response_code(), 'body' => $body, 'headers' => $headers ] ) . "\n";
 } );
 
 chdir( dirname( $root . $entry ) );

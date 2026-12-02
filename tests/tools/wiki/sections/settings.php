@@ -173,7 +173,18 @@ return function ( $arg = null ) {
         }
 
         if ( ! empty( $a['options'] ) ) {
-            $type[] = 'one of `' . implode( '`, `', (array) $a['options'] ) . '`';
+            $options = (array) $a['options'];
+
+            // A keyed list stores the key; the value is its label on the form.
+            if ( array_is_list( $options ) ) {
+                $type[] = 'one of `' . implode( '`, `', $options ) . '`';
+            } else {
+                $named = [];
+                foreach ( $options as $optionKey => $optionLabel ) {
+                    $named[] = '`' . $optionKey . '` (' . $text( $optionLabel ) . ')';
+                }
+                $type[] = 'one of ' . implode( ', ', $named );
+            }
         }
 
         if ( ! empty( $a['blank'] ) ) {

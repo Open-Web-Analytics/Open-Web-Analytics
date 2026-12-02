@@ -5,9 +5,9 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
- * makeLink() carries the request's link state URL-encoded: a state value
- * holding & = or # stays one parameter, rather than adding others to every
- * link on the screen or cutting it short.
+ * makeLink() carries the request's link state and the caller's parameters
+ * URL-encoded: a value holding & = + # or % stays one parameter, rather than
+ * adding others to the link or cutting it short.
  */
 final class LinkStateEncodingTest extends TestCase
 {
@@ -26,14 +26,76 @@ final class LinkStateEncodingTest extends TestCase
         $this->assertNull( parse_url( $link, PHP_URL_FRAGMENT ), 'the link was cut short' );
     }
 
-    /** What a caller passes is the caller's to encode, as the widget constraints are. */
+    /** A caller's value is encoded too, and reads back as given. */
     public function testAGivenParamIsCarriedAsGiven(): void
     {
         $t = new \OWA\Core\Template();
 
-        $link = html_entity_decode( $t->makeLink( [ 'do' => 'reports', 'constraints' => 'host==a+b%26c' ] ) );
+        $link = html_entity_decode( $t->makeLink( [ 'do' => 'reports', 'note' => 'a b&c=d' ] ) );
         parse_str( (string) parse_url( $link, PHP_URL_QUERY ), $query );
 
-        $this->assertSame( 'host==a b&c', $query['constraints'] ?? null );
+        $this->assertSame( 'a b&c=d', $query['note'] ?? null );
+    }
+
+    /** The overlay launcher's page path: + & # and % survive the link. */
+    public function testAPagePathWithReservedCharactersRoundTrips(): void
+    {
+        $t = new \OWA\Core\Template();
+
+        foreach ( [ '/a+b&c#d', '/50%off', '/x?y=1&z=2', '/caf%C3%A9' ] as $path ) {
+
+            $link = html_entity_decode( $t->makeLink( [ 'do' => 'base.overlayLauncher', 'pagePath' => $path ], true ) );
+
+            $this->assertNull( parse_url( $link, PHP_URL_FRAGMENT ), $path . ': the link was cut short' );
+
+            parse_str( (string) parse_url( $link, PHP_URL_QUERY ), $query );
+
+            $this->assertSame( $path, $query['pagePath'] ?? null, $path );
+            $this->assertSame( 'base.overlayLauncher', $query['do'] ?? null, $path );
+            $this->assertCount( 2, $query, $path . ': the value added parameters' );
+        }
+    }
+
+    /** A link template's %s placeholder is left for the JavaScript to fill. */
+    public function testALinkTemplatePlaceholderIsLeftAsItIs(): void
+    {
+        $t = new \OWA\Core\Template();
+
+        $link = html_entity_decode( $t->makeLink( [ 'do' => 'base.report', 'reportId' => 'document', 'pagePath' => '%s' ] ) );
+
+        $this->assertStringContainsString( 'pagePath=%s', $link );
+        $this->assertStringNotContainsString( '%25s', $link );
+    }
+
+    /**
+     * Links are built with link_template.
+     *
+     * @covers-setting base.link_template
+     */
+    public function testLinksTakeTheShapeOfTheLinkTemplate(): void
+    {
+
+        $was = [];
+
+        foreach ( [ 'link_template' ] as $key ) {
+
+            $was[ $key ] = \OWA\Core\CoreAPI::getSetting( 'base', $key );
+        }
+
+        try {
+            foreach ( [ '%s?%s' => '?', '%s/r/?%s' => '/r/?' ] as $template => $join ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', 'link_template', $template );
+
+                $this->assertSame( 'https://owa.example.test/index.php' . $join . 'do=base.report',
+                    ( new \OWA\Core\Template() )->makeLink( [ 'do' => 'base.report' ], false, 'https://owa.example.test/index.php' ) );
+
+            }
+        } finally {
+            foreach ( $was as $key => $value ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', $key, $value );
+            }
+        }
     }
 }

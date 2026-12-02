@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 use OWA\Module\Base\Classes\Cube\Status;
@@ -34,7 +35,7 @@ final class ReportAsOfTest extends TestCase
         $property->setProperties([
             'id'            => self::PROPERTY,
             'name'          => 'As-of fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ]);
@@ -96,10 +97,9 @@ final class ReportAsOfTest extends TestCase
                 \OWA\Core\CoreAPI::entityFactory($entity)->getTableName(), self::SITE));
         }
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
 
@@ -147,8 +147,8 @@ final class ReportAsOfTest extends TestCase
     private function results(string $start, string $end)
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('date'));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ 'date' ] );
         $rsm->setSiteId(self::SITE);
         $rsm->setTimePeriod('date_range', $start, $end);
 

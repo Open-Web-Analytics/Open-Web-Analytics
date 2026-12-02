@@ -83,8 +83,7 @@ abstract class IngestionTestCase extends TestCase
         $this->fired = [];
 
         // Restore any server-side UA override so it can't leak into the next
-        // test (the browscap object is memoized on the service singleton for
-        // the whole process — see setServerUserAgent).
+        // test (the service memoises its parses — see setServerUserAgent).
         if ($this->serverUaOverridden) {
             \OWA\Core\CoreAPI::requestContainerSingleton()->server['HTTP_USER_AGENT'] = $this->savedServerUa;
             \OWA\Core\CoreAPI::serviceSingleton()->setBrowscap(null);
@@ -143,17 +142,19 @@ abstract class IngestionTestCase extends TestCase
     }
 
     /**
-     * Drive the SERVER-SIDE user-agent the ingestion pipeline sees.
+     * Set the SERVER-SIDE user agent: the request container's HTTP_USER_AGENT
+     * server param.
      *
-     * The `os` (and `ua_family`, robot, etc.) property is derived by browscap
-     * (the ua-parser library) from the user-agent — but resolveOs reads that UA
-     * from the request container's HTTP_USER_AGENT *server param*, NOT from the
-     * event's HTTP_USER_AGENT property, and the parsed browscap object is
-     * memoized on the service singleton for the whole process. So a test that
-     * wants a realistic os to resolve must set the server param here (which also
-     * clears the memoized browscap so the next lookup re-parses). tearDown
-     * restores the original UA and resets browscap so this can't bleed into
-     * another test in the same process.
+     * The `os`, `browser_type` and the other user-agent properties are parsed
+     * from the EVENT's HTTP_USER_AGENT. resolveOs and the rest fall back to this
+     * server param only when the event's is empty, and fireEvent() fills the
+     * event's from $_SERVER when the props name none. So this matters only to an
+     * event fired with an empty HTTP_USER_AGENT; to drive the os, pass
+     * HTTP_USER_AGENT in the props.
+     *
+     * The service memoises one parse per agent; this clears that memo (and any
+     * injected parser), and tearDown restores the original server param and
+     * clears it again.
      */
     protected function setServerUserAgent(string $ua): void
     {
@@ -333,7 +334,7 @@ abstract class IngestionTestCase extends TestCase
         return $row;
     }
     /**
-     * A landing URL carrying campaign tags, built from the configured `ns`.
+     * A landing URL carrying campaign tags, prefixed with CoreAPI::NS.
      *
      * The tracker carries the landing URL and the server parses it, so an
      * ingestion test fires the URL rather than tagged_*: the beacon contract guard
@@ -341,7 +342,7 @@ abstract class IngestionTestCase extends TestCase
      */
     protected function landingUrlWithTags(string $path, array $tags): string
     {
-        $ns    = (string) \OWA\Core\CoreAPI::getSetting('base', 'ns');
+        $ns    = \OWA\Core\CoreAPI::NS;
         $query = [];
 
         foreach ($tags as $suffix => $value) {

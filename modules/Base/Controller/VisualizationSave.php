@@ -12,6 +12,9 @@ namespace OWA\Module\Base\Controller;
  */
 class VisualizationSave extends \OWA\Core\AdminController {
 
+    // edit_reports, and access to the report's Property (CustomReports::requestProperty()).
+    use \OWA\Core\PropertyScopedAccess;
+
     public function __construct( $params ) {
 
         parent::__construct( $params );
@@ -35,9 +38,7 @@ class VisualizationSave extends \OWA\Core\AdminController {
         /*
          * The Property it is saved to: the one the form posts, else an existing
          * visualization's own (CustomReports::requestProperty()). Resolved
-         * first, so the steps are checked against its custom dimensions:
-         * Controller::__construct() runs validate(), before anything a
-         * subclass's constructor does after it.
+         * first, so the steps are checked against its custom dimensions.
          */
         $propertyId = \OWA\Module\Base\Classes\CustomReports::requestProperty(
             (string) $this->getParam( 'visualizationId' ), $this->getParam( 'propertyId' ), $this->getCurrentSiteId() );
@@ -96,18 +97,40 @@ class VisualizationSave extends \OWA\Core\AdminController {
         }
 
         /*
-         * The funnel's filter, which applies to every step. Checked the way a
-         * widget's constraints are, so one that cannot resolve is refused
-         * here rather than every time the funnel is opened.
+         * The funnel's filter, on dimensions, which applies to every step.
+         * Checked the way a widget's filters are, so one that cannot resolve
+         * is refused here rather than every time the funnel is opened.
          */
-        $problem = \OWA\Module\Base\Classes\CustomReports::constraintsProblem(
-            (string) $this->getParam( 'constraints' ), \OWA\Core\CoreAPI::t( 'The funnel' ),
-            (string) $this->getParam( 'propertyId' ) );
+        $problem = \OWA\Module\Base\Classes\CustomReports::filtersProblem(
+            [ 'dimensionFilters' => self::filterFromForm( $this->getParam( 'dimensionFilters' ) ) ],
+            \OWA\Core\CoreAPI::t( 'The funnel' ), (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {
 
-            $this->addValidationError( 'constraints', $problem );
+            $this->addValidationError( 'dimensionFilters', $problem );
         }
+    }
+
+    /**
+     * The funnel's filter as the builder posts it: the JSON of its dimension
+     * filters (Classes\FilterParts). Null for none; the posted text itself
+     * when it is not JSON, which CustomReports::filtersProblem() refuses.
+     *
+     * @param  mixed $posted
+     * @return mixed
+     */
+    public static function filterFromForm( $posted ) {
+
+        $posted = trim( (string) $posted );
+
+        if ( $posted === '' ) {
+
+            return null;
+        }
+
+        $decoded = json_decode( $posted, true );
+
+        return json_last_error() === JSON_ERROR_NONE ? $decoded : $posted;
     }
 
     /**
@@ -276,11 +299,11 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
         $definition = [ 'steps' => $steps ];
 
-        $constraints = trim( (string) $this->getParam( 'constraints' ) );
+        $filters = self::filterFromForm( $this->getParam( 'dimensionFilters' ) );
 
-        if ( $constraints !== '' ) {
+        if ( is_array( $filters ) && $filters ) {
 
-            $definition['constraints'] = $constraints;
+            $definition['dimensionFilters'] = $filters;
         }
 
         $report->set( 'name', trim( (string) $this->getParam( 'name' ) ) );
@@ -353,7 +376,7 @@ class VisualizationSave extends \OWA\Core\AdminController {
 
         // Shared and the filter come back as they were posted, like the steps.
         $this->set( 'isShared', $this->getParam( 'isShared' ) ? 1 : 0 );
-        $this->set( 'constraints', (string) $this->getParam( 'constraints' ) );
+        $this->set( 'dimensionFilters', (string) $this->getParam( 'dimensionFilters' ) );
 
         /*
          * The steps as ONE encoded param.

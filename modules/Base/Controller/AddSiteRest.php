@@ -1,24 +1,49 @@
 <?php
 namespace OWA\Module\Base\Controller;
 
-class AddSiteRest extends \OWA\Module\Base\Controller\SitesAdd {
+/**
+ * POST base/v1/sites: adds a Profile (Traits\ProfilesCreate), with the v1
+ * names.
+ */
+class AddSiteRest extends \OWA\Core\Controller\Rest\V1 {
 
-    /** 201 with the new Profile; 422 when createSite() made none. */
-    public function success() {
-
-        if ( empty( $this->data['site']['site_id'] ) ) {
-
-            $this->set( 'error_msg', $this->getMsg( 3203 ) );
-            $this->restResponse( 422, 'site' );
-
-            return;
-        }
-
-        $this->restResponse( 201, 'site' );
+    use \OWA\Module\Base\Controller\Traits\ProfilesCreate {
+        \OWA\Module\Base\Controller\Traits\ProfilesCreate::params as profilesParams;
     }
 
-    public function errorAction() {
+    /**
+     * The trait's, with v1's name for propertyName, and site_family, which
+     * 2.0 does not take.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public static function params() {
 
-        $this->restResponse( 422, 'site' );
+        return self::v1Params( self::profilesParams(), [
+            'site_family' => [
+                'type'        => 'string',
+                'value'       => '<text>',
+                'description' => 'Stored on the Profile.',
+            ],
+        ] );
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected static function v1Names() {
+
+        return [ 'name' => 'propertyName' ];
+    }
+
+    /**
+     * v1's: the new Profile's public columns; [] when none was made.
+     *
+     * @param  \OWA\Module\Base\Entity\Site|null $site
+     * @return array<string, mixed>
+     */
+    protected function createdProfile( $site ) {
+
+        return $site ? (array) $site->getPublicProperties() : [];
     }
 }

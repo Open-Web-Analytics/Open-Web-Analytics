@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 use OWA\Module\Base\Classes\Cube\Dimensions;
@@ -49,7 +50,7 @@ final class CustomDimensionBuildTest extends TestCase
         $property->setProperties([
             'id'            => self::PROPERTY,
             'name'          => 'Custom dimension fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ]);
@@ -130,13 +131,12 @@ final class CustomDimensionBuildTest extends TestCase
                 \OWA\Core\CoreAPI::entityFactory($entity)->getTableName(), $db->prepare(self::SITE)));
         }
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
         $db->query(sprintf('DELETE FROM %s WHERE property_id = %d',
             \OWA\Core\CoreAPI::entityFactory('base.custom_dimension')->getTableName(), self::PROPERTY));
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }
@@ -705,12 +705,12 @@ final class CustomDimensionBuildTest extends TestCase
     // ---- reporting on it --------------------------------------------------
 
     /** dimension value => pageViews for today, from a real query. */
-    private function report(string $dimension, string $constraints = '', bool $bySite = false)
+    private function report(string $dimension, array $filters = [], bool $bySite = false)
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimension));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setTimePeriod('date_range', (string) $this->yyyymmdd, (string) $this->yyyymmdd);
 
         if ($bySite) {
@@ -719,9 +719,7 @@ final class CustomDimensionBuildTest extends TestCase
             $rsm->setPropertyId((string) self::PROPERTY);
         }
 
-        if ($constraints !== '') {
-            $rsm->setConstraints($rsm->constraintsStringToArray($constraints));
-        }
+        owa_test_set_filters($rsm, $filters);
 
         return $rsm->getResults();
     }
@@ -740,7 +738,7 @@ final class CustomDimensionBuildTest extends TestCase
         $this->seed(['tier' => 'gold']);
         $this->rebuild();
 
-        $rs = $this->report('cd_tier', 'cd_tier==gold');
+        $rs = $this->report('cd_tier', [['dimension' => 'cd_tier', 'value' => 'gold']]);
 
         $this->assertSame([], (array) $rs->errors);
 
@@ -750,8 +748,8 @@ final class CustomDimensionBuildTest extends TestCase
         $this->assertSame('gold', (string) $rows[0]['cd_tier']['value']);
         $this->assertSame(1, (int) $rows[0]['pageViews']['value']);
 
-        $this->assertSame([], (array) $this->report('cd_tier', 'cd_tier==silver')->getResultsRows(),
-            'a constraint on it is applied, not dropped');
+        $this->assertSame([], (array) $this->report('cd_tier', [['dimension' => 'cd_tier', 'value' => 'silver']])->getResultsRows(),
+            'a filter on it is applied, not dropped');
     }
 
     /** The grid's picker reads related dimensions, and offers it under custom. */
@@ -775,7 +773,7 @@ final class CustomDimensionBuildTest extends TestCase
         $this->seed(['tier' => 'gold']);
         $this->rebuild();
 
-        $rs = $this->report('cd_tier', '', true);
+        $rs = $this->report('cd_tier', [], true);
 
         $this->assertSame([], (array) $rs->errors);
         $this->assertSame('gold', (string) $rs->getResultsRows()[0]['cd_tier']['value']);
@@ -839,12 +837,14 @@ final class CustomDimensionBuildTest extends TestCase
 
         $day = (string) $this->yyyymmdd;
 
-        $segment = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day, 'cd_tier==gold');
+        $segment = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day,
+            ['dimensionFilters' => [['dimension' => 'cd_tier', 'value' => 'gold']]]);
 
         $this->assertSame([(string) self::VISITOR], array_map('strval', (array) $segment->subjects('visitor')),
             (string) $segment->getError());
 
-        $none = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day, 'cd_tier==silver');
+        $none = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', $day, $day,
+            ['dimensionFilters' => [['dimension' => 'cd_tier', 'value' => 'silver']]]);
 
         $this->assertSame([], $none->subjects('visitor'));
         $this->assertNull($none->getError(), 'matched nobody, not refused');
@@ -866,15 +866,16 @@ final class CustomDimensionBuildTest extends TestCase
 
         $day = (string) $this->yyyymmdd;
 
-        $rs = (new \OWA\Module\Base\Controller\ReportsRest([
-            'metrics'     => 'pageViews',
-            'dimensions'  => 'cd_tier',
-            'constraints' => 'cd_tier==gold',
+        $runner = new \OWA\Module\Base\Classes\ReportQueryRunner([
+            'metrics'     => [ 'pageViews' ],
+            'dimensions'  => [ 'cd_tier' ],
             'siteId'      => self::SITE,
             'period'      => 'date_range',
             'startDate'   => $day,
             'endDate'     => $day,
-        ]))->getResultSet();
+        ]);
+        $runner->setFilters([['dimension' => 'cd_tier', 'value' => 'gold']]);
+        $rs = $runner->getResultSet();
 
         $this->assertSame([], (array) $rs->request_errors);
         $this->assertSame('gold', (string) $rs->getResultsRows()[0]['cd_tier']['value']);

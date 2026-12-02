@@ -20,7 +20,6 @@
             </TD>
         </TR>
 
-        <?php if ( ! $view->isAdmin ):?>
         <TR>
             <TH><label for="owa_userRealName"><?php $view->out( \OWA\Core\CoreAPI::t( 'Real Name' ) );?></label></TH>
             <TD><input type="text" size="30" id="owa_userRealName" name="real_name" autocomplete="off" value="<?php $view->out( $view->getValue( 'real_name', $view->user ) );?>"></TD>
@@ -35,9 +34,6 @@
             </select>
             </TD>
         </TR>
-
-
-        <?php endif;?>
         <TR>
             <TH><label for="owa_userEmail"><?php $view->out( \OWA\Core\CoreAPI::t( 'E-mail Address' ) );?></label></TH>
             <TD><input type="email" size="30" id="owa_userEmail" name="email_address" autocomplete="email" autocapitalize="none" spellcheck="false" value="<?php $view->out( $view->user['email_address'] ?? '' );?>"></TD>
@@ -75,7 +71,6 @@
         <thead>
             <TR>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Name' ) );?></TH>
-                <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Access' ) );?></TH>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Created' ) );?></TH>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'Last used' ) );?></TH>
                 <TH><?php $view->out( \OWA\Core\CoreAPI::t( 'From' ) );?></TH>
@@ -86,7 +81,6 @@
             <?php foreach ( $view->app_passwords as $owa_row ):?>
             <TR data-lookup-id="<?php $view->out( $owa_row['lookup_id'] );?>">
                 <TD><?php $view->out( $owa_row['name'] );?></TD>
-                <TD><?php $view->out( $view->app_password_scopes[ $owa_row['scope'] ] ?? $owa_row['scope'] );?></TD>
                 <TD><?php $view->out( date( 'Y-m-d H:i', (int) $owa_row['created_at'] ) );?></TD>
                 <TD><?php $view->out( $owa_row['last_used_at'] ? date( 'Y-m-d H:i', (int) $owa_row['last_used_at'] ) : \OWA\Core\CoreAPI::t( 'Never' ) );?></TD>
                 <TD><?php $view->out( (string) $owa_row['last_used_ip'] );?></TD>

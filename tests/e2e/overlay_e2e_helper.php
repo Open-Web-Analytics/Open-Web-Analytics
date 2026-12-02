@@ -45,7 +45,7 @@ const SCRATCH_DB_SENTINEL = 'owa_e2e_selfhost';
 const FIXTURE_TAG         = 'e2e-overlay';
 const OVERLAY_DOMAIN      = 'http://localhost';
 
-// The page the heatmap is drawn over, and the constraint that selects its
+// The page the heatmap is drawn over, and the filter that selects its
 // clicks. Held as constants so the fixture, the token and the spec cannot
 // disagree about which page is being asked for.
 const OVERLAY_PAGE_PATH  = '/overlay-e2e-page';
@@ -87,8 +87,6 @@ const OVERLAY_CLICK_POINTS = [
  * NULL,NULL. The overlay token is minted over this exact string, so the constant
  * is what keeps the mint and the request in step.
  */
-const OVERLAY_CONSTRAINTS = 'pagePath==' . OVERLAY_PAGE_PATH . ',eventName==click';
-const OVERLAY_HEATMAP_METRICS = 'eventCount';
 
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
@@ -161,7 +159,7 @@ function provision(): array
      * NO DOCUMENT ROW, and no owa_click rows either.
      *
      * The heatmap is an ordinary dimensional query -- eventCount grouped by clickX
-     * and clickY, constrained on pagePath and eventName -- and every one of those
+     * and clickY, filtered on pagePath and eventName -- and every one of those
      * is a COLUMN on the click row itself, so there is nothing to join to and
      * nothing to pre-create.
      *
@@ -183,11 +181,11 @@ function provision(): array
     }
     // The player's route and tables are the Domstream module's, and a stock
     // install activates 'base' only (Settings.php: 'modules' => array('base')).
-    // Without this the /domstreams route simply does not exist, and the request
+    // Without this the overlay/recording route simply does not exist, and the request
     // fails during authentication rather than at routing -- the API answers 401
     // "Not authenticated", which reads as a broken credential and is not one.
     // Worth stating because it cost a real debugging detour: the heatmap half of
-    // this spec passed throughout, since 'reports' is a Base route.
+    // this spec passed throughout, since 'clicks' is a Base route.
     //
     // INSTALLED, not merely activated: activation flips is_active and creates
     // no tables, which is what the admin UI and cmd=activate both avoid.
@@ -221,30 +219,14 @@ function provision(): array
         // Scoped tokens: one action, one resource, minutes. Minted here because
         // only the server can sign them.
         'page_path'      => OVERLAY_PAGE_PATH,
-        'constraints'    => OVERLAY_CONSTRAINTS,
-        /*
-         * Bound to `constraints` rather than to a bespoke document_id, because
-         * that is the parameter the dimensional query actually carries the page
-         * in. The token machinery is generic -- resource_key names whichever
-         * request parameter is being pinned -- so this is the same guarantee,
-         * on the parameter that now exists.
-         */
-        /*
-         * A token is also bound to the Profile, metrics and dimensions of the
-         * query, so the heatmap's is minted for the query the launcher builds.
-         */
-        'heatmap_metrics'    => OVERLAY_HEATMAP_METRICS,
-        'heatmap_dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
+        // Bound to `pagePath`, the parameter the heatmap's link names its page
+        // by, and to the Profile.
         'heatmap_token'  => \OWA\Core\OverlayToken::mint(
-            $user_id, 'reports', 'constraints', OVERLAY_CONSTRAINTS, 600,
-            [
-                'siteId'     => $site_id,
-                'metrics'    => OVERLAY_HEATMAP_METRICS,
-                'dimensions' => \OWA\Module\Base\Controller\OverlayLauncher::HEATMAP_DIMENSIONS,
-            ]
+            $user_id, 'clicks', 'pagePath', OVERLAY_PAGE_PATH, 600,
+            [ 'siteId' => $site_id, 'pagePath' => OVERLAY_PAGE_PATH ]
         ),
         'player_token'   => \OWA\Core\OverlayToken::mint(
-            $user_id, 'domstreams', 'recording_id', $recording_id, 600,
+            $user_id, 'recording', 'recording_id', $recording_id, 600,
             [ 'siteId' => $site_id ]
         ),
     ];

@@ -145,7 +145,7 @@ final class ReportOverridesTest extends TestCase
     public function testAVersionOutsideTheBuildersRulesIsNotSaved(): void
     {
         $definition = $this->edited();
-        $definition['widgets'][0]['query']['metrics'] = 'noSuchMetric';
+        $definition['widgets'][0]['query']['metrics'] = ['noSuchMetric'];
 
         $this->assertFalse(ReportOverrides::save('dashboard', 'Mine', $definition, self::READER, self::PROPERTY)['ok']);
     }
@@ -174,7 +174,28 @@ final class ReportOverridesTest extends TestCase
         $this->assertNull(ReportOverrides::forReader('dashboard', self::READER, self::PROPERTY));
     }
 
-    /** The filter a shipped report applies is kept with the reader's version of it. */
+    /**
+     * The shipped Dashboard opens in the editor with its widget filters as the
+     * parts it ships, and saved as opened it is stored unchanged.
+     */
+    public function testTheEditorOpensAShippedDashboardAsPartsAndSavesItUnchanged(): void
+    {
+        $shipped = \OWA\Core\ConfiguredReport::translated(ReportOverrides::shipped('dashboard'));
+
+        // As CustomReportEdit opens it.
+        $opened = CustomReports::drawable($shipped);
+
+        $this->assertSame($shipped['widgets'], $opened['widgets']);
+        $this->assertSame([['dimension' => 'sessionMedium', 'value' => 'referral']], $opened['widgets'][5]['dimensionFilters']);
+        $this->assertSame([['dimension' => 'sessionStartTime', 'operator' => 'notEmpty']], $opened['widgets'][6]['dimensionFilters']);
+
+        $saved = ReportOverrides::save('dashboard', 'Dashboard', $opened, self::READER, self::PROPERTY);
+
+        $this->assertTrue($saved['ok'], $saved['error']);
+        $this->assertSame($opened['widgets'],
+            ReportOverrides::forReader('dashboard', self::READER, self::PROPERTY)['definition']['widgets']);
+    }
+
     public function testAFilteredReportKeepsItsFilter(): void
     {
         $shipped = ReportOverrides::shipped('clicks');

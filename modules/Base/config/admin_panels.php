@@ -31,7 +31,7 @@ return [
             'group'           => 'General',
             'order'           => 1,
             'fieldsets'       => [
-                'base.tracking', 'base.announcements', 'base.reporting', 'base.restApi' ],
+                'base.tracking', 'base.reporting', 'base.restApi' ],
             'fieldset_groups' => [ 'tracking_tag' ],
         ],
 
@@ -59,6 +59,8 @@ return [
             'title' => \OWA\Core\CoreAPI::t( 'Modules' ),
             'group' => 'General',
             'order' => 3,
+            // The screen's own capability, so the link is shown only to whoever may open it.
+            'capability' => 'edit_modules',
         ],
 
         /*
@@ -72,6 +74,8 @@ return [
             'title' => \OWA\Core\CoreAPI::t( 'Reporting cubes' ),
             'group' => 'General',
             'order' => 4,
+            // The screen's own capability, so the link is shown only to whoever may open it.
+            'capability' => 'edit_modules',
         ],
 
         // Is the background work happening: the scheduler, its jobs, the job queue, the tracker intake.
@@ -80,6 +84,8 @@ return [
             'title' => \OWA\Core\CoreAPI::t( 'System health' ),
             'group' => 'General',
             'order' => 5,
+            // The screen's own capability, so the link is shown only to whoever may open it.
+            'capability' => 'edit_modules',
         ],
     ],
 
@@ -99,18 +105,11 @@ return [
             'settings' => [
                 'spam_detection',
                 'spam_threshold',
-                'log_named_users',
                 'excluded_ips',
                 'anonymize_ips',
                 'query_string_filters',
                 'campaignUtmParams',
             ],
-        ],
-
-        [
-            'id'       => 'base.announcements',
-            'legend'   => \OWA\Core\CoreAPI::t( 'Visitor Announcements' ),
-            'settings' => [ 'announce_visitors', 'notice_email' ],
         ],
 
         [

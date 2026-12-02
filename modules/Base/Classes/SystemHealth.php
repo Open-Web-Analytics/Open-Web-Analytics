@@ -43,7 +43,7 @@ class SystemHealth {
      */
     public static function sections() {
 
-        return [
+        $sections = [
             'scheduler' => self::scheduler(),
             'jobs'      => self::recurringJobs(),
             'queue'     => self::queue(),
@@ -52,6 +52,21 @@ class SystemHealth {
             'data'      => self::data(),
             'install'   => self::installation(),
         ];
+
+        /*
+         * Each active module's own, after Base's: the system_health_sections
+         * filter, given the modules' sections so far (key => a section, as
+         * section() makes one). A key of Base's is not replaced.
+         */
+        foreach ( (array) \OWA\Core\CoreAPI::filter( 'system_health_sections', [] ) as $key => $section ) {
+
+            if ( ! isset( $sections[ $key ] ) && is_array( $section ) && isset( $section['title'], $section['level'] ) ) {
+
+                $sections[ $key ] = $section + [ 'findings' => [] ];
+            }
+        }
+
+        return $sections;
     }
 
     /**
@@ -79,7 +94,7 @@ class SystemHealth {
      * @param  array<string, mixed> $extra    the section's own data
      * @return Section title, level, findings, and $extra
      */
-    private static function section( $title, array $findings, array $extra = [] ) {
+    public static function section( $title, array $findings, array $extra = [] ) {
 
         return array_merge( [
             'title'    => $title,
@@ -95,7 +110,7 @@ class SystemHealth {
      * @param  string|null $command
      * @return Finding
      */
-    private static function finding( $level, $label, $detail, $command = null ) {
+    public static function finding( $level, $label, $detail, $command = null ) {
 
         return [ 'level' => $level, 'label' => $label, 'detail' => $detail, 'command' => $command ];
     }
@@ -364,8 +379,8 @@ class SystemHealth {
 
         /*
          * A queue backend configured while beacons are written as they arrive:
-         * right for a worker that only drains it, worth saying on a server
-         * that receives beacons.
+         * right for a server that receives no beacons, worth saying on one
+         * that does.
          */
         if ( $backend !== 'file' && ! TrackerIngest::isQueued()
              && \OWA\Core\ServerRole::current()->serves( \OWA\Core\RequestType::TRACKING ) ) {
@@ -714,6 +729,13 @@ class SystemHealth {
             $findings[] = $backup;
         }
 
+        $zones = self::timeZoneTables();
+
+        if ( $zones ) {
+
+            $findings[] = $zones;
+        }
+
         $writable = self::writableCode();
 
         if ( $writable ) {
@@ -721,11 +743,39 @@ class SystemHealth {
             $findings[] = $writable;
         }
 
+        $refused = self::refusedExtensions();
+
+        if ( $refused ) {
+
+            $findings[] = $refused;
+        }
+
         $overrides = self::overrides();
 
         if ( $overrides ) {
 
             $findings[] = $overrides;
+        }
+
+        $endpoints = \OWA\Core\Caller::endpointListProblem( \OWA\Core\CoreAPI::getSetting( 'base', 'disabledEndpoints' ) );
+
+        if ( $endpoints !== null ) {
+
+            $findings[] = self::finding( 'yellow', 'OWA_DISABLED_ENDPOINTS', $endpoints );
+        }
+
+        $window = \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::ignoredWindow( \OWA\Core\CoreAPI::getSetting( 'base', 'auto_update_window' ) );
+
+        if ( $window !== null ) {
+
+            $findings[] = self::finding( 'yellow', \OWA\Core\CoreAPI::t( 'Update Window' ), $window );
+        }
+
+        $old_logs = self::oldErrorLogs();
+
+        if ( $old_logs ) {
+
+            $findings[] = $old_logs;
         }
 
         return self::section( \OWA\Core\CoreAPI::t( 'Installation' ), $findings, [ 'facts' => $facts ] );
@@ -828,7 +878,8 @@ class SystemHealth {
      * Whether the web server can change OWA's code: yellow when this process,
      * the web user on the System Health screen, can write the OWA directory
      * itself (it could then replace any file in it, owa.php and index.php
-     * among them), owa.php, Core/ or modules/, and is not their owner. Then whatever compromises PHP can
+     * among them), owa.php, Core/, modules/ or extensions/ (when there is
+     * one), and is not their owner. Then whatever compromises PHP can
      * change OWA. OWA never changes an installation's file modes (FTP and
      * shared hosts differ, and group write can be deliberate); it says so
      * here. Nothing when this process owns them, as where PHP runs as the
@@ -851,7 +902,7 @@ class SystemHealth {
         $uid      = $uid ?? posix_geteuid();
         $writable = [];
 
-        foreach ( [ '', 'owa.php', 'Core', 'modules' ] as $path ) {
+        foreach ( [ '', 'owa.php', 'Core', 'modules', 'extensions' ] as $path ) {
 
             $full = $path === '' ? $root : $root . '/' . $path;
 
@@ -869,6 +920,21 @@ class SystemHealth {
         return self::finding( 'yellow', \OWA\Core\CoreAPI::t( 'OWA\'s files' ), sprintf( \OWA\Core\CoreAPI::t(
             'The web server can change OWA\'s code (%s), so whatever compromises PHP can change OWA. Remove world write from OWA\'s files and directories, and either remove group write or take the web server user out of their group. Keep them writable by the user the scheduler runs as, who installs updates.' ),
             implode( ', ', $writable ) ) );
+    }
+
+    /**
+     * The extensions this process refused (Core\Extensions): red, each with
+     * the name it declares that OWA's modules, or one loaded before it,
+     * register. Nothing when none was refused.
+     *
+     * @param  array<string, string>|null $refused a test's; else this process's
+     * @return Finding|null
+     */
+    public static function refusedExtensions( $refused = null ) {
+
+        $refused = $refused ?? \OWA\Core\Extensions::refused();
+
+        return $refused ? self::finding( 'red', \OWA\Core\CoreAPI::t( 'Extensions' ), implode( ' ', array_values( $refused ) ) ) : null;
     }
 
     /**
@@ -900,7 +966,7 @@ class SystemHealth {
 
         if ( $misplaced ) {
 
-            $lines[] = sprintf( \OWA\Core\CoreAPI::t( 'No longer read where they are: %1$s. Move them to %2$s; run cmd=ua-update-definitions again for user-agent patterns.' ),
+            $lines[] = sprintf( \OWA\Core\CoreAPI::t( 'No longer read where they are: %1$s. Move them to %2$s.' ),
                 implode( ', ', $misplaced ), \OWA\Core\Overrides::dir( $data_dir ) );
         }
 
@@ -908,10 +974,44 @@ class SystemHealth {
     }
 
     /**
-     * Where cmd=backup writes, when OWA_BACKUP_DIR is set: red when that is
-     * inside a directory the web server serves. Asked here as well as by the
-     * command, because only a web request knows the web root. Whether it is
-     * writable is the command's question: the web server is not who writes.
+     * Error logs in the data directory's logs/ named under another install
+     * hash than this one's (PrivateFiles::name()): written before
+     * OWA_SECRET was set or changed. Yellow, naming each.
+     *
+     * @param  string|null $logs_dir a test's; else the data directory's logs/
+     * @return Finding|null nothing when there is none
+     */
+    public static function oldErrorLogs( $logs_dir = null ) {
+
+        $logs_dir = \OWA\Core\Env::withSlash( $logs_dir ?? \OWA\Core\Env::dataDir() . 'logs/' );
+        $current  = \OWA\Core\CoreAPI::generateInstanceSpecificHash();
+        $old      = [];
+
+        foreach ( (array) @scandir( $logs_dir ) as $name ) {
+
+            $hash = \OWA\Core\PrivateFiles::hashOf( (string) $name, 'errors', '.txt' );
+
+            if ( $hash !== null && $hash !== $current && is_file( $logs_dir . $name ) ) {
+
+                $old[] = $logs_dir . $name;
+            }
+        }
+
+        if ( ! $old ) {
+
+            return null;
+        }
+
+        return self::finding( 'yellow', \OWA\Core\CoreAPI::t( 'Earlier error logs' ), sprintf( \OWA\Core\CoreAPI::t(
+            'Errors logged before OWA_SECRET was set or changed are in %s. Delete each once read.' ),
+            implode( ', ', $old ) ) );
+    }
+
+    /**
+     * Where cmd=backup writes, when OWA_BACKUP_DIR is set: red when it does
+     * not exist or is inside OWA's directory (Backup::dirProblem()), which the
+     * command refuses. Whether it is writable is the command's question: the
+     * web server is not who writes.
      *
      * @return Finding|null nothing when no directory is set
      */
@@ -925,15 +1025,29 @@ class SystemHealth {
         }
 
         $label   = \OWA\Core\CoreAPI::t( 'Backup directory' );
-        $problem = \OWA\Module\Base\Classes\Backup::dirProblem( $dir, \OWA\Module\Base\Classes\Backup::servedDirs(), false );
+        $problem = \OWA\Module\Base\Classes\Backup::dirProblem( $dir, \OWA\Module\Base\Classes\Backup::owaDirs(), false );
 
         if ( $problem !== null ) {
 
             return self::finding( 'red', $label, sprintf( \OWA\Core\CoreAPI::t(
-                '%s is not usable for backups: it does not exist, or it is inside a directory the web server can serve. Set OWA_BACKUP_DIR to a directory outside the web root.' ), $dir ) );
+                '%s is not usable for backups: it does not exist, or it is inside OWA\'s directory. Set OWA_BACKUP_DIR to a directory outside it.' ), $dir ) );
         }
 
         return self::finding( 'green', $label, $dir );
+    }
+
+    /**
+     * The database server's time zone tables, which the clock dimensions
+     * need (DatabaseRequirement::timeZoneWarning()).
+     *
+     * @return Finding|null nothing when named time zones convert
+     */
+    public static function timeZoneTables() {
+
+        $warning = \OWA\Module\Base\Classes\DatabaseRequirement::timeZoneWarning();
+
+        return $warning === null ? null
+            : self::finding( 'yellow', \OWA\Core\CoreAPI::t( 'Database time zones' ), $warning );
     }
 
     /**

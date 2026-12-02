@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * as none.
  *
  * It is the same mistake as the entity write layer discarding a falsy value and
- * the query builder dropping an empty constraint: a falsy value tested for
+ * the query builder dropping an empty filter: a falsy value tested for
  * presence. Blank reads as "no data", which is a different claim from "none",
  * and the reader cannot tell which they are looking at.
  */

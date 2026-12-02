@@ -4,17 +4,17 @@
 <?php
 /*
  * The confirmation before a save is the browser's (owa.retention.js); what it
- * says comes from the server (Classes\Retention::preview()), fetched from the
- * route on the form.
+ * says comes from the server (Classes\Retention::preview()), from
+ * base.retentionPreviewAjax.
  */
 ?>
 <form method="post" name="owa_retention" data-owa-retention-form="install"
-      data-owa-retention-preview="<?php $view->out( $view->makeApiLink( [
-          'do' => 'retentionPreview', 'module' => 'base', 'version' => 'v1' ] ) ); ?>">
+      data-owa-retention-preview="<?php $view->out( $view->makeAjaxLink( 'base.retentionPreviewAjax' ) ); ?>"
+      data-owa-retention-preview-nonce="<?php $view->out( $view->ajaxNonce( 'base.retentionPreviewAjax' ) ); ?>">
 <?php
 foreach ( $view->settings_fieldsets as $set ) {
 
-    echo \OWA\Module\Base\Classes\SettingsForm::fieldSet( $set ); // trusted: SettingsForm escapes what it prints
+    echo \OWA\Module\Base\Classes\SettingsForm::fieldSet( $set, '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints
 }
 ?>
     <?php echo $view->createNonceFormField( 'base.optionsRetentionUpdate' );?>

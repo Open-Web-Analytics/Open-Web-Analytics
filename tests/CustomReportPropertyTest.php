@@ -167,7 +167,7 @@ final class CustomReportPropertyTest extends TestCase
                 'id'        => 'pages',
                 'container' => 'pages',
                 'title'     => 'Pages',
-                'query'     => ['metrics' => 'pageViews', 'dimensions' => 'pagePath', 'sort' => 'pageViews-'],
+                'query'     => ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ], 'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ]],
             ]],
         ];
     }
@@ -351,6 +351,40 @@ final class CustomReportPropertyTest extends TestCase
         $this->assertSame('Renamed by an admin', $this->row($someone)['name']);
     }
 
+    /** The funnel editor opens for a funnel's author and an administrator, and refuses another user. */
+    public function testAFunnelIsOpenedForEditingByItsAuthorOnly(): void
+    {
+        $viewer  = $this->viewer();
+        $someone = $this->storeFunnel(self::P);
+
+        CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET user_id = ? WHERE id = ?', [self::AUTHOR, $someone]);
+
+        $open = function (string $id): array {
+            $edit = new \OWA\Module\Base\Controller\VisualizationEdit(['visualizationId' => $id, 'propertyId' => self::P]);
+            $edit->action();
+
+            return $this->data($edit);
+        };
+
+        [$refused, $own, $ownOpened] = $this->asUser($viewer, function () use ($open, $someone) {
+            $own = $this->storeFunnel(self::P);
+
+            return [$open($someone), $own, $open($own)];
+        });
+
+        $this->assertSame(2515, $refused['status_code'] ?? null, 'That funnel belongs to another user.');
+        $this->assertSame('base.customReports', $refused['do'] ?? null);
+        $this->assertArrayNotHasKey('visualization', $refused, 'no editor is drawn');
+
+        $this->assertArrayNotHasKey('status_code', $ownOpened);
+        $this->assertSame($own, (string) ($ownOpened['visualization']['id'] ?? ''), 'its author gets the editor');
+
+        $admin = $open($someone);
+
+        $this->assertArrayNotHasKey('status_code', $admin, 'an administrator may');
+        $this->assertSame($someone, (string) ($admin['visualization']['id'] ?? ''));
+    }
+
     // ---- listing ----------------------------------------------------------
 
     public function testTheRosterListsItsPropertysReportsOnly(): void
@@ -446,7 +480,7 @@ final class CustomReportPropertyTest extends TestCase
         $viewer = $this->viewer();
 
         $page = function (string $property) use ($id): array {
-            http_response_code(200);
+            \OWA\Core\Response::begin();
             ob_start();
             $out = CoreAPI::runController(new \OWA\Module\Base\Controller\Report([
                 'reportId'   => 'custom-' . $id,
@@ -455,7 +489,7 @@ final class CustomReportPropertyTest extends TestCase
             ]));
             $html = ob_get_clean() . (string) $out;
 
-            return [$html, http_response_code()];
+            return [$html, \OWA\Core\Response::current()->status()];
         };
 
         foreach ([
@@ -469,7 +503,7 @@ final class CustomReportPropertyTest extends TestCase
             $this->assertStringNotContainsString('Refused fixture', $html, $case);
         }
 
-        http_response_code(200);
+        \OWA\Core\Response::begin();
     }
 
     /** A report's name is its page title, printed escaped. */
@@ -522,14 +556,14 @@ final class CustomReportPropertyTest extends TestCase
 
         $definition = $this->definition('Stored before the check');
         $definition['widgets'][] = [
-            'type' => 'metric-boxes', 'id' => 'boxes', 'container' => 'boxes', 'query' => ['metrics' => 'pageViews'],
+            'type' => 'metric-boxes', 'id' => 'boxes', 'container' => 'boxes', 'query' => ['metrics' => [ 'pageViews' ]],
             'boxWidth'   => '150px;background:url(https://example.com/owatest-box)',
             'owatestKey' => 'owatest-unknown-value',
         ];
 
         CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET definition = ? WHERE id = ?', [json_encode($definition), $id]);
 
-        http_response_code(200);
+        \OWA\Core\Response::begin();
         ob_start();
         $out = CoreAPI::runController(new \OWA\Module\Base\Controller\Report([
             'reportId'   => 'custom-' . $id,
@@ -538,7 +572,7 @@ final class CustomReportPropertyTest extends TestCase
         ]));
         $html = ob_get_clean() . (string) $out;
 
-        $this->assertSame(200, http_response_code());
+        $this->assertSame(200, \OWA\Core\Response::current()->status());
         $this->assertStringContainsString('Stored before the check', $html);
 
         // The widgets it is drawn with.
@@ -712,7 +746,8 @@ final class CustomReportPropertyTest extends TestCase
         $refused->refusedWith('Why it was refused.');
         $data = (array) $refused->doAction();
 
-        $this->assertSame('Why it was refused.', (string) ($data['custom_report_error'] ?? ''));
+        $this->assertSame('Not saved. Why it was refused. Your changes are still in the form.',
+            (string) ($data['custom_report_error'] ?? ''));
         $this->assertSame('As submitted', (string) ($data['custom_report_name'] ?? ''));
     }
 
@@ -763,6 +798,36 @@ final class CustomReportPropertyTest extends TestCase
         $this->assertSame(2512, $this->data($delete)['status_code'] ?? null, 'no Property named: its own');
         $this->assertSame(self::P, (string) ($this->data($delete)['propertyId'] ?? ''), 'back to its roster');
         $this->assertSame([], $this->row($id));
+    }
+
+    /**
+     * edit_reports is the role's; deleting a report also needs its Property
+     * on the author's access list. The author is a viewer given edit_reports.
+     */
+    public function testAnAuthorWhoseAccessWasRemovedCannotDeleteTheirReport(): void
+    {
+        $user  = $this->viewer();
+        $saved = CustomReports::save(['name' => 'Revoked author', 'definition' => $this->definition('Revoked author')],
+            (string) $user->get('user_id'), self::P);
+        $this->assertTrue($saved['ok'], (string) $saved['error']);
+        $this->reports[] = $saved['id'];
+
+        // The grants are read again each time (loadNewUserByObject()).
+        $mayDelete = function () use ($user, $saved): bool {
+            $su = $this->serviceUser($user);
+            $su->capabilities[] = 'edit_reports';
+
+            $delete = new \OWA\Module\Base\Controller\CustomReportDelete(['customReportId' => $saved['id']]);
+
+            return (bool) (new ReflectionMethod($delete, 'isCurrentUserCapable'))->invoke($delete, $su);
+        };
+
+        $this->assertTrue($mayDelete(), 'the author, with access to P');
+
+        CoreAPI::dbSingleton()->query('DELETE FROM owa_site_user WHERE user_id = ?', [$user->get('id')]);
+
+        $this->assertFalse($mayDelete(), 'the author, once P was taken away');
+        $this->assertNotSame([], $this->row($saved['id']), 'still there');
     }
 
     public function testStarringFromAnotherPropertyIsRefused(): void
@@ -868,7 +933,7 @@ final class CustomReportPropertyTest extends TestCase
     private function makeUndrawable(string $id): void
     {
         $definition = $this->definition();
-        $definition['widgets'][0]['query']['dimensions'] = 'aDimensionThatNoLongerExists';
+        $definition['widgets'][0]['query']['dimensions'] = [ 'aDimensionThatNoLongerExists' ];
 
         CoreAPI::dbSingleton()->query('UPDATE owa_custom_report SET definition = ? WHERE id = ?',
             [json_encode($definition), $id]);
@@ -901,7 +966,7 @@ final class CustomReportPropertyTest extends TestCase
     /** The report page for a reportId: [data or [], what it printed, HTTP status]. */
     private function reportPage(string $reportId): array
     {
-        http_response_code(200);
+        \OWA\Core\Response::begin();
         ob_start();
         $out  = (new \OWA\Module\Base\Controller\Report([
             'reportId'   => $reportId,
@@ -909,10 +974,57 @@ final class CustomReportPropertyTest extends TestCase
             'period'     => 'last_thirty_days',
         ]))->doAction();
         $html = ob_get_clean() . (is_string($out) ? $out : '');
-        $code = http_response_code();
-        http_response_code(200);
+        $code = \OWA\Core\Response::current()->status();
+        \OWA\Core\Response::begin();
 
         return [is_array($out) ? $out : [], $html, $code];
+    }
+
+    /**
+     * A user's own version of a shipped report is drawn through the report
+     * page, for them, on its Property: the page reads the Property pre()
+     * resolved. A version on another Property, or another user's, leaves the
+     * shipped report drawn.
+     */
+    public function testYourVersionOfAShippedReportIsDrawnOnItsPropertyForYouAlone(): void
+    {
+        $shipped = \OWA\Module\Base\Classes\ReportOverrides::shipped('dashboard');
+        $edited  = $shipped;
+        $dropped = array_pop($edited['widgets'])['id'];
+
+        $reader    = $this->viewer();
+        $other     = $this->viewer();
+        $elsewhere = $this->viewer();
+
+        foreach ([[$reader, self::P], [$elsewhere, self::Q]] as [$user, $property]) {
+            $saved = \OWA\Module\Base\Classes\ReportOverrides::save(
+                'dashboard', '', $edited, (string) $user->get('user_id'), $property);
+
+            $this->assertTrue($saved['ok'], (string) $saved['error']);
+            $this->reports[] = $saved['id'];
+
+            if ($user === $reader) {
+                $mine = $saved['id'];
+            }
+        }
+
+        $ids = fn (array $data): array => array_column((array) ($data['widgets'] ?? []), 'id');
+
+        [$data] = $this->asUser($reader, fn () => $this->reportPage('dashboard'));
+
+        $this->assertSame($mine, (string) ($data['report_override']['id'] ?? ''), 'the reader\'s version is the one drawn');
+        $this->assertSame(self::P, (string) ($data['currentPropertyId'] ?? ''));
+        $this->assertNotContains($dropped, $ids($data));
+        $this->assertCount(count($edited['widgets']), $ids($data));
+        $this->assertContains('Edited', (array) ($data['title_tags'] ?? []));
+
+        foreach (['another user' => $other, 'a version on another Property' => $elsewhere] as $case => $user) {
+            [$data] = $this->asUser($user, fn () => $this->reportPage('dashboard'));
+
+            $this->assertArrayNotHasKey('report_override', $data, $case);
+            $this->assertContains($dropped, $ids($data), $case);
+            $this->assertNotContains('Edited', (array) ($data['title_tags'] ?? []), $case);
+        }
     }
 
     /**

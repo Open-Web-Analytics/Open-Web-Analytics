@@ -15,7 +15,7 @@ class OverlayLauncher extends \OWA\Core\Controller {
      * when viewportWidth says its window was as wide as the reader's. Shared
      * with the report widget's heatmap link, which builds the same request.
      */
-    const HEATMAP_DIMENSIONS = 'elementAnchor,anchorX,anchorY,clickX,clickY,viewportWidth';
+    const HEATMAP_DIMENSIONS = [ 'elementAnchor', 'anchorX', 'anchorY', 'clickX', 'clickY', 'viewportWidth' ];
 
     public function action() {
 
@@ -42,7 +42,7 @@ class OverlayLauncher extends \OWA\Core\Controller {
      * campaign) on one page.
      *
      * NOTHING TO LOOK UP. The url is the Profile's domain with the path and the
-     * query string; the clicks drawn are constrained to that same
+     * query string; the clicks drawn are filtered to that same
      * pagePathPlusQuery for the report's period.
      *
      * The data link is minted here, at the click, because a row only exists in
@@ -59,7 +59,7 @@ class OverlayLauncher extends \OWA\Core\Controller {
         $propertyId = (string) $this->get('propertyId');
 
         if ( $propertyId === ''
-             || \OWA\Core\CoreAPI::getCurrentUser()->siteIdForProperty( $propertyId ) === '' ) {
+             || ! \OWA\Core\CoreAPI::getCurrentUser()->isCapableOnProperty( 'view_reports', $propertyId ) ) {
 
             return;
         }
@@ -87,18 +87,14 @@ class OverlayLauncher extends \OWA\Core\Controller {
         $template = new \OWA\Core\Template();
 
         $api = $template->makeOverlayApiLink( [
-            'do'             => 'reports',
+            'do'             => 'clicks',
             'module'         => 'base',
-            'version'        => 'v1',
+            'version'        => 'overlay',
             'propertyId'     => $propertyId,
-            'metrics'        => 'eventCount',
-            'dimensions'     => self::HEATMAP_DIMENSIONS,
-            'constraints'    => ( $byPath ? 'pagePath==' : 'pagePathPlusQuery==' )
-                . urlencode( \OWA\Module\Base\Classes\ResultSetManager::constraintValue( $value ) )
-                . ',eventName==click',
-            'resultsPerPage' => 1000,
-            'format'         => 'json',
-        ] + $period, 'constraints' );
+            // The page, by its path or by its path and query string; the
+            // clicks route builds the rest of the query (OverlayClicks).
+            ( $byPath ? 'pagePath' : 'pagePathPlusQuery' ) => $value,
+        ] + $period, $byPath ? 'pagePath' : 'pagePathPlusQuery' );
 
         $overlay = base64_encode( $template->makeParamString(
             [ 'action' => 'loadHeatmap', 'api_url' => $api ], false, 'json' ) );
@@ -111,18 +107,31 @@ class OverlayLauncher extends \OWA\Core\Controller {
     }
 
     /**
-     * The report's period as the request carries it: a named period or a range.
+     * The report's period as the days it covers now: a named period, such as
+     * last_thirty_days, is resolved here, at the click. The overlay reads its
+     * clicks a page at a time, and every page then reads the same days, even
+     * when the overlay is still loading after midnight.
      *
-     * @return array<string, string> period, or startDate and endDate
+     * period is date_range: the link also carries the report's own period as
+     * state, and a named period there would win over the dates.
+     *
+     * @return array{period: string, startDate: string, endDate: string} the dates yyyymmdd
      */
     private function periodParams() {
 
+        $tp = new \OWA\Module\Base\Classes\TimePeriod();
+
         if ( $this->get('startDate') && $this->get('endDate') ) {
 
-            return [ 'startDate' => (string) $this->get('startDate'), 'endDate' => (string) $this->get('endDate') ];
+            $tp->set( 'date_range', [ 'startDate' => (string) $this->get('startDate'), 'endDate' => (string) $this->get('endDate') ] );
+
+        } else {
+
+            $tp->set( (string) ( $this->get('period') ?: 'last_thirty_days' ) );
         }
 
-        return [ 'period' => (string) ( $this->get('period') ?: 'last_thirty_days' ) ];
+        return [ 'period' => 'date_range', 'startDate' => (string) $tp->startDate->get( 'yyyymmdd' ),
+            'endDate' => (string) $tp->endDate->get( 'yyyymmdd' ) ];
     }
 
     /**
@@ -149,8 +158,7 @@ class OverlayLauncher extends \OWA\Core\Controller {
         $site_ids = \OWA\Module\Base\Classes\Cube\Cubes::siteIds( $propertyId );
 
         $tp = new \OWA\Module\Base\Classes\TimePeriod();
-        $tp->set( isset( $period['period'] ) ? $period['period'] : 'date_range',
-            isset( $period['period'] ) ? [] : $period );
+        $tp->set( 'date_range', $period );
 
         $db    = \OWA\Core\CoreAPI::dbSingleton();
         $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $propertyId );

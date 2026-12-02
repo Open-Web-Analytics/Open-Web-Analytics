@@ -30,11 +30,12 @@ namespace OWA\Module\Base\Handler;
 class EventRawHandlers extends \OWA\Core\Observer {
 
     /**
-     * Whether ids are 1.x's, which may be negative (migratedRowFor()).
+     * Whether the event is migrated from a 1.x row (migratedRowFor()): its ids
+     * may be negative, and all five of its custom variable slots are kept.
      *
      * @var bool
      */
-    private $v1_ids = false;
+    private $migrated = false;
 
     /**
      * The wire prefixes that carry scope, matching the tracker's.
@@ -44,6 +45,9 @@ class EventRawHandlers extends \OWA\Core\Observer {
      * See Tracker.EVENT_PROPERTY_PREFIX / USER_PROPERTY_PREFIX.
      */
     const EVENT_PROPERTY_PREFIX = 'eps_';
+
+    /** The custom variable slots a 1.x row has. */
+    const V1_CUSTOM_VARS = 5;
     const USER_PROPERTY_PREFIX  = 'vps_';
 
     /**
@@ -178,7 +182,8 @@ class EventRawHandlers extends \OWA\Core\Observer {
      * Before 1.x's 64-bit ids (January 2012) a visitor or session id was a
      * crc32, which the tracker and 32-bit PHP stored signed, so half of them
      * are negative. A signed BIGINT holds them, so they are kept: any id
-     * FactMigrator::isId() accepts, where a beacon's must be positive.
+     * FactMigrator::isId() accepts, where a beacon's must be positive. Its
+     * five custom variable slots are all kept, whatever maxCustomVars says.
      *
      * @param  object $event
      * @return array<string, mixed>|null  as rowFor()
@@ -186,7 +191,7 @@ class EventRawHandlers extends \OWA\Core\Observer {
     public static function migratedRowFor( $event ) {
 
         $self         = new self();
-        $self->v1_ids = true;
+        $self->migrated = true;
 
         return $self->row( $event, (string) $event->getEventType() );
     }
@@ -249,7 +254,7 @@ class EventRawHandlers extends \OWA\Core\Observer {
          */
         foreach ( [ 'visitor id' => $visitor_id, 'session id' => $session_id ] as $what => $id ) {
 
-            $valid = $this->v1_ids
+            $valid = $this->migrated
                 ? \OWA\Module\Base\Classes\Migration\FactMigrator::isId( $id )
                 : \OWA\Module\Base\Classes\V2Event::isId( $id );
 
@@ -286,7 +291,6 @@ class EventRawHandlers extends \OWA\Core\Observer {
             'visitor_fsts'   => $this->number( $event->get( 'fsts' ) ),
             'prior_sessions' => $this->number( $event->get( 'num_prior_sessions' ) ),
             'session_start_ts'       => $this->number( $event->get( 'sts' ) ),
-            'prior_session_start_ts' => $this->number( $event->get( 'psts' ) ),
             'event_seq'      => $this->number( $event->get( 'event_seq' ) ),
             'beacon_version' => $this->number( $event->get( 'beacon_version' ) ),
 
@@ -379,6 +383,9 @@ class EventRawHandlers extends \OWA\Core\Observer {
             // What a goal event is worth, set by Classes\GoalMarking: NULL on every other row.
             'value'    => $this->number( $event->get( 'value' ) ),
 
+            // The event type of the event that met the goal, set by Classes\GoalMarking: NULL on every other row.
+            'goal_trigger_event_name' => $this->text( $event->get( 'goal_trigger_event_name' ) ),
+
             /*
              * The order's own id, under the name v2 reports it by. Nothing
              * derived: it is the merchant's identifier and the only thing that
@@ -401,6 +408,51 @@ class EventRawHandlers extends \OWA\Core\Observer {
             'raw_ua'      => $this->text( $event->get( 'HTTP_USER_AGENT' ) ),
             'params' => $this->params( $event ),
         ];
+
+        return $this->withinColumnRanges( $row );
+    }
+
+    /** @var array<string, array{0: int, 1: int}>|null integer column => [ min, max ], once read */
+    private static $integer_ranges = null;
+
+    /**
+     * The row with each integer its column cannot hold set to NULL.
+     *
+     * A value outside a column's range fails the INSERT under a strict
+     * sql_mode, and with it every row of the beacon, which is then retried
+     * until it is dead-lettered.
+     *
+     * @param  array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function withinColumnRanges( array $row ) {
+
+        if ( self::$integer_ranges === null ) {
+
+            self::$integer_ranges = [];
+            $entity = \OWA\Core\CoreAPI::entityFactory( 'base.event_raw' );
+
+            foreach ( $entity->getColumns() as $column ) {
+
+                $range = $entity->getColumn( $column )->integerRange();
+
+                if ( $range ) {
+
+                    self::$integer_ranges[ $column ] = $range;
+                }
+            }
+        }
+
+        foreach ( self::$integer_ranges as $column => [ $min, $max ] ) {
+
+            if ( is_int( $row[ $column ] ?? null ) && ( $row[ $column ] < $min || $row[ $column ] > $max ) ) {
+
+                \OWA\Core\CoreAPI::debug( sprintf( 'v2 ingest: %s %d is outside its column\'s range; stored as empty.',
+                    $column, $row[ $column ] ) );
+
+                $row[ $column ] = null;
+            }
+        }
 
         return $row;
     }
@@ -452,8 +504,9 @@ class EventRawHandlers extends \OWA\Core\Observer {
 
         // Custom variables, by NAME. 1.x stores them in five numbered slots and
         // then has to report cv3 as a dimension whose meaning differs per site;
-        // keyed by name they are ordinary param paths.
-        $max = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'maxCustomVars' );
+        // keyed by name they are ordinary param paths. A beacon's up to
+        // maxCustomVars; a migrated row's all five (FactMigrator copies five).
+        $max = $this->migrated ? self::V1_CUSTOM_VARS : (int) \OWA\Core\CoreAPI::getSetting( 'base', 'maxCustomVars' );
 
         for ( $i = 1; $i <= $max; $i++ ) {
 
@@ -476,7 +529,8 @@ class EventRawHandlers extends \OWA\Core\Observer {
          * goes to the visitor store, not here.
          */
         $custom  = 0;
-        $refused = [ 'over the cap' => [], 'declared numeric and not' => [] ];
+        $refused = [ 'over the cap' => [], 'declared numeric and not' => [], 'named as a param of OWA\'s' => [] ];
+        $owas    = self::owaParamKeys();
 
         foreach ( (array) $event->getProperties() as $key => $value ) {
 
@@ -500,6 +554,19 @@ class EventRawHandlers extends \OWA\Core\Observer {
             }
 
             if ( $name === '' || $value === null || $value === false || $value === '' ) {
+
+                continue;
+            }
+
+            /*
+             * A name OWA stores a param under -- coupon, items, form_id -- is
+             * refused: written first, the custom value would be replaced by OWA's
+             * own on an event that carries it, and read as OWA's on one that does
+             * not.
+             */
+            if ( isset( $owas[ $name ] ) ) {
+
+                $refused['named as a param of OWA\'s'][] = $name;
 
                 continue;
             }
@@ -614,6 +681,27 @@ class EventRawHandlers extends \OWA\Core\Observer {
         }
 
         return $json;
+    }
+
+    /**
+     * Every params key the property registry declares, for any event, as
+     * key => true.
+     *
+     * @return array<string, true>
+     */
+    public static function owaParamKeys() {
+
+        $keys = [];
+
+        foreach ( \OWA\Module\Base\Classes\TrackingEventHelpers::allProperties() as $definition ) {
+
+            if ( ! empty( $definition['param'] ) ) {
+
+                $keys[ (string) $definition['param'] ] = true;
+            }
+        }
+
+        return $keys;
     }
 
     /**
@@ -797,7 +885,7 @@ class EventRawHandlers extends \OWA\Core\Observer {
      *
      * AFTER THE COMMIT, deliberately. Raised inside the transaction, a beacon
      * that then rolled back would still have announced a session that does not
-     * exist -- and an email is not retractable.
+     * exist.
      *
      * SYNCHRONOUS, and it needs nothing else. EventDispatch::notify() calls the
      * listeners in-process and logs "no listeners registered" when there are
@@ -810,9 +898,7 @@ class EventRawHandlers extends \OWA\Core\Observer {
      * HERE because ingest knows all three facts: it is what materialises the
      * marker rows.
      *
-     * The event carries the BEACON's properties, which is what the
-     * announcement templates read: visitor_id, user_name, host, city, country,
-     * page_title, page_url.
+     * The event carries the BEACON's properties.
      *
      * @param object  $event the incoming tracking event
      * @param list<array<string, mixed>> $rows  the rows just written, primary first
@@ -1149,7 +1235,10 @@ class EventRawHandlers extends \OWA\Core\Observer {
             'acq_medium'       => $row['tagged_medium'],
             'acq_campaign'     => $row['tagged_campaign'],
             'acq_ad'           => $row['tagged_ad'],
-            'acq_search_terms' => $row['tagged_search_terms'],
+            // The tag, else what the referring engine put in its URL, as the
+            // cube reads a session's (Cube\SearchTermsStep).
+            'acq_search_terms' => $row['tagged_search_terms'] ?? \OWA\Module\Base\Classes\Cube\SearchTermsStep::fromReferrer(
+                (string) ( $row['referer_host'] ?? '' ), (string) ( $row['referer_query'] ?? '' ) ),
             'acq_referer_url'  => $row['referer_url'],
             'acq_referer_host' => $row['referer_host'],
         ];
@@ -1289,11 +1378,14 @@ class EventRawHandlers extends \OWA\Core\Observer {
     }
 
     /**
-     * A numeric value, or null when it is absent.
+     * A numeric value, or null when it is absent or beyond PHP's integer range.
      *
      * Kept apart from text() because 0 is a real number and an empty string is
      * not a zero -- collapsing the two is how a falsy check turns a legitimate
      * 0 into NULL.
+     *
+     * Beyond the range, (int) answers PHP_INT_MAX for a string and an
+     * undefined value for a float, either one a wrong number.
      *
      * @param mixed $value
      * @return int|null
@@ -1305,7 +1397,15 @@ class EventRawHandlers extends \OWA\Core\Observer {
             return null;
         }
 
-        return (int) $value;
+        $number = $value + 0;
+
+        // 2^63 is the first float past PHP_INT_MAX; -2^63 is PHP_INT_MIN.
+        if ( is_float( $number ) && ( ! is_finite( $number ) || $number >= 9.2233720368547758E18 || $number < -9.2233720368547758E18 ) ) {
+
+            return null;
+        }
+
+        return (int) $number;
     }
 
     /**

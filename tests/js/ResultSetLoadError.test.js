@@ -24,7 +24,7 @@ describe('a result set request that fails', () => {
     beforeEach(() => {
         document.body.innerHTML = '<div id="grid"></div>';
         OWA.setSetting('baseUrl', 'https://owa.test/');
-        jest.spyOn($, 'getJSON').mockImplementation(() => {
+        jest.spyOn(OWA.reportQuery, 'getJSON').mockImplementation(() => {
             const d = $.Deferred();
             fail = () => d.reject({ status: 500 }, 'error');
             return d.promise();
@@ -38,7 +38,7 @@ describe('a result set request that fails', () => {
     test('takes the spinner down and shows a message', () => {
         const explorer = new OWA.resultSetExplorer('grid');
 
-        explorer.load('https://owa.test/api/index.php?do=reports');
+        explorer.load({ metrics: ['visits'] });
         expect($('#grid .loader').length).toBe(1);
 
         fail();
@@ -52,7 +52,7 @@ describe('a result set request that fails', () => {
     test('the spinner is a status that says Loading; the image itself says nothing', () => {
         const explorer = new OWA.resultSetExplorer('grid');
 
-        explorer.load('https://owa.test/api/index.php?do=reports');
+        explorer.load({ metrics: ['visits'] });
 
         expect($('#grid .loader').attr('role')).toBe('status');
         expect($('#grid .loader img').attr('alt')).toBe('');
@@ -62,7 +62,7 @@ describe('a result set request that fails', () => {
 
     test('a failed requery says so once, and a later answer clears it', () => {
         const explorer = new OWA.resultSetExplorer('grid');
-        explorer.resultSet = { self: 'https://owa.test/api/index.php?do=reports' };
+        explorer.resultSet = { query: { metrics: ['visits'] } };
 
         explorer.getNewResultSet();
         fail();
@@ -71,7 +71,7 @@ describe('a result set request that fails', () => {
 
         expect($('#grid .owa_loadError').length).toBe(1);
 
-        $.getJSON.mockImplementation((u, d, done) => {
+        OWA.reportQuery.getJSON.mockImplementation((q, done) => {
             done({ guid: 'x' });
             return $.Deferred().resolve().promise();
         });
@@ -84,7 +84,7 @@ describe('a result set request that fails', () => {
     /* A card's Show more waits for rows; a failed requery tells it to stop waiting. */
     test('a failed requery is published to the grid', () => {
         const explorer = new OWA.resultSetExplorer('grid');
-        explorer.resultSet = { self: 'https://owa.test/api/index.php?do=reports' };
+        explorer.resultSet = { query: { metrics: ['visits'] } };
         explorer.registerDataChangeSubscriber('grid');
 
         const heard = jest.fn();

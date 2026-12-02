@@ -717,8 +717,8 @@ final class EventRawIngestionTest extends IngestionTestCase
      *
      * user_name and user_email are ordinary custom user properties (v2 offers
      * site authors event and user scope and nothing else, and a value
-     * describing the PERSON is the second), and log_visitor_pii gates
-     * user_id, the identity field that has a column.
+     * describing the PERSON is the second). user_id is the identity field
+     * that has a column.
      *
      * So the path under test is the `vps_` one, the same path any other user
      * property takes.
@@ -729,7 +729,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $this->firePageView([
             'visitor_id'    => $visitor,
-            'vps_user_name' => 'Alice',
+            'vps_user_name' => 'Owner',
         ]);
 
         $store = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
@@ -739,7 +739,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $properties = json_decode((string) $store->get('properties'), true) ?: [];
 
-        $this->assertSame('Alice', $properties['user_name']['v'] ?? null,
+        $this->assertSame('Owner', $properties['user_name']['v'] ?? null,
             'a user property must reach the visitor store under its bare name');
 
         $this->assertArrayHasKey('ts', (array) ($properties['user_name'] ?? []),
@@ -760,7 +760,7 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $this->firePageView([
             'visitor_id' => $visitor,
-            'user_name'  => 'Bob',
+            'user_name'  => 'Colleague',
         ]);
 
         $store = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
@@ -768,70 +768,35 @@ final class EventRawIngestionTest extends IngestionTestCase
 
         $properties = json_decode((string) $store->get('properties'), true) ?: [];
 
-        $this->assertSame('Bob', $properties['user_name']['v'] ?? null,
+        $this->assertSame('Colleague', $properties['user_name']['v'] ?? null,
             'the compat rename did not reach the visitor store');
     }
 
     /**
-     * log_visitor_pii gates user_id, which is where it belongs.
-     *
-     * user_id is the site's own identifier for a person: it has a column, it
-     * persists, and it outlives a cookie. An install that turns visitor PII off
-     * must be able to stop storing it.
-     *
-     * gateUserId() DELETES the property rather than returning null. A null is not
-     * written back by setTrackerProperties(), so a gate that merely returns
-     * nothing leaves the beacon's value on the event for the row builder to read.
+     * A beacon's user_id, user_name and user_email are stored as it sent them:
+     * user_id in its column, the other two in the visitor store. A 1.x
+     * tracker's email_address is renamed onto user_email.
      */
-    public function testThePiiGateStopsUserIdBeingStored(): void
+    public function testTheIdentityFieldsAreStoredAsSent(): void
     {
-        $before = \OWA\Core\CoreAPI::getSetting('base', 'log_visitor_pii');
-
-        $with = $this->firePageView(['user_id' => 'person-42'])['page_view'];
-
-        $this->assertSame('person-42', $with['user_id'],
-            'with PII logging on, user_id is stored');
-
-        \OWA\Core\CoreAPI::setSetting('base', 'log_visitor_pii', false);
-
-        try {
-            $without = $this->firePageView(['user_id' => 'person-42'])['page_view'];
-
-            $this->assertNull($without['user_id'],
-                'with PII logging off, user_id must not be stored');
-
-        } finally {
-            \OWA\Core\CoreAPI::setSetting('base', 'log_visitor_pii', $before);
-        }
-    }
-
-    /** log_visitor_pii off keeps the display name and email out of the visitor store, a site's own user property not. */
-    public function testThePiiGateStopsTheDisplayNameAndEmailBeingStored(): void
-    {
-        $before  = \OWA\Core\CoreAPI::getSetting('base', 'log_visitor_pii');
         $visitor = $this->uniqueGuid();
 
-        \OWA\Core\CoreAPI::setSetting('base', 'log_visitor_pii', false);
+        $row = $this->firePageView([
+            'visitor_id'    => $visitor,
+            'user_id'       => 'person-42',
+            'vps_user_name' => 'Display Name',
+            'email_address' => 'person@example.test',
+        ])['page_view'];
 
-        try {
-            $this->firePageView([
-                'visitor_id'     => $visitor,
-                'vps_user_name'  => 'Display Name',
-                'email_address'  => 'person@example.test',
-                'vps_plan'       => 'pro',
-            ]);
-        } finally {
-            \OWA\Core\CoreAPI::setSetting('base', 'log_visitor_pii', $before);
-        }
+        $this->assertSame('person-42', $row['user_id']);
 
         $store = \OWA\Core\CoreAPI::entityFactory('base.visitor_acquisition');
         $store->load($visitor, 'visitor_id');
 
         $properties = json_decode((string) $store->get('properties'), true) ?: [];
 
-        $this->assertArrayNotHasKey('user_name', $properties);
-        $this->assertArrayNotHasKey('user_email', $properties);
-        $this->assertSame('pro', $properties['plan']['v'] ?? null);
+        $this->assertSame('Display Name', $properties['user_name']['v'] ?? null);
+        $this->assertSame('person@example.test', $properties['user_email']['v'] ?? null);
     }
 
     /**
@@ -993,6 +958,8 @@ final class EventRawIngestionTest extends IngestionTestCase
      * page view and the markers materialised beside it, after the campaign
      * tags have been read: owa_campaign filtered out of the URL is still the
      * session's campaign.
+     *
+     * @covers-setting base.query_string_filters
      */
     public function testQueryStringFiltersLeaveEveryStoredUrl(): void
     {
@@ -1087,6 +1054,8 @@ final class EventRawIngestionTest extends IngestionTestCase
             'page_location' => 'https://owa-test-site/v2/a',
             'click_x'       => '120',
             'click_y'       => '340',
+            'page_width'    => '1280',
+            'page_height'   => '800',
             'fsts'          => time(),
             'sts'           => time(),
             'num_prior_sessions' => 0,
@@ -1095,6 +1064,8 @@ final class EventRawIngestionTest extends IngestionTestCase
         $row = $this->rowsFor($this->site, $visitor, $session)['click'] ?? null;
 
         $this->assertNotNull($row, 'the click was stored');
+        $this->assertSame([1280, 800], [(int) $row['page_width'], (int) $row['page_height']],
+            'the viewport the click was made in, as sent');
         $this->assertSame($stored, [
             'element_anchor' => $row['element_anchor'] === null ? null : (string) $row['element_anchor'],
             'anchor_x'       => $row['anchor_x'] === null ? null : (int) $row['anchor_x'],
@@ -1354,6 +1325,140 @@ final class EventRawIngestionTest extends IngestionTestCase
     }
 
     /**
+     * Fire one event of a type with the page context and read back its rows.
+     *
+     * @return array<string, array<string, mixed>> rows by event_type
+     */
+    private function fireOne(string $type, array $props, ?string $visitor = null, ?string $session = null): array
+    {
+        $visitor = $visitor ?? $this->uniqueGuid();
+        $session = $session ?? $this->uniqueSessionId();
+
+        $this->fireEvent($type, $props + [
+            'site_id'            => $this->site,
+            'visitor_id'         => $visitor,
+            'session_id'         => $session,
+            'page_url'           => 'https://owa-test-site/v2/signup',
+            'page_location'      => 'https://owa-test-site/v2/signup',
+            'fsts'               => time(),
+            'sts'                => time(),
+            'num_prior_sessions' => 0,
+        ]);
+
+        return $this->rowsFor($this->site, $visitor, $session);
+    }
+
+    /**
+     * An uncaught error: its message and file in params as text, its line as
+     * a number, on one exception row.
+     */
+    public function testAnExceptionStoresItsDescriptionSourceAndLine(): void
+    {
+        $visitor = $this->uniqueGuid();
+        $session = $this->uniqueSessionId();
+
+        $row = $this->fireOne('exception', [
+            'eps_description' => 'TypeError: cart is undefined',
+            'eps_source'      => 'https://owa-test-site/js/app.js',
+            'epn_line'        => '42',
+        ], $visitor, $session)['exception'] ?? null;
+
+        $this->assertNotNull($row, 'the exception is stored');
+
+        $count = \OWA\Core\CoreAPI::dbSingleton()->get_row(sprintf(
+            "SELECT COUNT(*) AS n FROM owa_event_raw WHERE site_id = '%s' AND visitor_id = %d AND session_id = %d"
+          . " AND event_type = 'exception'", $this->site, (int) $visitor, (int) $session));
+        $this->assertSame(1, (int) ((array) $count)['n'], 'one row');
+
+        $params = (array) json_decode((string) $row['params'], true);
+
+        $this->assertSame('TypeError: cart is undefined', $params['description'] ?? null);
+        $this->assertSame('https://owa-test-site/js/app.js', $params['source'] ?? null);
+        $this->assertSame(42, $params['line'] ?? null, 'the line is a number');
+    }
+
+    /** The scroll depth is a column, and not also in params. */
+    public function testTheScrollDepthIsAColumn(): void
+    {
+        $row = $this->fireOne('scroll', ['scroll_depth' => '50'])['scroll'] ?? null;
+
+        $this->assertNotNull($row, 'the scroll is stored');
+        $this->assertSame(50, (int) $row['scroll_depth']);
+        $this->assertArrayNotHasKey('scroll_depth', (array) json_decode((string) $row['params'], true));
+    }
+
+    /**
+     * A form's beacons, form_start then form_submit, as the tracker sends them:
+     * each property in params under its own key, the counts as numbers, and
+     * each event only with the properties it declares.
+     */
+    public function testAFormsStartAndSubmitStoreTheirPropertiesInParams(): void
+    {
+        $visitor = $this->uniqueGuid();
+        $session = $this->uniqueSessionId();
+        $form = [
+            'form_id'          => 'signup',
+            'form_name'        => 'newsletter-signup',
+            'form_length'      => '4',
+            'form_destination' => 'https://owa-test-site/v2/send?owa_state=v.1.s.2&keep=1#done',
+        ];
+
+        $this->fireOne('form_start', $form + [
+            'first_field_id'       => 'signup-email',
+            'first_field_name'     => 'email',
+            'first_field_type'     => 'email',
+            'first_field_position' => '2',
+            'form_submit_text'     => 'not on a start',
+        ], $visitor, $session);
+
+        $rows = $this->fireOne('form_submit', $form + [
+            'form_submit_text' => 'Join now',
+            'first_field_id'   => 'not on a submit',
+        ], $visitor, $session);
+
+        $this->assertArrayHasKey('form_start', $rows);
+        $this->assertArrayHasKey('form_submit', $rows);
+
+        $start  = (array) json_decode((string) $rows['form_start']['params'], true);
+        $submit = (array) json_decode((string) $rows['form_submit']['params'], true);
+
+        foreach (['form_start' => $start, 'form_submit' => $submit] as $type => $params) {
+            $this->assertSame('signup', $params['form_id'] ?? null, $type);
+            $this->assertSame('newsletter-signup', $params['form_name'] ?? null, $type);
+            $this->assertSame(4, $params['form_length'] ?? null, "$type: the length is a number");
+            $this->assertSame('https://owa-test-site/v2/send?keep=1', $params['form_destination'] ?? null,
+                "$type: the destination is filtered as a page URL is");
+        }
+
+        $this->assertSame('signup-email', $start['first_field_id'] ?? null);
+        $this->assertSame('email', $start['first_field_name'] ?? null);
+        $this->assertSame('email', $start['first_field_type'] ?? null);
+        $this->assertSame(2, $start['first_field_position'] ?? null, 'the position is a number');
+        $this->assertArrayNotHasKey('form_submit_text', $start, 'form_start does not declare it');
+
+        $this->assertSame('Join now', $submit['form_submit_text'] ?? null);
+        $this->assertArrayNotHasKey('first_field_id', $submit, 'form_submit does not declare it');
+    }
+
+    /** A form count that is not a number is absent, not 0. */
+    public function testAFormCountThatIsNotANumberIsAbsent(): void
+    {
+        $row = $this->fireOne('form_start', [
+            'form_id'              => 'signup',
+            'form_length'          => 'four',
+            'first_field_position' => 'abc',
+        ])['form_start'] ?? null;
+
+        $this->assertNotNull($row, 'the form_start is stored');
+
+        $params = (array) json_decode((string) $row['params'], true);
+
+        $this->assertSame('signup', $params['form_id'] ?? null);
+        $this->assertArrayNotHasKey('form_length', $params);
+        $this->assertArrayNotHasKey('first_field_position', $params);
+    }
+
+    /**
      * AND THE ELEMENT PARAMS STAY IN THE BAG -- the other half of the decision.
      *
      * Only file_name and file_extension are columns. Most installs will never
@@ -1586,6 +1691,30 @@ final class EventRawIngestionTest extends IngestionTestCase
                   'acq_referer_url', 'acq_referer_host'] as $column) {
             $this->assertNull($row[$column], $column);
         }
+    }
+
+    /**
+     * AN UNTAGGED LANDING FROM A SEARCH ENGINE stores the engine's terms as the
+     * acquisition's, read as the cube reads a session's (Cube\SearchTermsStep).
+     */
+    public function testAnOrganicLandingStoresTheEnginesTerms(): void
+    {
+        $rows = $this->firePageView([
+            'page_url'      => 'https://owa-test-site/v2/found',
+            'page_location' => 'https://owa-test-site/v2/found',
+            'landing_url'   => 'https://owa-test-site/v2/found',
+            'HTTP_REFERER'  => 'https://yandex.ru/search/?text=open+web+analytics',
+        ]);
+
+        $this->assertArrayHasKey('first_visit', $rows, 'the fixture is a landing');
+
+        $row = (array) \OWA\Core\CoreAPI::dbSingleton()->get_row(sprintf(
+            'SELECT * FROM owa_visitor_acquisition WHERE visitor_id = %d',
+            (int) $rows['page_view']['visitor_id']));
+
+        $this->assertSame('open web analytics', $row['acq_search_terms']);
+        $this->assertSame('yandex.ru', $row['acq_referer_host']);
+        $this->assertNull($row['acq_source'], 'untagged');
     }
 
     /**

@@ -77,12 +77,12 @@ final class AuthAppPasswordTest extends RestControllerTestCase
     }
 
     /** A user and one of their passwords. */
-    private function userWithPassword(string $scope = AppPasswords::SCOPE_FULL): array
+    private function userWithPassword(string $role = 'admin'): array
     {
-        $user = $this->makeUser('admin', 'apppw');
+        $user = $this->makeUser($role, 'apppw');
         $this->users[] = $user['user_id'];
 
-        $made = AppPasswords::create($user['user_id'], 'Test client', $scope);
+        $made = AppPasswords::create($user['user_id'], 'Test client');
         $this->assertIsArray($made);
 
         return [$user, $made];
@@ -181,6 +181,25 @@ final class AuthAppPasswordTest extends RestControllerTestCase
         $this->assertSame('', $result['user_id']);
     }
 
+    /**
+     * A refused application password, a wrong one or one not shaped like one,
+     * is answered with its own 401 message; a request without one with the
+     * general message.
+     */
+    public function testARefusedPasswordIsAnsweredAsSuch(): void
+    {
+        list(, $made) = $this->userWithPassword();
+        $wrong = substr($made['token'], 0, 12) . str_repeat('x', 32);
+
+        foreach ([$wrong, 'x'] as $token) {
+            $this->assertFalse($this->authenticate(self::bearer($token))['auth_status']);
+            $this->assertSame(\OWA\Core\Controller::refusedAppPasswordMessage(), self::refusal()['msg'] ?? null, $token);
+        }
+
+        $this->assertFalse($this->authenticate([])['auth_status']);
+        $this->assertSame(\OWA\Core\Controller::notAuthenticatedMessage(), self::refusal()['msg'] ?? null);
+    }
+
     /** A site behind HTTP Basic auth sends its own password; that is not ours. */
     public function testABasicPasswordThatIsNotATokenIsLeftAlone(): void
     {
@@ -249,7 +268,7 @@ final class AuthAppPasswordTest extends RestControllerTestCase
 
             $msg = self::refusal()['msg'] ?? null;
 
-            $this->assertSame(401, http_response_code());
+            $this->assertSame(401, \OWA\Core\Response::current()->status());
             $this->assertSame(\OWA\Core\Controller::legacyApiKeyMessage(), $msg);
             $this->assertStringContainsString('application password', $msg);
             $this->assertStringContainsString('Authorization header', $msg);
@@ -271,21 +290,18 @@ final class AuthAppPasswordTest extends RestControllerTestCase
         return (array) ((array) (new \ReflectionProperty(\OWA\Core\Controller::class, 'data'))->getValue($c))['error_msg'];
     }
 
-    public function testAReadOnlyPasswordAuthenticatesOnlyAGet(): void
+    /** A password has no scope: it authenticates its user on any method, whatever the role. */
+    public function testAPasswordAuthenticatesEveryMethod(): void
     {
-        list(, $made) = $this->userWithPassword(AppPasswords::SCOPE_READ);
+        foreach (['admin', 'viewer'] as $role) {
+            list($user, $made) = $this->userWithPassword($role);
 
-        $this->assertTrue($this->authenticate(self::bearer($made['token']), 'GET')['auth_status']);
-        $this->assertTrue($this->authenticate(self::bearer($made['token']), 'HEAD')['auth_status']);
+            foreach (['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+                $auth = $this->authenticate(self::bearer($made['token']), $method);
 
-        foreach (['POST', 'PUT', 'DELETE'] as $method) {
-            $this->assertFalse($this->authenticate(self::bearer($made['token']), $method)['auth_status'], $method);
-        }
-
-        // Exactly the methods AppPasswords::READ_METHODS names, which the wiki's scope table lists.
-        foreach (['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
-            $this->assertSame(in_array($method, AppPasswords::READ_METHODS, true),
-                $this->authenticate(self::bearer($made['token']), $method)['auth_status'], $method);
+                $this->assertTrue($auth['auth_status'], "$role $method");
+                $this->assertSame($user['user_id'], $auth['user_id'], "$role $method");
+            }
         }
     }
 
@@ -305,6 +321,9 @@ final class AuthAppPasswordTest extends RestControllerTestCase
         $this->assertFalse($this->authenticate(self::bearer($made['token']))['auth_status']);
     }
 
+    /**
+     * @covers-setting base.app_passwords_enabled
+     */
     public function testTurningThemOffRefusesEveryOne(): void
     {
         list(, $made) = $this->userWithPassword();
@@ -313,6 +332,9 @@ final class AuthAppPasswordTest extends RestControllerTestCase
         $this->assertFalse($this->authenticate(self::bearer($made['token']))['auth_status']);
     }
 
+    /**
+     * @covers-setting base.app_passwords_require_https
+     */
     public function testPlainHttpIsRefusedUnlessAllowed(): void
     {
         list(, $made) = $this->userWithPassword();

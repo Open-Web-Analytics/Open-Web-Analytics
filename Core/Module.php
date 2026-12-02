@@ -21,11 +21,34 @@ namespace OWA\Core;
 abstract class Module {
 
     /**
-     * Name of module
+     * Name of module: static::NAME, set by the constructor; '' until then.
      *
      * @var string
      */
-    public $name;
+    public $name = '';
+
+    /**
+     * The module's runtime name. Every module class declares its own:
+     *
+     *     const NAME = 'acme';
+     *
+     * This empty one stands for none: a module class that does not declare
+     * its own is refused when it is loaded (declaresName(),
+     * CoreAPI::moduleClassFactory(), CoreAPI::getPresentModules()). Read
+     * without building the module by Core\VersionInfo and
+     * Classes\TableInventory.
+     *
+     * @var string
+     */
+    const NAME = '';
+
+    /**
+     * The entities this module implements, by name. Read without building the
+     * module (Classes\TableInventory), and registered by _registerEntities().
+     *
+     * @var list<string>
+     */
+    const ENTITIES = [];
 
     /**
      * Description of Module
@@ -113,11 +136,28 @@ abstract class Module {
     public $group;
 
     /**
-     * Array of Entities that are implmented by the module, by name
+     * The entities this module implements, by name: static::ENTITIES, and
+     * any registerEntity() adds.
      *
      * @var list<string>
      */
     public $entities = [];
+
+    /**
+     * Why the last install() returned false, translated; '' when it did not.
+     *
+     * @var string
+     */
+    public $install_problem = '';
+
+    /**
+     * Why the last update() refused before applying anything, translated; ''
+     * when it did not. Set when the module's schema state is unknown
+     * (unknownSchemaStateProblem()).
+     *
+     * @var string
+     */
+    public $update_problem = '';
 
     /**
      * Required Schema Version
@@ -179,6 +219,16 @@ abstract class Module {
     public $scheduled_jobs = [];
 
     /**
+     * An extension's registrations that write to the service, waiting until
+     * the service adds the module (Service::addModule()): a refused
+     * extension's never reach it (Core\Extensions). Each is
+     * ['route', version, route, method, value], ['map', map, key, value].
+     *
+     * @var list<array<int, mixed>>
+     */
+    public $pending_registrations = [];
+
+    /**
      * Update from CLI Required flag
      *
      * Used by controllers to see if an update error was becuase it needs
@@ -209,9 +259,11 @@ abstract class Module {
      *
      */
     public function __construct() {
-        
+
+        $this->name = static::NAME;
+
         // runtime name stays lowercase; on-disk dir is PascalCase (PSR-4)
-        $this->path = \OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName( $this->name ) . '/';
+        $this->path = \OWA\Core\Env::moduleDir( $this->name );
         
         /**
          * Initial registration calls
@@ -398,7 +450,7 @@ abstract class Module {
      */
     public function registerSettingsField( $key, array $args = [] ) {
 
-        \OWA\Core\CoreAPI::configSingleton()->registerField( $this->name, $key, $args );
+        \OWA\Core\CoreAPI::configSingleton()->registerField( $this->moduleName(), $key, $args );
     }
 
     /**
@@ -423,21 +475,21 @@ abstract class Module {
      */
     public function registerSettingsFieldSet( array $set ) {
 
-        $set['module'] = $this->name;
+        $set['module'] = $this->moduleName();
 
         $id = (string) ( $set['id'] ?? '' );
 
         if ( $id === '' ) {
 
             \OWA\Core\CoreAPI::notice( sprintf(
-                'A settings fieldset needs an id; ignoring one registered by %s.', $this->name ) );
+                'A settings fieldset needs an id; ignoring one registered by %s.', $this->moduleName() ) );
 
             return;
         }
 
         if ( strpos( $id, '.' ) === false ) {
 
-            $set['id'] = $this->name . '.' . $id;
+            $set['id'] = $this->moduleName() . '.' . $id;
         }
 
         \OWA\Core\CoreAPI::configSingleton()->registerFieldSet( $set );
@@ -533,8 +585,7 @@ abstract class Module {
 
         foreach ( \OWA\Core\CoreAPI::getPresentModules() as $dir ) {
 
-            $file = \OWA\Core\Env::modulesDir() . $dir
-                  . DIRECTORY_SEPARATOR . 'settings.php';
+            $file = \OWA\Core\Env::moduleDir( $dir ) . 'settings.php';
 
             if ( ! file_exists( $file ) ) {
 
@@ -754,15 +805,61 @@ abstract class Module {
     }
 
     /**
-     * Abstract method for registering a module's entities
+     * The module's runtime name, before the constructor has set $this->name
+     * too: a module declares its settings in its own constructor, before it
+     * calls parent::__construct().
      *
-     * This method must be defined in concrete module classes in order for entities to be registered.
-     *
-     * @return mixed unread: the constructor ignores it
+     * @return string
      */
-    public function _registerEntities() {
+    protected function moduleName() {
 
-        return false;
+        return $this->name !== '' ? $this->name : static::NAME;
+    }
+
+    /**
+     * Registers the module's ENTITIES. Final: ENTITIES is how a module
+     * declares its tables, and the only list Classes\TableInventory reads.
+     *
+     * @return void
+     */
+    final public function _registerEntities() {
+
+        $this->registerEntity( static::ENTITIES );
+    }
+
+    /**
+     * Whether $class declares its own NAME: a non-empty string constant of
+     * the class itself, not one it inherits from Core\Module or another
+     * module class. Boot-free, so Core\VersionInfo can ask.
+     *
+     * @param  string $class
+     * @return bool
+     */
+    public static function declaresName( $class ) {
+
+        $class = ltrim( (string) $class, '\\' );
+
+        if ( ! class_exists( $class ) || ! defined( $class . '::NAME' ) ) {
+
+            return false;
+        }
+
+        $constant = new \ReflectionClassConstant( $class, 'NAME' );
+
+        return strcasecmp( $constant->getDeclaringClass()->getName(), $class ) === 0
+            && is_string( $constant->getValue() ) && $constant->getValue() !== '';
+    }
+
+    /**
+     * The error a module class without its own NAME is refused with.
+     *
+     * @param  string $class
+     * @return string
+     */
+    public static function undeclaredNameProblem( $class ) {
+
+        return sprintf( \OWA\Core\CoreAPI::t( '%s is not loaded as a module: it declares no NAME of its own. A module class declares its runtime name, as in const NAME = \'acme\'.' ),
+            ltrim( (string) $class, '\\' ) );
     }
 
     /**
@@ -906,6 +1003,50 @@ abstract class Module {
     }
 
     /**
+     * Creates each of this module's tables that does not exist, from its
+     * entity as it is defined now. A table that exists is left as it is, and
+     * no schema version is recorded.
+     *
+     * install() runs it. So do cmd=core-install on an installed system and
+     * the upgrade cycle (tests/tools/upgrade_cycle.php), before the pending
+     * updates: an update gives the same result when the tables this creates
+     * were there before it ran (v2-Schema-Updater).
+     *
+     * createTable() is CREATE TABLE IF NOT EXISTS and returns true either way,
+     * so whether a table was there is asked first.
+     *
+     * @return array{created: list<string>, existing: list<string>, failed: list<string>} table names
+     */
+    public function createMissingTables() {
+
+        $out = [ 'created' => [], 'existing' => [], 'failed' => [] ];
+
+        if ( empty( $this->entities ) ) {
+
+            return $out;
+        }
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach ( $this->entities as $name ) {
+
+            $entity = \OWA\Core\CoreAPI::entityFactory( $this->name . '.' . $name );
+            $table  = $entity->getTableName();
+
+            if ( is_object( $db ) && method_exists( $db, 'tableExists' ) && $db->tableExists( $table ) ) {
+
+                $out['existing'][] = $table;
+
+                continue;
+            }
+
+            $out[ $entity->createTable() ? 'created' : 'failed' ][] = $table;
+        }
+
+        return $out;
+    }
+
+    /**
      * Installation method
      *
      * Creates database tables and sets schema version
@@ -917,40 +1058,43 @@ abstract class Module {
         \OWA\Core\CoreAPI::notice('Starting installation of module: '.$this->name);
 
         $errors = '';
+        $this->install_problem = '';
 
-        /*
-         * Whether every table this module owns had to be created.
-         *
-         * createTable() is CREATE TABLE IF NOT EXISTS and returns true either
-         * way, so it cannot say whether it built the table or found it. That
-         * difference decides what the schema version may be set to below, so it
-         * is measured here instead.
-         */
-        $all_tables_are_new = true;
+        // An extension that declares what a loaded module registers is not installed or activated.
+        if ( \OWA\Core\Extensions::isExtension( $this ) ) {
 
-        // Install schema
-        if (!empty($this->entities)) {
+            $clashes = \OWA\Core\Extensions::clashes( $this, array_diff_key( \OWA\Core\CoreAPI::serviceSingleton()->modules, [ $this->name => true ] ) );
 
-            $db = \OWA\Core\CoreAPI::dbSingleton();
+            if ( $clashes ) {
 
-            foreach ($this->entities as $k => $v) {
+                \OWA\Core\Extensions::refuse( \OWA\Core\Extensions::dirOf( $this ), implode( ' ', $clashes ) );
+                $this->install_problem = implode( ' ', $clashes );
 
-                $entity = \OWA\Core\CoreAPI::entityFactory($this->name.'.'.$v);
-
-                if ( is_object( $db ) && method_exists( $db, 'tableExists' )
-                     && $db->tableExists( $entity->getTableName() ) ) {
-
-                    $all_tables_are_new = false;
-                }
-
-                $status = $entity->createTable();
-
-                if ($status != true) {
-                    \OWA\Core\CoreAPI::notice("Entity Installation Failed.");
-                    $errors = true;
-                }
-
+                return false;
             }
+        }
+
+        $problem = $this->unknownSchemaStateProblem();
+
+        if ( $problem !== '' ) {
+
+            \OWA\Core\CoreAPI::notice( $problem );
+            $this->install_problem = $problem;
+
+            return false;
+        }
+
+        $tables = $this->createMissingTables();
+
+        // Whether every table this module owns had to be created, which decides what the schema version may be set to below.
+        $all_tables_are_new = ! $tables['existing'];
+
+        if ( $tables['failed'] ) {
+
+            \OWA\Core\CoreAPI::notice("Entity Installation Failed.");
+            $errors = true;
+            $this->install_problem = sprintf( \OWA\Core\CoreAPI::t( 'Its table %s could not be created. The error log says why.' ),
+                end( $tables['failed'] ) );
         }
 
         // activate module and persist configuration changes
@@ -978,18 +1122,19 @@ abstract class Module {
              * be skipped for good. The admin UI's "Activate" control calls
              * install(), so deactivate, upgrade, activate reaches here.
              *
-             * Three cases, and only the first two can be answered here:
+             * Three cases:
              *
              *  - Already recorded: leave it. cmd=core-update-schema migrates from there.
              *  - Not recorded, and every table was just created at the current
              *    definition (which includes a module with no tables at all).
              *    The required version is then the truth, and recording it
              *    REPAIRS a module that was activated without being installed.
-             *  - Not recorded, tables already existed, and updates exist between
-             *    1 and required: unknowable from here. Say so and leave it
-             *    absent -- getSchemaVersion() reads that as 1, so cmd=core-update-schema
-             *    replays the updates and records the version as it goes, which
-             *    is the safe direction.
+             *  - Not recorded, and a table was there. Before the install is
+             *    complete the tables are from an earlier attempt of this
+             *    install, made from the current entities, so the required
+             *    version is recorded and the install finishes. After it, the
+             *    state of the tables is unknown, and install() refused above,
+             *    before creating anything (unknownSchemaStateProblem()).
              */
             $recorded = \OWA\Core\CoreAPI::getSetting( $this->name, 'schema_version' );
 
@@ -1001,16 +1146,14 @@ abstract class Module {
                  * "requires schema 1" clause fails in the safe direction -- a version left
                  * unrecorded rather than one wrongly claimed current.
                  */
-                if ( $all_tables_are_new ) {
+                if ( $all_tables_are_new || ! $this->installComplete() ) {
 
                     \OWA\Core\CoreAPI::persistSetting(
                         $this->name, 'schema_version', $this->getRequiredSchemaVersion() );
 
                 } else {
 
-                    \OWA\Core\CoreAPI::notice( sprintf(
-                        'Module %s has tables but no recorded schema version. Its version is left unset. '
-                      . 'Run "cmd=core-update-schema" to apply any pending updates and record it.', $this->name ) );
+                    \OWA\Core\CoreAPI::notice( self::unknownStateMessage( $this->name ) );
                 }
             }
             //activate the module and save the configuration
@@ -1060,7 +1203,7 @@ abstract class Module {
     public static function updateClasses( $name ) {
 
         $dir   = \OWA\Core\Lib::moduleDirName( $name );
-        $files = \OWA\Core\Lib::listDir( \OWA\Core\Env::modulesDir() . $dir . '/Update', false ) ?: [];
+        $files = \OWA\Core\Lib::listDir( \OWA\Core\Env::moduleDir( $dir ) . 'Update', false ) ?: [];
         $out   = [];
 
         foreach ( $files as $file ) {
@@ -1073,7 +1216,7 @@ abstract class Module {
             }
 
             /** @var class-string $class */
-            $class = '\\OWA\\Module\\' . $dir . '\\Update\\' . $basename;
+            $class = '\\' . \OWA\Core\Env::moduleNamespace( $dir ) . '\\Update\\' . $basename;
 
             $out[ (int) $m[1] ] = $class;
         }
@@ -1089,6 +1232,15 @@ abstract class Module {
      * @return bool
      */
     public function update() {
+
+        $this->update_problem = $this->unknownSchemaStateProblem();
+
+        if ( $this->update_problem !== '' ) {
+
+            \OWA\Core\CoreAPI::notice( $this->update_problem );
+
+            return false;
+        }
 
         $current_schema_version = \OWA\Core\CoreAPI::getSetting($this->name, 'schema_version');
 
@@ -1166,6 +1318,14 @@ abstract class Module {
      */
     public function deactivate() {
 
+        // OWA runs on base: it is never deactivated.
+        if ( $this->name === 'base' ) {
+
+            \OWA\Core\CoreAPI::notice( 'Module base cannot be deactivated: OWA needs it to run.' );
+
+            return false;
+        }
+
         // A module its own constant activates stays active while it is set (ModuleActivation).
         $constant = self::activatedByConstant( $this->name );
 
@@ -1176,10 +1336,7 @@ abstract class Module {
             return false;
         }
 
-        if ($this->name != 'base') {
-
-            \OWA\Core\CoreAPI::persistSetting( $this->name, 'is_active', false );
-        }
+        \OWA\Core\CoreAPI::persistSetting( $this->name, 'is_active', false );
 
         return true;
     }
@@ -1227,17 +1384,202 @@ abstract class Module {
     }
 
     /**
-     * @return int|string the stored schema_version, as stored; 1 when none is
+     * The stored schema_version, as stored. None stored reads as 1, and as 0
+     * when one of the module's tables exists on a completed install: the
+     * state of the tables is unknown then (hasUnknownSchemaState()), and no
+     * update runs.
+     *
+     * @return int|string
      */
     public function getSchemaVersion() {
 
         $current_schema = \OWA\Core\CoreAPI::getSetting($this->name, 'schema_version');
 
         if (empty($current_schema)) {
-            $current_schema = 1;
+            $current_schema = $this->hasUnknownSchemaState() ? 0 : 1;
         }
 
         return $current_schema;
+    }
+
+    /** What a table is renamed to when cmd=core-install --force moves it aside: <table>_before_<yyyymmddHHMMSS>. */
+    const MOVED_ASIDE = '_before_';
+
+    /** The longest table name MySQL and MariaDB take. */
+    const TABLE_NAME_LIMIT = 64;
+
+    /**
+     * Whether, on an installation whose install is complete, no
+     * schema_version is recorded for this module while one of its entity
+     * tables exists. Nothing says which updates those tables have had, so
+     * none is applied: install(), update() and cmd=core-update-schema refuse,
+     * and cmd=core-install --force moves the tables aside (moveTablesAside())
+     * and installs the module fresh.
+     *
+     * Before the install is complete the tables are from an earlier attempt
+     * of this install, and a re-run creates the missing ones and finishes.
+     *
+     * @return bool
+     */
+    public function hasUnknownSchemaState() {
+
+        return ! \OWA\Core\CoreAPI::getSetting( $this->name, 'schema_version' )
+            && $this->installComplete() && $this->existingTables();
+    }
+
+    /**
+     * Whether this installation's install is complete: owa-config.php is
+     * there and install_complete is recorded, as InstallManager::isInstalled()
+     * asks.
+     *
+     * @return bool
+     */
+    protected function installComplete() {
+
+        return \OWA\Core\CoreAPI::configSingleton()->isConfigFilePresent()
+            && (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'install_complete' );
+    }
+
+    /**
+     * Why nothing is applied to this module, translated; '' when its schema
+     * state is known.
+     *
+     * @return string
+     */
+    public function unknownSchemaStateProblem() {
+
+        return $this->hasUnknownSchemaState() ? self::unknownStateMessage( $this->name ) : '';
+    }
+
+    /**
+     * @param  string $name a module's name
+     * @return string
+     */
+    public static function unknownStateMessage( $name ) {
+
+        return sprintf( \OWA\Core\CoreAPI::t( 'Module %s has tables but no recorded schema version, so the state of its tables is unknown. Run php cli.php cmd=core-install --force to move them aside and install the module fresh.' ), $name );
+    }
+
+    /**
+     * This module's entity tables that exist.
+     *
+     * @return list<string> table names
+     */
+    public function existingTables() {
+
+        if ( empty( $this->entities ) ) {
+
+            return [];
+        }
+
+        $out = [];
+
+        // A server with no database to ask (a collector, an installer with no config yet) has none.
+        try {
+
+            $db = \OWA\Core\CoreAPI::dbSingleton();
+
+            if ( ! is_object( $db ) || ! method_exists( $db, 'tableExists' ) ) {
+
+                return [];
+            }
+
+            foreach ( $this->entities as $name ) {
+
+                $table = \OWA\Core\CoreAPI::entityFactory( $this->name . '.' . $name )->getTableName();
+
+                if ( $db->tableExists( $table ) ) {
+
+                    $out[] = $table;
+                }
+            }
+
+        } catch ( \Throwable $e ) {
+
+            return [];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The name a table is moved aside to.
+     *
+     * @param  string $table
+     * @param  string $stamp yyyymmddHHMMSS
+     * @return string
+     */
+    public static function movedAsideName( $table, $stamp ) {
+
+        return $table . self::MOVED_ASIDE . $stamp;
+    }
+
+    /**
+     * Why this module's tables cannot be moved aside under $stamp, translated:
+     * a new name over the length limit, or one a table has already; '' when
+     * they can.
+     *
+     * @param  string $stamp yyyymmddHHMMSS
+     * @return string
+     */
+    public function moveAsideProblem( $stamp ) {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        foreach ( $this->existingTables() as $table ) {
+
+            $to = self::movedAsideName( $table, $stamp );
+
+            if ( strlen( $to ) > self::TABLE_NAME_LIMIT ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s cannot be moved aside: %2$s is longer than %3$d characters. Nothing was renamed.' ),
+                    $table, $to, self::TABLE_NAME_LIMIT );
+            }
+
+            if ( $db->tableExists( $to ) ) {
+
+                return sprintf( \OWA\Core\CoreAPI::t( '%1$s cannot be moved aside: %2$s exists. Nothing was renamed.' ), $table, $to );
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Rename each of this module's tables that exists to
+     * <table>_before_<stamp>. Every new name is checked first, against the
+     * length limit and against the tables there, and nothing is renamed when
+     * one is refused. The tables are not dropped.
+     *
+     * @param  string $stamp yyyymmddHHMMSS
+     * @return array{moved: array<string, string>, problem: string} old name => new name; problem '' when none
+     */
+    public function moveTablesAside( $stamp ) {
+
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $tables = $this->existingTables();
+        $out    = [ 'moved' => [], 'problem' => $this->moveAsideProblem( $stamp ) ];
+
+        if ( $out['problem'] !== '' ) {
+
+            return $out;
+        }
+
+        foreach ( $tables as $table ) {
+
+            $to = self::movedAsideName( $table, $stamp );
+
+            if ( $db->renameTable( $table, $to ) === false ) {
+
+                $out['problem'] = sprintf( \OWA\Core\CoreAPI::t( 'Renaming %1$s to %2$s failed. The error log says why.' ), $table, $to );
+
+                return $out;
+            }
+
+            $out['moved'][ $table ] = $to;
+        }
+
+        return $out;
     }
 
     /**
@@ -1535,6 +1877,12 @@ abstract class Module {
                 $options['internal'] = true;
             }
 
+            // Stored words shown and filtered in the locale (Classes\StoredLabels).
+            if ( ! empty( $d['label_set'] ) ) {
+
+                $options['label_set'] = (string) $d['label_set'];
+            }
+
             $this->registerDimension(
                 $name,
                 isset( $d['entity'] ) ? $d['entity'] : $declaration['entity'],
@@ -1688,8 +2036,16 @@ abstract class Module {
             $params = $legacy_params;
         }
 
-        \OWA\Core\CoreAPI::serviceSingleton()->setRestApiRoute( $this->name, $version, $route_name, $request_method,
-            [ 'class_name' => $class_name, 'conf' => $params ] );
+        $route = [ 'class_name' => $class_name, 'conf' => $params ];
+
+        if ( \OWA\Core\Extensions::isExtension( $this ) ) {
+
+            $this->pending_registrations[] = [ 'route', $version, $route_name, $request_method, $route ];
+
+            return;
+        }
+
+        \OWA\Core\CoreAPI::serviceSingleton()->setRestApiRoute( $this->name, $version, $route_name, $request_method, $route );
     }
 
     /**
@@ -2058,7 +2414,28 @@ abstract class Module {
         }
 
         // The second element is a class file path, kept empty so the shape stays.
-        \OWA\Core\CoreAPI::serviceSingleton()->setMapValue( $type, $key, [ $class_name, '', $params ] );
+        $this->setServiceMapValue( $type, $key, [ $class_name, '', $params ] );
+    }
+
+    /**
+     * A value in one of the service's maps: at once for OWA's modules; for an
+     * extension, once the service adds it (pending_registrations).
+     *
+     * @param  string $map
+     * @param  string $key
+     * @param  mixed  $value
+     * @return void
+     */
+    private function setServiceMapValue( $map, $key, $value ) {
+
+        if ( \OWA\Core\Extensions::isExtension( $this ) ) {
+
+            $this->pending_registrations[] = [ 'map', $map, $key, $value ];
+
+            return;
+        }
+
+        \OWA\Core\CoreAPI::serviceSingleton()->setMapValue( $map, $key, $value );
     }
 
     /**
@@ -2111,11 +2488,9 @@ abstract class Module {
 
         if ( is_array( $properties ) && $map_key ) {
 
-            $s = \OWA\Core\CoreAPI::serviceSingleton();
-
             foreach ( $properties as $k => $property ) {
 
-                $s->setMapValue( $map_key, $k, $property);
+                $this->setServiceMapValue( $map_key, $k, $property );
             }
         }
     }

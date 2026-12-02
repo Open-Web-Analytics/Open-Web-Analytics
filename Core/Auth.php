@@ -131,6 +131,9 @@ class Auth extends \OWA\Core\Base {
      * the order below, except NAMED_ONLY_METHODS. See
      * Controller::setAuthMethods().
      *
+     * A REST request is never signed in by the session cookies, whatever
+     * $methods names (requestTakes()).
+     *
      * @param string[]|null $methods login_form, overlay_token, app_password, cookies
      * @return array{auth_status: mixed} as the auth_status filter left it: a bool
      *         unless a module's filter answers otherwise
@@ -139,13 +142,17 @@ class Auth extends \OWA\Core\Base {
 
         $accepts = function ( $method ) use ( $methods ) {
 
+            if ( ! self::requestTakes( $method ) ) {
+
+                return false;
+            }
+
             return $methods === null
                 ? ! in_array( $method, self::NAMED_ONLY_METHODS, true )
                 : in_array( $method, (array) $methods, true );
         };
         
         $this->legacy_api_key_refused = false;
-        $this->cross_origin_cookies_refused = false;
 
         // check existing auth status first in case someone else took care of this already.
         if (\OWA\Core\CoreAPI::getCurrentUser()->isAuthenticated()) {
@@ -186,17 +193,6 @@ class Auth extends \OWA\Core\Base {
             // request named a credential and it did not hold.
             $this->setAuthMethod( 'app_password' );
             $ret = $this->authByAppPassword( $appPassword['token'], $appPassword['user_id'] );
-        } elseif ( $accepts('cookies') && \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p')
-                   && \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST )
-                   && ! \OWA\Core\RequestOrigin::requestIsSameOrigin() ) {
-            // The REST API takes the session cookies from a same-origin
-            // request only (RequestOrigin::isSameOrigin()): one from the origin
-            // it was made to. Otherwise the request is judged as one that
-            // carried no session, and the cookies are kept.
-            $this->cross_origin_cookies_refused = true;
-            $ret = false;
-            \OWA\Core\CoreAPI::debug( 'Session cookies not accepted: the request is not same-origin.' );
-
         } elseif ($accepts('cookies') && \OWA\Core\CoreAPI::getStateParam('u') && \OWA\Core\CoreAPI::getStateParam('p')) {
             // auth user by cookies
             $this->setAuthMethod( 'cookies');
@@ -291,6 +287,28 @@ class Auth extends \OWA\Core\Base {
     }
 
     /**
+     * Whether a REST request carries an application password: an
+     * `Authorization: Bearer` header with any value, or a credential
+     * appPasswordCredential() reads. A request refused with one is answered
+     * with Controller::refusedAppPasswordMessage(), so a client can tell that
+     * its header reached OWA.
+     *
+     * @return bool
+     */
+    public function carriesAppPassword() {
+
+        if ( ! \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
+
+            return false;
+        }
+
+        $header = (string) ( \OWA\Core\CoreAPI::getServerParam( 'HTTP_AUTHORIZATION' )
+            ?: \OWA\Core\CoreAPI::getServerParam( 'REDIRECT_HTTP_AUTHORIZATION' ) );
+
+        return (bool) preg_match( '/^Bearer\s+\S/i', $header ) || $this->appPasswordCredential() !== null;
+    }
+
+    /**
      * The application password a REST request carries, if it carries one.
      *
      * `Authorization: Bearer <token>`, or `Basic` with the user_id and the
@@ -351,9 +369,9 @@ class Auth extends \OWA\Core\Base {
     /**
      * Authenticate a REST request by an application password.
      *
-     * The password acts as its user with that user's role now, so a role
-     * change or a deleted user takes effect on the next request. A read-only
-     * password authenticates only a GET.
+     * The password acts as its user with that user's role and Property
+     * access now, so a role change or a deleted user takes effect on the next
+     * request.
      *
      * @param  string      $token
      * @param  string|null $user_id the Basic auth user, which must be the password's own
@@ -375,11 +393,22 @@ class Auth extends \OWA\Core\Base {
             return false;
         }
 
+        // Failures are counted per client address, with the login form's.
+        $keys = \OWA\Module\Base\Classes\LoginThrottle::keys( '', self::lastPublicHop() );
+
+        if ( \OWA\Module\Base\Classes\LoginThrottle::isLocked( $keys ) ) {
+
+            \OWA\Core\CoreAPI::debug( 'Application password refused: too many failed attempts from this address.' );
+
+            return false;
+        }
+
         $password = \OWA\Module\Base\Classes\AppPasswords::verify( $token );
 
         if ( ! $password ) {
 
             \OWA\Core\CoreAPI::debug( 'Application password not recognised.' );
+            \OWA\Module\Base\Classes\LoginThrottle::recordFailure( $keys );
 
             return false;
         }
@@ -387,16 +416,7 @@ class Auth extends \OWA\Core\Base {
         if ( $user_id !== null && (string) $user_id !== (string) $password['user_id'] ) {
 
             \OWA\Core\CoreAPI::debug( 'Application password belongs to a different user.' );
-
-            return false;
-        }
-
-        $method = \OWA\Core\CoreAPI::serviceSingleton()->request->getRequestType();
-
-        if ( $password['scope'] === \OWA\Module\Base\Classes\AppPasswords::SCOPE_READ
-             && ! in_array( $method, \OWA\Module\Base\Classes\AppPasswords::READ_METHODS, true ) ) {
-
-            \OWA\Core\CoreAPI::debug( "Read-only application password refused for a $method request." );
+            \OWA\Module\Base\Classes\LoginThrottle::recordFailure( $keys );
 
             return false;
         }
@@ -486,10 +506,31 @@ class Auth extends \OWA\Core\Base {
         unset( $this->credentials['password'] );
         // the typed password, checked against the stored hash
         $this->credentials['new_password'] = $password;
+
+        // Failed sign-ins are counted per user name and per client address,
+        // this attempt among them before its password is checked.
+        $address = self::lastPublicHop();
+        $keys    = \OWA\Module\Base\Classes\LoginThrottle::keys( $this->credentials['user_id'], $address );
+
+        if ( ! \OWA\Module\Base\Classes\LoginThrottle::attempt( $keys ) ) {
+
+            // Answered as a wrong password is, in the time one takes.
+            $this->passwordMatches( $password, self::NO_USER_HASH );
+            $this->_is_user = false;
+            \OWA\Core\CoreAPI::debug( 'Sign-in refused: too many failed attempts for this user name or address.' );
+
+            return false;
+        }
+
         $ret = $this->isUser();
 
         if ($ret === true) {
             $this->saveCredentials();
+            \OWA\Module\Base\Classes\LoginThrottle::succeeded(
+                \OWA\Module\Base\Classes\LoginThrottle::nameKey( $this->credentials['user_id'] ),
+                \OWA\Module\Base\Classes\LoginThrottle::addressKey( $address ) );
+        } else {
+            \OWA\Module\Base\Classes\LoginThrottle::failed( $keys );
         }
 
         return $ret;
@@ -893,19 +934,18 @@ class Auth extends \OWA\Core\Base {
         return $this->legacy_api_key_refused;
     }
 
-    /** @var bool whether the last authenticateUser() passed over session cookies from another origin */
-    private $cross_origin_cookies_refused = false;
-
     /**
-     * Whether the last authenticateUser() passed over the session cookies of
-     * a REST request that is not same-origin. They are left in
-     * place.
+     * Whether this request may be signed in by $method at all. A REST request
+     * is not signed in by the session cookies: it takes an application
+     * password, or an overlay token on the routes an overlay reads. Its
+     * cookies are not read and are left in place.
      *
+     * @param  string $method login_form, overlay_token, app_password or cookies
      * @return bool
      */
-    public function refusedCrossOriginCookies() {
+    public static function requestTakes( $method ) {
 
-        return $this->cross_origin_cookies_refused;
+        return ! ( $method === 'cookies' && \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) );
     }
 
     /**

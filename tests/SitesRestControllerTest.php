@@ -5,8 +5,8 @@ require_once(__DIR__ . '/RestControllerTestCase.php');
 /**
  * Contract + auth tests for the tracked-sites REST endpoints:
  *
- *   GET  /owa/api/base/v1/sites   -> owa_sitesRestController   (view_site_list)
- *   POST /owa/api/base/v1/sites   -> owa_addSiteRestController  (edit_sites + nonce)
+ *   GET  /owa/api/base/v1/sites   -> Controller\SitesRest    (view_site_list)
+ *   POST /owa/api/base/v1/sites   -> Controller\AddSiteRest  (edit_sites)
  *
  * GET returns the roster the current user is allowed to see; the roster is
  * unscoped for admins/anon-would-be-rejected and scoped to assigned sites for
@@ -43,7 +43,7 @@ final class SitesRestControllerTest extends RestControllerTestCase
         );
 
         $this->assertSame(200, $resp['status'], 'GET /sites should return 200 for an admin.');
-        $this->assertSame('base.sitesRest', $resp['view']);
+        $this->assertSame('base.restApi', $resp['view']);
         $this->assertIsArray($resp['data'], 'The roster payload should be an array.');
 
         // The freshly created site must appear in the admin roster, keyed by site_id.
@@ -73,9 +73,66 @@ final class SitesRestControllerTest extends RestControllerTestCase
             'A non-admin must not see sites they have not been assigned.');
     }
 
+    /**
+     * The roster reads no parameter: a period, a date or a comparison is
+     * refused in the JSON envelope like any other, and no period check runs.
+     */
+    public function testGetSitesRefusesAPeriodInTheEnvelope(): void
+    {
+        $this->authenticateAs('admin');
+
+        foreach ([['period' => 'x'], ['startDate' => '20260801'], ['compare' => 'nope']] as $params) {
+
+            $resp = $this->callEndpoint(\OWA\Module\Base\Controller\SitesRest::class, 'sitesRestController.php', $params);
+            $name = (string) array_key_first($params);
+
+            $this->assertSame('base.restApi', $resp['view'], "$name: not the HTML error page");
+            $this->assertSame(400, $resp['status'], $name);
+            $this->assertStringContainsString("$name is not a parameter of this route", $resp['raw']);
+        }
+    }
+
     // ------------------------------------------------------------------
     // POST /sites
     // ------------------------------------------------------------------
+
+    /** A Profile observes a website or an app; any other streamType is refused, and nothing is made. */
+    public function testPostSitesRefusesAnotherStreamType(): void
+    {
+        $this->authenticateAs('admin');
+        $domain = 'owatest-stream-' . $this->tok . '.example.com';
+        $this->trackForCleanup('base.site', $domain, 'domain');
+
+        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\AddSiteRest::class, 'addSiteRestController.php',
+            ['domain' => $domain, 'name' => 'stream', 'streamType' => 'foo', 'appId' => 'com.example']);
+
+        $this->assertSame(400, $resp['status']);
+        $this->assertStringContainsString('streamType=foo', $resp['raw']);
+        $this->assertFalse($this->siteDomainExists($domain));
+    }
+
+    /** Every screen hides an archived Property, so no Profile is added under one. */
+    public function testPostSitesRefusesAnArchivedProperty(): void
+    {
+        $site     = $this->makeSite('archived');
+        $property = (string) \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite($site['site_id']);
+        $this->assertNotSame('', $property);
+
+        \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('UPDATE %s SET archived_date = ?, live_host = NULL WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName()), [time(), $property]);
+        \OWA\Core\CoreAPI::cacheSingleton()->flush();
+
+        $this->authenticateAs('admin');
+        $domain = 'owatest-under-archived-' . $this->tok . '.example.com';
+        $this->trackForCleanup('base.site', $domain, 'domain');
+
+        $resp = $this->callEndpoint(\OWA\Module\Base\Controller\AddSiteRest::class, 'addSiteRestController.php',
+            ['domain' => $domain, 'propertyId' => $property]);
+
+        $this->assertSame(422, $resp['status'], $resp['raw']);
+        $this->assertStringContainsString('That Property is archived.', $resp['raw']);
+        $this->assertFalse($this->siteDomainExists($domain));
+    }
 
     public function testPostSitesRejectsUnauthenticated(): void
     {
@@ -84,7 +141,7 @@ final class SitesRestControllerTest extends RestControllerTestCase
         $resp = $this->callEndpoint(
             \OWA\Module\Base\Controller\AddSiteRest::class,
             'addSiteRestController.php',
-            ['protocol' => '', 'domain' => $domain, 'name' => 'anon site']
+            ['domain' => $domain, 'name' => 'anon site']
         );
 
         $this->assertNotAuthenticated($resp, 'POST /sites');
@@ -105,7 +162,7 @@ final class SitesRestControllerTest extends RestControllerTestCase
         $resp = $this->callEndpoint(
             \OWA\Module\Base\Controller\AddSiteRest::class,
             'addSiteRestController.php',
-            ['protocol' => '', 'domain' => 'https://' . $domain . '/', 'name' => 'OWA Test POST ' . $this->tok]
+            ['domain' => 'https://' . $domain . '/', 'name' => 'OWA Test POST ' . $this->tok]
         );
 
         $this->assertSame(201, $resp['status'], 'A valid POST /sites should return 201.');
@@ -138,7 +195,7 @@ final class SitesRestControllerTest extends RestControllerTestCase
         $resp = $this->callEndpoint(
             \OWA\Module\Base\Controller\AddSiteRest::class,
             'addSiteRestController.php',
-            ['protocol' => '', 'domain' => $site['domain'], 'name' => 'second profile']
+            ['domain' => $site['domain'], 'name' => 'second profile']
         );
 
         $this->assertSame(201, $resp['status'],

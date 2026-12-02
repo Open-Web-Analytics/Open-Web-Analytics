@@ -205,6 +205,24 @@ final class WikiDocsSettingsTest extends TestCase
         $this->assertNull( self::rowFor( $out, 'timezone' ) );
     }
 
+    /** A keyed options list stores the key: the row names each key, with its label after it. */
+    public function testAKeyedSelectListsItsKeysWithTheirLabels(): void
+    {
+        $row = self::rowFor( self::generate( 'settings' ), 'auto_update_level' );
+
+        $this->assertNotNull( $row );
+        $this->assertStringContainsString( 'one of `minor` (Patch and minor releases), `major` (Patch, minor and major releases)', $row );
+    }
+
+    /** A plain options list is its values. */
+    public function testAListedSelectListsItsValues(): void
+    {
+        $row = self::rowFor( self::generate( 'settings-maxmind_geoip' ), 'db_edition' );
+
+        $this->assertNotNull( $row );
+        $this->assertStringContainsString( 'one of `GeoLite2-City`, `GeoLite2-Country`', $row );
+    }
+
     public function testAnUnknownArgumentIsRefused(): void
     {
         $out = self::run_section( 'settings-no_such_thing', $status );

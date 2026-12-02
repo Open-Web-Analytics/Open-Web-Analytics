@@ -46,12 +46,12 @@ final class TranslatedDataTest extends TestCase
 
         $out = \OWA\Core\ConfiguredReport::translated([
             'title'   => 'Browser Detail: {browserType}',
-            'widgets' => [['type' => 'grid', 'title' => 'Top pages', 'query' => ['dimensions' => 'pagePath']], ['type' => 'trend']],
+            'widgets' => [['type' => 'grid', 'title' => 'Top pages', 'query' => ['dimensions' => [ 'pagePath' ]]], ['type' => 'trend']],
         ]);
 
         $this->assertSame('Browser: {browserType}', $out['title']);
         $this->assertSame('Meistgesehen', $out['widgets'][0]['title']);
-        $this->assertSame(['dimensions' => 'pagePath'], $out['widgets'][0]['query']);
+        $this->assertSame(['dimensions' => [ 'pagePath' ]], $out['widgets'][0]['query']);
         $this->assertSame(['type' => 'trend'], $out['widgets'][1]);
     }
 
@@ -140,14 +140,36 @@ final class TranslatedDataTest extends TestCase
         $this->assertNull($rsm->numberFormatter(null));
     }
 
-    /** The label tables of goals, app passwords, comparisons and the environment check. */
+    /** A decimal metric reads in the locale, to its precision. */
+    public function testADecimalMetricFollowsTheLocale(): void
+    {
+        if (!class_exists('\NumberFormatter')) {
+            $this->markTestSkipped('needs the intl extension');
+        }
+
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
+
+        $this->assertSame('2.33', $rsm->formatValue('decimal', 2.3333, 2));
+        $this->assertSame('2.33', $rsm->formatValue('decimal', 7 / 3), 'two places when none is given');
+
+        Strings::useLocale('de_DE');
+
+        $this->assertSame('2,33', $rsm->formatValue('decimal', 7 / 3, 2));
+        $this->assertSame('2,3', $rsm->formatValue('decimal', 7 / 3, 1));
+        $this->assertSame('1.234,50', $rsm->formatValue('decimal', 1234.5, 2));
+        $this->assertNull($rsm->formatValue('decimal', null, 2));
+
+        // A decimal custom dimension keeps every place it was recorded with.
+        $this->assertSame('3.14159', $rsm->formatDimensionValue('decimal', '3.14159'));
+    }
+
+    /** The label tables of goals, comparisons and the environment check. */
     public function testTheGoalAndSettingsTablesAreTranslatedWhereShown(): void
     {
         Strings::useTranslations([
             'User agent'                                         => 'Benutzeragent',
             'The tax on the purchase, in minor units of its currency.' => 'Die Steuer.',
             'Exactly matching'                                   => 'Genau',
-            'Read only'                                          => 'Nur lesen',
             'Previous year'                                      => 'Vorjahr',
             'Compressing and reading session recordings.'        => 'Aufnahmen packen.',
         ]);
@@ -155,7 +177,6 @@ final class TranslatedDataTest extends TestCase
         $this->assertSame('Benutzeragent', \OWA\Module\Base\Classes\GoalVocabulary::label('raw_ua'));
         $this->assertSame('Die Steuer.', \OWA\Module\Base\Classes\GoalVocabulary::description('tax'));
         $this->assertSame('Genau', \OWA\Module\Base\Entity\GoalEventDefinition::operators()['exact']);
-        $this->assertSame('Nur lesen', \OWA\Module\Base\Classes\AppPasswords::scopes()['read']);
 
         $period = new \OWA\Module\Base\Classes\TimePeriod();
         $period->set('last_28_days');

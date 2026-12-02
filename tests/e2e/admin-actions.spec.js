@@ -268,8 +268,11 @@ test.describe('admin: a settings save keeps the Property and the period', () => 
                 // The attribute: a field named "action" shadows form.action. No
                 // attribute posts to the screen's own url.
                 const target = (f) => new URL(f.getAttribute('action') || location.href, location.href).href;
+                // A form posting to an Ajax action is not navigation: its URL
+                // carries no state (Template::makeAjaxLink()).
+                const ajax = (u) => /[?&](owa_)?do=[^&]*Ajax(&|$)/.test(u);
                 const forms = [...document.querySelectorAll('.owa_hierarchyContent form')]
-                    .filter((f) => !keeps(target(f)))
+                    .filter((f) => !ajax(target(f)) && !keeps(target(f)))
                     .map((f) => `${label}: a form posting to ${target(f)}`);
                 const links = [...document.querySelectorAll('.owa_hierarchyContent a[href*="do="]')]
                     .filter((a) => !keeps(a.href))

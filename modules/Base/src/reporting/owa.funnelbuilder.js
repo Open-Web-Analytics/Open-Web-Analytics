@@ -17,7 +17,7 @@ import { bindBuilder, readVocabulary, setText, CUSTOM_TRIGGER } from './owa.goal
  * server can tell whose conditions are whose. renumber() keeps N right as
  * steps are added, moved and removed.
  *
- * The rows are .constraintRow, the same markup the report builder uses, so they
+ * The rows are .filterRow, the same markup the report builder uses, so they
  * arrive already styled -- including the + and X buttons. Those buttons are
  * bound PER ROW inside the report builder and the result set explorer, so
  * reusing the markup does not reuse the behaviour.
@@ -178,7 +178,7 @@ OWA.funnelBuilder = {
      */
     remove: function ( $row ) {
 
-        if ( $row.siblings( '.constraintRow' ).length < 1 ) {
+        if ( $row.siblings( '.filterRow' ).length < 1 ) {
 
             $row.find( 'input' ).val( '' );
 
@@ -192,22 +192,22 @@ OWA.funnelBuilder = {
 $( function () {
 
     // Buttons: Enter and Space click them.
-    $( document ).on( 'click', LIST_SELECTOR + ' .constraintAddButton',
+    $( document ).on( 'click', LIST_SELECTOR + ' .filterAddButton',
         function ( event ) {
 
             event.preventDefault();
 
-            var $row = $( this ).closest( '.constraintRow' );
+            var $row = $( this ).closest( '.filterRow' );
 
             OWA.funnelBuilder.blankCopy( $row ).insertAfter( $row ).trigger( 'owa:rowadded' );
         } );
 
-    $( document ).on( 'click', LIST_SELECTOR + ' .constraintRemoveButton',
+    $( document ).on( 'click', LIST_SELECTOR + ' .filterRemoveButton',
         function ( event ) {
 
             event.preventDefault();
 
-            OWA.funnelBuilder.remove( $( this ).closest( '.constraintRow' ) );
+            OWA.funnelBuilder.remove( $( this ).closest( '.filterRow' ) );
         } );
 } );
 

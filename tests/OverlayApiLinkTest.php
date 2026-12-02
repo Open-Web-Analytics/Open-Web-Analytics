@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  *
  *   - the player's controller declares siteId required, so it answered 422 and
  *     the overlay was visibly broken;
- *   - the heatmap's reports route does not, so it answered *200* for a query
+ *   - the heatmap's clicks route does not, so it answered *200* for a query
  *     with no site filter and a defaulted period. Wrong clicks, reported as
  *     success -- no status code, no console error, and nothing in the DOM to
  *     tell a passing overlay from one plotting another site's data.
@@ -48,26 +48,23 @@ final class OverlayApiLinkTest extends TestCase
     private function heatmapLink(\OWA\Core\Template $t): string
     {
         /*
-         * The real heatmap query: clicks grouped by coordinate, constrained on
-         * the page AND to clicks. The token pins `constraints`, because that is
-         * the parameter carrying which page the link is for -- there is no
-         * clicks report and no document_id.
+         * The heatmap's link: the page, by its path. The token pins
+         * `pagePath`, because that is the parameter carrying which page the
+         * link is for; the route builds the query of its clicks.
          */
         return $t->makeOverlayApiLink([
-            'metrics'     => 'eventCount',
-            'dimensions'  => 'clickX,clickY',
-            'constraints' => 'pagePath==' . urlencode('/pricing') . ',eventName==click',
-            'module'      => 'base',
-            'version'     => 'v1',
-            'do'          => 'reports',
-        ], 'constraints');
+            'pagePath' => '/pricing',
+            'module'   => 'base',
+            'version'  => 'overlay',
+            'do'       => 'clicks',
+        ], 'pagePath');
     }
 
     public function testTheHeatmapLinkCarriesTheSiteBeingReportedOn(): void
     {
         $link = $this->heatmapLink($this->reportTemplate());
 
-        // Without this the reports route still answers 200, for the wrong site.
+        // Without this the clicks route still answers 200, for the wrong site.
         $this->assertStringContainsString('siteId=site-under-report', $link);
     }
 
@@ -78,11 +75,11 @@ final class OverlayApiLinkTest extends TestCase
         $link = $t->makeOverlayApiLink([
             'recording_id' => '4921417228',
             'module'       => 'domstream',
-            'version'      => 'v1',
-            'do'           => 'domstreams',
+            'version'      => 'overlay',
+            'do'           => 'recording',
         ], 'recording_id');
 
-        // DomstreamsRestController::validate() declares siteId required.
+        // OverlayRecording::params() declares siteId required.
         $this->assertStringContainsString('siteId=', $link);
         $this->assertStringContainsString('site-under-report', $link);
     }
@@ -96,9 +93,8 @@ final class OverlayApiLinkTest extends TestCase
     {
         $link = $this->heatmapLink($this->reportTemplate());
 
-        $this->assertStringContainsString('metrics=eventCount', $link);
-        $this->assertStringContainsString('constraints=', $link);
-        $this->assertStringContainsString('do=reports', $link);
+        $this->assertStringContainsString('pagePath=' . rawurlencode('/pricing'), $link);
+        $this->assertStringContainsString('do=clicks', $link);
         $this->assertStringContainsString('overlayToken=', $link);
     }
 
@@ -116,26 +112,27 @@ final class OverlayApiLinkTest extends TestCase
         $this->assertNotSame('', $token, 'the link carried no overlay token');
 
         // The parameters as the API will read them: off this link, decoded
-        // once. This read a hand-written constraint instead -- the encoded one
-        // the token was minted over -- so it passed while every real request,
+        // once. This read a hand-written value instead -- the encoded one the
+        // token was minted over -- so it passed while every real request,
         // which arrives decoded, was refused.
-        $this->assertSame('pagePath==/pricing,eventName==click', $q['constraints'] ?? null);
+        $this->assertSame('/pricing', $q['pagePath'] ?? null);
 
         $permitted = \OWA\Core\OverlayToken::permits(
             $token,
-            'reports',
+            'clicks',
             static fn($name) => (string) ($q[$name] ?? '')
         );
 
         $this->assertTrue($permitted, 'the minted token does not permit its own link');
 
-        // The same link pointed at another Property, or asking for more, is not.
-        foreach (['propertyId' => '999', 'siteId' => 'another-site', 'metrics' => 'eventCount,revenue'] as $key => $value) {
+        // The same link pointed at another Property or page, or naming the page the other way, is not.
+        foreach (['propertyId' => '999', 'siteId' => 'another-site', 'pagePath' => '/admin',
+                  'pagePathPlusQuery' => '/admin?a=1'] as $key => $value) {
 
             $edited = array_merge($q, [$key => $value]);
 
             $this->assertFalse(\OWA\Core\OverlayToken::permits(
-                $token, 'reports', static fn($name) => (string) ($edited[$name] ?? '')
+                $token, 'clicks', static fn($name) => (string) ($edited[$name] ?? '')
             ), "the token accepted its link with $key changed");
         }
     }
@@ -158,7 +155,7 @@ final class OverlayApiLinkTest extends TestCase
 
         $token = $q['overlayToken'] ?? '';
 
-        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'reports',
+        $this->assertTrue(\OWA\Core\OverlayToken::permits($token, 'clicks',
             static fn($name) => (string) ($q[$name] ?? '')), 'the minted token does not permit its own link');
 
         foreach ([
@@ -171,7 +168,7 @@ final class OverlayApiLinkTest extends TestCase
             $edited = array_merge($q, [$key => $value]);
 
             $this->assertFalse(\OWA\Core\OverlayToken::permits(
-                $token, 'reports', static fn($name) => (string) ($edited[$name] ?? '')
+                $token, 'clicks', static fn($name) => (string) ($edited[$name] ?? '')
             ), "the token accepted its link with $key changed");
         }
     }

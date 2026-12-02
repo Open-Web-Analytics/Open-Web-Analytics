@@ -74,7 +74,7 @@ class CoreAPI {
     /** @var array<string, object> queue name => the queue getEventQueue() built */
     private static $event_queues = [];
 
-    /** @var array<string, string>|null NONCE_KEY etc. => the constant's value, read by getSalt() */
+    /** @var array<string, string[]>|null scheme => its defined SALT_CONSTANTS' values, read by getSalt() */
     private static $salts = null;
 
     /** @var array<string, true> module directories getPresentModules() has warned about */
@@ -842,6 +842,13 @@ class CoreAPI {
         $setting->set( 'id', $id );
         $setting->set( 'creation_date', \OWA\Core\CoreAPI::getRequestTimestamp() );
 
+        /*
+         * 1, as an install row is written and as the column defaults. Left
+         * unset, the entity writes 0, and Update043's rollback and re-apply,
+         * which drops the column and adds it back, turns the row into 1.
+         */
+        $setting->set( 'autoload', 1 );
+
         \OWA\Core\CoreAPI::settingCacheFlush();
 
         return $setting->create();
@@ -1098,6 +1105,7 @@ class CoreAPI {
         self::$event_queues   = [];
         self::$salts          = null;
         self::$warned_modules = [];
+        \OWA\Core\Extensions::forget();
 
         self::settingCacheFlush();
         self::forgetRegisteredSites();
@@ -1148,6 +1156,32 @@ class CoreAPI {
     }
 
     /**
+     * The assignable role with the fewest capabilities, the last of them
+     * when several tie, as the capabilities setting lists admin first: what
+     * the Add user form starts at.
+     *
+     * @return string '' when no role can be assigned
+     */
+    public static function leastPrivilegedRole() {
+
+        $least = '';
+        $count = PHP_INT_MAX;
+
+        foreach ( self::getAssignableRoles() as $role ) {
+
+            $n = count( (array) self::getCapabilities( $role ) );
+
+            if ( $n <= $count ) {
+
+                $least = (string) $role;
+                $count = $n;
+            }
+        }
+
+        return $least;
+    }
+
+    /**
      * Capabilities OWA no longer has. A role configuration that still names
      * one is not an error: getCapabilities() leaves the name out.
      * view_reports_ecommerce: view_reports covers the e-commerce reports.
@@ -1180,18 +1214,17 @@ class CoreAPI {
     }
 
     /**
-     * check to see if the current user has a capability
-     * always returns a bool
-     * @param  string      $capability
-     * @param  string|null $site_id
+     * Whether the current user's role holds a capability (ServiceUser::isCapable()).
+     *
+     * @param  string $capability
      * @return boolean
      */
-    public static function isCurrentUserCapable($capability, $site_id = null) {
+    public static function isCurrentUserCapable($capability) {
 
         $cu = \OWA\Core\CoreAPI::getCurrentUser();
         \OWA\Core\CoreAPI::debug("Current User Role: ".$cu->getRole());
         \OWA\Core\CoreAPI::debug("Current User Authentication: ".$cu->isAuthenticated());
-        $ret = $cu->isCapable($capability, $site_id);
+        $ret = $cu->isCapable($capability);
         \OWA\Core\CoreAPI::debug("Is current User capable: ".$ret);
         return $ret;
     }
@@ -1323,7 +1356,7 @@ class CoreAPI {
             return null;
         }
 
-        $psr4 = '\\OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $module )
+        $psr4 = '\\' . \OWA\Core\Env::moduleNamespace( $module )
               . '\\' . $class_suffix . '\\' . ucfirst( $file );
 
         if ( class_exists( $psr4 ) ) {
@@ -1409,7 +1442,7 @@ class CoreAPI {
         $dir  = $dirs[ strtolower( (string) $sub_directory ) ] ?? $sub_directory;
 
         $nsClass = \OWA\Core\Lib::conventionalClass(
-            \OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName( $module ) . '/' . $dir,
+            \OWA\Core\Env::moduleDir( $module ) . $dir,
             '', $file, (string) $class_suffix );
 
         if ( $nsClass !== null ) {
@@ -1435,10 +1468,16 @@ class CoreAPI {
         // directory scan). moduleDirName() is idempotent on its own output, so
         // it normalises both to the PascalCase PSR-4 segment, from which the
         // module class FQCN (OWA\Module\<Seg>\Module) is directly derivable.
-        $seg   = \OWA\Core\Lib::moduleDirName( $module );
-        $class = 'OWA\\Module\\' . $seg . '\\Module';
+        $class = \OWA\Core\Env::moduleNamespace( $module ) . '\\Module';
 
         if ( class_exists( $class ) ) {
+
+            // A module is known by its NAME, read before it is built.
+            if ( ! \OWA\Core\Module::declaresName( $class ) ) {
+
+                throw new \Exception( \OWA\Core\Module::undeclaredNameProblem( $class ) );
+            }
+
             return new $class( [] );
         }
 
@@ -1472,7 +1511,7 @@ class CoreAPI {
             ? sprintf( 'Update%03d', (int) $filename )
             : $filename;
 
-        $namespaced = '\\OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $module )
+        $namespaced = '\\' . \OWA\Core\Env::moduleNamespace( $module )
                     . '\\Update\\' . $basename;
 
         if ( ! class_exists( $namespaced ) ) {
@@ -1527,7 +1566,7 @@ class CoreAPI {
             return new $core( $params );
         }
 
-        $obj = \OWA\Core\Lib::factory(\OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName($module) . '/Classes/', $class_ns, $class, $params);
+        $obj = \OWA\Core\Lib::factory(\OWA\Core\Env::moduleDir($module) . 'Classes/', $class_ns, $class, $params);
 
         return $obj;
     }
@@ -1626,7 +1665,7 @@ class CoreAPI {
         }
 
         return self::namespacedClass(
-            'OWA\\Module\\' . \OWA\Core\Lib::moduleDirName($module) . '\\' . $kind,
+            \OWA\Core\Env::moduleNamespace($module) . '\\' . $kind,
             $name );
     }
 
@@ -1695,7 +1734,7 @@ class CoreAPI {
 
         if ( count( $parts ) === 2 && preg_match( '/^[A-Za-z0-9_]+$/', $parts[1] ) ) {
 
-            $nsClass = 'OWA\\Module\\' . \OWA\Core\Lib::moduleDirName( $parts[0] )
+            $nsClass = \OWA\Core\Env::moduleNamespace( $parts[0] )
                      . '\\Metric\\' . ucfirst( $parts[1] );
 
             if ( class_exists( $nsClass ) ) {
@@ -1963,45 +2002,84 @@ class CoreAPI {
     
     /**
      * The module directories: each one under modules/ that holds a PSR-4
-     * OWA\Module\<Dir>\Module class.
+     * OWA\Module\<Dir>\Module class that declares its own NAME, then each
+     * under extensions/ that holds an OWA\Extension\<Dir>\Module that does.
      *
      * Anything else there is skipped with a notice naming it, once per
-     * process -- a module still in the pre-PSR-4 layout (a lowercase directory
-     * and module.php) loads nothing since v2.0, and saying so is how an
-     * administrator learns why it vanished.
+     * process: a module class without its own NAME (Module::declaresName()),
+     * and a module still in the pre-PSR-4 layout (a lowercase directory and
+     * module.php), which loads nothing since v2.0. The notice is how an
+     * administrator learns why it vanished. An extension with the directory
+     * or the NAME of one of OWA's modules is refused (Core\Extensions).
      *
      * @return string[] directory names
      */
     public static function getPresentModules() {
 
-        $path = rtrim( \OWA\Core\Env::modulesDir(), '/' );
-
-        if ( ! is_dir( $path ) ) {
-
-            return [];
-        }
-
         $modules = [];
+        $names   = [];
 
-        foreach ( scandir( $path ) as $dir ) {
+        foreach ( \OWA\Core\Env::moduleRoots() as $prefix => $root ) {
 
-            if ( $dir[0] === '.' || ! is_dir( $path . '/' . $dir ) ) {
+            $path      = rtrim( $root, '/' );
+            $extension = $prefix === \OWA\Core\Extensions::PREFIX;
+            $where     = $extension ? 'extensions' : 'modules';
+
+            if ( ! is_dir( $path ) ) {
 
                 continue;
             }
 
-            if ( preg_match( '/^[A-Za-z0-9_]+$/', $dir ) && class_exists( 'OWA\\Module\\' . $dir . '\\Module' ) ) {
+            foreach ( scandir( $path ) as $dir ) {
 
-                $modules[] = $dir;
+                if ( $dir[0] === '.' || ! is_dir( $path . '/' . $dir ) ) {
 
-            } elseif ( ! isset( self::$warned_modules[ $dir ] ) ) {
+                    continue;
+                }
 
-                self::$warned_modules[ $dir ] = true;
+                $class = $prefix . $dir . '\\Module';
 
-                \OWA\Core\CoreAPI::notice( sprintf(
-                    'modules/%s is not loaded: a module is a PascalCase directory with an '
-                  . 'OWA\\Module\\<Dir>\\Module class. The pre-PSR-4 layout was removed in v2.0 '
-                  . '(UPGRADING.md).', $dir ) );
+                if ( preg_match( '/^[A-Za-z0-9_]+$/', $dir ) && class_exists( $class ) ) {
+
+                    if ( ! \OWA\Core\Module::declaresName( $class ) ) {
+
+                        if ( ! isset( self::$warned_modules[ "$where/$dir" ] ) ) {
+
+                            self::$warned_modules[ "$where/$dir" ] = true;
+
+                            \OWA\Core\CoreAPI::notice( \OWA\Core\Module::undeclaredNameProblem( $class ) );
+                        }
+
+                        continue;
+                    }
+
+                    if ( $extension && in_array( $dir, $modules, true ) ) {
+
+                        \OWA\Core\Extensions::refuse( $dir, sprintf( \OWA\Core\CoreAPI::t( 'extensions/%1$s is not loaded: OWA has a module of that name, modules/%1$s. Rename the extension.' ), $dir ) );
+
+                        continue;
+                    }
+
+                    if ( $extension && isset( $names[ (string) $class::NAME ] ) ) {
+
+                        \OWA\Core\Extensions::refuse( $dir, sprintf( \OWA\Core\CoreAPI::t( 'extensions/%1$s is not loaded: its %2$s %3$s is registered already, by the module %4$s. Rename it in the extension.' ),
+                            $dir, \OWA\Core\CoreAPI::t( 'name' ), (string) $class::NAME, (string) $class::NAME ) );
+
+                        continue;
+                    }
+
+                    $modules[]                      = $dir;
+                    $names[ (string) $class::NAME ] = (string) $class::NAME;
+
+                } elseif ( ! isset( self::$warned_modules[ "$where/$dir" ] ) ) {
+
+                    self::$warned_modules[ "$where/$dir" ] = true;
+
+                    \OWA\Core\CoreAPI::notice( sprintf(
+                        '%s/%s is not loaded: a module is a PascalCase directory with an '
+                      . '%s<Dir>\\Module class. The pre-PSR-4 layout was removed in v2.0 '
+                      . '(UPGRADING.md).', $where, $dir, $prefix ) );
+                }
             }
         }
 
@@ -2116,10 +2194,7 @@ class CoreAPI {
             return null;
         }
 
-        if ( ! headers_sent() ) {
-
-            http_response_code( $code );
-        }
+        \OWA\Core\Response::current()->setStatus( $code );
 
         return self::displayView(
             [ 'error_msg' => \OWA\Core\CoreAPI::t( 'The page could not be found.' ) ],
@@ -2247,6 +2322,10 @@ class CoreAPI {
      * and is at most 40 characters, case-sensitive. That is the same pattern a
      * custom PROPERTY name must match, so it is stated once.
      *
+     * A CASE VARIANT OF ONE OF OWA'S NAMES IS REFUSED (eventNameDifferingInCase()).
+     * event_type compares case-blind in the database, so a site's Purchase would
+     * be counted as a purchase by every report that counts them.
+     *
      * ADMISSION ONLY. This says nothing about routing: an internal event called
      * install_complete would pass the second test, which is exactly why the
      * dispatch key is set by logEvent() rather than inferred from a name.
@@ -2276,6 +2355,17 @@ class CoreAPI {
             return true;
         }
 
+        $owas = \OWA\Core\CoreAPI::eventNameDifferingInCase( $event_type );
+
+        if ( $owas !== null ) {
+
+            // Debug, as the edge's other refusals: any anonymous request can send one.
+            \OWA\Core\CoreAPI::debug( sprintf( 'Not logging event: %s differs from the event %s only in case.',
+                $event_type, $owas ) );
+
+            return false;
+        }
+
         /*
          * NO `owa_` PREFIX CHECK HERE, deliberately. The tracker refuses that
          * prefix, and the server does not need to: a tracking event dispatches as
@@ -2290,13 +2380,52 @@ class CoreAPI {
     }
 
     /**
+     * The event name of OWA's, or of an active module's, that a name differs
+     * from only in case: purchase for Purchase. Null when the name is one of
+     * them exactly, or matches none.
+     *
+     * OWA's names are the ones config/tracking_events.php declares, materialized
+     * ones included, and every name something registered to process
+     * (trackingEventTypes()).
+     *
+     * @param  string $event_type
+     * @return string|null
+     */
+    public static function eventNameDifferingInCase( $event_type ) {
+
+        $event_type = (string) $event_type;
+        $lower      = strtolower( $event_type );
+
+        foreach ( array_merge( \OWA\Module\Base\Classes\TrackingEventHelpers::eventNames(),
+                \OWA\Core\CoreAPI::trackingEventTypes() ) as $name ) {
+
+            $name = (string) $name;
+
+            if ( $name !== $event_type && strtolower( $name ) === $lower ) {
+
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Logs a tracking event to the event queue
      *
      * take an owa_event object as a message.
      *
+     * The answer does not say whether a row was stored. Written directly, the
+     * event is dropped without a false when its id is already stored (the id
+     * is a hash of site, visitor, session, ts, name and event_seq, so the same
+     * event logged twice in one second with no event_seq is one row), when its
+     * visitor or session id is missing or not a positive integer, or when its
+     * spam score reaches the threshold. A queued event is written later, by
+     * the drain job.
+     *
      * @param string $event_type
      * @param \OWA\Module\Base\Classes\Event|array<string, mixed>|string $message an event, or the properties to build one from
-     * @return mixed false when the event is not logged; TrackerIngest's answer when it is queued; performAction()'s otherwise
+     * @return mixed false when it is not a tracking event, is marked do_not_log, comes from an excluded IP address or names an unregistered site; TrackerIngest's answer when it is queued; performAction()'s otherwise
      */
     public static function logEvent( $event_type, $message = '') {
 
@@ -2348,24 +2477,6 @@ class CoreAPI {
          */
         $event->setDispatchName( \OWA\Core\CoreAPI::trackingDispatchName( $event_type ) );
         
-        /*
-         * Named-user logging is a per-Profile decision, so this check runs AFTER the
-         * event is built: it needs a site_id, and before this point there is only
-         * $message, which may still be a raw array. Nothing is stored between the two
-         * points, so it is still an early bail.
-         */
-        // Check to see if named users should be logged
-        if ( \OWA\Core\CoreAPI::getSetting(
-                 'base', 'log_named_users', 'profile', $event->get('site_id') ) != true ) {
-            $cu = \OWA\Core\CoreAPI::getCurrentUser();
-            $cu_user_id = $cu->getUserData('user_id');
-
-            if( ! empty( $cu_user_id ) ) {
-                \OWA\Core\CoreAPI::debug("Not logging named user.");
-                return false;
-            }
-        }
-        
         $service = \OWA\Core\CoreAPI::serviceSingleton();
         
         // Tracking Event processing STAGE 1
@@ -2376,9 +2487,6 @@ class CoreAPI {
 
         $environmentals = $service->getMap( 'tracking_properties_environmental' );
         $teh->setTrackerProperties( $event, $environmentals );
-
-        // Before anything is queued: log_visitor_pii off keeps the identity fields out of the intake.
-        \OWA\Module\Base\Classes\TrackingEventHelpers::gateVisitorPii( $event );
 
         // do not log if the do not log property is set on the event.
         if ($event->get('do_not_log')) {
@@ -2708,7 +2816,7 @@ class CoreAPI {
         $logged_value = self::cookieValueForLog( $cookie_name, $cookie_value );
 
         // add namespace
-        $cookie_name = sprintf('%s%s', \OWA\Core\CoreAPI::getSetting('base', 'ns'), $cookie_name);
+        $cookie_name = self::NS . $cookie_name;
 
         // debug
         \OWA\Core\CoreAPI::debug(sprintf('Setting cookie %s with values: %s under domain: %s', $cookie_name, $logged_value, $domain));
@@ -2719,7 +2827,7 @@ class CoreAPI {
             $expires = 0;
         }
         
-        setcookie($cookie_name, $cookie_value,
+        \OWA\Core\Response::current()->setCookie($cookie_name, $cookie_value,
             self::cookieOptions($expires, $path, $domain, self::cookieIsSecure($secure), $httponly));
     }
 
@@ -2738,6 +2846,12 @@ class CoreAPI {
 
         return (bool) $secure || (bool) \OWA\Core\Lib::isHttps();
     }
+
+    /**
+     * The prefix on OWA's cookie names and on the URL parameters it reads from
+     * tracked pages, such as owa_source and owa_state.
+     */
+    const NS = 'owa_';
 
     /** The sign-in cookies, by name before the namespace: their values are credentials. */
     const CREDENTIAL_COOKIES = [ 'u', 'p' ];
@@ -3114,11 +3228,22 @@ class CoreAPI {
             
             if ( \OWA\Core\Lib::keyExistsNotEmpty( 'module', $params ) && \OWA\Core\Lib::keyExistsNotEmpty( 'version', $params ) ) {
             
-                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action );
+                // The path after module/version/route; <route>/<id>/<child> is the route <route>/<child>.
+                $segments = $rest_params ? array_slice( $rest_params, 3 ) : [];
+                $child    = self::restChildRoute( $request_method, $params['module'], $params['version'], $action, $segments );
 
-                // The path after module/version/route, named by the route's params_order.
+                if ( $child !== null ) {
+
+                    $action = $params['do'] = $child;
+                    array_splice( $segments, 1, 1 );
+                }
+
+                $route = self::lookupRestRoute( $request_method, $params['module'], $params['version'], $action )
+                    ?: self::restRouteOfAnotherMethod( $params['module'], $params['version'], $action );
+
+                // Named by the route's params_order.
                 $path_params = $route && $rest_params
-                    ? self::restPathParams( array_slice( $rest_params, 3 ), $route['conf']['params_order'] ?? [] )
+                    ? self::restPathParams( $segments, $route['conf']['params_order'] ?? [] )
                     : [];
 
                 if ( $route && $path_params !== null ) {
@@ -3136,7 +3261,7 @@ class CoreAPI {
                     // enumerate the API by watching which names answer differently.
                     // A path with more segments than the route names is no route either.
                     \OWA\Core\CoreAPI::debug('No REST API route found');
-                    return self::restError( 401 );
+                    return self::restError( 401, (string) $params['version'] );
                 }
 
             } else {
@@ -3158,12 +3283,19 @@ class CoreAPI {
      * These run BEFORE the controller authenticates, so the reply is readable by
      * anyone and says nothing a caller could not already supply: no route names,
      * no hint of whether a route exists, no suggestions. 401 reuses the wording
-     * of a genuine auth failure so the two cannot be told apart.
+     * of a genuine auth failure for the same credentials, so the two cannot be
+     * told apart.
      *
-     * @param  int    $code  400 for a malformed request, 401 otherwise.
-     * @return string        The rendered response body.
+     * A v2 or overlay request is answered in their envelope (Controller\Rest\V2,
+     * Controller\Rest\Overlay), so an unknown route answers as a route of its
+     * version does a request without credentials; an overlay's, with the CORS
+     * headers.
+     *
+     * @param  int    $code     400 for a malformed request, 401 otherwise.
+     * @param  string $version  the version the request names
+     * @return string           The rendered response body.
      */
-    private static function restError( $code ) {
+    private static function restError( $code, $version = '' ) {
 
         $messages = [
             400 => [
@@ -3172,15 +3304,52 @@ class CoreAPI {
             ],
             401 => [
                 'headline'  => \OWA\Core\CoreAPI::t( 'Not authenticated.' ),
-                'msg'       => \OWA\Core\CoreAPI::t( 'Check the API credentials or this user\'s permissions.' )
+                // As Controller::notAuthenticatedAction() answers the same request.
+                'msg'       => \OWA\Core\Auth::get_instance()->carriesAppPassword()
+                    ? \OWA\Core\Controller::refusedAppPasswordMessage()
+                    : \OWA\Core\Controller::notAuthenticatedMessage()
             ],
         ];
 
         $error_msg = isset( $messages[ $code ] ) ? $messages[ $code ] : $messages[ 400 ];
 
-        http_response_code( $code );
+        \OWA\Core\Response::current()->setStatus( $code );
+
+        if ( $version === \OWA\Core\Controller\Rest\Overlay::VERSION ) {
+
+            \OWA\Core\View\RestApi::addCorsHeaders();
+        }
+
+        if ( $version === 'v2' || $version === \OWA\Core\Controller\Rest\Overlay::VERSION ) {
+
+            return self::displayView( [ 'ajax_error' => $error_msg['msg'], 'ajax_data' => null ], 'base.ajax' );
+        }
 
         return self::displayView( [ 'error_msg' => $error_msg ], 'base.restApi' );
+    }
+
+    /**
+     * The route <route>/<child> when the path after the route is <id>/<child>
+     * and that route is registered, for any method; null otherwise.
+     *
+     * @param  string       $request_method
+     * @param  string       $module
+     * @param  string       $version
+     * @param  string       $route
+     * @param  list<string> $segments the path after module/version/route
+     * @return string|null
+     */
+    public static function restChildRoute( $request_method, $module, $version, $route, array $segments ) {
+
+        if ( count( $segments ) < 2 || $segments[0] === '' || $segments[1] === '' ) {
+
+            return null;
+        }
+
+        $child = $route . '/' . $segments[1];
+
+        return self::lookupRestRoute( $request_method, $module, $version, $child )
+            || self::restRouteOfAnotherMethod( $module, $version, $child ) ? $child : null;
     }
 
     /**
@@ -3245,6 +3414,33 @@ class CoreAPI {
             \OWA\Core\CoreAPI::debug($route);
             return $route;
         }
+    }
+
+    /**
+     * For a method a route does not register: the route's first registration
+     * whose controller is a Controller\Rest. That controller signs the caller
+     * in and then answers with a 405 (Rest::allowedMethods()), so an anonymous
+     * caller cannot tell which methods a route has. A route not yet on
+     * Controller\Rest gives none, and the request is answered as no route is.
+     *
+     * @param  string $module
+     * @param  string $version
+     * @param  string $do
+     * @return RestRoute|null
+     */
+    public static function restRouteOfAnotherMethod( $module, $version, $do ) {
+
+        $routes = \OWA\Core\CoreAPI::serviceSingleton()->getAllRestApiRoutes();
+
+        foreach ( (array) ( $routes[ $module ][ $version ][ $do ] ?? [] ) as $route ) {
+
+            if ( is_subclass_of( (string) ( $route['class_name'] ?? '' ), \OWA\Core\Controller\Rest::class ) ) {
+
+                return $route;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -3351,12 +3547,21 @@ class CoreAPI {
         return $s->geolocation;
     }
 
+    /** The nonce window, in seconds, when nonce_expiration_period is not a positive number. */
+    const NONCE_EXPIRATION_PERIOD = 7200;
+
     /**
+     * The current nonce window: time() in windows of nonce_expiration_period
+     * seconds, rounded up. A period of 0 or less, or not a number, is
+     * NONCE_EXPIRATION_PERIOD.
+     *
      * @return float
      */
     public static function getNonceTimeInterval() {
 
-        return  ceil( time() / \OWA\Core\CoreAPI::getSetting( 'base', 'nonce_expiration_period') );
+        $period = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'nonce_expiration_period' );
+
+        return ceil( time() / ( $period > 0 ? $period : self::NONCE_EXPIRATION_PERIOD ) );
     }
 
     /**
@@ -3384,37 +3589,8 @@ class CoreAPI {
     }
     
     /**
-     * A nonce for one REST route and one HTTP method: one minted for a GET of
-     * a route is not accepted on a POST or DELETE of it.
-     *
-     * @param string $version
-     * @param string $module
-     * @param string $do
-     * @param string $method GET, POST, DELETE, ...
-     * @return string
-     */
-    public static function createRestApiNonce( $version, $module, $do, $method = 'GET' ) {
-
-        return self::createNonce( self::restApiNonceAction( $version, $module, $do, $method ) );
-    }
-
-    /**
-     * What a REST nonce is minted for and checked against (Controller::doAction()).
-     *
-     * @param  string $version
-     * @param  string $module
-     * @param  string $do
-     * @param  string $method
-     * @return string
-     */
-    public static function restApiNonceAction( $version, $module, $do, $method ) {
-
-        return strtoupper( (string) $method ) . ' ' . $version . $module . $do;
-    }
-
-    /**
      * @param  string $data
-     * @param  string $scheme    NONCE, SECRET or AUTH, any case
+     * @param  string $scheme    NONCE or AUTH, any case
      * @param  string $hash_type
      * @return string
      */
@@ -3427,49 +3603,42 @@ class CoreAPI {
 
 
     /**
-     * @param  string $scheme NONCE, SECRET or AUTH, any case
+     * The constants each salt scheme is read from: its key, then its salt.
+     * They are Requirements::SECRET_CONSTANTS, which owa-config.php must define.
+     */
+    const SALT_CONSTANTS = [
+        'NONCE' => [ 'OWA_NONCE_KEY', 'OWA_NONCE_SALT' ],
+        'AUTH'  => [ 'OWA_AUTH_KEY', 'OWA_AUTH_SALT' ],
+    ];
+
+    /**
+     * The scheme's key and salt constants, concatenated. A constant that is
+     * not defined, or a scheme not in SALT_CONSTANTS, adds nothing.
+     *
+     * @param  string $scheme NONCE or AUTH, any case
      * @return string
      */
     public static function getSalt( $scheme ) {
 
-        $scheme = strtoupper($scheme);
+        $scheme = strtoupper( (string) $scheme );
 
         if ( ! self::$salts ) {
 
             self::$salts = [];
-            $ns = strtoupper( (string) \OWA\Core\CoreAPI::getSetting('base', 'ns') );
 
-            foreach (['NONCE', 'SECRET', 'AUTH'] as $f ) {
+            foreach ( self::SALT_CONSTANTS as $name => $constants ) {
 
-                foreach (['KEY', 'SALT'] as $s ) {
+                foreach ( $constants as $const ) {
 
-                    $const = sprintf("%s%s_%s", $ns, $f, $s);
+                    if ( defined( $const ) ) {
 
-                    if ( ! defined ( "$const" ) ) {
-                        continue;
-                    } else {
-
-                        self::$salts[ $f.'_'.$s ] = constant("$const");
+                        self::$salts[ $name ][] = (string) constant( $const );
                     }
                 }
             }
         }
 
-
-        $key = '';
-        $salt = '';
-
-        if (array_key_exists( $scheme.'_KEY', self::$salts ) ) {
-
-            $key = self::$salts[ $scheme.'_KEY' ];
-        }
-
-        if (array_key_exists( $scheme.'_SALT', self::$salts ) ) {
-
-            $salt = self::$salts[ $scheme.'_SALT' ];
-        }
-
-        return $key . $salt;
+        return implode( '', self::$salts[ $scheme ] ?? [] );
     }
 
     /**
@@ -3622,39 +3791,45 @@ class CoreAPI {
     }
 
     /**
-     * @param  string $module_name
+     * @param  string      $module_name
+     * @param  string|null $problem     set to why it failed (Module::$install_problem), '' when it did not
      * @return bool|void nothing for no module name
      */
-    public static function installModule( $module_name ) {
+    public static function installModule( $module_name, &$problem = null ) {
 
         if ($module_name) {
 
             $m = \OWA\Core\CoreAPI::moduleClassFactory($module_name);
             $status = $m->install();
+            $problem = (string) $m->install_problem;
             return $status;
         }
     }
 
+    /** What the private-file hash is the HMAC of (privateFilesHash()). */
+    const PRIVATE_FILES_HMAC_DATA = 'owa-private-files';
+
     /**
-     * @return string
+     * This install's private-file hash (Core\PrivateFiles::name()):
+     * privateFilesHash() of OWA_SECRET, or of '' when it is not defined.
+     *
+     * @return string 32 hex characters
      */
     public static function generateInstanceSpecificHash() {
 
-        if ( defined( 'OWA_SECRET' ) ) {
-            $salt = OWA_SECRET;
-        } else {
-            $salt = '';
-        }
+        return self::privateFilesHash( defined( 'OWA_SECRET' ) ? (string) OWA_SECRET : '' );
+    }
 
-        if ( defined( 'OWA_DB_USER' ) ) {
-            $salt .= OWA_DB_USER;
-        }
+    /**
+     * HMAC-SHA256 of PRIVATE_FILES_HMAC_DATA keyed with $secret, cut to its
+     * first 32 hex characters.
+     *
+     * @param  string $secret
+     * @return string 32 hex characters
+     */
+    public static function privateFilesHash( $secret ) {
 
-        if ( defined( 'OWA_DB_PASSWORD' ) ) {
-            $salt .= OWA_DB_PASSWORD;
-        }
-
-        return md5( $salt );
+        return substr( hash_hmac( 'sha256', self::PRIVATE_FILES_HMAC_DATA, (string) $secret ), 0, 32 );
     }
 
     /**

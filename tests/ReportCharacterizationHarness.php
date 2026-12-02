@@ -33,26 +33,26 @@ final class ReportCharacterizationHarness
     /**
      * Files under Controller/Report*.php that are not reports.
      *
-     * ReportsRest is the REST data-endpoint controller -- its "report names"
-     * are hand-written queries, not report configurations.
+     * ReportQueryAjax and ReportQueryRestV2 answer report queries; they
+     * are not report configurations.
      *
      * Report is the dispatcher that resolves a reportId. It matches the glob
      * because of where it lives, and this harness noticed the moment it was
      * added, which is the drift detection working rather than a nuisance.
      */
-    private const NOT_A_REPORT = [ 'ReportsRest', 'Report' ];
+    private const NOT_A_REPORT = [ 'ReportQueryAjax', 'ReportQueryRestV2', 'Report' ];
 
     /**
      * A fixed value for every request parameter a report reads.
      *
      * The 20 parameterised reports interpolate a URL parameter into their
-     * constraints and title. Snapshotting them with no parameter would leave
+     * filters and title. Snapshotting them with no parameter would leave
      * the one part that differs from a pure config report completely untested,
      * so every parameter is supplied -- the same sentinel everywhere, so the
      * snapshot shows WHERE it lands rather than what it is.
      *
      * LOWERCASE deliberately. Several detail reports normalise the value with
-     * strtolower() before building their constraint -- ReportAdDetail,
+     * strtolower() before building their filter -- ReportAdDetail,
      * ReportCampaignDetail and ReportSourceDetail among them -- so a
      * mixed-case sentinel would arrive changed and every check for it would
      * have to be loosened to case-insensitive. A sentinel that is a fixed point

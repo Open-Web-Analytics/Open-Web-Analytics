@@ -19,7 +19,7 @@ final class BeaconDecodeOnceTest extends IngestionTestCase
 
     /** Columns that differ between any two beacons: who and when. */
     const IDENTITY = ['id', 'visitor_id', 'session_id', 'ts', 'yyyymmdd', 'visitor_fsts',
-        'session_start_ts', 'prior_session_start_ts', 'created_at', 'updated_at'];
+        'session_start_ts', 'created_at', 'updated_at'];
 
     protected function setUp(): void
     {
@@ -31,7 +31,7 @@ final class BeaconDecodeOnceTest extends IngestionTestCase
 
     private function ns(): string
     {
-        return (string) \OWA\Core\CoreAPI::getSetting('base', 'ns');
+        return \OWA\Core\CoreAPI::NS;
     }
 
     /**
@@ -159,6 +159,8 @@ final class BeaconDecodeOnceTest extends IngestionTestCase
      * once and the query as the page had it, and the readings follow.
      *
      * @dataProvider urlsByPath
+     *
+     * @covers-setting base.queue_tracking_events
      */
     public function testACurrentBeaconStoresThePathDecodedAndTheQueryAsSent(string $href, string $stored, string $path, ?string $query, bool $queued): void
     {

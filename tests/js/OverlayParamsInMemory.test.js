@@ -19,7 +19,7 @@ describe('overlay params are kept in memory', () => {
 
     const params = {
         action: 'loadHeatmap',
-        api_url: 'https://reporting.example.com/owa/api/index.php?owa_do=reports&owa_overlayToken=abc',
+        api_url: 'https://reporting.example.com/owa/api/index.php?owa_do=clicks&owa_overlayToken=abc',
     };
 
     beforeEach(() => {
@@ -118,6 +118,6 @@ describe('an overlay link must point at this OWA server', () => {
     });
 
     test('a URL on the OWA server is allowed', () => {
-        expect(OWA.isOwaServerUrl('https://reporting.example.com/owa/api/index.php?owa_do=reports')).toBe(true);
+        expect(OWA.isOwaServerUrl('https://reporting.example.com/owa/api/index.php?owa_do=clicks')).toBe(true);
     });
 });

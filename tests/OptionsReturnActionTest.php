@@ -165,6 +165,21 @@ final class OptionsReturnActionTest extends TestCase {
         }
     }
 
+    /** The SQS page's save returns to it, and writes only the sqs module's settings. */
+    public function testTheSqsSaveReturnsToItsPageAndWritesOnlyItsModule(): void {
+
+        $class = \OWA\Module\Sqs\Controller\OptionsSqsUpdate::class;
+
+        $this->assertSame( 'sqs.optionsSqs', $this->returnActionOf( $class ) );
+        $this->assertTrue( $this->mayWrite( $class, 'sqs' ) );
+
+        foreach ( [ 'base', 'domstream', '', 'SQS' ] as $other ) {
+
+            $this->assertFalse( $this->mayWrite( $class, $other ),
+                sprintf( 'a field naming "%s" was posted to the SQS form and must not be saved', $other ) );
+        }
+    }
+
     /**
      * The shared controller stays unrestricted, because it cannot know what a
      * third-party settings page intends to write, and silently dropping those

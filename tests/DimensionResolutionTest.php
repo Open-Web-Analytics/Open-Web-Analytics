@@ -21,13 +21,13 @@ final class DimensionResolutionTest extends TestCase
         return \OWA\Core\CoreAPI::supportClassFactory('base', 'resultSetManager');
     }
 
-    /** A manager for a query with no constraints, which is what a caller sets up. */
+    /** A manager for a query with no filters, which is what a caller sets up. */
     private function query(array $metrics, array $dimensions = []): object
     {
         $rsm = $this->manager();
         $rsm->metrics = $metrics;
         $rsm->setDimensions($dimensions);
-        $rsm->setConstraints([]);
+        $rsm->setFilters([]);
 
         return $rsm;
     }

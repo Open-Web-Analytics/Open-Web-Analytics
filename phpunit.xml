@@ -13,4 +13,10 @@
             <directory>tests</directory>
         </testsuite>
     </testsuites>
+    <extensions>
+        <!-- Fails a run that leaves a cube with no Property row (tests/OrphanCubeCheck.php). -->
+        <bootstrap class="OrphanCubeCheck"/>
+        <!-- Fails a run that a test ended early with exit() (tests/EarlyExitCheck.php). -->
+        <bootstrap class="EarlyExitCheck"/>
+    </extensions>
 </phpunit>

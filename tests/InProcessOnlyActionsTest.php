@@ -18,7 +18,8 @@ final class InProcessOnlyActionsTest extends TestCase
             'base.usersResetPassword' => ['base.usersResetPassword', \OWA\Module\Base\Controller\UsersResetPassword::class],
             'base.usersSetPassword'   => ['base.usersSetPassword', \OWA\Module\Base\Controller\UsersSetPassword::class],
             'base.usersNewAccount'    => ['base.usersNewAccount', \OWA\Module\Base\Controller\UsersNewAccount::class],
-            'base.notifyNewSession'   => ['base.notifyNewSession', \OWA\Module\Base\Controller\NotifyNewSession::class],
+            'base.usersEmailChanged'  => ['base.usersEmailChanged', \OWA\Module\Base\Controller\UsersEmailChanged::class],
+            'base.appPasswordCreatedMail' => ['base.appPasswordCreatedMail', \OWA\Module\Base\Controller\AppPasswordCreatedMail::class],
             'base.processEvent'       => ['base.processEvent', \OWA\Module\Base\Controller\ProcessEvent::class],
             'base.processRequest'     => ['base.processRequest', \OWA\Module\Base\Controller\ProcessRequest::class],
             'domstream.processEvent'  => ['domstream.processEvent', \OWA\Module\Domstream\Controller\ProcessEvent::class],
@@ -63,15 +64,15 @@ final class InProcessOnlyActionsTest extends TestCase
      */
     public function testARequestForOneIsNotRun(string $action, string $class): void
     {
-        $code = http_response_code();
+        \OWA\Core\Response::begin();
         ob_start();
 
         try {
             $out = \OWA\Core\CoreAPI::handleRequest(['do' => $action], $action);
         } finally {
             $echoed = ob_get_clean();
-            $status = http_response_code();
-            http_response_code($code ?: 200);
+            $status = \OWA\Core\Response::current()->status();
+            \OWA\Core\Response::begin();
         }
 
         if (defined('OWA_CLI')) {

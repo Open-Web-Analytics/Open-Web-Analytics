@@ -52,8 +52,10 @@ class Db extends \OWA\Core\Base {
         '=~', '!~',
         '=@', '!@',
         'empty', 'notempty',
-        // Internal, like between: a list of values. Not in the REST
-        // constraint syntax (ResultSetManager::CONSTRAINT_OPERATORS).
+        // The empty test of a number column, where '' would compare as 0.
+        'null', 'notnull',
+        // Internal, like between: a list of values. Not a REST filter
+        // operator (ResultSetManager::FILTER_OPERATORS).
         'in',
     ];
 
@@ -1131,6 +1133,14 @@ class Db extends \OWA\Core\Base {
                         $constraint .= sprintf( "( %1\$s IS NOT NULL AND %1\$s <> '' )", $v['name'] );
                         break;
 
+                    case 'null':
+                        $constraint .= sprintf( '%s IS NULL', $v['name'] );
+                        break;
+
+                    case 'notnull':
+                        $constraint .= sprintf( '%s IS NOT NULL', $v['name'] );
+                        break;
+
                     case '!~':
                         $constraint .= $this->tolerateNull( $tolerateNull, $v['name'],
                             sprintf("%s %s %s",$v['name'], OWA_SQL_NOTREGEXP, $this->bindValue( $v['value'] ) ) );
@@ -2092,6 +2102,18 @@ class Db extends \OWA\Core\Base {
     }
 
     /**
+     * Delegates to Db\Partitions::applyReshapes().
+     *
+     * @param list<Span>    $spans       the table's, ascending
+     * @param list<Reshape> $operations
+     * @return list<Span>
+     */
+    public static function applyReshapes( array $spans, array $operations ) {
+
+        return \OWA\Core\Db\Partitions::applyReshapes( $spans, $operations );
+    }
+
+    /**
      * Delegates to Db\Partitions::splitAtCutoff().
      *
      * @param list<Span> $old  the old tier's spans, ascending
@@ -2170,11 +2192,12 @@ class Db extends \OWA\Core\Base {
      * @param string|null $from         first day to convert, yyyymmdd
      * @param string|null $to           first day not to convert, yyyymmdd
      * @param array{start: string, less_than: string}|null $skip  to leave untouched
+     * @param list<Span>|null $spans the partitions a dry run plans against instead of the table's
      * @return array{changed: list<string>, skipped: int, failed: list<string>, planned: int}
      */
-    public function repartitionTable( $table_name, $granularity, $dry_run = false, $from = null, $to = null, $skip = null ) {
+    public function repartitionTable( $table_name, $granularity, $dry_run = false, $from = null, $to = null, $skip = null, $spans = null ) {
 
-        return $this->partitions()->repartitionTable( $table_name, $granularity, $dry_run, $from, $to, $skip );
+        return $this->partitions()->repartitionTable( $table_name, $granularity, $dry_run, $from, $to, $skip, $spans );
     }
 
     /**
@@ -2225,6 +2248,19 @@ class Db extends \OWA\Core\Base {
     public function serverVersion() {
 
         return '';
+    }
+
+    /**
+     * Whether the server converts a named time zone, which the clock
+     * dimensions (hour, minute, dateHour) need (OWA_SQL_LOCAL_DATETIME). A
+     * driver whose conversion depends on server-side tables overrides this
+     * (MysqlDialect); here there is nothing to check.
+     *
+     * @return bool
+     */
+    public function namedTimeZonesConvert() {
+
+        return true;
     }
 
     /**

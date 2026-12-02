@@ -121,6 +121,34 @@ final class JobQueueTest extends TestCase
         });
     }
 
+    /** cmd=jobs status=failed limit=1: the queue's counts, then the failed job with its attempts and last error. */
+    public function testTheJobsCommandListsTheStateAsked(): void
+    {
+        $pending = (string) JobQueue::enqueue(self::CMD, ['n' => 'pending']);
+        $failed  = (string) JobQueue::enqueue(self::CMD, ['n' => 'failed']);
+        $this->set($failed, ['status' => 'failed', 'attempts' => 2, 'last_error' => 'owatest: the job broke']);
+
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'request_type');
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'cli');
+
+        try {
+            $cli = new class(['status' => 'failed', 'limit' => 1]) extends \OWA\Module\Base\Controller\JobsCli {
+                public array $lines = [];
+                protected function write($lines) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
+            };
+            $cli->action();
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'request_type', $was);
+        }
+
+        $this->assertCount(2, $cli->lines, implode("\n", $cli->lines));
+        $this->assertSame('Queued jobs: due 1, delayed 0, running 0, failed 1, done 0.', $cli->lines[0]);
+        $this->assertStringStartsWith($failed . '  failed   ' . self::CMD, $cli->lines[1]);
+        $this->assertStringContainsString('attempt 2/3', $cli->lines[1]);
+        $this->assertStringEndsWith("\n    owatest: the job broke", $cli->lines[1]);
+        $this->assertStringNotContainsString($pending, implode("\n", $cli->lines));
+    }
+
     public function testAJobIsQueuedPendingWithItsArgumentsAndTheDefaultPolicy(): void
     {
         $id  = JobQueue::enqueue(self::CMD, ['site' => 'abc']);
@@ -584,5 +612,46 @@ final class JobQueueTest extends TestCase
         $this->set($id, ['status' => 'done', 'lease_until' => null]);
         (new JobQueueLease($id, 300))->refresh(900);
         $this->assertNull($this->row($id)['lease_until'], 'a finished job is not revived');
+    }
+
+    /**
+     * A claim taken over after its lease ran out is not the first run's: its
+     * heartbeat answers false and does not extend the new claim. Two
+     * heartbeats in one second still hold it.
+     */
+    public function testALeaseTakenOverIsNoLongerTheFirstRunsToRefresh(): void
+    {
+        $id    = JobQueue::enqueue(self::CMD);
+        $first = JobQueue::claim();
+        $lease = new JobQueueLease($id, 300, $first['attempts']);
+
+        $this->assertTrue($lease->refresh(300));
+        $this->assertTrue($lease->refresh(300), 'the same lease_until again: still held');
+
+        // Its lease runs out while it works, and the next tick claims the job again.
+        $this->set($id, ['lease_until' => JobQueue::now() - 1]);
+        $second = JobQueue::claim();
+        $this->assertSame($id, (string) $second['id'], 'the expired claim is taken over');
+        $until = (int) $this->row($id)['lease_until'];
+
+        $this->later(10);
+        $this->assertFalse($lease->refresh(900), 'the first run no longer holds it');
+        $this->assertSame($until, (int) $this->row($id)['lease_until'], 'and did not extend the second run\'s claim');
+        $this->assertTrue((new JobQueueLease($id, 300, $second['attempts']))->refresh(300));
+    }
+
+    /** A run stopped by a lost lease records nothing: the row is the claim of the run that took it over. */
+    public function testARunThatLostItsLeaseLeavesTheRowToItsNewClaim(): void
+    {
+        $id = JobQueue::enqueue(self::CMD);
+
+        $counts = JobQueue::drain(JobQueue::now() + 60, function () {
+            throw new \OWA\Core\Controller\JobLeaseLost('lost');
+        });
+
+        $this->assertSame(['done' => 0, 'retried' => 0, 'failed' => 0, 'exhausted' => 0], $counts);
+        $row = $this->row($id);
+        $this->assertSame('running', $row['status'], 'not retried, failed or done');
+        $this->assertSame('', (string) $row['last_error']);
     }
 }

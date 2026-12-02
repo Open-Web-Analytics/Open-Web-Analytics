@@ -2,7 +2,7 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * A user's application passwords: id, name, access and last use.
+ * A user's application passwords: id, name and last use.
  *
  *   cmd=app-password-list user=<user id>
  *
@@ -17,19 +17,18 @@ class AppPasswordListCli extends AppPasswordsCli {
         return [
             'description' => 'Lists a user\'s application passwords, with the id app-password-revoke takes.',
             'arguments'   => [
-                'user=<user id>' => 'Required. The user whose passwords to list.',
+                'user' => [
+                    'type'        => 'user',
+                    'required'    => true,
+                    'description' => 'The user whose passwords to list.',
+                ],
             ],
         ];
     }
 
     public function action() {
 
-        $user_id = $this->user();
-
-        if ( $user_id === '' ) {
-
-            return;
-        }
+        $user_id = (string) $this->param( 'user' );
 
         $rows = \OWA\Module\Base\Classes\AppPasswords::forUser( $user_id );
 
@@ -40,14 +39,13 @@ class AppPasswordListCli extends AppPasswordsCli {
             return;
         }
 
-        $lines = [ sprintf( '%-12s  %-5s  %-16s  %-16s  %-15s  %s',
-            'id', 'scope', 'created', 'last used', 'from', 'name' ) ];
+        $lines = [ sprintf( '%-12s  %-16s  %-16s  %-15s  %s',
+            'id', 'created', 'last used', 'from', 'name' ) ];
 
         foreach ( $rows as $row ) {
 
-            $lines[] = sprintf( '%-12s  %-5s  %-16s  %-16s  %-15s  %s',
+            $lines[] = sprintf( '%-12s  %-16s  %-16s  %-15s  %s',
                 $row['lookup_id'],
-                $row['scope'],
                 date( 'Y-m-d H:i', (int) $row['created_at'] ),
                 $row['last_used_at'] ? date( 'Y-m-d H:i', (int) $row['last_used_at'] ) : 'never',
                 (string) $row['last_used_ip'],

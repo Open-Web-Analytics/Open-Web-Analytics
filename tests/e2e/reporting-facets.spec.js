@@ -4,18 +4,19 @@
  *
  * WHY THIS EXISTS
  * Asserting that the dashboard RENDERS says nothing about its numbers: a proxy
- * stripping a constraint parameter would leave every source showing the same
+ * stripping a filter parameter would leave every source showing the same
  * unfiltered total and the page rendering fine.
  *
  * WHAT IT COVERS
  * The facets a report is actually made of, rather than any particular report:
- * constraints, sorts, secondary dimensions, and reconciliation between the
+ * filters, sorts, secondary dimensions, and reconciliation between the
  * dimensional rows and the aggregate. Most reports are pure declaration --
  * metrics, dimensions, sort, a link template -- so testing the engine's facets
  * covers what all of them do.
  *
- * Asserted through the REST API rather than the UI: it is the same engine the
- * grids read from, and the numbers are the thing under test. One case at the end
+ * Asserted through the REST API (POST base/v2/reports) rather than the UI: it
+ * is the same query the grids post to base.reportQueryAjax, and the numbers are
+ * the thing under test. One case at the end
  * does go through the rendered page, because the URL the page emits is part of
  * the path.
  */
@@ -53,37 +54,47 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
         apiRoot = installRoot(testInfo.project.use.baseURL);
     });
 
-    /** Query the reports API and return the parsed resultset. */
+    /**
+     * Query POST base/v2/reports and return the parsed resultset. The params
+     * are named as a link names them (owa_ names); they are sent as v2's JSON
+     * body.
+     * A refusal's message is the resultset's `errors`.
+     */
     async function report(request, params) {
-        const q = new URLSearchParams(Object.assign({
-            owa_do: 'reports',
-            owa_module: 'base',
-            owa_version: 'v1',
-            owa_siteId: fx.site_id,
-            owa_period: 'today',
-        }, params));
+        const body = { siteId: fx.site_id, period: 'today' };
+
+        for (const [name, value] of Object.entries(params)) {
+            body[name.replace(/^owa_/, '')] = value;
+        }
 
         // An application password, over https as the proxy reports it.
-        const url = apiRoot + 'api/index.php?' + q.toString();
-
-        const res = await request.fetch(url, { method: 'GET', headers: {
-            Authorization: 'Bearer ' + fx.token,
-            'X-Forwarded-Proto': 'https',
-        } });
-        const body = await res.text();
+        const res = await request.fetch(apiRoot + 'api/index.php?owa_rest_params=base/v2/reports', {
+            method: 'POST',
+            headers: {
+                Authorization: 'Bearer ' + fx.token,
+                'X-Forwarded-Proto': 'https',
+                'Content-Type': 'application/json',
+            },
+            data: JSON.stringify(body),
+        });
+        const text = await res.text();
 
         /*
-         * 422 is a legitimate answer, not a transport failure: a request the
-         * engine refuses to run -- an unknown constraint name, a constraint
-         * whose value went missing -- is reported as one rather than answered
-         * with numbers computed without the filter. The tests below assert on
-         * which of the two came back.
+         * A refusal is a legitimate answer, not a transport failure: a filter
+         * whose value went missing (400, the parameter's form) or that names
+         * nothing (422) is reported rather than answered with numbers computed
+         * without it. The tests below assert on which came back.
          */
-        expect([200, 422], `report request failed: ${body.slice(0, 200)}`)
+        expect([200, 400, 422], `report request failed: ${text.slice(0, 200)}`)
             .toContain(res.status());
 
-        const json = JSON.parse(body);
-        expect(json.error, `API returned errors: ${JSON.stringify(json.error)}`).toEqual([]);
+        const json = JSON.parse(text);
+
+        if (res.status() !== 200) {
+            return Object.assign({}, json.data || {}, { errors: [json.error] });
+        }
+
+        expect(json.error, `API returned an error: ${JSON.stringify(json.error)}`).toBeNull();
 
         return json.data;
     }
@@ -95,45 +106,45 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
         row?.[name]?.value ?? row?.[name] ?? row?.dimensions?.[name]?.value ?? row?.dimensions?.[name] ?? ''
     );
 
-    test('the unconstrained aggregate matches the seeded total', async ({ request }) => {
-        const data = await report(request, { owa_metrics: 'sessions' });
+    test('the unfiltered aggregate matches the seeded total', async ({ request }) => {
+        const data = await report(request, { owa_metrics: ['sessions'] });
 
         expect(Number(data.aggregates.sessions.value)).toBe(fx.expected.total_visits);
     });
 
     /**
-     * The case the Varnish bug broke: a constraint must actually constrain, and
+     * The case the Varnish bug broke: a filter must actually filter, and
      * each value must give its OWN number. Asserting one value is not enough --
-     * a query that ignores its constraint returns the total, which for a single
+     * a query that ignores its filter returns the total, which for a single
      * check could coincidentally be right.
      */
-    test('a constraint filters, and each value gives its own count', async ({ request }) => {
+    test('a filter filters, and each value gives its own count', async ({ request }) => {
         for (const [source, expected] of Object.entries(fx.expected.by_source)) {
             const data = await report(request, {
-                owa_metrics: 'sessions',
-                owa_constraints: `sessionSource==${source}`,
+                owa_metrics: ['sessions'],
+                owa_dimensionFilters: [{ dimension: 'sessionSource', value: source }],
             });
 
             expect(Number(data.aggregates.sessions.value),
-                `constraint source==${source} returned the wrong count`).toBe(expected);
+                `filter source==${source} returned the wrong count`).toBe(expected);
 
             expect(Number(data.aggregates.sessions.value),
-                `constraint source==${source} returned the UNCONSTRAINED total -- the constraint was ignored`
+                `filter source==${source} returned the UNFILTERED total -- the filter was ignored`
             ).not.toBe(fx.expected.total_visits);
         }
     });
 
-    test('a constraint matching nothing returns zero, not everything', async ({ request }) => {
+    test('a filter matching nothing returns zero, not everything', async ({ request }) => {
         const data = await report(request, {
-            owa_metrics: 'sessions',
-            owa_constraints: `sessionSource==${fx.expected.absent_source}`,
+            owa_metrics: ['sessions'],
+            owa_dimensionFilters: [{ dimension: 'sessionSource', value: fx.expected.absent_source }],
         });
 
         expect(Number(data.aggregates.sessions.value)).toBe(0);
     });
 
     /**
-     * An EMPTY constraint value must not silently mean "no filter".
+     * An EMPTY filter value must not silently mean "no filter".
      *
      * `source==` is a non-empty STRING carrying an empty VALUE, so it survives
      * every emptiness check until Db::where() drops it -- which is precisely how
@@ -141,10 +152,10 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
      * error. Whatever the engine decides to do here, returning the full
      * unfiltered total silently is the one outcome that must not stand.
      */
-    test('an empty constraint value does not silently return everything', async ({ request }) => {
+    test('an empty filter value does not silently return everything', async ({ request }) => {
         const data = await report(request, {
-            owa_metrics: 'sessions',
-            owa_constraints: 'sessionSource==',
+            owa_metrics: ['sessions'],
+            owa_dimensionFilters: [{ dimension: 'sessionSource', value: '' }],
         });
 
         const errors = JSON.stringify(data.errors || []);
@@ -157,14 +168,14 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
             ? Number(data.aggregates.sessions.value)
             : null;
 
-        expect(/constraint/i.test(errors),
-            `an empty constraint value produced no error saying so. errors=${errors}`
+        expect(/no value/i.test(errors),
+            `an empty filter value produced no error saying so. errors=${errors}`
         ).toBe(true);
 
-        const silent = value === fx.expected.total_visits && !/constraint/i.test(errors);
+        const silent = value === fx.expected.total_visits && !/no value/i.test(errors);
 
         expect(silent,
-            `an empty constraint value returned the unconstrained total (${value}) with no `
+            `an empty filter value returned the unfiltered total (${value}) with no `
             + `error to say so. A lost request parameter must not be indistinguishable from `
             + `"no filter requested". errors=${errors}`
         ).toBe(false);
@@ -190,8 +201,8 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
      */
     test('a breakdown without a sort still returns its rows', async ({ request }) => {
         const data = await report(request, {
-            owa_metrics: 'sessions',
-            owa_dimensions: 'sessionSource',
+            owa_metrics: ['sessions'],
+            owa_dimensions: ['sessionSource'],
         });
 
         const got = {};
@@ -206,9 +217,9 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
 
     test('a dimensional breakdown gives the right count per value', async ({ request }) => {
         const data = await report(request, {
-            owa_metrics: 'sessions',
-            owa_dimensions: 'sessionSource',
-            owa_sort: 'sessions-',
+            owa_metrics: ['sessions'],
+            owa_dimensions: ['sessionSource'],
+            owa_sort: [{ name: 'sessions', descending: true }],
         });
 
         const got = {};
@@ -221,9 +232,9 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
 
     test('the dimensional rows reconcile with the aggregate', async ({ request }) => {
         const data = await report(request, {
-            owa_metrics: 'sessions',
-            owa_dimensions: 'sessionSource',
-            owa_sort: 'sessions-',
+            owa_metrics: ['sessions'],
+            owa_dimensions: ['sessionSource'],
+            owa_sort: [{ name: 'sessions', descending: true }],
         });
 
         const sum = data.resultsRows.reduce((t, r) => t + sessionsOf(r), 0);
@@ -235,17 +246,17 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
 
     test('sorting orders the rows by the metric', async ({ request }) => {
         const desc = await report(request, {
-            owa_metrics: 'sessions',
-            owa_dimensions: 'sessionSource',
-            owa_sort: 'sessions-',
+            owa_metrics: ['sessions'],
+            owa_dimensions: ['sessionSource'],
+            owa_sort: [{ name: 'sessions', descending: true }],
         });
 
         expect(desc.resultsRows.map((r) => dimOf(r, 'sessionSource'))).toEqual(fx.expected.sources_desc);
 
         const asc = await report(request, {
-            owa_metrics: 'sessions',
-            owa_dimensions: 'sessionSource',
-            owa_sort: 'sessions',
+            owa_metrics: ['sessions'],
+            owa_dimensions: ['sessionSource'],
+            owa_sort: [{ name: 'sessions' }],
         });
 
         expect(asc.resultsRows.map((r) => dimOf(r, 'sessionSource')))
@@ -255,9 +266,9 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
     /** A second dimension must split the rows, not repeat the first one's totals. */
     test('a secondary dimension splits the breakdown', async ({ request }) => {
         const data = await report(request, {
-            owa_metrics: 'sessions',
-            owa_dimensions: 'sessionSource,sessionMedium',
-            owa_sort: 'sessions-',
+            owa_metrics: ['sessions'],
+            owa_dimensions: ['sessionSource', 'sessionMedium'],
+            owa_sort: [{ name: 'sessions', descending: true }],
         });
 
         const got = data.resultsRows
@@ -270,12 +281,12 @@ test.describe('the reporting engine answers correctly on every facet @selfhost-o
         expect(got).toEqual(want);
     });
 
-    test('a constraint and a breakdown compose', async ({ request }) => {
+    test('a filter and a breakdown compose', async ({ request }) => {
         const data = await report(request, {
-            owa_metrics: 'sessions',
-            owa_dimensions: 'sessionMedium',
-            owa_constraints: 'sessionSource==google.com',
-            owa_sort: 'sessions-',
+            owa_metrics: ['sessions'],
+            owa_dimensions: ['sessionMedium'],
+            owa_dimensionFilters: [{ dimension: 'sessionSource', value: 'google.com' }],
+            owa_sort: [{ name: 'sessions', descending: true }],
         });
 
         const got = {};

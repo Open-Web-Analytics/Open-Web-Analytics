@@ -56,17 +56,6 @@ return [
     'settings' => [
 
         'additionalCss' => [ 'config_constant' => 'OWA_ADDITIONAL_CSS', 'description' => 'Stylesheets added to every report page after OWA\'s own, as paths under public/ such as base/css/my-theme.css. None by default.' ],
-        'announce_visitors' => [
-            'default'  => false,
-            'storable' => true,
-            'autoload' => true,
-            // Per Profile, on its Observation Settings screen.
-            'scopes'   => [ 'install', 'profile' ],
-            'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Announce New Visitors Via E-mail' ),
-            'description' =>
-                \OWA\Core\CoreAPI::t( 'Sends an e-mail to the Notice E-mail Address each time a session starts.' ),
-        ],
         'anonymize_ips' => [
             'default'  => false,
             'storable' => true,
@@ -89,7 +78,7 @@ return [
             'description' =>
                 \OWA\Core\CoreAPI::t( 'Where notices for OWA\'s administrators are e-mailed, such as an update that installed '
                 . 'or failed. Separate several with commas. Empty sends them to every admin user\'s address.' ),
-            // As notice_email: read where nobody sees an error, so checked on save.
+            // Read where nobody sees an error, so checked on save.
             'pattern'  => '/^$|^[^@\s,]+@[^@\s,]+\.[^@\s,]+(\s*,\s*[^@\s,]+@[^@\s,]+\.[^@\s,]+)*$/',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'Admin Notice E-mail Address is an e-mail address, or several separated by commas.' ),
         ],
@@ -107,7 +96,7 @@ return [
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Install Updates Automatically' ),
             'description' =>
-                \OWA\Core\CoreAPI::t( 'Whether OWA downloads and installs its own patch and minor releases. Never on a version control checkout, and never a major release.' ),
+                \OWA\Core\CoreAPI::t( 'Whether OWA downloads and installs its own releases, those Releases To Install names. Never on a version control checkout.' ),
         ],
         'auto_update_level' => [
             'config_constant' => 'OWA_AUTO_UPDATE_LEVEL',
@@ -117,8 +106,8 @@ return [
             'type'     => 'select',
             'label'    => \OWA\Core\CoreAPI::t( 'Releases To Install' ),
             'description' =>
-                \OWA\Core\CoreAPI::t( 'Patch releases fix bugs and security problems; minor releases also add features.' ),
-            'options'  => [ 'minor' => \OWA\Core\CoreAPI::t( 'Patch and minor releases' ), 'patch' => \OWA\Core\CoreAPI::t( 'Patch releases only' ) ],
+                \OWA\Core\CoreAPI::t( 'Patch releases fix bugs and security problems; minor releases also add features; major releases can change what OWA needs and how it works. A release that does not install over the installed one is skipped for the highest that does, and installs on a later update.' ),
+            'options'  => [ 'minor' => \OWA\Core\CoreAPI::t( 'Patch and minor releases' ), 'major' => \OWA\Core\CoreAPI::t( 'Patch, minor and major releases' ) ],
         ],
         'auto_update_days' => [
             'config_constant' => 'OWA_AUTO_UPDATE_DAYS',
@@ -128,7 +117,7 @@ return [
             'type'     => 'text',
             'label'    => \OWA\Core\CoreAPI::t( 'Update Days' ),
             'description' =>
-                \OWA\Core\CoreAPI::t( 'The days an update may start on, such as sat,sun. Empty: any day.' ),
+                \OWA\Core\CoreAPI::t( 'The days an update may start on, such as sat,sun: within the Update Window on those days, or at any hour of them when there is no window. Empty: any day.' ),
             'pattern'  => '/^$|^' . \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::DAY . '(\s*,\s*' . \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::DAY . ')*$/i',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'Update Days is a list of days such as sat,sun: mon, tue, wed, thu, fri, sat or sun, separated by commas.' ),
         ],
@@ -188,19 +177,18 @@ return [
          * changing the address on your own account, which moves where its
          * password resets go -- unlike your own name, and unlike edit_users,
          * which is about other people's accounts. Both are admin-only by
-         * default, granted to another role by OWA_ROLE_CAPABILITIES, and held on
-         * every Property (not in capabilitiesThatRequireSiteAccess): a custom
-         * report is of one Property, and drawing it asks view_reports there.
+         * default, and granted to another role by OWA_ROLE_CAPABILITIES. A
+         * custom report is of one Property, and drawing it asks view_reports
+         * there.
          *
-         * create_properties is making and deleting a Property. It is admin-only
-         * by default and held install-wide, unlike edit_sites, which is held
-         * on the Properties a user has been given and manages what is in
-         * them. PropertyScopedAccess applies both.
+         * create_properties is making and deleting a Property, and edit_sites
+         * manages what is in one. A capability is held by the role; a request
+         * about a Property also needs the Property on the user's access list
+         * (PropertyScopedAccess).
          */
-        'backup_dir' => [ 'config_constant' => 'OWA_BACKUP_DIR', 'default' => '', 'description' => 'The directory cmd=backup writes to when it is given no dir=. It must be outside the web root. Empty: cmd=backup needs dir=.' ],
+        'backup_dir' => [ 'config_constant' => 'OWA_BACKUP_DIR', 'default' => '', 'description' => 'The directory cmd=backup writes to when it is given no dir=. It must be outside OWA\'s directory. Empty: cmd=backup needs dir=.' ],
         'capabilities' => [ 'default' => [ 'admin' => [ 'install_schema', 'view_site_list', 'view_reports', 'edit_settings', 'edit_sites', 'create_properties', 'edit_users', 'edit_modules', 'edit_reports', 'edit_own_email' ], 'analyst' => [ 'install_schema', 'view_site_list', 'view_reports' ], 'viewer' => [ 'install_schema', 'view_site_list', 'view_reports' ], 'everyone' => [ 'install_schema' ] ], 'description' => 'Which capabilities each user role has, as role => list of capabilities. OWA_ROLE_CAPABILITIES adds capabilities to these roles.' ],
-        'capabilitiesThatRequireSiteAccess' => [ 'default' => [ 'view_reports', 'edit_sites' ], 'description' => 'The capabilities a user holds only on the Properties they have been given access to.' ],
-        'config_file' => [ 'description' => 'The path of the configuration file OWA reads at boot. Defaults to owa-config.php in the OWA directory.' ],
+        'config_file' => [ 'description' => 'The path of the configuration file OWA reads at boot: always owa-config.php in the OWA directory.' ],
         'configuration_id' => [ 'default' => '1', 'internal' => true ],
         'cookie_domain' => [ 'default' => false, 'internal' => true ],
         'cookie_persistence' => [ 'config_constant' => 'OWA_COOKIE_PERSISTENCE', 'default' => true, 'description' => 'Whether the cookies OWA\'s server sets, such as the login cookie, outlast the browser session. Off makes them session cookies.' ],
@@ -237,6 +225,8 @@ return [
             'description' =>
                 \OWA\Core\CoreAPI::t( 'The ISO 4217 code revenue is recorded and reported in, such as USD or EUR. '
                 . 'A purchase that names no currency is recorded in this one.' ),
+            // What happens to revenue in other currencies (the currency_conversion_status filter).
+            'note'     => [ \OWA\Module\Base\Classes\Currency::class, 'conversionStatus' ],
         ],
         // RETENTION (Classes\Retention). Months; not set keeps everything. Read by
         // partition-rotate, which drops whole partitions outside the window.
@@ -312,7 +302,7 @@ return [
                 . 'paths already stored keep theirs.',
         ],
         'disableAllEndpoints' => [ 'config_constant' => 'OWA_DISABLE_ALL_ENDPOINTS', 'default' => false, 'description' => 'When true, turns off every entry point: index.php, log.php, api/index.php, cli.php and install.php.' ],
-        'disabledEndpoints' => [ 'config_constant' => 'OWA_DISABLED_ENDPOINTS', 'default' => [], 'description' => 'Entry points to turn off, by their paths from the install\'s directory: index.php (the admin and reports), api/index.php (the REST API), log.php, install.php, cli.php. Empty by default.' ],
+        'disabledEndpoints' => [ 'config_constant' => 'OWA_DISABLED_ENDPOINTS', 'default' => [], 'description' => 'Entry points to turn off, by their paths from the install\'s directory: index.php (the admin and reports), api/index.php (the REST API), log.php, install.php, cli.php. A list, or a string of one or several separated by commas. Empty by default.' ],
         'enableEcommerceReporting' => [
             'default'  => false,
             'storable' => true,
@@ -334,9 +324,7 @@ return [
             'description' =>
                 \OWA\Core\CoreAPI::t( 'A comma-separated list of IP addresses whose requests are not recorded.' ),
         ],
-        'feed_subscription_param' => [ 'config_constant' => 'OWA_FEED_SUBSCRIPTION_PARAM', 'default' => 'sid', 'description' => 'The name, after the ns prefix, of the URL parameter that carries a feed subscriber id. It is removed from page URLs before they are stored. Default sid (owa_sid).' ],
         'geolocation_lookup' => [ 'default' => false, 'description' => 'Whether OWA resolves a location from each visitor\'s IP address. Turned on by the Maxmind GeoIP module when it is active.' ],
-        'geolocation_service' => [ 'default' => '', 'description' => 'Which geolocation service resolves locations. Set to maxmind by the Maxmind GeoIP module.' ],
         // Set by Update075 when it renamed goal event definitions to event names, so its
         // down() can give them back the names they had.
         // Set by Update049 when it switched off goal events it could not migrate, so its
@@ -354,26 +342,9 @@ return [
         'funnel_steps_before_079' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         'install_complete' => [ 'storable' => true, 'autoload' => true, 'internal' => true ],
         'link_template' => [ 'config_constant' => 'OWA_LINK_TEMPLATE', 'default' => '%s?%s', 'description' => 'The sprintf format OWA builds its own links with: the URL, then the query string. Default %s?%s.' ],
-        'log_named_users' => [
-            'default'  => true,
-            'storable' => true,
-            'autoload' => true,
-            // Per Profile, on its Observation Settings screen.
-            'scopes'   => [ 'install', 'profile' ],
-            'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Log Requests From Named Users' ),
-            'description' =>
-                \OWA\Core\CoreAPI::t( 'Whether requests made by a user signed in to OWA are recorded.' ),
-        ],
         // Set by Update084 when it turned log_robots into a blank spam_threshold, so its
         // down() can put the log_robots rows and the spam_threshold row back as they were.
         'log_robots_before_084' => [ 'default' => [], 'storable' => true, 'internal' => true ],
-        /*
-         * Whether user_id is stored. It gated user_name and user_email, which are
-         * custom user properties now, so it moves to the one
-         * identity field left in the release vocabulary -- see gateUserId().
-         */
-        'log_visitor_pii' => [ 'config_constant' => 'OWA_LOG_VISITOR_PII', 'default' => true, 'description' => 'Whether a visitor\'s identity is stored: the user id set with setUserId(), the user_name and user_email user properties set with setUserProperty(), and the same values sent by a 1.x tracker. Off removes them as a beacon arrives, and from events migrated from 1.x.' ],
         'logo_image_path' => [ 'config_constant' => 'OWA_LOGO_IMAGE_PATH', 'default' => 'base/i/owa-logo.svg', 'description' => 'The logo shown in the header of OWA\'s screens, as a path under public/.' ],
         'mailer-from' => [ 'config_constant' => 'OWA_MAILER_FROM', 'default' => '', 'description' => 'The address OWA\'s e-mail is sent from. Empty uses owa@ and the host of public_url, or the web server\'s host name when public_url is not set.' ],
         'mailer-fromName' => [ 'config_constant' => 'OWA_MAILER_FROM_NAME', 'default' => 'OWA Server', 'description' => 'The sender name on OWA\'s e-mail. Default OWA Server.' ],
@@ -384,29 +355,10 @@ return [
         'mailer-smtpAuth' => [ 'config_constant' => 'OWA_MAILER_SMTP_AUTH', 'default' => false, 'description' => 'Whether OWA authenticates to the SMTP server. Off by default.' ],
         'mailer-use-smtp' => [ 'config_constant' => 'OWA_MAILER_USE_SMTP', 'default' => false, 'description' => 'Whether OWA sends e-mail through an SMTP server instead of PHP\'s mail(). Off by default.' ],
         'mailer-username' => [ 'config_constant' => 'OWA_MAILER_USERNAME', 'default' => '', 'description' => 'The user name for the SMTP server, used with mailer-password.' ],
-        'maxCustomVars' => [ 'config_constant' => 'OWA_MAX_CUSTOM_VARS', 'default' => 5, 'description' => 'How many numbered custom variables (cv1, cv2 and so on) a beacon may carry. Default 5.' ],
-        'nonce_expiration_period' => [ 'config_constant' => 'OWA_NONCE_EXPIRATION_PERIOD', 'default' => 7200, 'description' => 'The length, in seconds, of the time window a form nonce is issued for. Default 7200 (2 hours).' ],
-        'notice_email' => [
-            'default'  => '',
-            'storable' => true,
-            'autoload' => true,
-            // Per Profile, on its Observation Settings screen.
-            'scopes'   => [ 'install', 'profile' ],
-            'type'     => 'text',
-            'label'    => \OWA\Core\CoreAPI::t( 'Notice E-mail Address' ),
-            'description' =>
-                \OWA\Core\CoreAPI::t( 'The e-mail address new visit announcements are sent to. Separate several with commas.' ),
-            /*
-             * Checked on save, because it is read during ingest: an address
-             * the mailer refuses is skipped there (Mailer::addAddress()), and
-             * a value like 'a@x b@y' would be found only in the error log.
-             */
-            'pattern'  => '/^$|^[^@\s,]+@[^@\s,]+\.[^@\s,]+(\s*,\s*[^@\s,]+@[^@\s,]+\.[^@\s,]+)*$/',
-            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Notice E-mail Address is an e-mail address, or several separated by commas.' ),
-        ],
-        // The wire namespace only. OWA's own admin and reporting URLs carry no
-        // prefix; RequestContainer still accepts prefixed ones.
-        'ns' => [ 'config_constant' => 'OWA_NS', 'default' => 'owa_', 'description' => 'The prefix on OWA\'s cookie names and on the URL parameters it reads from tracked pages, such as owa_source and owa_state. Default owa_. Changing it orphans every existing cookie and campaign link.' ],
+        'maxCustomVars' => [ 'config_constant' => 'OWA_MAX_CUSTOM_VARS', 'default' => 5, 'description' => 'How many numbered custom variables (cv1, cv2 and so on) a 1.x-format beacon may carry. The 2.0 tracker sends none, and rows migrated from 1.x keep all five. Default 5.' ],
+        'nonce_expiration_period' => [ 'config_constant' => 'OWA_NONCE_EXPIRATION_PERIOD', 'default' => 7200, 'type' => 'integer', 'min' => 1, 'description' => 'The length, in seconds, of the time window a form nonce is issued for. Default 7200 (2 hours); 0 or less is read as 7200.' ],
+        'login_throttle_max_failures' => [ 'config_constant' => 'OWA_LOGIN_THROTTLE_MAX_FAILURES', 'default' => \OWA\Module\Base\Classes\LoginThrottle::MAX_FAILURES, 'description' => 'How many failed sign-ins by one user name, or from one client address, within login_throttle_window refuse its further sign-ins. 0 counts and refuses nothing. Default 5.' ],
+        'login_throttle_window' => [ 'config_constant' => 'OWA_LOGIN_THROTTLE_WINDOW', 'default' => \OWA\Module\Base\Classes\LoginThrottle::WINDOW, 'description' => 'The time, in seconds, after a first failed sign-in within which the next ones are counted with it, and after the last one that sign-ins are refused. Default 900 (15 minutes).' ],
 
         /*
          * Whether the utm_ parameters are read as well as OWA's own, which win
@@ -428,8 +380,8 @@ return [
         ],
         /*
          * The URL parameter each campaign role arrives under, in place of
-         * OWA's own name for it. A role left out is ns-prefixed: owa_source,
-         * owa_medium and so on, honouring a custom `ns`.
+         * OWA's own name for it. A role left out is prefixed with CoreAPI::NS:
+         * owa_source, owa_medium and so on.
          *
          * Install, Property and Profile scoped. Read by the server, which
          * parses the tags (TrackingEventHelpers::campaignKeysFor()).
@@ -451,7 +403,6 @@ return [
                 . 'by commas, such as source=src, medium=channel. The roles are source, medium, campaign, '
                 . 'search_terms and ad; a role not named keeps its ns-prefixed name, such as owa_source.' ),
         ],
-        'owa_user_agent' => [ 'config_constant' => 'OWA_USER_AGENT', 'default' => 'Open Web Analytics Bot master', 'description' => 'The User-Agent header OWA sends on its own outbound HTTP requests.' ],
         'partition_detail_months' => [ 'config_constant' => 'OWA_PARTITION_DETAIL_MONTHS', 'default' => 36, 'description' => 'How many recent months of a partitioned table keep their fine-grained partitions before partition-rotate may merge older ones. Default 36.' ],
         'partition_max_partitions' => [ 'config_constant' => 'OWA_PARTITION_MAX_PARTITIONS', 'default' => 0, 'description' => 'The most partitions partition-rotate lets one table hold. 0 uses the built-in ceiling of 400.' ],
         'public_path' => [ 'default' => '', 'description' => 'The filesystem path of OWA\'s public/ directory. Empty uses public/ inside the OWA directory.' ],
@@ -490,7 +441,6 @@ return [
         'tracking_url'        => [ 'default' => '', 'description' => 'Where log.php is reached, ending in a slash, set by OWA_TRACKING_URL: the tracking tags and bundles send beacons there. Empty is the public URL.' ],
         // Set by each entry point (Core\RequestType: log.php tracking, cli.php cli), never stored.
         'request_type'        => [ 'default' => 'ui', 'internal' => true ],
-        'ua_regexes_dir'      => [ 'config_constant' => 'OWA_UA_REGEXES_DIR', 'description' => 'The directory ua-update-definitions writes refreshed user-agent patterns to, and OWA reads them from. Empty uses owa-data/conf/ua-parser/. Used only when nobody but the owner of OWA\'s files can write it.' ],
 
         /*
          * The tracking intake, OWA_QUEUE_TRACKING_EVENTS.
@@ -515,11 +465,29 @@ return [
         'hello_settings_before_091' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         // Set by Update093: the names of the autoload indexes it dropped, for its down().
         'autoload_indexes_before_093' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update100: the rows of the removed ns setting it deleted, for its down().
+        'retired_settings_before_100' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update098: the rows of the removed privacy and announcement settings it deleted, for its down().
+        'retired_settings_before_098' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update101: the rows of the removed settings it deleted, for its down().
+        'retired_settings_before_101' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update102: the auto_update_level rows of patch it changed to minor, for its down().
+        'retired_settings_before_102' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update104: the rows of the removed tracker_url_fragments setting it deleted, for its down().
+        'retired_settings_before_104' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update106: the SHA-256 of the OWA_SECRET lines it added to owa-config.php, for its down().
+        'owa_secret_before_106' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update108: the geolocation_service rows it deleted, for its down().
+        'retired_settings_before_108' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update109: where it wrote a filter as parts in users' versions of shipped reports, for its down().
+        'filters_as_text_before_109' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update110: each application password's scope, by lookup id, for its down().
+        'app_password_scope_before_110' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // Set by Update111: saved definitions whose text its down() could not work out, for its down().
+        'query_text_before_111' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         'reserved_words' => [ 'config_constant' => 'OWA_RESERVED_WORDS', 'default' => [ 'do' => 'action' ], 'description' => 'Request parameters read under another name, as name => alias. By default a parameter named action is read as do.' ],
         'scheduled_jobs' => [ 'default' => [], 'description' => 'Changes to the scheduled jobs, keyed by job name: a different schedule or params, a job turned off, or a job of your own.' ],
-        'server_role' => [ 'default' => 'full', 'description' => 'What this server does, set by OWA_SERVER_ROLE: full (everything; the default), collector (receives beacons and queues them, with no database), worker (the CLI and the scheduler), console (the admin and report screens) or api (the REST API). A comma list combines roles, such as console,api.' ],
-        // Set by the 1.x OWA_USE_STATIC_CONFIG_ONLY: stored settings are not read at boot.
-        'skip_stored_settings' => [ 'default' => false, 'internal' => true ],
+        'server_role' => [ 'default' => 'full', 'description' => 'What this server does, set by OWA_SERVER_ROLE: full (everything, and the only role that runs the scheduler; the default), collector (receives beacons and queues them, with no database) or api (the REST API). A comma list combines roles, such as collector,api.' ],
         'session_length' => [ 'config_constant' => 'OWA_SESSION_LENGTH', 'default' => 1800, 'description' => 'How long a visitor can be inactive before their next event starts a new session, in seconds. Default 1800 (30 minutes).' ],
         /*
          * SPAM DETECTION (Classes\Spam). Every beacon is scored; one whose score
@@ -578,7 +546,7 @@ return [
                 . 'recorded after it, and reports spanning the change mix the two. A day '
                 . 'boundary can move by up to 21 hours.' ),
         ],
-        'ua-regexes' => [ 'config_constant' => 'OWA_UA_REGEXES', 'default' => '', 'description' => 'The path of a user-agent regexes.php file to parse user agents with. Empty uses the one in ua_regexes_dir if present, otherwise the bundled one.' ],
+        'ua-regexes' => [ 'config_constant' => 'OWA_UA_REGEXES', 'default' => '', 'description' => 'The path of a user-agent regexes.php file to parse user agents with. Empty uses owa-data/conf/ua-parser/regexes.php if present, otherwise the patterns that ship with this release.' ],
         /*
          * THE TRACKING TAG. What a Profile's tracking bundle does,
          * baked in at publish as the tracker's own options and commands -- the
@@ -620,7 +588,7 @@ return [
             'scopes'   => [ 'install', 'property', 'profile' ],
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Track Scroll Depth' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Sends one event per page view the visitor scrolls, at the deepest scroll threshold reached.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Sends an event when the visitor scrolls a page, at the deepest scroll threshold reached, and another if they return to the page and scroll further.' ),
         ],
         'tracker_site_search' => [
             'default'  => \OWA\Module\Base\Classes\TrackerDefaults::starts( 'trackSiteSearch' ),
@@ -645,14 +613,6 @@ return [
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Track Route Changes' ),
             'description' => \OWA\Core\CoreAPI::t( 'For single-page applications: sends a page view when the URL changes without a page load.' ),
-        ],
-        'tracker_url_fragments' => [
-            'default'  => false,
-            'storable' => true,
-            'scopes'   => [ 'install', 'property', 'profile' ],
-            'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Keep URL Fragments' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Keeps the part of a URL after # in page locations, for sites whose pages are told apart by it.' ),
         ],
         'tracker_scroll_thresholds' => [
             'default'  => \OWA\Module\Base\Classes\TrackerDefaults::text( 'scrollThresholds' ),
@@ -741,6 +701,5 @@ return [
         // tables gone there is nothing to revert to.
         'v1_tables_dropped' => [ 'default' => false, 'storable' => true, 'internal' => true ],
         'user_id_illegal_chars' => [ 'config_constant' => 'OWA_USER_ID_ILLEGAL_CHARS', 'default' => [ ' ', ';', '\'', '"', '|', ')', '(' ], 'description' => 'Characters a user name may not contain.' ],
-        'wiki_url' => [ 'config_constant' => 'OWA_WIKI_URL', 'default' => 'https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki', 'description' => 'The base URL of the documentation OWA\'s screens link to.' ],
     ],
 ];

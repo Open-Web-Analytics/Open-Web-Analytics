@@ -54,11 +54,6 @@ class AppPassword extends \OWA\Core\Entity {
         $hash->setNotNull();
         $this->setProperty( $hash );
 
-        // read | full
-        $scope = new \OWA\Module\Base\Classes\DbColumn( 'scope', OWA_DTD_VARCHAR16 );
-        $scope->setNotNull();
-        $this->setProperty( $scope );
-
         foreach ( [ 'created_at', 'last_used_at' ] as $name ) {
             $this->setProperty( new \OWA\Module\Base\Classes\DbColumn( $name, OWA_DTD_INT ) );
         }

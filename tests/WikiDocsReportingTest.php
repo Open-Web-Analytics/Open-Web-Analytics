@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * The generated sections of the Reports and Metrics and Dimensions pages list
  * every entry of the code they are read from: the predefined periods, the
  * metric sets, the row actions, the custom report widget types, the
- * capabilities and the constraint operators.
+ * capabilities and the filter operators.
  *
  * Each section runs in its own process, as the publish workflow runs it: the
  * generator loads every shipped module, which must not leak into the tests
@@ -56,6 +56,19 @@ final class WikiDocsReportingTest extends TestCase
         }
     }
 
+    public function testTheUserVariantListsEveryPeriodWithoutItsValue(): void
+    {
+        $md = self::section( 'report-periods-user' );
+
+        $this->assertStringStartsWith( "| Predefined period | Covers |\n", $md );
+
+        foreach ( ( new TimePeriod() )->getPeriodLabels() as $period => $p ) {
+
+            $this->assertStringContainsString( "| {$p['label']} | {$p['covers']} |", $md );
+            $this->assertStringNotContainsString( "`$period`", $md );
+        }
+    }
+
     /**
      * The date picker has no list of periods of its own: it is handed the
      * server's (ReportController::periodPickerConfig), so it cannot offer one
@@ -95,7 +108,15 @@ final class WikiDocsReportingTest extends TestCase
             $this->assertMatchesRegularExpression(
                 '/^\| \*\*' . preg_quote( $set['label'], '/' ) . '\*\* \| ' . preg_quote( MetricSets::SHOWN_WHEN[ $key ], '/' ) . ' \| /m',
                 $md, "metric set $key is not on the page" );
+
+            $this->assertStringNotContainsString( '`', MetricSets::SHOWN_WHEN[ $key ], "metric set $key names a key, not what the screens show" );
         }
+
+        $label = \OWA\Core\Module::settingsRegistry()['fields']['base|enableEcommerceReporting']['label'] ?? '';
+
+        $this->assertNotSame( '', $label );
+        $this->assertStringContainsString( '**' . $label . '**', MetricSets::SHOWN_WHEN['ecommerce'],
+            'the Ecommerce tab is named by the setting\'s label' );
 
         $this->assertStringContainsString( 'Goal Events', $md, 'metrics are shown by label' );
     }
@@ -125,7 +146,16 @@ final class WikiDocsReportingTest extends TestCase
 
             foreach ( (array) ( $d['widgets'] ?? [] ) as $widget ) {
 
+                $first = (string) ( ( (array) ( $widget['query']['dimensions'] ?? [] ) )[0] ?? '' );
+
                 foreach ( (array) ( $widget['rowActions'] ?? [] ) as $name ) {
+
+                    // A card is never regrouped, so an action needing another first dimension is not offered on it.
+                    $needs = ConfiguredReport::rowActions()[ $name ]['first'] ?? '';
+
+                    if ( ( $widget['type'] ?? '' ) === 'grid-card' && $needs !== '' && $needs !== $first ) {
+                        continue;
+                    }
 
                     $named++;
                     $this->assertMatchesRegularExpression(
@@ -138,6 +168,19 @@ final class WikiDocsReportingTest extends TestCase
         $this->assertGreaterThan( 0, $named, 'no shipped widget names a row action: the check is vacuous' );
     }
 
+    /** The Pages card on Content Overview groups by pagePath, so it never offers the pagePathPlusQuery heatmap. */
+    public function testACardIsNotListedForAnActionItsDimensionNeverOffers(): void
+    {
+        $md = self::section( 'report-row-actions' );
+
+        $this->assertSame( 1, preg_match( '/^\| \*\*Heatmap\*\* \(`heatmap`\) \|.*$/m', $md, $heatmap ) );
+        $this->assertStringNotContainsString( '**Content Overview**', $heatmap[0] );
+        $this->assertStringContainsString( '**Pages**', $heatmap[0] );
+
+        $this->assertSame( 1, preg_match( '/^\| \*\*Heatmap\*\* \(`pathHeatmap`\) \|.*$/m', $md, $path ) );
+        $this->assertStringContainsString( '**Content Overview**: the **Pages** card', $path[0] );
+    }
+
     public function testEveryWidgetTypeIsListedWithItsLimits(): void
     {
         $md = self::section( 'report-widgets' );
@@ -148,7 +191,8 @@ final class WikiDocsReportingTest extends TestCase
         foreach ( CustomReports::WIDGET_TYPES as $type => $label ) {
 
             $this->assertStringContainsString(
-                "| **$label** (`$type`) | " . CustomReports::WIDGET_TYPE_HINTS[ $type ] . ' | ', $md );
+                "| **$label** | " . CustomReports::WIDGET_TYPE_HINTS[ $type ] . ' | ', $md );
+            $this->assertStringNotContainsString( "`$type`", $md, "the end-user table names the $type type id" );
         }
 
         $this->assertStringContainsString( 'up to ' . CustomReports::MAX_WIDGETS . ' widgets', $md );
@@ -200,20 +244,21 @@ final class WikiDocsReportingTest extends TestCase
         }
     }
 
-    public function testEveryConstraintOperatorIsListedWithItsMeaning(): void
+    public function testEveryFilterOperatorIsListedWithItsMeaning(): void
     {
-        $md = self::section( 'constraint-operators' );
+        $md = self::section( 'filter-operators' );
 
-        $this->assertSame( array_keys( ResultSetManager::CONSTRAINT_OPERATORS ),
-            ( new ResultSetManager() )->constraint_operators,
-            'the operators a constraint is parsed with are the ones the page lists' );
+        $this->assertSame( array_keys( ResultSetManager::FILTER_OPERATORS ),
+            ( new ResultSetManager() )->filter_operators,
+            'the operators a filter part may name are the ones the page lists' );
 
-        foreach ( ResultSetManager::CONSTRAINT_OPERATORS as $operator => $meaning ) {
+        foreach ( ResultSetManager::FILTER_OPERATORS as $operator => $meaning ) {
             $this->assertStringContainsString( "| `$operator` | $meaning |", $md );
         }
 
-        foreach ( ConfiguredReport::EMPTY_TESTS as $name => $form ) {
-            $this->assertMatchesRegularExpression( '/^\| `' . preg_quote( $form, '/' ) . '` \|.*`' . $name . '`/m', $md );
+        foreach ( \OWA\Module\Base\Classes\FilterParts::EMPTY_TESTS as $name => $form ) {
+            $op = substr( $form, 0, - strlen( ResultSetManager::NOT_SET_LABEL ) );
+            $this->assertMatchesRegularExpression( '/^\| `' . $name . '` \|.*`' . preg_quote( $op, '/' ) . '` with the value `\(not set\)`/m', $md );
         }
     }
 }

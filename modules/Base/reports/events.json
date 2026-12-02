@@ -1,7 +1,7 @@
 {
     "title": "Events",
     "description": "Every event recorded on the Property by name, with its count and the sessions and users that raised it.",
-    "metrics": "eventCount,sessions,totalUsers",
+    "metrics": [ "eventCount", "sessions", "totalUsers" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,9 +9,9 @@
             "container": "trend-chart",
             "chartMetric": "eventCount",
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "eventCount"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "eventCount" ]
             }
         },
         {
@@ -20,9 +20,9 @@
             "container": "event-names",
             "title": "Event Names",
             "query": {
-                "metrics": "eventCount,sessions,totalUsers",
-                "dimensions": "eventName",
-                "sort": "eventCount-"
+                "metrics": [ "eventCount", "sessions", "totalUsers" ],
+                "dimensions": [ "eventName" ],
+                "sort": [ { "name": "eventCount", "descending": true } ]
             }
         }
     ]

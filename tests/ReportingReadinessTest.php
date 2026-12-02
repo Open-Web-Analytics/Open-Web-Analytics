@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 use OWA\Module\Base\Classes\Cube\Status;
@@ -39,7 +40,7 @@ final class ReportingReadinessTest extends TestCase
             $property->setProperties([
                 'id'            => $property_id,
                 'name'          => 'Readiness fixture',
-                'domain'        => 'example.test',
+                'domain'        => owa_test_property_domain($property_id),
                 'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
                 'creation_date' => time(),
             ]);
@@ -108,10 +109,9 @@ final class ReportingReadinessTest extends TestCase
         }
 
         foreach ([self::READY_PROPERTY, self::WAITING_PROPERTY] as $property_id) {
-            $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-                \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), $property_id));
+            owa_test_remove_property($property_id);
 
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor($property_id), $suffix));
             }
         }
@@ -188,7 +188,7 @@ final class ReportingReadinessTest extends TestCase
 
             $this->assertTrue(Cubes::exists(self::WAITING_PROPERTY), 'and the next request sees the cube');
         } finally {
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s%s',
                     Cubes::tableFor(self::WAITING_PROPERTY), $suffix));
             }
@@ -211,8 +211,7 @@ final class ReportingReadinessTest extends TestCase
 
         foreach ([\OWA\Module\Base\Controller\CustomReportEdit::class,
                   \OWA\Module\Base\Controller\VisualizationEdit::class,
-                  \OWA\Module\Base\Controller\CustomReports::class,
-                  \OWA\Module\Base\Controller\ReportsRest::class] as $class) {
+                  \OWA\Module\Base\Controller\CustomReports::class] as $class) {
             $this->assertFalse($reads($class), "$class works without a cube");
         }
     }
@@ -237,10 +236,10 @@ final class ReportingReadinessTest extends TestCase
     }
 
     /**
-     * NOTHING QUERIES A CUBE THAT DOES NOT EXIST: neither the REST route nor
+     * NOTHING QUERIES A CUBE THAT DOES NOT EXIST: neither a report query nor
      * ResultSetManager sends a statement at the missing table, and both say why.
      */
-    public function testNeitherTheRestRouteNorTheQueryLayerQueriesAMissingCube(): void
+    public function testNeitherAReportQueryNorTheQueryLayerQueriesAMissingCube(): void
     {
         $this->requireDatabase();
         Cubes::forgetExistence();
@@ -248,13 +247,11 @@ final class ReportingReadinessTest extends TestCase
         $db     = \OWA\Core\CoreAPI::dbSingleton();
         $before = $db->lastQueryError();
 
-        // Records whether the route built a result set at all: answering "not
+        // Records whether the query built a result set at all: answering "not
         // ready" must come BEFORE one is built, not from the query layer's
-        // backstop one step later.
-        $spy = get_class(new class([]) extends \OWA\Module\Base\Controller\ReportsRest {
+        // backstop one step later. Every report route runs this query.
+        $spy = get_class(new class([]) extends \OWA\Module\Base\Classes\ReportQueryRunner {
             public static $built = 0;
-
-            public function __construct($params) {}
 
             function getResultSet() {
                 self::$built++;
@@ -263,20 +260,16 @@ final class ReportingReadinessTest extends TestCase
             }
         });
 
-        $class = new ReflectionClass($spy);
-        $rest  = $class->newInstanceWithoutConstructor();
-        $p     = new ReflectionProperty(\OWA\Core\Controller::class, 'params');
-        $p->setValue($rest, ['siteId' => self::WAITING_SITE, 'metrics' => 'sessions', 'dimensions' => 'date']);
+        $response = (new $spy(['siteId' => self::WAITING_SITE, 'metrics' => [ 'sessions' ], 'dimensions' => [ 'date' ]]))->run();
 
-        $rest->action();
-
-        $this->assertSame(0, $spy::$built, 'the REST route answered before building a result set');
-        $this->assertNotEmpty($rest->data['response']->notReady, 'the REST route answers "not ready"');
-        $this->assertSame([], (array) $rest->data['response']->resultsRows);
+        $this->assertSame(0, $spy::$built, 'the query answered before building a result set');
+        $this->assertNotEmpty($response->notReady, 'the query answers "not ready"');
+        $this->assertSame([], (array) $response->resultsRows);
+        $this->assertSame(409, \OWA\Module\Base\Classes\ReportQueryRunner::statusOf($response));
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
-        $rsm->metrics = $rsm->metricsStringToArray('sessions,pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray('date'));
+        $rsm->setMetrics( [ 'sessions', 'pageViews' ] );
+        $rsm->setDimensions( [ 'date' ] );
         $rsm->setSiteId(self::WAITING_SITE);
         $rsm->setTimePeriod('last_seven_days');
 

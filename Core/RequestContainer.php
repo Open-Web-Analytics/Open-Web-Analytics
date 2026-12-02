@@ -64,6 +64,29 @@ class RequestContainer {
     /** @var string|null null on a CLI request */
     public $current_url;
 
+    /** The largest JSON request body read, in bytes. */
+    const JSON_BODY_MAX_BYTES = 1048576;
+
+    /** The methods whose body is read. */
+    const BODY_METHODS = [ 'POST', 'PUT', 'PATCH', 'DELETE' ];
+
+    /** jsonBodyProblem(): the body is not JSON. */
+    const BODY_MALFORMED = 'malformed';
+
+    /** jsonBodyProblem(): the body is JSON, but not an object. */
+    const BODY_NOT_OBJECT = 'not_object';
+
+    /** jsonBodyProblem(): the body is longer than JSON_BODY_MAX_BYTES. */
+    const BODY_TOO_LARGE = 'too_large';
+
+    /**
+     * Why a JSON body was not read: a BODY_ constant. Null when it was read,
+     * or when the request has none.
+     *
+     * @var string|null
+     */
+    protected $json_body_problem = null;
+
     /**
      * Constructor
      *
@@ -131,7 +154,7 @@ class RequestContainer {
         }
 
         // populate owa_cookie container with just the cookies that have the owa namespace.
-        $this->owa_cookies = \OWA\Core\Lib::stripParams( $this->cookies, \OWA\Core\CoreAPI::getSetting('base', 'ns') );
+        $this->owa_cookies = \OWA\Core\Lib::stripParams( $this->cookies, \OWA\Core\CoreAPI::NS );
 
 
         // session
@@ -145,7 +168,7 @@ class RequestContainer {
         $this->state = new \OWA\Module\Base\Classes\State();
         // merges session
         if (!empty($this->session)) {
-            $this->state->addStores(\OWA\Core\Lib::stripParams($this->session, \OWA\Core\CoreAPI::getSetting('base', 'ns')));
+            $this->state->addStores(\OWA\Core\Lib::stripParams($this->session, \OWA\Core\CoreAPI::NS));
         }
 
         // merges cookies
@@ -157,14 +180,19 @@ class RequestContainer {
         // create request params and type
         $params = [];
         if ( array_key_exists('REQUEST_METHOD', $_SERVER) ) {
-                
+
                 $this->request_type = $_SERVER['REQUEST_METHOD'];
-                
-            if ( $_SERVER['REQUEST_METHOD'] === 'PUT' || $_SERVER['REQUEST_METHOD'] === 'DELETE' ) {
-            
-                parse_str( trim(file_get_contents("php://input") ), $post_vars );
+
+            if ( in_array( $_SERVER['REQUEST_METHOD'], self::BODY_METHODS, true ) && $this->getMediaType() === 'application/json' ) {
+
+                // The body's values win over the query string's, as a form's do.
+                $params = array_merge( $_GET, $this->readJsonBody() );
+
+            } else if ( in_array( $_SERVER['REQUEST_METHOD'], [ 'PUT', 'PATCH', 'DELETE' ], true ) ) {
+
+                parse_str( trim( $this->readBody( -1 ) ), $post_vars );
                 $params = array_merge( $_GET, $post_vars);
-                
+
             } else if ( $_SERVER['REQUEST_METHOD'] === 'GET' || $_SERVER['REQUEST_METHOD'] === 'HEAD' ) {
 
                 // HEAD is a GET without the body.
@@ -222,8 +250,7 @@ class RequestContainer {
             }
         }
 
-        // get namespace
-        $ns = \OWA\Core\CoreAPI::getSetting('base', 'ns');
+        $ns = \OWA\Core\CoreAPI::NS;
 
         // strip action and do params of nasty include exploits.
         //
@@ -264,7 +291,7 @@ class RequestContainer {
          * supported. Cookies and the session are still read prefixed-only
          * (stripParams()).
          */
-        $ns_len = strlen( (string) $ns );
+        $ns_len = strlen( $ns );
 
         $from_ns      = [];
 
@@ -274,7 +301,7 @@ class RequestContainer {
 
             $n = (string) $n;
 
-            if ( $ns && strpos( $n, $ns ) === 0 ) {
+            if ( strpos( $n, $ns ) === 0 ) {
 
                 $name = substr( $n, $ns_len );
 
@@ -301,6 +328,146 @@ class RequestContainer {
 
         // translate certain request variables that are reserved in javascript
         $this->owa_params = \OWA\Core\Lib::rekeyArray($this->owa_params, array_flip(\OWA\Core\CoreAPI::getSetting('base', 'reserved_words')));
+    }
+
+    /**
+     * The request's Content-Type without its parameters, in lower case: ''
+     * when it has none.
+     *
+     * @return string
+     */
+    public function getMediaType() {
+
+        $type = (string) ( $this->getServerParam( 'CONTENT_TYPE' ) ?: $this->getServerParam( 'HTTP_CONTENT_TYPE' ) );
+
+        return strtolower( trim( explode( ';', $type )[0] ) );
+    }
+
+    /**
+     * Why the JSON body was not read (BODY_MALFORMED, BODY_NOT_OBJECT,
+     * BODY_TOO_LARGE); null when it was, or when there is none. Its params
+     * are then the query string's alone. Controller\Rest\V2 and
+     * Controller\Ajax refuse such a request (JsonEnvelope).
+     *
+     * @return string|null
+     */
+    public function jsonBodyProblem() {
+
+        return $this->json_body_problem;
+    }
+
+    /**
+     * The request body: at most $max bytes and one more, so a longer body can
+     * be told from one exactly $max long. -1 reads it all.
+     *
+     * @param  int $max
+     * @return string
+     */
+    protected function readBody( $max ) {
+
+        $body = $max < 0
+            ? file_get_contents( 'php://input' )
+            : file_get_contents( 'php://input', false, null, 0, $max + 1 );
+
+        return is_string( $body ) ? $body : '';
+    }
+
+    /**
+     * The params of a JSON body, as decodeJsonBody() gives them. A body that
+     * is refused gives none, and jsonBodyProblem() says why.
+     *
+     * @return array<mixed>
+     */
+    protected function readJsonBody() {
+
+        $length = $this->getServerParam( 'CONTENT_LENGTH' );
+
+        if ( is_numeric( $length ) && (int) $length > self::JSON_BODY_MAX_BYTES ) {
+
+            $this->json_body_problem = self::BODY_TOO_LARGE;
+
+            return [];
+        }
+
+        $decoded = self::decodeJsonBody( $this->readBody( self::JSON_BODY_MAX_BYTES ) );
+
+        $this->json_body_problem = $decoded['problem'];
+
+        return $decoded['params'];
+    }
+
+    /**
+     * A JSON request body as request params.
+     *
+     * The body is an object; an empty body is one with no members. Its
+     * values arrive as a form's would, so a controller reads the same values
+     * from either: a string as it is, a number as its digits, true as '1'
+     * and false as '0'. A null member is not given. An array or an object is
+     * an array of such values.
+     *
+     * @param  string $raw
+     * @return array{params: array<mixed>, problem: string|null} problem is a BODY_ constant
+     */
+    public static function decodeJsonBody( $raw ) {
+
+        $raw = (string) $raw;
+
+        if ( strlen( $raw ) > self::JSON_BODY_MAX_BYTES ) {
+
+            return [ 'params' => [], 'problem' => self::BODY_TOO_LARGE ];
+        }
+
+        if ( trim( $raw ) === '' ) {
+
+            return [ 'params' => [], 'problem' => null ];
+        }
+
+        $decoded = json_decode( $raw, true, 64, JSON_BIGINT_AS_STRING );
+
+        if ( json_last_error() !== JSON_ERROR_NONE ) {
+
+            return [ 'params' => [], 'problem' => self::BODY_MALFORMED ];
+        }
+
+        // [] and {} both decode to an empty array; only an object starts with {.
+        if ( ! is_array( $decoded ) || ltrim( $raw )[0] !== '{' ) {
+
+            return [ 'params' => [], 'problem' => self::BODY_NOT_OBJECT ];
+        }
+
+        return [ 'params' => self::formValues( $decoded ), 'problem' => null ];
+    }
+
+    /**
+     * @param  array<mixed> $values decoded JSON
+     * @return array<mixed>
+     */
+    private static function formValues( array $values ) {
+
+        $out = [];
+
+        foreach ( $values as $k => $v ) {
+
+            if ( $v === null ) {
+
+                continue;
+            }
+
+            if ( is_array( $v ) ) {
+
+                $out[ $k ] = self::formValues( $v );
+
+            } elseif ( is_bool( $v ) ) {
+
+                $out[ $k ] = $v ? '1' : '0';
+
+            } else {
+
+                $out[ $k ] = (string) $v;
+            }
+        }
+
+        return $out;
     }
 
     /**

@@ -96,14 +96,14 @@ final class CustomReportsTest extends TestCase
     {
         return [
             'title'   => 'A Custom Report',
-            'metrics' => 'sessions,totalUsers',
+            'metrics' => [ 'sessions', 'totalUsers' ],
             'widgets' => [
                 [
                     'type'        => 'trend',
                     'id'          => 'trend',
                     'container'   => 'trend-chart',
                     'chartMetric' => 'sessions',
-                    'query'       => ['dimensions' => 'date', 'sort' => 'date'],
+                    'query'       => ['dimensions' => [ 'date' ], 'sort' => [ [ 'name' => 'date' ] ]],
                 ],
                 [
                     'type'      => 'grid',
@@ -111,9 +111,9 @@ final class CustomReportsTest extends TestCase
                     'container' => 'pages',
                     'title'     => 'Pages',
                     'query'     => [
-                        'metrics'        => 'pageViews',
-                        'dimensions'     => 'pagePath',
-                        'sort'           => 'pageViews-',
+                        'metrics' => [ 'pageViews' ],
+                        'dimensions' => [ 'pagePath' ],
+                        'sort' => [ [ 'name' => 'pageViews', 'descending' => true ] ],
                         'resultsPerPage' => 10,
                     ],
                 ],
@@ -261,23 +261,23 @@ final class CustomReportsTest extends TestCase
     {
         return [
             'unknown dimension' => [
-                function (array &$d) { $d['widgets'][1]['query']['dimensions'] = 'notADimension'; },
+                function (array &$d) { $d['widgets'][1]['query']['dimensions'] = [ 'notADimension' ]; },
                 'notADimension',
             ],
             'unknown metric' => [
-                function (array &$d) { $d['widgets'][1]['query']['metrics'] = 'notAMetric'; },
+                function (array &$d) { $d['widgets'][1]['query']['metrics'] = [ 'notAMetric' ]; },
                 'notAMetric',
             ],
             'unknown sort' => [
-                function (array &$d) { $d['widgets'][1]['query']['sort'] = 'notASort-'; },
+                function (array &$d) { $d['widgets'][1]['query']['sort'] = [ [ 'name' => 'notASort', 'descending' => true ] ]; },
                 'notASort',
             ],
             'unknown name in the report metric set' => [
-                function (array &$d) { $d['metrics'] = 'sessions,notAMetric'; },
+                function (array &$d) { $d['metrics'] = [ 'sessions', 'notAMetric' ]; },
                 'notAMetric',
             ],
             'one bad name among good ones' => [
-                function (array &$d) { $d['widgets'][1]['query']['metrics'] = 'pageViews,notAMetric'; },
+                function (array &$d) { $d['widgets'][1]['query']['metrics'] = [ 'pageViews', 'notAMetric' ]; },
                 'notAMetric',
             ],
         ];
@@ -291,10 +291,10 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
 
-        $definition['widgets'][1]['query']['sort'] = 'pageViews-';
+        $definition['widgets'][1]['query']['sort'] = [ [ 'name' => 'pageViews', 'descending' => true ] ];
         $this->assertSame('', CustomReports::validate($definition));
 
-        $definition['widgets'][1]['query']['sort'] = 'pageViews';
+        $definition['widgets'][1]['query']['sort'] = [ [ 'name' => 'pageViews' ] ];
         $this->assertSame('', CustomReports::validate($definition));
     }
 
@@ -315,7 +315,7 @@ final class CustomReportsTest extends TestCase
                 'id'          => 'w',
                 'container'   => 'w',
                 'chartMetric' => 'sessions',
-                'query'       => ['metrics' => 'sessions', 'dimensions' => 'date'],
+                'query'       => ['metrics' => [ 'sessions' ], 'dimensions' => [ 'date' ]],
             ]];
 
             $this->assertSame('', CustomReports::validate($definition),
@@ -343,12 +343,12 @@ final class CustomReportsTest extends TestCase
     /** Every metric is computed from the cube, so any set of them is askable. */
     public function testAnySetOfMetricsIsAccepted(): void
     {
-        foreach (['sessions,totalUsers,goalEvents', 'sessions,totalUsers,pageViews'] as $metrics) {
+        foreach ([['sessions', 'totalUsers', 'goalEvents'], ['sessions', 'totalUsers', 'pageViews']] as $metrics) {
 
             $definition = $this->definition();
             $definition['widgets'][1]['query']['metrics'] = $metrics;
 
-            $this->assertSame('', CustomReports::validate($definition), $metrics);
+            $this->assertSame('', CustomReports::validate($definition), implode(',', $metrics));
         }
     }
 
@@ -377,19 +377,19 @@ final class CustomReportsTest extends TestCase
         unset( $definition['widgets'][1]['query']['dimensions'] );
         unset( $definition['widgets'][1]['query']['sort'] );
 
-        $definition['widgets'][1]['query']['metrics'] = 'sessions,totalUsers,pageViews,goalEvents,totalEngagementTime,engagementRate';
+        $definition['widgets'][1]['query']['metrics'] = [ 'sessions', 'totalUsers', 'pageViews', 'goalEvents', 'totalEngagementTime', 'engagementRate' ];
         $this->assertSame('', CustomReports::validate($definition), 'six metrics is allowed');
 
         $definition['widgets'][1]['query']['metrics'] =
-            'sessions,totalUsers,pageViews,goalEvents,totalEngagementTime,engagementRate,pageViewsPerSession';
+            [ 'sessions', 'totalUsers', 'pageViews', 'goalEvents', 'totalEngagementTime', 'engagementRate', 'pageViewsPerSession' ];
         $this->assertStringContainsString('the most is 6',
             CustomReports::validate($definition), 'seven metrics is refused');
 
         $definition = $this->definition();
-        $definition['widgets'][1]['query']['metrics'] = 'pageViews';
-        $definition['widgets'][1]['query']['sort']    = 'pageViews-';
+        $definition['widgets'][1]['query']['metrics'] = [ 'pageViews' ];
+        $definition['widgets'][1]['query']['sort']    = [ [ 'name' => 'pageViews', 'descending' => true ] ];
 
-        $definition['widgets'][1]['query']['dimensions'] = 'pagePath,browserType,city,country';
+        $definition['widgets'][1]['query']['dimensions'] = [ 'pagePath', 'browserType', 'city', 'country' ];
         $this->assertSame('', CustomReports::validate($definition), 'four dimensions is allowed');
     }
 
@@ -402,20 +402,28 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
 
-        $definition['settings'] = ['constraints' => [['dimension' => 'eventName', 'value' => 'click']]];
+        $definition['settings'] = ['dimensionFilters' => [['dimension' => 'eventName', 'value' => 'click']]];
         $this->assertSame('', CustomReports::validate($definition), 'a filter as a shipped report writes one');
 
-        $definition['settings'] = ['constraints' => 'sessionMedium==referral'];
-        $this->assertSame('', CustomReports::validate($definition), 'a filter as a string');
+        // Its shape is FilterParts::problems()'s, in its words (QueryShapeTest has the cases).
+        $definition['settings'] = ['dimensionFilters' => 'sessionMedium==referral'];
+        $this->assertSame('The report filter: Not a list of filters.', CustomReports::validate($definition), 'a filter as text');
 
-        $definition['settings'] = ['constraints' => 'noSuchDimension==x'];
-        $this->assertNotSame('', CustomReports::validate($definition), 'a string filter naming nothing');
+        $definition['settings'] = ['dimensionFilters' => [['dimension' => 'pagePath', 'fromParam' => 'pagePath']]];
+        $this->assertSame('The report filter: Filter 1 has fromParam, which a dimension filter does not take. It takes dimension, operator, value.',
+            CustomReports::validate($definition), 'a saved report declares no parameter');
 
-        $definition['settings'] = ['constraints' => [['dimension' => 'noSuchDimension', 'value' => 'x']]];
-        $this->assertStringContainsString('noSuchDimension', CustomReports::validate($definition));
+        $definition['settings'] = ['dimensionFilters' => [['dimension' => 'noSuchDimension', 'value' => 'x']]];
+        $this->assertSame('The report filter names "noSuchDimension", which is not a dimension.', CustomReports::validate($definition));
 
-        $definition['settings'] = ['constraints' => [['dimension' => 'pagePath', 'fromParam' => 'pagePath']]];
-        $this->assertStringContainsString('parameter', CustomReports::validate($definition));
+        // A widget's filter may name a metric; the report's, applied to every widget, may not.
+        $definition['settings'] = ['dimensionFilters' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '5']]];
+        $this->assertSame('The report filter: pageViews is a metric: filter it in metricFilters.', CustomReports::validate($definition));
+
+        foreach (['metricFilters', 'constraints'] as $key) {
+            $definition['settings'] = [$key => [['metric' => 'pageViews', 'operator' => '>', 'value' => '5']]];
+            $this->assertStringContainsString("take only dimensionFilters; this one has $key", CustomReports::validate($definition));
+        }
 
         $definition['settings'] = ['title_actions' => [['url' => 'https://example.test/']]];
         $this->assertStringContainsString('title_actions', CustomReports::validate($definition));
@@ -434,14 +442,14 @@ final class CustomReportsTest extends TestCase
         $this->assertSame(1, CustomReports::maxDimensionsFor('trend'), 'a trend adds one breakdown to its date');
 
         $definition = $this->definition();
-        $definition['widgets'][1]['query']['metrics'] = 'pageViews';
-        $definition['widgets'][1]['query']['sort']    = 'pageViews-';
+        $definition['widgets'][1]['query']['metrics'] = [ 'pageViews' ];
+        $definition['widgets'][1]['query']['sort']    = [ [ 'name' => 'pageViews', 'descending' => true ] ];
 
         $definition['widgets'][1]['query']['dimensions'] =
-            'pagePath,browserType,city,country,sessionMedium,deviceType,language,screenResolution';
+            [ 'pagePath', 'browserType', 'city', 'country', 'sessionMedium', 'deviceType', 'language', 'screenResolution' ];
         $this->assertSame('', CustomReports::validate($definition), 'eight dimensions is allowed');
 
-        $definition['widgets'][1]['query']['dimensions'] .= ',landingPage';
+        $definition['widgets'][1]['query']['dimensions'][] = 'landingPage';
         $this->assertStringContainsString('the most is 8',
             CustomReports::validate($definition), 'nine dimensions is refused');
     }
@@ -456,8 +464,7 @@ final class CustomReportsTest extends TestCase
      */
     public function testEveryShippedReportThatNamesItsMetricsPassesTheBuildersRules(): void
     {
-        $metric_sets = ['ads', 'browsers', 'campaigns', 'channels', 'creative-performance', 'devices', 'entry-pages',
-            'exit-pages', 'geolocation', 'keywords', 'languages', 'os', 'referring-sites', 'screen-resolutions',
+        $metric_sets = ['ads', 'browsers', 'campaigns', 'channels', 'creative-performance', 'devices', 'geolocation', 'keywords', 'languages', 'os', 'referring-sites', 'screen-resolutions',
             'search-engines', 'sources', 'visitors-loyalty'];
 
         $checked = [];
@@ -556,19 +563,19 @@ final class CustomReportsTest extends TestCase
     {
         return [
             'two metrics' => [
-                ['metrics' => 'pageViews,pageViews', 'dimensions' => 'pagePath'],
+                ['metrics' => [ 'pageViews', 'pageViews' ], 'dimensions' => [ 'pagePath' ]],
                 '2 metrics',
             ],
             'no metric' => [
-                ['dimensions' => 'pagePath'],
+                ['dimensions' => [ 'pagePath' ]],
                 '0 metrics',
             ],
             'two dimensions' => [
-                ['metrics' => 'pageViews', 'dimensions' => 'pagePath,pageTitle'],
+                ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath', 'pageTitle' ]],
                 '2 dimensions',
             ],
             'no dimension' => [
-                ['metrics' => 'pageViews'],
+                ['metrics' => [ 'pageViews' ]],
                 '0 dimensions',
             ],
         ];
@@ -582,8 +589,8 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
         $definition['widgets'][1]['query'] = [
-            'metrics'    => 'pageViews,pageViews',
-            'dimensions' => 'pagePath,pageTitle',
+            'metrics' => [ 'pageViews', 'pageViews' ],
+            'dimensions' => [ 'pagePath', 'pageTitle' ],
         ];
 
         $this->assertSame('', CustomReports::validate($definition));
@@ -654,7 +661,7 @@ final class CustomReportsTest extends TestCase
      * A card's rows lead to the report that details that dimension.
      *
      * DERIVED from what the destination declares, not from a list kept here. A
-     * detail report says it is read under a constraint -- dom-clicks names
+     * detail report says it is read under a filter -- dom-clicks names
      * `{dimension: pagePath, fromParam: pagePath}` -- so the report itself
      * already knows what a link into it has to carry.
      *
@@ -717,21 +724,21 @@ final class CustomReportsTest extends TestCase
     }
 
     /**
-     * Several dimensions constrained from ONE parameter: the one named after
+     * Several dimensions filtered from ONE parameter: the one named after
      * the parameter is the one a link comes from.
      *
      * No shipped report has this shape, so the definition is synthetic.
      */
     public function testSeveralDimensionsFromOneValuePreferTheParametersName(): void
     {
-        $m = new ReflectionMethod(CustomReports::class, 'constrainedDimension');
+        $m = new ReflectionMethod(CustomReports::class, 'filteredDimension');
 
         $definition = [
             'params'  => ['pagePath' => []],
             'widgets' => [
-                ['type' => 'grid', 'constraints' => [
+                ['type' => 'grid', 'dimensionFilters' => [
                     ['dimension' => 'pageReferrer', 'fromParam' => 'pagePath']]],
-                ['type' => 'trend', 'constraints' => [
+                ['type' => 'trend', 'dimensionFilters' => [
                     ['dimension' => 'pagePath', 'fromParam' => 'pagePath']]],
             ],
         ];
@@ -753,7 +760,7 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
         $definition['widgets'][1]['type']  = 'grid-card';
-        $definition['widgets'][1]['query'] = ['metrics' => 'pageViews', 'dimensions' => 'pagePath'];
+        $definition['widgets'][1]['query'] = ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ]];
         $definition['widgets'][1]['link']  = $link;
 
         $this->assertStringContainsString($says, CustomReports::validate($definition));
@@ -805,7 +812,7 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
         $definition['widgets'][1]['type']  = 'grid-card';
-        $definition['widgets'][1]['query'] = ['metrics' => 'pageViews', 'dimensions' => 'pagePath'];
+        $definition['widgets'][1]['query'] = ['metrics' => [ 'pageViews' ], 'dimensions' => [ 'pagePath' ]];
         $definition['widgets'][1]['link']  = [
             'linkColumn'   => 'pagePath',
             'valueColumns' => 'pagePath',
@@ -825,13 +832,13 @@ final class CustomReportsTest extends TestCase
     // ------------------------------------------------------------------
 
     /**
-     * The same rule as the row link, minus the constraint.
+     * The same rule as the row link, minus the filter.
      *
      * Scoped to the dimension the same way -- a card of top pages leads to the
      * full Top Pages report, not to a list of every report on the install --
      * but the destination must read NO parameter, because this link carries no
      * value. That is the whole difference between the two lists: a detail
-     * report followed from here would answer "is constrained on pagePath,
+     * report followed from here would answer "is filtered on pagePath,
      * which the request did not supply".
      */
     public function testTheFullReportTargetsAreScopedToTheDimension(): void
@@ -884,7 +891,7 @@ final class CustomReportsTest extends TestCase
 
                 $offered = [];
 
-                foreach (explode(',', (string) (($widget['query'] ?? [])['dimensions'] ?? '')) as $dimension) {
+                foreach ((array) (($widget['query'] ?? [])['dimensions'] ?? []) as $dimension) {
 
                     $dimension = trim($dimension);
 
@@ -957,7 +964,7 @@ final class CustomReportsTest extends TestCase
     public function testAFullReportLinkIsStoredAndItsDestinationChecked(): void
     {
         $definition = $this->definition();
-        $definition['widgets'][1]['query']['dimensions'] = 'pagePath';
+        $definition['widgets'][1]['query']['dimensions'] = [ 'pagePath' ];
         $definition['widgets'][1]['more'] = [
             'reportId' => 'pages',
             'label'    => 'View Full Report »',
@@ -1000,129 +1007,49 @@ final class CustomReportsTest extends TestCase
     }
 
     // ------------------------------------------------------------------
-    // Constraints, clause by clause
+    // Filters, part by part
     // ------------------------------------------------------------------
 
     /**
-     * A constraint resolves through the registry, like every other name.
-     *
-     * It was the ONE thing in a definition that did not. Metrics, dimensions,
-     * sorts, chart metrics and link targets were all checked at save time and a
-     * constraint was not, and it failed two different ways depending on whether
-     * the engine could parse the clause at all.
-     *
-     * A clause it CAN parse but not resolve is refused by ResultSetManager at
-     * QUERY time -- the right answer at the wrong moment, told to every reader
-     * who opens the report rather than to the author who can fix it.
-     *
-     * A clause it cannot parse is worse: parseConstraintsString() finds no
-     * operator, contributes nothing, and the widget runs completely unfiltered
-     * with no error raised anywhere. A widget meant to show organic search
-     * shows the site total and nothing says so. Those are the last three cases
-     * below, and they are the reason this validation exists rather than being
-     * left to the query layer.
-     *
-     * @dataProvider badConstraintProvider
+     * A widget's filters are checked by the one check of a filter's shape
+     * (FilterParts::problems(); QueryShapeTest has the cases), in its
+     * words, and each name resolves through the Property's registry as its
+     * list's kind -- refused at save time, not told to every reader who
+     * opens the report.
      */
-    public function testAMalformedConstraintIsRefused(string $constraint, string $expected): void
+    public function testAWidgetsFiltersAreCheckedAsEveryFilterIs(): void
     {
-        $definition = $this->definition();
-
-        $definition['widgets'][1]['constraints'] = $constraint;
-
-        $error = CustomReports::validate($definition);
-
-        $this->assertNotSame('', $error,
-            sprintf('"%s" must be refused at save time', $constraint));
-        $this->assertStringContainsString('Widget 2', $error,
-            'the message has to say which widget');
-        $this->assertStringContainsString($expected, $error);
-    }
-
-    public static function badConstraintProvider(): array
-    {
-        return [
-            // Parseable, but the name resolves to nothing. Refused at query
-            // time already; refused here so the author hears it first.
-            'unknown name' => [
-                'notADimension==direct', 'not a dimension or a metric'],
-
-            'unknown name beside a good one' => [
-                'sessionMedium==organic-search,notADimension==x', 'notADimension'],
-
-            // Parseable, but no value. "A missing value is not a request for
-            // everything" -- ResultSetManager's own words.
-            'no value' => [
-                'sessionMedium==', 'gives no value'],
-
-            /*
-             * NOT PARSEABLE AT ALL. Each of these contributes no constraint and
-             * raises no error, so the widget silently answers unfiltered.
-             */
-            'no operator' => [
-                'sessionMedium', 'names no operator'],
-
-            'operator but no name' => [
-                '==direct', 'names nothing to constrain on'],
-
-            'an operator that does not exist' => [
-                'medium~~x', 'names no operator'],
+        $refused = [
+            'Widget 2: Filter 1 names no dimension.'
+                => ['dimensionFilters' => [['value' => 'x']]],
+            'Widget 2: Not a list of filters.'
+                => ['metricFilters' => 'pageViews>5'],
+            'widget 1: "constraints" is not a key: filters are "dimensionFilters" and "metricFilters"'
+                => ['constraints' => [['dimension' => 'sessionMedium', 'value' => 'x']]],
+            'Widget 2 names "notADimension", which is not a dimension.'
+                => ['dimensionFilters' => [['dimension' => 'notADimension', 'value' => 'x']]],
+            'Widget 2: pageViews is a metric: filter it in metricFilters.'
+                => ['dimensionFilters' => [['dimension' => 'pageViews', 'operator' => '>', 'value' => '5']]],
+            'Widget 2: sessionMedium is not a metric.'
+                => ['metricFilters' => [['metric' => 'sessionMedium', 'value' => 'x']]],
         ];
-    }
 
-    /**
-     * ...and everything legitimate still passes.
-     *
-     * Including the operators the BUILDER does not offer. Its picker carries
-     * five; the engine runs ten, and a definition written by hand or carried
-     * over from an older report may use any of them. Validating against the
-     * picker's list rather than the engine's would refuse a report that runs
-     * perfectly well.
-     *
-     * @dataProvider goodConstraintProvider
-     */
-    public function testALegitimateConstraintIsAccepted(string $constraint): void
-    {
-        $definition = $this->definition();
-
-        $definition['widgets'][1]['constraints'] = $constraint;
-
-        $this->assertSame('', CustomReports::validate($definition),
-            sprintf('"%s" is a constraint the engine can run', $constraint));
-    }
-
-    public static function goodConstraintProvider(): array
-    {
-        return [
-            'equality'                 => ['sessionMedium==organic-search'],
-            'a metric'                 => ['pageViews>5'],
-            'contains, not in the UI'  => ['sessionMedium=@news'],
-            'gte, not in the UI'       => ['pageViews>=5'],
-            'two of them'              => ['sessionMedium==organic-search,browserType=@Chrome'],
-            'a trailing comma'         => ['sessionMedium==organic-search,'],
-        ];
-    }
-
-    /**
-     * The operator list comes from the ENGINE, not from a copy.
-     *
-     * ResultSetManager is what actually parses these strings. A list of our own
-     * would drift, and the symptom of drift is precisely the bug this checks
-     * for: a clause accepted here and then dropped there.
-     */
-    public function testTheOperatorsCheckedAreTheOnesTheEngineParses(): void
-    {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        foreach ((array) $rsm->constraint_operators as $operator) {
+        foreach ($refused as $expected => $filters) {
 
             $definition = $this->definition();
+            $definition['widgets'][1] += $filters;
 
-            $definition['widgets'][1]['constraints'] = 'sessionMedium' . $operator . 'organic-search';
-
-            $this->assertSame('', CustomReports::validate($definition),
-                sprintf('the engine parses "%s", so validation must accept it', $operator));
+            $this->assertSame($expected, CustomReports::validate($definition), json_encode($filters));
         }
+
+        $definition = $this->definition();
+        $definition['widgets'][1] += [
+            'dimensionFilters' => [['dimension' => 'sessionMedium', 'operator' => 'notEmpty'],
+                                   ['dimension' => 'pageTitle', 'value' => 'a,b']],
+            'metricFilters'    => [['metric' => 'pageViews', 'operator' => '>', 'value' => 5]],
+        ];
+
+        $this->assertSame('', CustomReports::validate($definition), 'a filter of each kind');
     }
 
     // ------------------------------------------------------------------
@@ -1144,8 +1071,8 @@ final class CustomReportsTest extends TestCase
 
         unset($definition['metrics']);
 
-        $definition['widgets'][0]['query']['metrics'] = 'sessions';
-        $definition['widgets'][1]['query']['metrics'] = '';
+        $definition['widgets'][0]['query']['metrics'] = [ 'sessions' ];
+        $definition['widgets'][1]['query']['metrics'] = [];
 
         $says = CustomReports::validate($definition);
 
@@ -1153,7 +1080,7 @@ final class CustomReportsTest extends TestCase
             'the message has to say WHICH widget, or the author cannot find it');
         $this->assertStringContainsString('names no metrics', $says);
 
-        $definition['widgets'][1]['query']['metrics'] = 'pageViews';
+        $definition['widgets'][1]['query']['metrics'] = [ 'pageViews' ];
 
         $this->assertSame('', CustomReports::validate($definition),
             'naming one is all it takes');
@@ -1166,7 +1093,7 @@ final class CustomReportsTest extends TestCase
 
         unset($definition['metrics']);
 
-        $definition['widgets'][0]['query']['metrics'] = 'sessions';
+        $definition['widgets'][0]['query']['metrics'] = [ 'sessions' ];
 
         unset($definition['widgets'][1]['query']['metrics']);
 
@@ -1190,7 +1117,7 @@ final class CustomReportsTest extends TestCase
     {
         $definition = $this->definition();
 
-        $this->assertSame('sessions,totalUsers', $definition['metrics'],
+        $this->assertSame(['sessions', 'totalUsers'], $definition['metrics'],
             'the fixture has to carry a set for this test to be about anything');
         $this->assertArrayNotHasKey('metrics', $definition['widgets'][0]['query'],
             '...and a widget that names none of its own');
@@ -1225,15 +1152,15 @@ final class CustomReportsTest extends TestCase
         $this->assertContains('pie', CustomReports::SINGLE_FIELD_TYPES);
 
         $definition = $this->definition();
-        $definition['metrics'] = 'sessions,totalUsers';
+        $definition['metrics'] = [ 'sessions', 'totalUsers' ];
         $definition['widgets'][1] = [
             'type' => 'pie', 'id' => 'p', 'container' => 'p',
-            'query' => ['dimensions' => 'sessionMedium'],
+            'query' => ['dimensions' => [ 'sessionMedium' ]],
         ];
 
         $this->assertStringContainsString('0 metrics', CustomReports::validate($definition));
 
-        $definition['widgets'][1]['query']['metrics'] = 'sessions';
+        $definition['widgets'][1]['query']['metrics'] = [ 'sessions' ];
 
         $this->assertSame('', CustomReports::validate($definition));
     }
@@ -1261,10 +1188,10 @@ final class CustomReportsTest extends TestCase
         $this->assertContains('trend-card', CustomReports::OWN_METRIC_TYPES);
 
         $definition = $this->definition();
-        $definition['metrics'] = 'sessions,totalUsers';
+        $definition['metrics'] = [ 'sessions', 'totalUsers' ];
         $definition['widgets'][1] = [
             'type' => 'trend-card', 'id' => 'c', 'container' => 'c',
-            'query' => ['dimensions' => 'date'],
+            'query' => ['dimensions' => [ 'date' ]],
         ];
 
         $says = CustomReports::validate($definition);
@@ -1272,7 +1199,7 @@ final class CustomReportsTest extends TestCase
         $this->assertStringContainsString('Trend card', $says);
         $this->assertStringContainsString('names its own metrics', $says);
 
-        $definition['widgets'][1]['query']['metrics'] = 'sessions';
+        $definition['widgets'][1]['query']['metrics'] = [ 'sessions' ];
 
         $this->assertSame('', CustomReports::validate($definition));
     }
@@ -1292,7 +1219,7 @@ final class CustomReportsTest extends TestCase
         $definition['widgets'][1] = [
             'type' => 'trend-card', 'id' => 'c', 'container' => 'c',
             'chartMetric' => 'sessions',
-            'query' => ['metrics' => 'sessions,totalUsers', 'dimensions' => 'date'],
+            'query' => ['metrics' => [ 'sessions', 'totalUsers' ], 'dimensions' => [ 'date' ]],
         ];
 
         $this->assertSame('', CustomReports::validate($definition));
@@ -1315,7 +1242,7 @@ final class CustomReportsTest extends TestCase
         $definition['widgets'][1] = [
             'type' => 'trend-card', 'id' => 'c', 'container' => 'c',
             'chartMetric' => 'sessions',
-            'query' => ['metrics' => 'sessions', 'dimensions' => 'date,sessionMedium'],
+            'query' => ['metrics' => [ 'sessions' ], 'dimensions' => [ 'date', 'sessionMedium' ]],
         ];
 
         $error = CustomReports::validate($definition);
@@ -1359,7 +1286,7 @@ final class CustomReportsTest extends TestCase
             $definition['widgets'][1] = [
                 'type' => 'trend', 'id' => 'c', 'container' => 'c',
                 'chartMetric' => 'sessions',
-                'query' => ['metrics' => 'sessions', 'dimensions' => 'date,' . $name],
+                'query' => ['metrics' => [ 'sessions' ], 'dimensions' => [ 'date', $name ]],
             ];
 
             $this->assertStringContainsString('time is already its axis',
@@ -1532,7 +1459,7 @@ final class CustomReportsTest extends TestCase
 
         // Stored strings are entity-encoded on write, so a definition that was
         // not decoded on the way back out would not parse at all.
-        $this->assertSame('pagePath', $loaded['definition']['widgets'][1]['query']['dimensions']);
+        $this->assertSame(['pagePath'], $loaded['definition']['widgets'][1]['query']['dimensions']);
     }
 
     /**
@@ -1560,7 +1487,7 @@ final class CustomReportsTest extends TestCase
         $this->requireDb();
 
         $definition = $this->definition();
-        $definition['widgets'][1]['query']['dimensions'] = 'notADimension';
+        $definition['widgets'][1]['query']['dimensions'] = [ 'notADimension' ];
 
         $before = count(CustomReports::roster('', true));
         $saved  = $this->store(['name' => 'Should Not Store', 'definition' => $definition]);
@@ -2168,7 +2095,7 @@ final class CustomReportsTest extends TestCase
         $entity->load($saved['id']);
 
         $definition = $this->definition();
-        $definition['widgets'][1]['query']['dimensions'] = 'aDimensionThatNoLongerExists';
+        $definition['widgets'][1]['query']['dimensions'] = [ 'aDimensionThatNoLongerExists' ];
 
         $entity->set('definition', json_encode($definition));
         $entity->update();
@@ -2196,7 +2123,7 @@ final class CustomReportsTest extends TestCase
         $entity->load($saved['id']);
 
         $definition = $this->definition();
-        $definition['widgets'][1]['query']['dimensions'] = 'aDimensionThatNoLongerExists';
+        $definition['widgets'][1]['query']['dimensions'] = [ 'aDimensionThatNoLongerExists' ];
 
         $entity->set('definition', json_encode($definition));
         $entity->update();

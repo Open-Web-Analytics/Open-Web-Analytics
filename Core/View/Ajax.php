@@ -2,10 +2,8 @@
 namespace OWA\Core\View;
 
 /**
- * The response of a Controller\Ajax endpoint:
- * { "data": <payload or null>, "error": <message or null> }.
- *
- * index.php has already sent Cache-Control: private, no-store.
+ * The response of a Controller\Ajax endpoint and of a Controller\Rest\V2
+ * route: { "data": <payload or null>, "error": <message or null> }.
  */
 class Ajax extends \OWA\Core\View {
 
@@ -18,14 +16,16 @@ class Ajax extends \OWA\Core\View {
         $this->body->set_template( 'json.php' );
 
         $this->body->set( 'json', json_encode( [
-            'data'  => $this->get( 'ajax_data' ) ?: null,
+            'data'  => $this->data['ajax_data'] ?? null,
             'error' => $this->get( 'ajax_error' ) ?: null,
         ] ) );
+    }
 
-        if ( ! headers_sent() ) {
+    /**
+     * @return string
+     */
+    public function responseKind() {
 
-            header( 'Content-Type: application/json; charset=utf-8' );
-            header( 'X-Content-Type-Options: nosniff' );
-        }
+        return \OWA\Core\Response::JSON;
     }
 }

@@ -184,6 +184,15 @@ For module and template authors:
 - A settings page registered into the `Observation Profile` section is a tab of
   the Profile's page rather than an entry in the column. The hierarchy nav has a
   new `Profiles` section: one entry per Profile of the Property, and Add profile.
+  The Property and Profile sections are listed only for a Property the user has
+  access to.
+- `ServiceUser::isCapable()` and `CoreAPI::isCurrentUserCapable()` take a
+  capability and no site: they ask the role. `canAccessProperty()` asks the
+  user's access list, and `isCapableOnProperty()` asks both. A controller whose
+  request is about a Property uses the `\OWA\Core\PropertyScopedAccess` trait.
+  The `capabilitiesThatRequireSiteAccess` setting and the third argument of
+  `addCapabilityToRole()` are removed. `Template::navRail()` no longer takes a
+  site to check links against: they are checked on its Property.
 
 ### The report grid is a plain table, and jqGrid is gone
 
@@ -275,10 +284,117 @@ error, and without one it counted all time.
 
 For module and template authors:
 
-- A funnel definition may hold `constraints`, in the format a widget's take.
+- A funnel definition may hold `dimensionFilters`: filter parts, as a widget does.
 - `OWA.filterPills` (with the `filter_pills.php` markup) is the Filter button,
   pills and form both builders use.
-- `base.visualizationPreview` answers the counts for steps sent to it, as JSON.
+- `base.visualizationPreview` answers the counts for steps posted to it as a
+  JSON body (`steps`, `dimensionFilters`).
+
+### A report query is lists, and filters are `dimensionFilters` and `metricFilters`
+
+A query is written the same way in a report definition, in a REST or Ajax
+request, and to the PHP API: `metrics` and `dimensions` are lists of names,
+`sort` a list of `{ "name", "descending" }`, and filters are two lists of parts,
+`dimensionFilters` and `metricFilters`. A segment is a list of dimension filter
+parts. The same declarations (`ResultSetManager::QUERY_PARAMS`) check all of
+them, so a query refused in one place is refused in every other, in the same
+words.
+
+```json
+"metrics":          [ "sessions", "pageViews" ],
+"dimensions":       [ "pagePath" ],
+"sort":             [ { "name": "sessions", "descending": true } ],
+"dimensionFilters": [ { "dimension": "sessionMedium", "value": "referral" } ],
+"metricFilters":    [ { "metric": "pageViews", "operator": ">=", "value": 10 } ]
+```
+
+The update rewrites saved custom reports, funnels and users' versions of
+shipped reports this way.
+
+For module authors:
+
+- A report definition shipped by a module writes its query as above. A
+  definition with `constraints`, or with `metrics`, `dimensions` or `sort` as
+  comma-separated text, is refused when the report is opened, with a message
+  that names the key.
+- `POST base/v2/reports` and `base.reportQueryAjax` take `metrics`,
+  `dimensions`, `sort` and `segment` as JSON lists. A filter whose shape is
+  refused is a 400; a dimension filter naming a metric, or a metric filter
+  naming anything else, is a 422.
+- `ResultSetManager` takes lists: `setMetrics()`, `setDimensions()`,
+  `setSort()`, `setSegment()` and `setFilters( $dimensionFilters,
+  $metricFilters )`.
+- No URL carries a query. `metrics`, `dimensions`, `sort`, `segment`,
+  `dimensionFilters` and `metricFilters` are taken from a JSON body only: text
+  in their place, as a query string gives, is refused. There is no filter text:
+  `constraints` is not a parameter of any report, query or overlay route, and
+  a segment has no `dynamic::` form.
+- A report page reads no filters from its URL. The funnel and Recordings
+  reports draw again under the reader's filters through `base.funnelRowsAjax`
+  and `domstream.recordingsRowsAjax`, which take the filters in a JSON body.
+  A link to either report with `dimensionFilters` on it opens it unfiltered.
+- The heatmap overlay's data route, `GET base/overlay/clicks`, takes the page
+  as `pagePath` or `pagePathPlusQuery` and asks the heatmap's query itself;
+  it takes no `metrics`, `dimensions`, `sort` or filters.
+- The report widgets keep each query as an object and post it to
+  `base.reportQueryAjax`: a widget's query is published as `<name>query`,
+  where it was `<name>url`.
+- Removed, with what replaces each:
+
+  | Removed | Use |
+  |---|---|
+  | `ResultSetManager::constraintsStringToArray()`, `parseConstraintsString()`, `setConstraints()` | `setFilters( $dimensionFilters, $metricFilters )` |
+  | `ResultSetManager::metricsStringToArray()` | `setMetrics( [ ... ] )` |
+  | `ResultSetManager::dimensionsStringToArray()` | `setDimensions( [ ... ] )` |
+  | `ResultSetManager::sortStringToArray()` | `setSort( [ [ 'name' => ..., 'descending' => true ] ] )` |
+  | `ResultSetManager::constraintValue()`, `readConstraintValue()` | none: a value is the part's own |
+  | `ConstraintParts::toText()`, `fromText()`, `clause()` | parts, as above |
+  | `setSegment( 'dynamic::...' )` | `setSegment( [ parts ] )` |
+  | `ReportSegment::getConstraints()` | `getFilters()` |
+  | A result set's `self`, `next`, `previous` and `base_url` | its `query`, posted again with another `page` |
+  | `OWA.reportQuery.url()`, `param()`, `body( href )` | the query object; `OWA.reportQuery.with()`, `list()`, `body( query )` |
+  | `OWA.reportQuery.getJSON( href, data, done )` | `getJSON( query, done )` |
+  | An explorer's `setDataLoadUrl()`, `loadUrl` and `load( url )` | `setDataLoadQuery()`, `loadQuery` and `load( query )` |
+  | `Template::paramValue()`; a list or object as a link parameter | none: a link's parameters are text |
+  | `Params::listValue()` | none: a list is taken from a JSON body as it is |
+  | `OWA.dataGrid.parseConstraints()`, `formatConstraints()`, `parseClause()`, `constraintValue()`, `readConstraintValue()`, `operators()` | `OWA.reportQuery.filters()`, `withFilters()` |
+  | `OWA.filterPills.parse()`, `stringify()`, `split()`, and a pill set's `set()` and `get()` | `setParts()`, `getParts()`, `partsOf()`, `byKind()` |
+- Renamed from constraint to filter, with nothing else changed:
+
+  | Was | Is |
+  |---|---|
+  | `OWA\Module\Base\Classes\ConstraintParts` | `FilterParts` |
+  | `ResultSetManager::CONSTRAINT_OPERATORS`, `$constraint_operators` | `FILTER_OPERATORS`, `$filter_operators` |
+  | `ResultSetManager::setConstraint()` | `addFilter()` |
+  | `ResultSetManager::getConstraint()`, `getConstraints()` | `getFilter()`, `getFilters()` |
+  | `ResultSetManager::applyConstraint()`, `applyConstraints()` | `applyFilter()`, `applyFilters()` |
+  | `ResultSetManager::booleanConstraint()`, `metricConstraints()` | `booleanFilter()`, `metricFilters()` |
+  | `ResultSetManager::getDimensionsFromConstraints()`, `getMetricNamesFromConstraints()` | `getDimensionsFromFilters()`, `getMetricNamesFromFilters()` |
+  | `ConfiguredReport::constraintParams()` | `filterParams()` |
+  | `CustomReports::CONSTRAINT_WORDS` | `FILTER_WORDS` |
+  | The page setting `constraint_empty_tests` | `filter_empty_tests` |
+  | A grid's `constraint_change` event, `OWA.dataGrid` `constraints()`, an explorer's `changeConstraints()` | `filter_change`, `filters()`, `changeFilters()` |
+  | The classes `constraintList`, `constraintRow`, `constraintDimensionPicker`, `constraintOperatorPicker`, `constraintValueField`, `constraintAddButton`, `constraintRemoveButton` | `filterList`, `filterRow`, `filterDimensionPicker`, `filterOperatorPicker`, `filterValueField`, `filterAddButton`, `filterRemoveButton` |
+
+### A result set answers with its declared fields
+
+A result set (`base.reportQueryAjax`, `POST base/v2/reports`) answers with the
+fields `PaginatedResultSet::FIELDS` declares, and no others. Paging is `page`,
+`resultsPerPage`, `more`, `totalRows` and `totalCapped`, with `query`, the
+request as it was taken: page N is rows (N − 1) × `resultsPerPage` + 1 to
+N × `resultsPerPage`, and another page is the same `query` posted with another
+`page`.
+
+| Removed | Use |
+|---|---|
+| `resultsReturned` | the length of `resultsRows` |
+| `resultsTotal` | `more`; on the PHP object, `rowsRead` |
+| `total_pages` | `totalRows` over `resultsPerPage`, rounded up |
+| `sortColumn`, `sortOrder` | `query.sort` |
+| `queryParams` | `query` |
+| `PaginatedResultSet::setResultSetUrls()`, `setQueryParams()` | `setQuery()` |
+
+`OWA.resultSet` keeps the same fields (`OWA.resultSet.FIELDS`) from an answer.
 
 ### Settings screens have no breadcrumb, and Events is under Visitors
 
@@ -421,6 +537,26 @@ the wiki page [Writing a Module](https://github.com/Open-Web-Analytics/Open-Web-
 Update091 deletes the stored `hello` rows, so an install that had it active no
 longer lists `hello` as an active module. The update's down() puts them back.
 
+### Three privacy and announcement settings are removed
+
+| Setting | What changes |
+|---|---|
+| Log Requests From Named Users (`log_named_users`) | A request from a user signed in to OWA is recorded like any other. |
+| `log_visitor_pii` (`OWA_LOG_VISITOR_PII`) | A beacon's `user_id`, `user_name` and `user_email` are stored as sent, and 1.x's `user_name` migrates as `user_id`. A config that still defines the constant gets a notice in `cmd=server-check` and System Health. |
+| Announce New Visitors Via E-mail (`announce_visitors`, `notice_email`) | No e-mail is sent when a session starts. The Admin Notice E-mail Address is unchanged. |
+
+Update098 deletes their stored rows at every scope. Its down() puts them back.
+
+### The `ns` setting is removed
+
+OWA's cookie names and the URL parameters it reads from tracked pages, such as
+`owa_source` and `owa_state`, always start with `owa_`, the setting's default.
+A config that still defines `OWA_NS` gets a notice in `cmd=server-check` and
+System Health. The nonce and auth secrets are read from `OWA_NONCE_KEY`,
+`OWA_NONCE_SALT`, `OWA_AUTH_KEY` and `OWA_AUTH_SALT` by name; with another
+`ns` they were read from constants named after it. Update100 deletes the
+setting's stored rows at every scope. Its down() puts them back.
+
 ### The API key and request signature are refused
 
 1.x signed a REST request in with the user's API key (`apiKey`, or the
@@ -432,9 +568,9 @@ other credential it also carries.
 **Instead.** An application password, sent in the `Authorization` header
 (`Bearer <token>`, or Basic with the user name and the token). Each user makes
 them under My Preferences → Application passwords, or with
-`php cli.php cmd=app-password-create`; each can be read-only and revoked on its
-own. A script that calls the API with an API key, including a WordPress
-plugin's server-side calls, needs an application password instead.
+`php cli.php cmd=app-password-create`; each acts with the user's role and is
+revoked on its own. A script that calls the API with an API key, including a
+WordPress plugin's server-side calls, needs an application password instead.
 
 **Also removed:** the API Key row on the user edit screen, and the `api_key`
 column of `owa_user`, which Update089 drops. Its down() adds the column back
@@ -456,6 +592,17 @@ dates.
 A `default_reporting_period` setting that names any of them is read as
 `last_seven_days`.
 
+### Removed settings: `owa_user_agent` and `wiki_url`
+
+| Setting | 2.0 |
+|---|---|
+| `owa_user_agent` (`OWA_USER_AGENT`) | Requests to the update host send a fixed User-Agent, `OpenWebAnalytics/<version> (+https://updates.openwebanalytics.com/updater)`. |
+| `wiki_url` (`OWA_WIKI_URL`) | The screens link to the documentation on GitHub, `https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki`. |
+
+A config that still defines either constant gets a notice in
+`cmd=server-check` and System Health. Update101 deletes the settings' stored
+rows at every scope. Its down() puts them back.
+
 ### The command line: exit codes and arguments
 
 `cli.php` exits **0** when a command did what it was asked or declined on
@@ -476,24 +623,64 @@ These 1.x commands are not in 2.0: `processEventQueue`,
 `update-document` and `partition-init`. The upgrade creates the event table and
 each reporting cube already partitioned.
 
+### `cmd=install` is `cmd=core-install`
+
+`cmd=install` runs nothing and says `cmd=install is now cmd=core-install.`
+`cmd=core-install` takes `user_id`, `email_address` and `domain` as `install`
+did. The admin's password is generated and printed once, or read from standard
+input with `--password-stdin`; `password=` is refused. On an installed system
+it checks the tables and the data directory's modes, and installs a release:
+
+| | |
+|---|---|
+| `--version=<x.y.z>` | Fetches that release through the update host and installs it |
+| `--file=<tarball>` | Installs the release in a tarball on the server, with no network request. Its signature is `<tarball>.sig`, or `--sig=<path>` |
+| `--force` | Installs a release older than the installed one. The installed release again needs no `--force`: it reinstalls, copying the files that differ |
+
+### Third-party modules go in `extensions/`
+
+`modules/` holds OWA's own modules only. Installing a release, by hand or as an
+automatic update, deletes the files the release does not ship from each
+directory it ships: `Core/`, `api/`, `conf/`, `modules/`, `public/` and
+`vendor/`. A module directory in `modules/` that the release does not ship is
+deleted, and so is a file you added to any of these.
+
+A third-party module goes in `extensions/<Name>/`, namespace
+`OWA\Extension\<Name>\`, with a `Module` class extending `\OWA\Core\Module`
+that declares its own `NAME`. An install never touches `extensions/`. To move
+one you put in `modules/<Name>/`, move the directory to `extensions/` and
+change `OWA\Module\<Name>` to `OWA\Extension\<Name>` in its files.
+
+OWA's modules register first. An extension whose directory or `NAME` is one of
+OWA's, or that registers a table, CLI command, scheduled job or event type
+already registered, is refused: not loaded, not activated, nothing of it
+registered. The error log and System Health name it and the clashing name.
+Prefix every name a module registers with the module's own name.
+
+Kept as they are: files at the top of the OWA directory (`owa-config.php`,
+`robots.txt`, `.htpasswd`), directories the release does not ship
+(`.well-known/`), `extensions/`, `owa-data/` and the data directory, and the
+tracking bundles in `public/tracker/`. Overrides of `conf/` files go in the
+data directory's `conf/`.
+
 ### Server roles: `OWA_SERVER_ROLE`
 
 A server's role says which requests it serves. With nothing set it is `full`,
 which serves everything and runs the scheduler, as 1.x did. To split an install
 across servers, set a role on each; `owa-config-dist.php` shows the minimal
-configuration of each.
+configuration of each. An install has exactly one `full` server, the only one
+that runs the scheduler.
 
 | Role | Serves | Scheduler | Database |
 |---|---|---|---|
 | `full` (default) | log.php, index.php, api/, the CLI, install.php | yes | yes |
 | `collector` | log.php, and `cmd=drain-tracker-ingest forward_only=1` | no | none: every beacon is queued, and a queue other than the file queue is required (`OWA_SQS_QUEUE_URL`) |
-| `worker` | the CLI, every command | yes | yes |
-| `console` | index.php, and the CLI commands for passwords, app passwords, sites, modules and `schedule-status` | no | yes |
 | `api` | api/ | no | yes |
 
-A comma list combines roles (`console,api`). `cmd=server-check` and
+A comma list combines roles (`collector,api`). `cmd=server-check` and
 `cmd=instance-info` run on every role. A request the role does not serve
-answers 404; a CLI command not marked for it is refused. An unknown role, a
+answers 404; a CLI command not marked for it is refused. An unknown role, the
+earlier 2.0 roles `worker` or `console`, a
 missing database setting or key on a role that needs them, a collector with no
 queue, or two queue backends at once stop every request, with one line in the
 error log. `php cli.php cmd=server-check` prints the role and what is missing.
@@ -501,8 +688,8 @@ error log. `php cli.php cmd=server-check` prints the role and what is missing.
 | 1.x / earlier 2.0 constant | 2.0 |
 |---|---|
 | `OWA_QUEUE_EVENTS` (1.x) | `OWA_QUEUE_TRACKING_EVENTS`. The 1.x name is still read while the new one is not set; System Health and `cmd=server-check` ask for the rename. |
-| `OWA_USE_STATIC_CONFIG_ONLY` (1.x) | `OWA_SERVER_ROLE`, `collector` for a server that only receives beacons. The 1.x switch is still read, and still only stops stored settings being read at boot: it does not make a server a collector. System Health and `cmd=server-check` ask for the role. |
-| `OWA_SCHEDULER_ENABLED` | Removed. The role decides: `full` and `worker` run the scheduler. |
+| `OWA_USE_STATIC_CONFIG_ONLY` (1.x) | `OWA_SERVER_ROLE`, `collector` for a server that only receives beacons. The 1.x switch applies only to collectors, which read no stored settings; on a role with a database it is ignored, and it does not make a server a collector. System Health and `cmd=server-check` ask for the role. |
+| `OWA_SCHEDULER_ENABLED` | Removed. The `full` server runs the scheduler. |
 | `OWA_QUEUE_TRACKER_INGEST` | Removed: `OWA_QUEUE_TRACKING_EVENTS`. |
 | `OWA_TRACKER_INGEST_QUEUE_TYPE` | Removed. The queue is the file queue unless a queue module's own constant is set: `OWA_SQS_QUEUE_URL` makes it AWS SQS. |
 | `OWA_TRACKER_INGEST_DRAIN` | Removed. The servers whose role runs the scheduler drain the queue. |
@@ -527,7 +714,7 @@ split where browsers reach OWA:
 
 Changing the tracking or assets URL makes every Profile's bundle stale, and the
 next publish rewrites it. Set them on the servers that build pages and bundles
-(full, console, worker).
+(full).
 
 **A CDN.** First choice: put the CDN in front of OWA's own hostname and leave
 `OWA_ASSETS_URL` unset; it is the same origin, so nothing else is needed. A
@@ -726,8 +913,8 @@ still awaiting a retry.
 - **`queue.php` and the RemoteQueue module**, which forwarded beacons to
   another install over HTTP, are removed. Use the tracker-ingest intake: on
   disk, drained by the install that receives the beacons, or in AWS SQS
-  (`OWA_SQS_QUEUE_URL`), where a `collector` queues beacons and a `worker`
-  drains them (see Server roles above). Remove `queue.php` from any web server allowlist, and
+  (`OWA_SQS_QUEUE_URL`), where a `collector` queues beacons and the `full`
+  server drains them (see Server roles above). Remove `queue.php` from any web server allowlist, and
   `OWA_REMOTE_EVENT_QUEUE_ENDPOINT` from `owa-config.php`.
 - **Removed settings:** `queue_max_retry_count`, `queue_max_retry_age`,
   `remote_event_queue_endpoint`, `allowed_queued_event_types`.
@@ -783,6 +970,13 @@ screen, or `CoreAPI::getJsTrackerBundleTag()`.
 `subtrahend`). The 1.x `formula` with `child_metrics` -- an expression run
 through `eval()` with child values substituted in by name -- is refused with a
 notice, and nothing in OWA uses `eval()` any more.
+
+**A module declares its name and entities as constants.** The module class
+declares `const NAME = '<runtime name>';`. Setting `$this->name` in the
+constructor is not enough: a module class without its own `NAME` is not
+loaded, and a notice in the error log names the class.
+
+A module declares its tables in `const ENTITIES`.
 
 **Only declared settings can be stored.** `persistSetting()` and the options
 form refuse a key no module declares (in its `settings.php`, `storable` and with

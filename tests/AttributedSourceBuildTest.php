@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * attributed_* through a real build.
@@ -41,7 +42,7 @@ final class AttributedSourceBuildTest extends TestCase
 
         $property = \OWA\Core\CoreAPI::entityFactory('base.property');
         $property->setProperties([
-            'id' => self::PROPERTY, 'name' => 'Attributed fixture', 'domain' => 'example.test',
+            'id' => self::PROPERTY, 'name' => 'Attributed fixture', 'domain' => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB, 'creation_date' => time(),
         ]);
         $property->create();
@@ -71,14 +72,13 @@ final class AttributedSourceBuildTest extends TestCase
             \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName(), self::SITE));
         $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName(), self::SITE));
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
         \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', 'attribution_lookback_days');
 
         $cube = \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::PROPERTY);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', $cube, $suffix));
         }
     }
@@ -98,12 +98,12 @@ final class AttributedSourceBuildTest extends TestCase
 
         $days = 86400 * 1000000;
         $newsletter = ['prior_touch_source' => 'newsletter', 'prior_touch_medium' => 'email',
-            'prior_touch_campaign' => 'spring'];
+            'prior_touch_campaign' => 'spring', 'prior_touch_ad' => 'spring-banner'];
 
         // Arrived tagged, with an older touch stamped too: its own tags win.
         $this->landing(self::OWN_TAGS, [
             'tagged_source' => 'partner', 'tagged_medium' => 'cpc', 'tagged_campaign' => 'autumn',
-            'prior_touch_ts' => $this->t0 - 10 * $days] + $newsletter);
+            'tagged_ad' => 'autumn-banner', 'prior_touch_ts' => $this->t0 - 10 * $days] + $newsletter);
 
         // Arrived from a search engine: a referrer is a touch of its own.
         $this->landing(self::OWN_REFERRER, ['referer_host' => 'www.google.com',
@@ -187,6 +187,22 @@ final class AttributedSourceBuildTest extends TestCase
         return $out;
     }
 
+    /** @return array<int, array<int, string|null>> visitor => attributed_ad for both page views */
+    private function attributedAds(): array
+    {
+        $rows = \OWA\Core\CoreAPI::dbSingleton()->get_results(sprintf(
+            'SELECT visitor_id, attributed_ad FROM %s WHERE yyyymmdd = %d ORDER BY visitor_id, event_seq',
+            \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::PROPERTY), $this->yyyymmdd));
+
+        $out = [];
+
+        foreach ((array) $rows as $row) {
+            $out[(int) $row['visitor_id']][] = $row['attributed_ad'];
+        }
+
+        return $out;
+    }
+
     public function testEachSessionIsAttributedByItsOwnArrivalOrItsPriorTouch(): void
     {
         $this->rebuild();
@@ -203,6 +219,30 @@ final class AttributedSourceBuildTest extends TestCase
 
         foreach ($expected as $visitor => $values) {
             $this->assertSame([$values, $values], $got[$visitor] ?? null,
+                "visitor $visitor, on both page views of the session");
+        }
+    }
+
+    /**
+     * The ad is attributed as the source is: a session's own, else the prior
+     * touch's within the lookback. A touch that was a referrer alone has none.
+     */
+    public function testTheAdIsAttributedAsTheSourceIs(): void
+    {
+        $this->rebuild();
+        $got = $this->attributedAds();
+
+        $expected = [
+            self::OWN_TAGS      => 'autumn-banner',
+            self::OWN_REFERRER  => null,
+            self::INHERITS      => 'spring-banner',
+            self::INHERITS_HOST => null,
+            self::TOO_OLD       => null,
+            self::NO_TOUCH      => null,
+        ];
+
+        foreach ($expected as $visitor => $ad) {
+            $this->assertSame([$ad, $ad], $got[$visitor] ?? null,
                 "visitor $visitor, on both page views of the session");
         }
     }
@@ -250,7 +290,11 @@ final class AttributedSourceBuildTest extends TestCase
         }, (array) $rows));
     }
 
-    /** The lookback is the Property's setting, applied at build: 150 days reaches the 120-day touch. */
+    /**
+     * The lookback is the Property's setting, applied at build: 150 days reaches the 120-day touch.
+     *
+     * @covers-setting base.attribution_lookback_days
+     */
     public function testAPropertysLookbackReachesHistoryOnRebuild(): void
     {
         \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', 'attribution_lookback_days', 150);

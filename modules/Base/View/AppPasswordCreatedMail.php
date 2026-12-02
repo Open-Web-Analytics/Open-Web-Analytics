@@ -15,7 +15,7 @@ class AppPasswordCreatedMail extends \OWA\Core\View\Mail {
         $this->t->set_template( 'wrapper_email.php' );
         $this->body->set_template( 'app_password_created_email.php' );
 
-        foreach ( [ 'name', 'scope', 'created', 'from', 'lookup_id', 'key' ] as $name ) {
+        foreach ( [ 'name', 'created', 'from', 'lookup_id', 'key' ] as $name ) {
 
             $this->body->set( $name, $this->get( $name ) );
         }

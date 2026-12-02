@@ -1,7 +1,7 @@
 {
     "title": "Forms",
     "description": "Forms started and submitted, across the Property and by the page the form was on, with the share of starts that were submitted.",
-    "metrics": "formStarts,formSubmits,formSubmitRate",
+    "metrics": [ "formStarts", "formSubmits", "formSubmitRate" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,9 +9,9 @@
             "container": "trend-chart",
             "chartMetric": "formSubmits",
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "formSubmits"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "formSubmits" ]
             }
         },
         {
@@ -20,14 +20,14 @@
             "container": "forms-by-page",
             "title": "Forms by Page",
             "query": {
-                "metrics": "formStarts,formSubmits,formSubmitRate",
-                "dimensions": "pagePath",
-                "sort": "formSubmits-"
+                "metrics": [ "formStarts", "formSubmits", "formSubmitRate" ],
+                "dimensions": [ "pagePath" ],
+                "sort": [ { "name": "formSubmits", "descending": true } ]
             }
         }
     ],
     "settings": {
-        "constraints": [
+        "dimensionFilters": [
             {
                 "dimension": "eventName",
                 "operator": "=~",

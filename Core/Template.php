@@ -15,6 +15,9 @@ namespace OWA\Core;
 
 class Template extends TemplateEngine {
 
+    /** Where OWA's documentation is: the project's wiki (makeWikiLink()). */
+    const DOCS_URL = 'https://github.com/Open-Web-Analytics/Open-Web-Analytics/wiki';
+
     /**
      * Configuration
      *
@@ -74,7 +77,7 @@ class Template extends TemplateEngine {
     public function _setTemplateDir($module) {
 
         // set module template dir (on-disk module dir is PascalCase; PSR-4)
-        $this->module_template_dir = \OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName( $module ) . '/templates/';
+        $this->module_template_dir = \OWA\Core\Env::moduleDir( $module ) . 'templates/';
 
         return;
     }
@@ -251,12 +254,14 @@ class Template extends TemplateEngine {
 
 
     /**
-     * @param  string $page
+     * A page of OWA's documentation: DOCS_URL/<page>, such as v2-Home.
+     *
+     * @param  string $page the wiki page's name
      * @return string
      */
     public function makeWikiLink( $page ) {
 
-        return sprintf( '%s/%s', $this->config['wiki_url'], $page );
+        return self::DOCS_URL . '/' . rawurlencode( (string) $page );
     }
 
     /**
@@ -366,6 +371,102 @@ class Template extends TemplateEngine {
 
 
     /**
+     * Link parameters URL-encoded, names and values: a value carrying & = + #
+     * or % stays one parameter and reads back as given. The value `%s` is left
+     * as it is: a link template's placeholder, which the reporting JavaScript
+     * fills with an encoded value (a grid's column link).
+     *
+     * @param  array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private static function encodedParams( array $params ) {
+
+        $encoded = [];
+
+        foreach ( $params as $n => $v ) {
+
+            $encoded[ rawurlencode( (string) $n ) ] = is_scalar( $v ) && (string) $v !== '%s'
+                ? rawurlencode( (string) $v ) : $v;
+        }
+
+        return $encoded;
+    }
+
+    /**
+     * The URL an Ajax action (Core\Controller\Ajax) is posted to: the action
+     * alone. Not a link: the screen's kept state (keepStateInLinks()) is not
+     * added, since an Ajax action refuses a parameter it does not declare and
+     * takes its input from the JSON body.
+     *
+     * @param  string $action e.g. base.myAppPasswordCreateAjax
+     * @return string
+     */
+    public function makeAjaxLink( $action ) {
+
+        return $this->makeLink( [ 'do' => (string) $action ], [] );
+    }
+
+    /**
+     * A report widget's query, as OWA.reportQuery holds it: the widget's
+     * parameters over the link state $add_state asks for, as makeLink()
+     * merges them, without the route (do, module, version, format). Lists
+     * and filters stay lists: OWA.reportQuery posts the query as JSON.
+     *
+     * @param  array<string, mixed> $params
+     * @param  bool|list<string>    $add_state true for all of the link state, or its keys to add
+     * @return array<string, mixed>
+     */
+    public function reportQuery( $params, $add_state = false ) {
+
+        $state = $add_state ? $this->getAllStateParams() : [];
+
+        if ( is_array( $add_state ) ) {
+
+            $state = array_intersect_key( $state, array_flip( $add_state ) );
+        }
+
+        $query = array_merge( $state, array_filter( (array) $params ) );
+
+        unset( $query['do'], $query['module'], $query['version'], $query['format'], $query['nonce'] );
+
+        return array_filter( $query, static fn ( $v ) => $v !== null && $v !== '' && $v !== false );
+    }
+
+    /**
+     * A report's rows action (Module\Base\Controller\Traits\ReportRows), as
+     * owa.rowsReport.js posts to it: its URL, its nonce, and the report's
+     * scope from the link state (Classes\ReportSegment::SCOPE) with $params,
+     * which the request's JSON body carries with the reader's filters.
+     *
+     * @param  string               $action <module>.<name>Ajax
+     * @param  array<string, mixed> $params the report's own parameters
+     * @return array{url: string, nonce: string, params: array<string, mixed>}
+     */
+    public function rowsRequest( $action, array $params = [] ) {
+
+        $scope = array_intersect_key( $this->getAllStateParams(),
+            array_flip( \OWA\Module\Base\Classes\ReportSegment::SCOPE ) );
+
+        return [
+            'url'    => $this->makeAjaxLink( $action ),
+            'nonce'  => $this->ajaxNonce( $action ),
+            'params' => array_filter( $scope + $params, static fn ( $v ) => $v !== null && $v !== '' && $v !== false ),
+        ];
+    }
+
+    /**
+     * The nonce an Ajax action (Controller\Ajax) takes from the signed-in
+     * user: the request's `nonce`.
+     *
+     * @param  string $action <module>.<name>Ajax
+     * @return string
+     */
+    public function ajaxNonce( $action ) {
+
+        return \OWA\Core\CoreAPI::createNonce( (string) $action );
+    }
+
+    /**
      * Makes Links, adds state to links optionaly.
      *
      * @param array $params
@@ -398,26 +499,13 @@ class Template extends TemplateEngine {
                 $state = array_intersect_key($state, array_flip($add_state));
             }
 
-            /*
-             * URL-encoded here, as the request's own values: one carrying & = or
-             * # would otherwise add parameters to every link on the screen, or
-             * cut them short. $params are the caller's, which encodes what it
-             * means to (ConfiguredReport::buildConstraints(), the heatmap's
-             * constraints).
-             */
-            $encoded = [];
-
-            foreach ($state as $n => $v) {
-                $encoded[rawurlencode((string) $n)] = is_scalar($v) ? rawurlencode((string) $v) : $v;
-            }
-
-            $all_params = array_merge($all_params, $encoded);
+            $all_params = array_merge($all_params, self::encodedParams($state));
         }
 
         // Load overrides
         if (!empty($params)) {
             $params = array_filter($params);
-            $all_params = array_merge($all_params, $params);
+            $all_params = array_merge($all_params, self::encodedParams($params));
         }
 
         // add nonce if called for
@@ -510,10 +598,10 @@ class Template extends TemplateEngine {
      * It looks redundant -- the token already names its action and resource,
      * and the tracker has a base URL -- but the tracker's base URL is where it
      * *logs*, which need not be where reporting lives. OWA supports split
-     * deployment deliberately: setEndpoint(), setLoggerEndpoint() and
-     * setApiEndpoint() are independently settable, and OWA_SERVER_ROLE splits
+     * deployment deliberately: setEndpoint() and setLoggerEndpoint() are
+     * independently settable, and OWA_SERVER_ROLE splits
      * an install across servers: a collector receives beacons and queues them
-     * on SQS for a worker to drain, and never touches the reporting database.
+     * on SQS for the full server to drain, and never touches the reporting database.
      * The admin interface can be on an entirely different domain from the
      * collector.
      *
@@ -523,11 +611,10 @@ class Template extends TemplateEngine {
      * single-box install and fails silently on exactly the deployments that
      * most need it right, by fetching from a host that never answers.
      *
-     * **The token holds the resource as the API will READ it back**, which is
-     * the parameter decoded once: the link carries the value as given, and PHP
-     * decodes the query string. The heatmap encodes its page path into
-     * `constraints` (pagePath==%2Fpricing), and the request arrives as
-     * pagePath==/pricing.
+     * **The token holds the resource as the API will READ it back**: the
+     * value as given, which makeLink() encodes once and PHP decodes once. The
+     * heatmap passes `pagePath` as /pricing, and the request arrives as
+     * /pricing.
      *
      * @param    LinkParams $params      the API request params
      * @param    string    $resourceKey    which param names the resource
@@ -536,8 +623,6 @@ class Template extends TemplateEngine {
     public function makeOverlayApiLink( $params, $resourceKey ) {
 
         $cu = \OWA\Core\CoreAPI::getCurrentUser();
-
-        parse_str( 'resource=' . (string) $params[ $resourceKey ], $as_read );
 
         // What the link will carry for each scoped key: its own value, else
         // the state makeLink() adds below.
@@ -553,7 +638,7 @@ class Template extends TemplateEngine {
             $cu->getUserData('user_id'),
             $params['do'],
             $resourceKey,
-            (string) ( $as_read['resource'] ?? '' ),
+            (string) $params[ $resourceKey ],
             \OWA\Core\OverlayToken::DEFAULT_TTL,
             $scope
         );
@@ -566,23 +651,6 @@ class Template extends TemplateEngine {
         // so it would return 200 for a query with no site filter and a defaulted
         // period -- the wrong clicks, reported as success.
         return $this->makeLink( $params, true, $this->config['rest_api_url'] );
-    }
-
-    /**
-     * A REST link with a nonce for the HTTP method the page sends it with.
-     *
-     * @param LinkParams        $params    version, module and do, and the request's own
-     * @param bool|list<string> $add_state
-     * @param string            $method    GET, POST, DELETE, ...
-     * @return string
-     */
-    public function makeApiLink($params = [], $add_state = false, $method = 'GET') {
-
-        $url = $this->config['rest_api_url'];
-
-        $params['nonce'] = \OWA\Core\CoreAPI::createRestApiNonce( $params['version'], $params['module'], $params['do'], $method );
-
-        return $this->makeLink($params, $add_state, $url);
     }
 
     /**
@@ -855,12 +923,10 @@ class Template extends TemplateEngine {
      * @param array<array<string, mixed>> $nav the Reports navigation group: nav link structs
      * @param string|null $propertyId the Property every report link is of
      * @param array<string, mixed> $params the request's params, to mark what is current
-     * @param string $accessSiteId a Profile of the Property, which each link's
-     *                           capability is checked against
      * @param bool   $inSettings whether this screen is a settings screen
      * @return list<RailSection>
      */
-    public function navRail( $nav, $propertyId, $params = [], $accessSiteId = '', $inSettings = false ) {
+    public function navRail( $nav, $propertyId, $params = [], $inSettings = false ) {
 
         $user  = $this->getCurrentUser();
         $state = $propertyId !== '' && $propertyId !== null ? [ 'propertyId' => $propertyId ] : [];
@@ -868,7 +934,7 @@ class Template extends TemplateEngine {
 
         foreach ( (array) $nav as $key => $section ) {
 
-            if ( ! $user->isCapable( $section['priviledge'] ?? '', $accessSiteId ) ) {
+            if ( ! self::mayOpenRailLink( $user, $section['priviledge'] ?? '', $propertyId ) ) {
 
                 continue;
             }
@@ -887,7 +953,7 @@ class Template extends TemplateEngine {
                 foreach ( (array) ( $section['subgroup'] ?? [] ) as $link ) {
 
                     if ( $this->navLinkParams( $link ) == $own
-                         || ! $user->isCapable( $link['priviledge'] ?? '', $accessSiteId ) ) {
+                         || ! self::mayOpenRailLink( $user, $link['priviledge'] ?? '', $propertyId ) ) {
 
                         continue;
                     }
@@ -944,6 +1010,27 @@ class Template extends TemplateEngine {
         }
 
         return $rail;
+    }
+
+    /**
+     * Whether the user may open a rail link, a report of the Property: its
+     * capability on that Property (ServiceUser::isCapableOnProperty()), as
+     * PropertyScopedAccess asks it. With no Property, the capability alone. A
+     * link that names no capability is shown.
+     *
+     * @param \OWA\Module\Base\Classes\ServiceUser $user
+     * @param string      $capability
+     * @param string|null $propertyId
+     * @return bool
+     */
+    private static function mayOpenRailLink( $user, $capability, $propertyId ) {
+
+        if ( (string) $propertyId === '' ) {
+
+            return (bool) $user->isCapable( $capability );
+        }
+
+        return (bool) $user->isCapableOnProperty( $capability, (string) $propertyId );
     }
 
     /**
@@ -1049,6 +1136,7 @@ class Template extends TemplateEngine {
             'Instance'       => \OWA\Core\CoreAPI::t( 'Server configuration' ),
             'Organization'   => \OWA\Core\CoreAPI::t( 'Organization' ),
             'Property'       => \OWA\Core\CoreAPI::t( 'Property' ),
+            'Profiles'       => \OWA\Core\CoreAPI::t( 'Profiles' ),
         ];
 
         $user    = $this->getCurrentUser();
@@ -1320,14 +1408,6 @@ class Template extends TemplateEngine {
         }
 
         return $safe;
-    }
-
-    /**
-     * @param  int|float $value minor units of the install's currency
-     * @return string
-     */
-    public function formatCurrency($value) {
-        return \OWA\Core\Lib::formatCurrency( $value, \OWA\Core\CoreAPI::getSetting( 'base', 'currencyLocal' ), \OWA\Core\CoreAPI::getSetting( 'base', 'currencyISO3' ) );
     }
 
     /**

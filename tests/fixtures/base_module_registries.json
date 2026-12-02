@@ -24,26 +24,17 @@
         "base.stringsExtractCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\StringsExtractCli"
         },
-        "base.uaUpdateDefinitionsCli": {
-            "class_name": "OWA\\Module\\Base\\Controller\\UaUpdateDefinitionsCli"
-        },
         "base.installBase": {
             "class_name": "OWA\\Module\\Base\\Controller\\InstallBase"
         },
         "base.installCheckEnv": {
             "class_name": "OWA\\Module\\Base\\Controller\\InstallCheckEnv"
         },
-        "base.installCli": {
-            "class_name": "OWA\\Module\\Base\\Controller\\InstallCli"
-        },
         "base.installConfig": {
             "class_name": "OWA\\Module\\Base\\Controller\\InstallConfig"
         },
         "base.installDefaultsEntry": {
             "class_name": "OWA\\Module\\Base\\Controller\\InstallDefaultsEntry"
-        },
-        "base.installFinish": {
-            "class_name": "OWA\\Module\\Base\\Controller\\InstallFinish"
         },
         "base.installStart": {
             "class_name": "OWA\\Module\\Base\\Controller\\InstallStart"
@@ -69,12 +60,6 @@
         "base.moduleDeactivateCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\ModuleDeactivateCli"
         },
-        "base.moduleInstallCli": {
-            "class_name": "OWA\\Module\\Base\\Controller\\ModuleInstallCli"
-        },
-        "base.notifyNewSession": {
-            "class_name": "OWA\\Module\\Base\\Controller\\NotifyNewSession"
-        },
         "base.optionsGeneral": {
             "class_name": "OWA\\Module\\Base\\Controller\\OptionsGeneral"
         },
@@ -92,6 +77,9 @@
         },
         "base.visualizationPreview": {
             "class_name": "OWA\\Module\\Base\\Controller\\VisualizationPreview"
+        },
+        "base.funnelRowsAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\FunnelRowsAjax"
         },
         "base.goalEventDefinitions": {
             "class_name": "OWA\\Module\\Base\\Controller\\GoalEventDefinitions"
@@ -264,6 +252,9 @@
         "base.propertyAccessUpdate": {
             "class_name": "OWA\\Module\\Base\\Controller\\PropertyAccessUpdate"
         },
+        "base.propertyCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\PropertyCli"
+        },
         "base.propertyDelete": {
             "class_name": "OWA\\Module\\Base\\Controller\\PropertyDelete"
         },
@@ -375,6 +366,24 @@
         "base.myAppPasswordCreateAjax": {
             "class_name": "OWA\\Module\\Base\\Controller\\MyAppPasswordCreateAjax"
         },
+        "base.reportQueryAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\ReportQueryAjax"
+        },
+        "base.notificationsAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\NotificationsAjax"
+        },
+        "base.notificationMarkReadAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\NotificationMarkReadAjax"
+        },
+        "base.notificationDismissAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\NotificationDismissAjax"
+        },
+        "base.realtimeAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\RealtimeAjax"
+        },
+        "base.retentionPreviewAjax": {
+            "class_name": "OWA\\Module\\Base\\Controller\\RetentionPreviewAjax"
+        },
         "base.myAppPasswordRevoke": {
             "class_name": "OWA\\Module\\Base\\Controller\\MyAppPasswordRevoke"
         },
@@ -392,6 +401,9 @@
         },
         "base.usersSetPassword": {
             "class_name": "OWA\\Module\\Base\\Controller\\UsersSetPassword"
+        },
+        "base.usersEmailChanged": {
+            "class_name": "OWA\\Module\\Base\\Controller\\UsersEmailChanged"
         }
     },
     "cli_commands": {
@@ -404,15 +416,13 @@
         "core-update": "base.coreUpdateCli",
         "core-update-status": "base.coreUpdateStatusCli",
         "core-install": "base.coreInstallCli",
-        "ua-update-definitions": "base.uaUpdateDefinitionsCli",
         "drain-tracker-ingest": "base.drainTrackerIngestCli",
         "tracker-ingest-replay": "base.trackerIngestReplayCli",
         "tracker-ingest-provision": "base.trackerIngestProvisionCli",
-        "install": "base.installCli",
         "activate": "base.moduleActivateCli",
         "deactivate": "base.moduleDeactivateCli",
-        "install-module": "base.moduleInstallCli",
         "add-site": "base.sitesAddCli",
+        "property": "base.propertyCli",
         "prune-event-queue-archives": "base.pruneEventQueueArchivesCli",
         "partition-status": "base.partitionStatusCli",
         "partition-drop": "base.partitionDropCli",
@@ -450,72 +460,58 @@
                         "class_name": "OWA\\Module\\Base\\Controller\\AddSiteRest",
                         "conf": []
                     }
+                }
+            },
+            "v2": {
+                "profiles": {
+                    "GET": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\ProfilesRestV2",
+                        "conf": []
+                    },
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\AddProfileRestV2",
+                        "conf": []
+                    }
+                },
+                "profiles\/users": {
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\ProfileUserAddRestV2",
+                        "conf": {
+                            "params_order": [
+                                "profileId"
+                            ]
+                        }
+                    }
                 },
                 "users": {
                     "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\UsersRest",
+                        "class_name": "OWA\\Module\\Base\\Controller\\UsersRestV2",
                         "conf": []
                     },
                     "POST": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\AddUserRest",
+                        "class_name": "OWA\\Module\\Base\\Controller\\AddUserRestV2",
                         "conf": []
                     },
                     "DELETE": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\DeleteUserRest",
+                        "class_name": "OWA\\Module\\Base\\Controller\\DeleteUserRestV2",
                         "conf": {
                             "params_order": [
-                                "user_id"
+                                "userId"
                             ]
                         }
-                    }
-                },
-                "siteUsers": {
-                    "POST": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\SiteAddAllowedUserRest",
-                        "conf": []
-                    }
-                },
-                "notifications": {
-                    "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\NotificationsRest",
-                        "conf": []
-                    },
-                    "POST": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\NotificationMarkReadRest",
-                        "conf": {
-                            "params_order": [
-                                "notificationId"
-                            ]
-                        }
-                    },
-                    "DELETE": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\NotificationDismissRest",
-                        "conf": {
-                            "params_order": [
-                                "notificationId"
-                            ]
-                        }
-                    }
-                },
-                "realtime": {
-                    "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\RealtimeRest",
-                        "conf": []
                     }
                 },
                 "reports": {
-                    "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\ReportsRest",
-                        "conf": {
-                            "params_order": [
-                                "report_name"
-                            ]
-                        }
+                    "POST": {
+                        "class_name": "OWA\\Module\\Base\\Controller\\ReportQueryRestV2",
+                        "conf": []
                     }
-                },
-                "retentionPreview": {
+                }
+            },
+            "overlay": {
+                "clicks": {
                     "GET": {
-                        "class_name": "OWA\\Module\\Base\\Controller\\RetentionPreviewRest",
+                        "class_name": "OWA\\Module\\Base\\Controller\\OverlayClicks",
                         "conf": []
                     }
                 }
@@ -620,7 +616,6 @@
             "order": 1,
             "fieldsets": [
                 "base.tracking",
-                "base.announcements",
                 "base.reporting",
                 "base.restApi"
             ],
@@ -666,10 +661,10 @@
             "title": "Modules",
             "group": "General",
             "order": 3,
+            "capability": "edit_modules",
             "anchortext": "Modules",
             "priviledge": "admin",
             "section": "General",
-            "capability": "edit_settings",
             "fieldsets": [],
             "owa_titled": true
         },
@@ -678,10 +673,10 @@
             "title": "Reporting cubes",
             "group": "General",
             "order": 4,
+            "capability": "edit_modules",
             "anchortext": "Reporting cubes",
             "priviledge": "admin",
             "section": "General",
-            "capability": "edit_settings",
             "fieldsets": [],
             "owa_titled": true
         },
@@ -690,10 +685,10 @@
             "title": "System health",
             "group": "General",
             "order": 5,
+            "capability": "edit_modules",
             "anchortext": "System health",
             "priviledge": "admin",
             "section": "General",
-            "capability": "edit_settings",
             "fieldsets": [],
             "owa_titled": true
         }
@@ -726,19 +721,7 @@
             "legend": "Privacy and exclusions",
             "settings": [
                 "anonymize_ips",
-                "excluded_ips",
-                "log_named_users"
-            ],
-            "module": "base"
-        },
-        "base.profileAnnouncements": {
-            "id": "base.profileAnnouncements",
-            "group": "profile_observation",
-            "order": 3,
-            "legend": "Visitor announcements",
-            "settings": [
-                "announce_visitors",
-                "notice_email"
+                "excluded_ips"
             ],
             "module": "base"
         },
@@ -774,8 +757,7 @@
             "description": "When the tracker sends a page view, and what identifies the page.",
             "settings": [
                 "tracker_page_views",
-                "tracker_route_changes",
-                "tracker_url_fragments"
+                "tracker_route_changes"
             ],
             "module": "base"
         },
@@ -819,7 +801,7 @@
             "group": "tracking_tag",
             "order": 4,
             "legend": "Site search",
-            "description": "Searches made with your site’s own search box, read from the results page’s URL.",
+            "description": "Searches made with your site\u2019s own search box, read from the results page\u2019s URL.",
             "settings": [
                 "tracker_site_search",
                 "tracker_site_search_params"
@@ -831,7 +813,7 @@
             "group": "tracking_tag",
             "order": 5,
             "legend": "JavaScript errors",
-            "description": "Uncaught errors in your pages’ scripts.",
+            "description": "Uncaught errors in your pages\u2019 scripts.",
             "settings": [
                 "tracker_exceptions"
             ],
@@ -842,7 +824,7 @@
             "group": "tracking_tag",
             "order": 6,
             "legend": "Visits and cookies",
-            "description": "How long the tracker’s cookies hold a visit and a visitor together, and the domain they are set on.",
+            "description": "How long the tracker\u2019s cookies hold a visit and a visitor together, and the domain they are set on.",
             "settings": [
                 "tracker_session_cookie_days",
                 "tracker_visitor_cookie_days",
@@ -867,20 +849,10 @@
             "settings": [
                 "spam_detection",
                 "spam_threshold",
-                "log_named_users",
                 "excluded_ips",
                 "anonymize_ips",
                 "query_string_filters",
                 "campaignUtmParams"
-            ],
-            "module": "base"
-        },
-        "base.announcements": {
-            "id": "base.announcements",
-            "legend": "Visitor Announcements",
-            "settings": [
-                "announce_visitors",
-                "notice_email"
             ],
             "module": "base"
         },

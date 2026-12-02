@@ -35,14 +35,7 @@ return [
         'group'    => 'profile_observation',
         'order'    => 2,
         'legend'   => \OWA\Core\CoreAPI::t( 'Privacy and exclusions' ),
-        'settings' => [ 'anonymize_ips', 'excluded_ips', 'log_named_users' ],
-    ],
-    [
-        'id'       => 'base.profileAnnouncements',
-        'group'    => 'profile_observation',
-        'order'    => 3,
-        'legend'   => \OWA\Core\CoreAPI::t( 'Visitor announcements' ),
-        'settings' => [ 'announce_visitors', 'notice_email' ],
+        'settings' => [ 'anonymize_ips', 'excluded_ips' ],
     ],
 
     [
@@ -79,7 +72,7 @@ return [
         'order'       => 0,
         'legend'      => \OWA\Core\CoreAPI::t( 'Page views' ),
         'description' => \OWA\Core\CoreAPI::t( 'When the tracker sends a page view, and what identifies the page.' ),
-        'settings'    => [ 'tracker_page_views', 'tracker_route_changes', 'tracker_url_fragments' ],
+        'settings'    => [ 'tracker_page_views', 'tracker_route_changes' ],
     ],
     [
         'id'          => 'base.trackingClicks',

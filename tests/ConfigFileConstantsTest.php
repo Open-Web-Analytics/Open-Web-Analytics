@@ -5,6 +5,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/SettingsSingletonSnapshot.php';
+require_once __DIR__ . '/BootsWithConstants.php';
 
 /**
  * owa-config.php only defines constants.
@@ -21,6 +22,7 @@ require_once __DIR__ . '/SettingsSingletonSnapshot.php';
 final class ConfigFileConstantsTest extends TestCase
 {
     use SettingsSingletonSnapshot;
+    use BootsWithConstants;
 
     /** @var list<string> */
     private $files = [];
@@ -110,7 +112,7 @@ final class ConfigFileConstantsTest extends TestCase
     /** A screen setting and a name OWA does not have get their own advice. */
     public function testASetWithNoConstantSaysWhatToDo(): void
     {
-        $problems = ConfigFile::problemsIn("<?php\n\$this->set('base', 'announce_visitors', true);\n"
+        $problems = ConfigFile::problemsIn("<?php\n\$this->set('base', 'anonymize_ips', true);\n"
             . "\$this->set('base', 'error_handler', 'development');\n");
 
         $text = ConfigFile::messages($problems, 'owa-config.php');
@@ -123,7 +125,7 @@ final class ConfigFileConstantsTest extends TestCase
     {
         $file = $this->tempConfig("<?php\n// \$this->set('base', 'mailer-host', 'x');\n"
             . "# \$this->addCapabilityToRole('everyone', 'view_reports');\n"
-            . "/* \$this->set('base', 'ns', 'x'); */\n"
+            . "/* \$this->set('base', 'timezone', 'x'); */\n"
             . "/** \$this */\n"
             . "define('OWA_NOTE', 'use \$this nowhere');\n");
 
@@ -145,6 +147,36 @@ final class ConfigFileConstantsTest extends TestCase
         ]));
 
         $this->assertSame([], ConfigFile::problems($file));
+    }
+
+    /** The web wizard's file has a random OWA_SECRET of its own, where the template has the placeholder. */
+    public function testTheInstallerWritesARandomOwaSecret(): void
+    {
+        $dist = \OWA\Module\Base\Classes\ConfigSecrets::locate((string) file_get_contents(__DIR__ . '/../owa-config-dist.php'), ['OWA_SECRET']);
+        $this->assertSame(["'yoursecretgoeshere'"], array_column($dist['OWA_SECRET'], 'literal'));
+        $this->assertContains('yoursecretgoeshere', \OWA\Core\Requirements::SECRET_PLACEHOLDERS);
+
+        $values = [];
+
+        foreach ([1, 2] as $run) {
+            $file = $this->tempConfig('');
+            unlink($file);
+            $this->settings()->set('base', 'config_file', $file);
+
+            $this->assertTrue($this->settings()->createConfigFile([
+                'db_type' => 'mysql', 'db_name' => 'owatest', 'db_user' => 'owatest', 'db_password' => 'owatest',
+                'db_host' => '127.0.0.1', 'db_port' => '3306', 'public_url' => 'https://owa.example.com/',
+            ]));
+
+            $found = \OWA\Module\Base\Classes\ConfigSecrets::locate((string) file_get_contents($file), ['OWA_SECRET'])['OWA_SECRET'];
+            $this->assertCount(1, $found, 'run ' . $run);
+            $value = eval('return ' . $found[0]['literal'] . ';');
+            $this->assertSame(64, strlen($value), 'run ' . $run);
+            $this->assertNotContains($value, \OWA\Core\Requirements::SECRET_PLACEHOLDERS);
+            $values[] = $value;
+        }
+
+        $this->assertNotSame($values[0], $values[1], 'each install its own');
     }
 
     /** Every request type is refused, before anything else is checked. */
@@ -225,6 +257,9 @@ final class ConfigFileConstantsTest extends TestCase
         $this->assertStringContainsString('OWA_MAXMIND_LICENSE_KEY', $html);
     }
 
+    /**
+     * @covers-setting base.capabilities
+     */
     public function testRoleCapabilitiesGrantTheDemosListToEveryone(): void
     {
         $c = $this->settings();
@@ -251,5 +286,20 @@ final class ConfigFileConstantsTest extends TestCase
 
         $this->assertStringContainsString('editors', implode(' ', $c->configProblems()));
         $this->assertSame($before, $c->get('base', 'capabilities'), 'nothing from the constant is applied');
+    }
+
+    /**
+     * OWA_QUEUE_EVENTS, the 1.x name, still queues beacons while
+     * OWA_QUEUE_TRACKING_EVENTS is not defined; defined, the new name wins.
+     *
+     * @covers-setting base.queue_tracking_events
+     */
+    public function testTheOldQueueConstantIsReadOnlyWithoutTheNewOne(): void
+    {
+
+        $this->assertSame(['base.queue_tracking_events' => ['value' => true, 'constant' => 'OWA_QUEUE_EVENTS']],
+            $this->bootWith(['OWA_QUEUE_EVENTS' => true], 'base.queue_tracking_events'));
+        $this->assertSame(['base.queue_tracking_events' => ['value' => false, 'constant' => 'OWA_QUEUE_TRACKING_EVENTS']],
+            $this->bootWith(['OWA_QUEUE_EVENTS' => true, 'OWA_QUEUE_TRACKING_EVENTS' => false], 'base.queue_tracking_events'));
     }
 }

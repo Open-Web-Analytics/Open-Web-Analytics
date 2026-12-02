@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 
@@ -85,7 +86,7 @@ final class TrendRowLimitTest extends TestCase
         $property->setProperties([
             'id'            => self::PROPERTY,
             'name'          => 'Trend row limit fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ]);
@@ -149,10 +150,9 @@ final class TrendRowLimitTest extends TestCase
         $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName(), $db->prepare(self::SITE)));
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }
@@ -169,11 +169,11 @@ final class TrendRowLimitTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
+        $rsm->setMetrics( [ 'pageViews' ] );
         $rsm->setDimensions([$dimension]);
         $rsm->setTimePeriod('date_range', $start, $end);
         $rsm->setSiteId(self::SITE);
-        $rsm->setSorts($rsm->sortStringToArray($dimension));
+        $rsm->setSort( [ [ 'name' => $dimension ] ] );
 
         $rs = $rsm->getResults();
 
@@ -254,7 +254,7 @@ final class TrendRowLimitTest extends TestCase
      */
     public function testTwoFiltersOnOneDimensionBothApply(): void
     {
-        $rs = $this->breakdown('20260610', '20260610', 0, 'pagePath=@/p1,pagePath!@/p12');
+        $rs = $this->breakdown('20260610', '20260610', 0, [['dimension' => 'pagePath', 'operator' => '=@', 'value' => '/p1'], ['dimension' => 'pagePath', 'operator' => '!@', 'value' => '/p12']]);
 
         $paths = array_map(fn ($r) => $r['pagePath']['value'], $rs->getResultsRows());
         sort($paths);
@@ -262,17 +262,15 @@ final class TrendRowLimitTest extends TestCase
         $this->assertSame(['/p10', '/p11', '/p13', '/p14', '/p15', '/p16', '/p17', '/p18', '/p19'], $paths);
     }
 
-    private function breakdown(string $start, string $end, int $perPage = 0, string $constraints = '')
+    private function breakdown(string $start, string $end, int $perPage = 0, array $filters = [])
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
+        $rsm->setMetrics( [ 'pageViews' ] );
         $rsm->setDimensions(['pagePath']);
         $rsm->setTimePeriod('date_range', $start, $end);
 
-        if ($constraints) {
-            $rsm->setConstraints($rsm->constraintsStringToArray($constraints));
-        }
+        owa_test_set_filters($rsm, $filters);
 
         $rsm->setSiteId(self::SITE);
 

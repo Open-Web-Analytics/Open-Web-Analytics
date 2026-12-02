@@ -1,14 +1,15 @@
 {
     "title": "Entry Pages",
     "description": "Sessions by landing page, with bounce and engagement rates.",
+    "metrics": [ "sessions", "bounceRate", "engagementRate" ],
     "widgets": [
         {
             "type": "trend",
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             }
         },
         {
@@ -16,9 +17,9 @@
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "metrics": "sessions,bounceRate,engagementRate",
-                "dimensions": "landingPage",
-                "sort": "sessions-",
+                "metrics": [ "sessions", "bounceRate", "engagementRate" ],
+                "dimensions": [ "landingPage" ],
+                "sort": [ { "name": "sessions", "descending": true } ],
                 "resultsPerPage": 30
             },
             "link": {

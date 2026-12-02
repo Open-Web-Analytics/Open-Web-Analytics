@@ -4,9 +4,9 @@
  *
  * WHAT ONLY THIS SUITE CAN CHECK
  *
- * The access rules. `view_reports` is listed in
- * capabilitiesThatRequireSiteAccess, so passing it needs a REAL user with a
- * real grant on the site being looked at. A unit test can give a user a role
+ * The access rules. A report needs `view_reports` and access to its
+ * Property, so passing it needs a REAL user with a real grant on the site
+ * being looked at. A unit test can give a user a role
  * but not a grant, so the interesting cases -- an analyst opening a report an
  * admin built, and an analyst being refused the builder -- can only be driven
  * here, where the fixture users are real.
@@ -18,6 +18,7 @@
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, loginAs, ui } = require('./fixtures');
 const { fieldChooser, pickField, selectCondition } = require('./field-chooser.js');
+const { isReportQuery, queryOf, filtersOf } = require('./report-query.js');
 
 /** A name unique to this run, so reruns do not collide on the roster. */
 const reportName = (label) => `E2E ${label} ${Date.now()}`;
@@ -29,9 +30,11 @@ const reportName = (label) => `E2E ${label} ${Date.now()}`;
  * the author is looking at travels into the form, into the save, and into the
  * URL the author lands on -- which is the URL they then share. Building on a
  * site the recipient cannot see produces a link that only works for its author.
+ *
+ * @param query more of the URL, e.g. `&owa_period=last_thirty_days`
  */
-async function openBuilder(page) {
-    await page.goto(`?owa_do=base.customReportEdit&owa_siteId=${FIXTURE.siteId}`,
+async function openBuilder(page, query = '') {
+    await page.goto(`?owa_do=base.customReportEdit&owa_siteId=${FIXTURE.siteId}${query}`,
         { waitUntil: 'networkidle' });
     await page.waitForSelector('#customReportForm', { timeout: 20_000 });
 }
@@ -341,8 +344,8 @@ test.describe('custom reports', () => {
 
             expect(widget.type).toBe('grid-card');
             expect(widget.colspan).toBe(6);
-            expect(widget.query.metrics).toBe('pageViews');
-            expect(widget.query.dimensions).toBe('pagePath');
+            expect(widget.query.metrics).toEqual(['pageViews']);
+            expect(widget.query.dimensions).toEqual(['pagePath']);
         });
 
         /**
@@ -545,7 +548,7 @@ test.describe('custom reports', () => {
         test('a filter started and not added stops Apply', async ({ page }) => {
 
             await openBuilder(page);
-            await page.fill('#customReportName', reportName('Constraint'));
+            await page.fill('#customReportName', reportName('Filter'));
 
             await startWidget(page, 'grid');
             await chooseField(page, 'dlgMetrics', 'pageViews');
@@ -557,10 +560,10 @@ test.describe('custom reports', () => {
             await expect(dialogSave(page)).toBeDisabled();
             await expect(page.locator('#dlgError')).toContainText('Add the filter you started');
 
-            // A comma would split the stored list, so it is not accepted.
+            // A value may hold a comma: a filter is stored as its parts.
             await fillFilter(page, { value: 'a,b' });
-            await expect(page.locator('#dlgFilterAdd')).toBeDisabled();
-            await expect(page.locator('#dlgError')).toContainText('comma');
+            await expect(page.locator('#dlgFilterAdd')).toBeEnabled();
+            await expect(page.locator('#dlgError')).not.toContainText('comma');
 
             // Filling it in lets the filter be added, as a pill, and the
             // widget applied; the filter reaches the definition.
@@ -581,15 +584,15 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints)
-                .toBe('sessionMedium==organic');
+            expect(JSON.parse(definition).widgets[0].dimensionFilters)
+                .toEqual([{ dimension: 'sessionMedium', value: 'organic' }]);
         });
 
         /**
-         * "has a value" takes no value and stores the `(not set)` form.
+         * "has a value" takes no value and stores the empty test.
          *
          * The value field hides, the filter is complete without one, and the
-         * clause written is `!=(not set)` -- which the server reads as "has a
+         * part written is `notEmpty` -- which the server reads as "has a
          * value", not as a comparison with the label.
          */
         test('a "has a value" filter needs no value and stores the empty test', async ({ page }) => {
@@ -615,12 +618,12 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints)
-                .toBe('sessionCampaign!=(not set)');
+            expect(JSON.parse(definition).widgets[0].dimensionFilters)
+                .toEqual([{ dimension: 'sessionCampaign', operator: 'notEmpty' }]);
         });
 
         /** A widget with no filters stores none. */
-        test('a widget with no filters stores no constraints', async ({ page }) => {
+        test('a widget with no filters stores no dimensionFilters', async ({ page }) => {
             await openBuilder(page);
             await page.fill('#customReportName', reportName('BlankRow'));
 
@@ -634,7 +637,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('constraints');
+            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('dimensionFilters');
         });
 
         /**
@@ -758,7 +761,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].query.sort).toBe('pagePath');
+            expect(JSON.parse(definition).widgets[0].query.sort).toEqual([{ name: 'pagePath' }]);
         });
 
         /** A trend is always by date, so it has no sort to choose. */
@@ -872,7 +875,7 @@ test.describe('custom reports', () => {
                     const built = JSON.parse(
                         document.getElementById('customReportDefinition').value);
 
-                    built.widgets[1].query.sort = 'notARealMetric-';
+                    built.widgets[1].query.sort = [{ name: 'notARealMetric', descending: true }];
 
                     document.getElementById('customReportDefinition').value =
                         JSON.stringify(built);
@@ -944,7 +947,7 @@ test.describe('custom reports', () => {
                         title: '',
                         widgets: [{
                             type: 'grid', id: 'w1', container: 'w1',
-                            query: { metrics: 'pageViews', dimensions: 'pagePath' },
+                            query: { metrics: ['pageViews'], dimensions: ['pagePath'] },
                         }],
                     });
                     document.getElementById('customReportName').value = '';
@@ -967,6 +970,8 @@ test.describe('custom reports', () => {
             // here as no page at all.
             await expect(page.locator('.notice')).toContainText('needs a name');
             await expect(page.locator('.notice')).not.toHaveText('');
+            // Says the save did not happen, not only why.
+            await expect(page.locator('.notice')).toContainText('Not saved.');
 
             // ...and the builder is back, so the author can fix it here.
             await expect(page.locator('#customReportForm')).toBeVisible();
@@ -1009,7 +1014,7 @@ test.describe('custom reports', () => {
                         title: '',
                         widgets: [{
                             type: 'trend', title: 'Widget 1', rowspan: 1, colspan: 6,
-                            query: { dimensions: 'date', sort: 'date' },
+                            query: { dimensions: ['date'], sort: [{ name: 'date' }] },
                             id: 'w1', container: 'w1',
                         }],
                     });
@@ -1045,7 +1050,7 @@ test.describe('custom reports', () => {
          * reached the database rather than what the form is holding.
          */
         test('a filter survives a save and reopens as a pill', async ({ page }) => {
-            const name = reportName('constraint-rows');
+            const name = reportName('filter-rows');
 
             await openBuilder(page);
             await page.fill('#customReportName', name);
@@ -1083,7 +1088,7 @@ test.describe('custom reports', () => {
             await expect(page.locator('.owa_builderBlockSummary').first())
                 .toContainText('filtered:');
 
-            // A pill's X removes it, and Apply stores no constraint.
+            // A pill's X removes it, and Apply stores no filter.
             await pill.locator('.owa_filterPillRemove').click();
             await expect(pill).toHaveCount(0);
             await dialogSave(page).click();
@@ -1094,7 +1099,7 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('constraints');
+            expect(JSON.parse(definition).widgets[0]).not.toHaveProperty('dimensionFilters');
         });
 
         /**
@@ -1111,8 +1116,7 @@ test.describe('custom reports', () => {
             const asked = [];
 
             page.on('request', (r) => {
-                const u = decodeURIComponent(r.url().replace(/\+/g, ' '));
-                if (u.includes('constraints=')) { asked.push(u); }
+                if (isReportQuery(r)) { asked.push(filtersOf(queryOf(r))); }
             });
 
             const askedFor = (...clauses) => expect.poll(
@@ -1141,7 +1145,10 @@ test.describe('custom reports', () => {
                 return document.getElementById('customReportDefinition').value;
             });
 
-            expect(JSON.parse(definition).widgets[0].constraints).toBe('pagePath=@/,browserType==Chrome');
+            expect(JSON.parse(definition).widgets[0].dimensionFilters).toEqual([
+                { dimension: 'pagePath', operator: '=@', value: '/' },
+                { dimension: 'browserType', value: 'Chrome' },
+            ]);
 
             await page.click('#customReportSubmit');
             await page.waitForLoadState('networkidle');
@@ -1516,7 +1523,7 @@ test.describe('custom reports', () => {
 
             const names = () => page.locator('.owa_builderBlockName').allInnerTexts();
 
-            await expect(page.locator('#widgetBudget')).toContainText('drag to reorder');
+            await expect(page.locator('#widgetBudget')).toContainText('drag or use the arrows to reorder');
 
             // Third dragged onto First takes its place. Both in view first: the
             // page scrolls inside its content column, and a scroll Playwright
@@ -1552,6 +1559,48 @@ test.describe('custom reports', () => {
             });
 
             expect(JSON.parse(definition).widgets.map((w) => w.title)).toEqual(['First', 'Second', 'Third']);
+        });
+
+        /**
+         * Each card's Move left and Move right move it one place in the order;
+         * at the ends they are disabled. The order is saved and comes back.
+         */
+        test('a card moves with its Move left and Move right, and the order is saved', async ({ page }) => {
+            const name = reportName('Stepped');
+
+            await openBuilder(page);
+            await page.fill('#customReportName', name);
+
+            for (const title of ['First', 'Second', 'Third']) {
+                await addWidget(page, 'grid', { title, metrics: ['pageViews'] });
+            }
+
+            await expect(page.locator('#widgetBudget')).toContainText('drag or use the arrows to reorder');
+
+            // The cards in order, by the name their Move left carries.
+            const order = () => ui(page, 'builder:move-left')
+                .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')));
+
+            expect(await order()).toEqual(['Move First left', 'Move Second left', 'Move Third left']);
+
+            await expect(page.getByRole('button', { name: 'Move First left' })).toBeDisabled();
+            await expect(page.getByRole('button', { name: 'Move Third right' })).toBeDisabled();
+            await expect(page.getByRole('button', { name: 'Move Second left' })).toBeEnabled();
+
+            await page.getByRole('button', { name: 'Move First right' }).click();
+
+            expect(await order()).toEqual(['Move Second left', 'Move First left', 'Move Third left']);
+            await expect(page.getByRole('button', { name: 'Move First right' })).toBeFocused();
+            await expect(page.locator('#customReportMoved')).toHaveText('First, position 2 of 3.');
+            await expect(page.getByRole('button', { name: 'Move Second left' })).toBeDisabled();
+
+            await page.click('#customReportSubmit');
+            await page.waitForLoadState('networkidle');
+
+            await page.getByRole('link', { name: 'Edit report', exact: true }).click();
+            await page.waitForSelector('#customReportCanvas');
+
+            expect(await order()).toEqual(['Move Second left', 'Move First left', 'Move Third left']);
         });
 
         /**
@@ -1949,7 +1998,7 @@ test.describe('custom reports', () => {
         /**
          * The row-link destinations are per dimension, and derived.
          *
-         * A detail report declares the constraint it is read under, so a card
+         * A detail report declares the filter it is read under, so a card
          * grouped by pagePath is offered the reports that read a pagePath and
          * nothing else -- offering "Browser Detail" would build a link to a
          * report that answers 400 for a parameter it never gets.
@@ -1975,7 +2024,7 @@ test.describe('custom reports', () => {
         });
 
         /**
-         * The link BELOW the widget follows the same rule, minus the constraint.
+         * The link BELOW the widget follows the same rule, minus the filter.
          *
          * Scoped to the dimension the same way -- a card of top pages leads to
          * the full Top Pages report -- but the destination must read no value,
@@ -2202,7 +2251,7 @@ test.describe('custom reports', () => {
                 return JSON.parse(document.querySelector('#customReportDefinition').value);
             });
 
-            expect(stored.widgets[0].query.dimensions).toBe('date,sessionMedium');
+            expect(stored.widgets[0].query.dimensions).toEqual(['date', 'sessionMedium']);
             expect(stored.widgets[0].chartMetric).toBe('sessions');
 
             await page.click('#customReportSubmit');
@@ -2318,11 +2367,11 @@ test.describe('custom reports', () => {
              *
              * changeGranularity() sets xDimension before it fetches, so polling
              * that is polling something already true -- the assertions below
-             * would then read the URL of the request still in flight.
+             * would then read the query of the request still in flight.
              */
             await expect.poll(async () => page.evaluate(
-                () => decodeURIComponent(window.w1.resultSet.self)), { timeout: 20_000 })
-                .toContain('dimensions=yearMonth');
+                () => (window.w1.resultSet.query || {}).dimensions || []), { timeout: 20_000 })
+                .toContain('yearMonth');
 
             /*
              * ...and on the Total. Sessions is a distinct count, so the Total
@@ -2334,7 +2383,7 @@ test.describe('custom reports', () => {
                 .not.toBeNull();
 
             const after = await page.evaluate(() => ({
-                url: window.w1.resultSet.self,
+                query: window.w1.resultSet.query,
                 x: window.w1.areaChart.xDimension,
                 timeformat: window.w1.areaChart.flotOptions.xaxis.timeformat,
                 firstX: window.w1.areaChart.dataseries[0].data[0][0],
@@ -2347,8 +2396,8 @@ test.describe('custom reports', () => {
             // The QUERY changed, and the sort with it -- a sort naming a
             // dimension the query no longer has is one the server cannot
             // resolve.
-            expect(decodeURIComponent(after.url)).toContain('dimensions=yearMonth,sessionMedium');
-            expect(decodeURIComponent(after.url)).toContain('sort=yearMonth');
+            expect(after.query.dimensions).toEqual(['yearMonth', 'sessionMedium']);
+            expect(after.query.sort.map((s) => s.name)).toEqual(['yearMonth']);
 
             // A month axis labelled with days would repeat the same day number
             // every tick.
@@ -2457,7 +2506,8 @@ test.describe('custom reports', () => {
         test('every widget on a custom report renders data', async ({ page }) => {
             const name = reportName('Loads');
 
-            await openBuilder(page);
+            // Over a period the fixture covers.
+            await openBuilder(page, '&owa_period=last_thirty_days');
             await page.fill('#customReportName', name);
 
             // A grid...
@@ -2478,17 +2528,8 @@ test.describe('custom reports', () => {
 
             await expect(page.locator('body')).toContainText(name);
 
-            /*
-             * Re-opened over a period the fixture covers. Saving lands on the
-             * report with the installation's default period, which is correct
-             * -- the builder runs no query and so has no period of its own --
-             * but it is not necessarily one the seeded pageviews fall in, and
-             * this test is about whether the widgets FETCH, not about which
-             * dates they fetch.
-             */
-            const url = new URL(page.url());
-            url.searchParams.set('period', 'last_thirty_days');
-            await page.goto(url.toString(), { waitUntil: 'networkidle' });
+            // Saved, it opens on the period the builder was opened on.
+            expect(new URL(page.url()).searchParams.get('period')).toBe('last_thirty_days');
 
             // No tabs: a custom report is not rendered per site metric set.
             await expect(page.locator('#report-tabs')).toHaveCount(0);

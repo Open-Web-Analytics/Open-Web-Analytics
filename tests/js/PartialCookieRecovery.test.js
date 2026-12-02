@@ -68,7 +68,7 @@ function seed({ visitor = false, session = false } = {}) {
     const cdh = OWA.getSetting('hashCookiesToDomain')
         ? Util.getCookieDomainHash(OWA.getSetting('cookie_domain'))
         : undefined;
-    const ns = OWA.getSetting('ns');
+    const ns = 'owa_';
     const domain = OWA.getSetting('cookie_domain');
 
     if (visitor) {
@@ -133,8 +133,6 @@ describe('one OWA cookie cleared but not the other', () => {
         expect(beacon.session_id).not.toBe(SESSION_SID);
         // Its first session: nps is on the beacon, and it is 0.
         expect(beacon.nps).toBe(0);
-        // The orphan's start was another visitor's session, not a prior one.
-        expect(beacon.psts).toBeUndefined();
     });
 
     test('the visitor cookie is gone: later events stay in the new session, and it is the one persisted', () => {
@@ -152,7 +150,7 @@ describe('one OWA cookie cleared but not the other', () => {
 
         // The cookie as the browser now holds it, read from the jar itself.
         const raw = document.cookie.split(';').map((c) => c.trim())
-            .find((c) => c.startsWith(OWA.getSetting('ns') + 's_partial-cookie-site='));
+            .find((c) => c.startsWith('owa_s_partial-cookie-site='));
         const stored = JSON.parse(unescape(raw.split('=').slice(1).join('=')));
         expect(stored.sid).toBe(first.session_id);
         expect(stored.sid).not.toBe(SESSION_SID);

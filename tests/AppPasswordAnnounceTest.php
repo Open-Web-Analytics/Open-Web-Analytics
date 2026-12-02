@@ -44,7 +44,7 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
 
     private function made(): array
     {
-        $made = AppPasswords::create($this->user_id, 'Export script', 'read');
+        $made = AppPasswords::create($this->user_id, 'Export script');
         $this->assertIsArray($made);
 
         return $made + ['user_id' => $this->user_id];
@@ -100,13 +100,26 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
     {
         $made = $this->made();
 
-        $this->assertFalse(AppPasswords::announce($made, $this->user_id, '203.0.113.5'));
+        // A notice links over https only.
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'public_url');
+        \OWA\Core\CoreAPI::setSetting('base', 'public_url', 'https://owa.example.test/');
 
-        $titles = array_column(\OWA\Module\Base\Classes\NotificationManager::undismissedFor($this->user_id), 'title');
-        $this->assertContains('An application password, Export script, was made for your account.', $titles);
+        try {
+            $this->assertFalse(AppPasswords::announce($made, $this->user_id, '203.0.113.5'));
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'public_url', $was);
+        }
+
+        $notices = \OWA\Module\Base\Classes\NotificationManager::undismissedFor($this->user_id);
+        $this->assertContains('An application password, Export script, was made for your account.', array_column($notices, 'title'));
+
+        // It says where to revoke it, and links there.
+        $notice = $notices[array_search('An application password, Export script, was made for your account.', array_column($notices, 'title'), true)];
+        $this->assertStringContainsString('in Application passwords, under My preferences', (string) $notice['body']);
+        $this->assertStringEndsWith('owa_do=base.myAppPasswords', (string) $notice['url']);
     }
 
-    /** The e-mail names the password, its access, where it was made from, and carries the link. */
+    /** The e-mail names the password, where it was made from, and carries the link. */
     public function testTheMailSaysWhatWasMadeAndCarriesTheLink(): void
     {
         $made = $this->made();
@@ -115,7 +128,7 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
         $html = $this->renderMail($made, '203.0.113.5', $key);
 
         $this->assertStringContainsString('Name: Export script', $html);
-        $this->assertStringContainsString('Access: Read only', $html);
+        $this->assertStringNotContainsString('Access', $html, 'a password has no access of its own');
         $this->assertStringContainsString('From: 203.0.113.5', $html);
         $this->assertStringContainsString('base.appPasswordRevokeLink', $html);
         $this->assertStringContainsString($key, $html);
@@ -126,7 +139,6 @@ final class AppPasswordAnnounceTest extends RestControllerTestCase
     {
         $t = new \OWA\Core\Template('base');
         $t->set('name', $made['name']);
-        $t->set('scope', 'Read only');
         $t->set('created', date('Y-m-d H:i T', (int) $made['created_at']));
         $t->set('from', $from);
         $t->set('lookup_id', $made['lookup_id']);

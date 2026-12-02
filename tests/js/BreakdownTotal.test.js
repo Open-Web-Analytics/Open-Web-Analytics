@@ -21,7 +21,7 @@ require( '../../modules/Base/src/reporting/owa.resultSetExplorer.js' );
 
 const day = ( ymd ) => Date.UTC( +ymd.substr( 0, 4 ), +ymd.substr( 4, 2 ) - 1, +ymd.substr( 6, 2 ) );
 
-const SELF = 'https://owa.test/api/index.php?metrics=totalUsers&dimensions=date,medium&page=2&sort=date&resultsPerPage=1000';
+const SELF = { metrics: [ 'totalUsers' ], dimensions: [ 'date', 'medium' ], page: 2, sort: [ { name: 'date' } ], resultsPerPage: 1000 };
 
 /** By day and medium: one visitor came by two media on the 2nd. */
 function byMedium( metricType ) {
@@ -31,7 +31,7 @@ function byMedium( metricType ) {
         totalUsers: { value: v, data_type: 'integer' },
     } );
     return {
-        self: SELF,
+        query: SELF,
         timePeriod: { startDate: '20261102', endDate: '20261103' },
         resultsRows: [ [ '20261102', 'organic', 1 ], [ '20261102', 'referral', 1 ], [ '20261103', 'organic', 2 ] ].map( row ),
         relatedMetrics: { Usage: [ { name: 'totalUsers', metric_type: metricType } ] },
@@ -50,23 +50,22 @@ describe( 'a broken-out trend\'s Total', () => {
 
     test( 'is asked for by the x axis alone, every row of it', () => {
         const asked = [];
-        jest.spyOn( $, 'getJSON' ).mockImplementation( ( u ) => asked.push( u ) );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( u ) => asked.push( u ) );
 
         const chart = new OWA.areaChart();
         chart.seriesByDimension( byMedium( 'distinct_count' ), 'date', 'totalUsers', 'medium' );
         chart.seriesByDimension( byMedium( 'distinct_count' ), 'date', 'totalUsers', 'medium' );
 
         expect( asked ).toHaveLength( 1 );
-        const url = new URL( asked[0] );
-        expect( url.searchParams.get( 'dimensions' ) ).toBe( 'date' );
-        expect( url.searchParams.has( 'page' ) ).toBe( false );
-        expect( url.searchParams.has( 'sort' ) ).toBe( false );
-        expect( url.searchParams.has( 'resultsPerPage' ) ).toBe( false );
+        expect( asked[0].dimensions ).toEqual( ['date'] );
+        expect( asked[0] ).not.toHaveProperty( 'page' );
+        expect( asked[0] ).not.toHaveProperty( 'sort' );
+        expect( asked[0] ).not.toHaveProperty( 'resultsPerPage' );
     } );
 
     test( 'of a distinct count is none until its own query answers, then that answer', () => {
         let answer;
-        jest.spyOn( $, 'getJSON' ).mockImplementation( ( u, d, done ) => { answer = done; } );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( ( q, done ) => { answer = done; } );
 
         const chart = new OWA.areaChart();
         chart.redraw = jest.fn();
@@ -84,7 +83,7 @@ describe( 'a broken-out trend\'s Total', () => {
     } );
 
     test( 'of a count is the sum of the rows until its own query answers', () => {
-        jest.spyOn( $, 'getJSON' ).mockImplementation( () => {} );
+        jest.spyOn( OWA.reportQuery, 'getJSON' ).mockImplementation( () => {} );
 
         const built = new OWA.areaChart().seriesByDimension( byMedium( 'count' ), 'date', 'totalUsers', 'medium' );
 

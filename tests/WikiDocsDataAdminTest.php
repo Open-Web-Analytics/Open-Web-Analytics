@@ -4,16 +4,15 @@ require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/tools/wiki/generate.php';
 
 use PHPUnit\Framework\TestCase;
-use OWA\Module\Base\Classes\AppPasswords;
 use OWA\Module\Base\Classes\Cube\Dimensions;
 use OWA\Module\Base\Classes\DatabaseRequirement;
 use OWA\Module\Base\Classes\EnvironmentCheck;
 use OWA\Module\Base\Entity\CustomDimension;
 
 /**
- * The generated sections for the requirements, application-password and
- * custom-dimension pages list every entry of the constant or registry they are
- * read from, so a new entry cannot be left off the page.
+ * The generated sections for the requirements and custom-dimension pages
+ * list every entry of the constant or registry they are read from, so a new
+ * entry cannot be left off the page.
  *
  * Needs no database: everything here reads constants and checks of the
  * server's environment.
@@ -72,42 +71,34 @@ final class WikiDocsDataAdminTest extends TestCase
         $this->assertNull( DatabaseRequirement::problemFor( \OWA\Core\Requirements::MYSQL_MIN ) );
     }
 
-    public function testEveryAppPasswordAccessLevelIsInTheTable(): void
-    {
-        $md = self::section( 'app-password-access' );
-
-        $this->assertCount( 2, AppPasswords::scopes(), 'a new scope needs its own Allows text in the section' );
-
-        foreach ( AppPasswords::scopes() as $scope => $label ) {
-            $this->assertMatchesRegularExpression( '/^\| \*\*' . preg_quote( $label, '/' ) . '\*\* \| `' . preg_quote( $scope, '/' ) . '` \| .+ \|$/m', $md,
-                "$scope is not in the table" );
-        }
-
-        preg_match( '/^\| \*\*[^|]+\*\* \| `' . AppPasswords::SCOPE_READ . '` \| (.+) \|$/m', $md, $m );
-
-        foreach ( AppPasswords::READ_METHODS as $method ) {
-            $this->assertStringContainsString( "`$method`", $m[1] ?? '', "read only allows $method, and the table does not say so" );
-        }
-    }
-
     public function testTheCustomDimensionLimitsAreTheEnforcedOnes(): void
     {
         $md = self::section( 'custom-dimension-limits' );
 
-        $this->assertStringContainsString( '`' . substr( Dimensions::KEY_PATTERN, 1, -1 ) . '`', $md );
-        $this->assertMatchesRegularExpression( '/^\| Dimensions per Property \| ' . Dimensions::MAX_PER_PROPERTY . '\b/m', $md );
-        $this->assertMatchesRegularExpression( '/^\| A `' . CustomDimension::TYPE_STRING . '` value \| up to ' . Dimensions::DIMENSION_LENGTH . ' characters/m', $md );
-        $this->assertMatchesRegularExpression( '/^\| Custom properties kept on one event, per scope \| '
-            . \OWA\Module\Base\Handler\EventRawHandlers::MAX_CUSTOM_PROPERTIES . '\b/m', $md );
-        $this->assertStringContainsString( '`' . CustomDimension::PREFIX . '<key>`', $md );
-        $this->assertStringContainsString( '`' . CustomDimension::PREFIX . '<key>' . CustomDimension::SET_TS_SUFFIX . '`', $md );
+        $max = \OWA\Module\Base\Handler\EventRawHandlers::MAX_CUSTOM_PROPERTIES;
 
-        // The length the table states is the longest key the pattern takes.
-        preg_match( '/up to (\d+) characters \|$/m', $md, $m );
+        $this->assertMatchesRegularExpression( '/^\| Dimensions per Property \| ' . Dimensions::MAX_PER_PROPERTY . '\b/m', $md );
+        $this->assertMatchesRegularExpression( '/^\| A `' . CustomDimension::TYPE_STRING . '` value \| Reports show up to ' . Dimensions::DIMENSION_LENGTH . ' characters/m', $md );
+        $this->assertMatchesRegularExpression( '/^\| Custom values on one event \| ' . $max . ' `' . CustomDimension::SCOPE_EVENT
+            . '` and ' . $max . ' `' . CustomDimension::SCOPE_USER . '` values\b/m', $md );
+
+        // No column names or pattern on the end-user page.
+        $this->assertStringNotContainsString( CustomDimension::PREFIX, $md );
+        $this->assertStringNotContainsString( CustomDimension::SET_TS_SUFFIX, $md );
+        $this->assertStringNotContainsString( substr( Dimensions::KEY_PATTERN, 1, -1 ), $md );
+
+        // The length the table states is the longest name the pattern takes.
+        preg_match( '/^\| \*\*Name\*\* \| A letter, then letters, digits and underscores, up to (\d+) characters \|$/m', $md, $m );
         $longest = (int) ( $m[1] ?? 0 );
 
         $this->assertGreaterThan( 0, $longest );
         $this->assertMatchesRegularExpression( Dimensions::KEY_PATTERN, 'a' . str_repeat( 'b', $longest - 1 ) );
         $this->assertDoesNotMatchRegularExpression( Dimensions::KEY_PATTERN, 'a' . str_repeat( 'b', $longest ) );
+
+        // What the Name row says in words.
+        $this->assertMatchesRegularExpression( Dimensions::KEY_PATTERN, 'Plan_2' );
+        $this->assertDoesNotMatchRegularExpression( Dimensions::KEY_PATTERN, '2plan' );
+        $this->assertDoesNotMatchRegularExpression( Dimensions::KEY_PATTERN, '_plan' );
+        $this->assertDoesNotMatchRegularExpression( Dimensions::KEY_PATTERN, 'plan-2' );
     }
 }

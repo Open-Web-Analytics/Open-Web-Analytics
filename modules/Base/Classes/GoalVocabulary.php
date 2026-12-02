@@ -68,7 +68,6 @@ class GoalVocabulary {
         'visitor_fsts'           => 'fsts',
         'prior_sessions'         => 'num_prior_sessions',
         'session_start_ts'       => 'sts',
-        'prior_session_start_ts' => 'psts',
     ];
 
     /**
@@ -93,6 +92,9 @@ class GoalVocabulary {
         'value' => 'set by marking, on goal events only. Every event a condition '
                    . 'is tested against carries none',
 
+        'goal_trigger_event_name' => 'set by marking, on goal events only. Every event a '
+                                     . 'condition is tested against carries none',
+
         'event_type' => 'the trigger already says which event this is about, and '
                         . 'a condition on it could contradict the trigger',
 
@@ -113,7 +115,6 @@ class GoalVocabulary {
         'visitor_fsts'           => 'an epoch value. prior_sessions is the '
                                     . 'readable form of the same question',
         'session_start_ts'       => 'an epoch value',
-        'prior_session_start_ts' => 'an epoch value',
         'prior_touch_ts'         => 'an epoch value. The prior touch\'s source, '
                                     . 'medium and campaign are the readable parts',
 
@@ -143,6 +144,9 @@ class GoalVocabulary {
         'page_width'           => 'The width of the browser window, in pixels, when the click happened.',
         'page_height'          => 'The height of the browser window, in pixels, when the click happened.',
         'referer_query'        => 'The query string of the referring URL, without the host or path.',
+        'tagged_source'        => 'The source named by the landing URL, as collected.',
+        'tagged_medium'        => 'The medium named by the landing URL, as collected.',
+        'tagged_campaign'      => 'The campaign named by the landing URL, as collected.',
         'tagged_ad'            => 'The ad or link the landing URL was tagged with '
                                   . '(owa_ad or utm_content).',
         'tagged_search_terms'  => 'The search terms the landing URL was tagged with '
@@ -153,8 +157,8 @@ class GoalVocabulary {
         'prior_touch_campaign' => 'The campaign of that prior touch.',
         'prior_touch_ad'       => 'The ad of that prior touch.',
         'prior_touch_referer_host' => 'The referring host of that prior touch.',
-        'revenue'              => 'The purchase\'s total, in minor units of its currency '
-                                  . '(cents for USD).',
+        'revenue'              => 'The purchase\'s revenue, excluding tax and shipping, in '
+                                  . 'minor units of its currency (cents for USD).',
         'tax'                  => 'The tax on the purchase, in minor units of its currency.',
         'shipping'             => 'The shipping on the purchase, in minor units of its currency.',
     ];
@@ -169,6 +173,9 @@ class GoalVocabulary {
         'engagement_msec'          => 'event',
         'page_height'              => 'event',
         'referer_query'            => 'traffic source',
+        'tagged_source'            => 'traffic source',
+        'tagged_medium'            => 'traffic source',
+        'tagged_campaign'          => 'traffic source',
         'tagged_ad'                => 'traffic source',
         'tagged_search_terms'      => 'traffic source',
         'prior_touch_source'       => 'traffic source',
@@ -507,12 +514,12 @@ class GoalVocabulary {
         foreach ( $yours as $name ) {
 
             $out[] = [ 'value' => (string) $name, 'label' => (string) $name, 'group' => 'yours',
-                'group_label' => \OWA\Core\CoreAPI::t( 'Your events' ), 'description' => '' ];
+                'group_label' => \OWA\Core\CoreAPI::t( 'Custom events' ), 'description' => '' ];
         }
 
         $out[] = [ 'value' => \OWA\Module\Base\Entity\GoalEventDefinition::TRIGGER_CUSTOM,
-            'label' => \OWA\Core\CoreAPI::t( 'Another event of yours…' ), 'group' => 'yours',
-            'group_label' => \OWA\Core\CoreAPI::t( 'Your events' ),
+            'label' => \OWA\Core\CoreAPI::t( 'Another custom event…' ), 'group' => 'yours',
+            'group_label' => \OWA\Core\CoreAPI::t( 'Custom events' ),
             'description' => \OWA\Core\CoreAPI::t( 'An event your site sends that is not listed: type its name in the field beside this one.' ) ];
 
         return $out;

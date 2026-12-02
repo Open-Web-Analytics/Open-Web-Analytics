@@ -31,8 +31,8 @@ class VisualizationFunnel extends \OWA\Core\View {
         $this->body->set('funnel_segment_error', $this->get('funnel_segment_error') );
         // The funnel's own filter, in words: it narrows every count below. A
         // custom dimension in it is named by its Property's label.
-        $this->body->set('funnel_saved_filter', \OWA\Module\Base\Classes\CustomReports::constraintsInWords(
-            (string) $this->get('funnel_saved_constraints'), (string) $this->get('currentPropertyId') ) );
+        $this->body->set('funnel_saved_filter', \OWA\Module\Base\Classes\CustomReports::filtersInWords(
+            $this->get('funnel_saved_filters'), (string) $this->get('currentPropertyId') ) );
         // A step the funnel cannot count: no event, or a property it cannot test. Refused
         // rather than drawn with that step ignored -- see stepPredicate().
         $this->body->set('funnel_step_error',    $this->get('funnel_step_error') );
@@ -41,7 +41,7 @@ class VisualizationFunnel extends \OWA\Core\View {
         $this->body->set('funnel_filter', [
             'dimensions'  => $this->get('funnel_filter_dimensions'),
             'metrics'     => $this->get('funnel_filter_metrics'),
-            'constraints' => $this->get('funnel_constraints'),
+            'filters'     => $this->get('funnel_filters'),
         ] );
     }
 }

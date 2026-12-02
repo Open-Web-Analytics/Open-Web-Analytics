@@ -501,6 +501,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    box-sizing: border-box;
     width: 100%;
     padding: 8px 10px;
     border: 0;

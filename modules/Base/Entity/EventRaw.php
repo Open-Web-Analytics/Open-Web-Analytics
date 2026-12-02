@@ -120,16 +120,11 @@ class EventRaw extends \OWA\Core\Entity {
         $this->setProperty( $this->column( 'prior_sessions', OWA_DTD_INT ) );
 
         /*
-         * The session's start, and the PREVIOUS session's start.
-         *
-         * Anchors, both of them: offsets are derived from them downstream,
-         * because an offset computed at collection cannot be re-derived when
-         * the rule for it changes. `psts` is what daysSinceLastVisit reads: days
-         * bucket, where a continuous seconds value would give one bucket per
-         * distinct second.
+         * The session's start: an anchor, so offsets are derived from it
+         * downstream, because an offset computed at collection cannot be
+         * re-derived when the rule for it changes.
          */
         $this->setProperty( $this->column( 'session_start_ts', OWA_DTD_BIGINT ) );
-        $this->setProperty( $this->column( 'prior_session_start_ts', OWA_DTD_BIGINT ) );
 
         /*
          * The event's position in its session, counted on the DEVICE.
@@ -430,6 +425,20 @@ class EventRaw extends \OWA\Core\Entity {
         $this->properties['spam_rules']->setDescription(
             'The spam rules the beacon met, each with its points, highest first, as NAME=points. '
           . 'Empty when it met none. Not carried into the cube.' );
+
+        /*
+         * ON A GOAL EVENT, THE EVENT TYPE OF THE EVENT THAT MET IT: set by
+         * Classes\GoalMarking at ingest and by Migration\GoalMigrator for
+         * migrated 1.x goals. NULL on every other row. The cube build reads it
+         * to leave goals met by session_start or first_visit out of the
+         * engaged-session test (Cube\Builder::windowedRaw()).
+         *
+         * Raw only: the cube entity drops it. LAST: Update105 adds it.
+         */
+        $this->setProperty( $this->column( 'goal_trigger_event_name', OWA_DTD_VARCHAR64 ) );
+        $this->properties['goal_trigger_event_name']->setDescription(
+            'On a goal event, the name of the event that met the goal, such as page_view or purchase. '
+          . 'Empty on every other event. Not carried into the cube.' );
 
         /*
          * Indexes. The two composites are the report shapes: every query bounds site_id and a date range, and the

@@ -17,9 +17,14 @@ use OWA\Module\Base\Classes\Cube\SourceStep;
  * Each case runs the steps' real SQL against the server with the inputs as
  * literals, so every rule is checked on whichever server the suite runs on --
  * MySQL and MariaDB compare and match differently, and the build runs there.
+ *
+ * The site list lookups read a lists table, filled as the build fills it:
+ * the values the SQL looks up, classified by SiteLists::listsOf().
  */
 final class ChannelRulesTest extends TestCase
 {
+    private const LISTS = 'owa_phpunit_channel_rules_lists';
+
     private Context $context;
 
     protected function setUp(): void
@@ -28,7 +33,22 @@ final class ChannelRulesTest extends TestCase
             $this->markTestSkipped('This runs the SQL on the server.');
         }
 
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+        $db->query('DROP TABLE IF EXISTS ' . self::LISTS);
+        $this->assertNotFalse($db->query(sprintf(
+            'CREATE TABLE %1$s (%2$s VARCHAR(255) NOT NULL, %3$s VARCHAR(16) NOT NULL, PRIMARY KEY (%2$s)) %4$s',
+            self::LISTS, SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN, $db->tableOptions())),
+            $db->lastQueryError());
+
         $this->context = new Context(['name' => 'p', 'start' => 20260101, 'end' => 20260102], 1, 1);
+        $this->context->lists = self::LISTS;
+    }
+
+    protected function tearDown(): void
+    {
+        if (owa_test_db_available()) {
+            \OWA\Core\CoreAPI::dbSingleton()->query('DROP TABLE IF EXISTS ' . self::LISTS);
+        }
     }
 
     private static function lit(?string $value): string
@@ -38,7 +58,22 @@ final class ChannelRulesTest extends TestCase
 
     private function value(string $sql): ?string
     {
-        $db  = \OWA\Core\CoreAPI::dbSingleton();
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        $db->query('DELETE FROM ' . self::LISTS);
+
+        $values = [];
+        foreach (array_keys($this->context->listed) as $expression) {
+            $values[] = (string) ($db->get_row('SELECT ' . $expression . ' AS v')['v'] ?? '');
+        }
+        $this->context->listed = [];
+
+        foreach (SiteLists::listsOf(array_unique($values)) as $value => $list) {
+            $this->assertNotFalse($db->query(sprintf('INSERT INTO %s (%s, %s) VALUES (?, ?)',
+                self::LISTS, SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN), [(string) $value, $list]),
+                $db->lastQueryError());
+        }
+
         $row = $db->get_row('SELECT ' . $sql . ' AS v');
 
         $this->assertIsArray($row, 'the server refused it: ' . $db->lastQueryError());
@@ -90,6 +125,10 @@ final class ChannelRulesTest extends TestCase
             'an assistant on google.com' => [null, null, null, 'gemini.google.com', 'gemini.google.com', 'ai-agent', '(ai-agent)', 'AI Agent'],
             'tagged ai-assistant'        => ['partner', 'ai-assistant', 'autumn', null, 'partner', 'ai-assistant', 'autumn', 'AI Agent'],
             'any other site'             => [null, null, null, 'blog.example', 'blog.example', 'referral', '(referral)', 'Referral'],
+            'webmail'                    => [null, null, null, 'mail.google.com', 'mail.google.com', 'referral', '(referral)', 'Referral'],
+            'webmail on live.com'        => [null, null, null, 'outlook.live.com', 'outlook.live.com', 'referral', '(referral)', 'Referral'],
+            'a name holding an engine'   => [null, null, null, 'olive.example', 'olive.example', 'referral', '(referral)', 'Referral'],
+            'a tagged email, in webmail' => ['newsletter', 'email', 'autumn', 'mail.google.com', 'newsletter', 'email', 'autumn', 'Email'],
             'google / cpc'               => ['google', 'cpc', 'autumn', 'www.google.com', 'google', 'cpc', 'autumn', 'Paid Search'],
             'facebook / cpc'             => ['facebook', 'cpc', 'autumn', null, 'facebook', 'cpc', 'autumn', 'Paid Social'],
             'youtube / cpc'              => ['youtube', 'cpc', 'autumn', null, 'youtube', 'cpc', 'autumn', 'Paid Video'],
@@ -170,6 +209,26 @@ final class ChannelRulesTest extends TestCase
         $this->assertSame(0, $on('dropbox.com', 'social'), 'x.com is not inside it');
     }
 
+    /** A value is on the list of its longest matching entry, and on no other. */
+    public function testTheLongestMatchingEntryDecidesTheList(): void
+    {
+        $on = fn (string $value, string $list) =>
+            (int) $this->value(SiteLists::matches(self::lit($value), $list, $this->context));
+
+        $this->assertSame(1, $on('mail.google.com', 'webmail'));
+        $this->assertSame(0, $on('mail.google.com', 'search'), 'webmail is not search');
+        $this->assertSame(1, $on('gemini.google.com', 'ai'));
+        $this->assertSame(0, $on('gemini.google.com', 'search'));
+        $this->assertSame(1, $on('www.google.com', 'search'));
+        $this->assertSame(0, $on('www.google.com', 'webmail'));
+        $this->assertSame(0, $on('', 'search'));
+
+        foreach (['mail.google.com', 'gemini.google.com', 'www.google.com', 'olive.example', 'm.facebook.com'] as $value) {
+            $this->assertSame((string) SiteLists::listOf($value),
+                $this->value(SiteLists::lookup(self::lit($value), $this->context)), "SQL and PHP agree on $value");
+        }
+    }
+
     /** The channel list is the configured rules' names, in order, then Unassigned. */
     public function testTheChannelListIsTheRulesInOrder(): void
     {
@@ -198,9 +257,9 @@ final class ChannelRulesTest extends TestCase
             (new ChannelStep('channel', self::lit($source), self::lit($medium), self::lit($campaign)))
                 ->rules($this->context, $rules));
 
-        $this->assertSame('Partners', $on('partner-bob', 'referral', null));
-        $this->assertSame('Partners', $on('PARTNER-alice', 'text-link', null), 'values compare lowercased');
-        $this->assertSame('Unassigned', $on('partner-bob', 'email', null), 'all needs every condition');
+        $this->assertSame('Partners', $on('partner-blog', 'referral', null));
+        $this->assertSame('Partners', $on('PARTNER-Newsletter', 'text-link', null), 'values compare lowercased');
+        $this->assertSame('Unassigned', $on('partner-blog', 'email', null), 'all needs every condition');
         $this->assertSame('Newsletters', $on('x', 'email', 'news-12'));
         $this->assertSame('Unassigned', $on('x', 'email', 'news-12b'));
         $this->assertSame('Search', $on('www.google.com', 'organic', null));

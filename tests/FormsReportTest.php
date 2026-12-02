@@ -3,13 +3,14 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 
 /**
  * The Forms report: forms started and submitted, by the page they were on.
  *
- * Runs the report's OWN widget queries and constraint, read from
+ * Runs the report's OWN widget queries and filter, read from
  * reports/forms.json, against a fixture cube. No two pages alike, so a count
  * landing on the wrong page or the wrong metric cannot pass by coincidence:
  *
@@ -18,7 +19,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  *   /signup    5 starts   1 submit     20%
  *   /about     page views and a custom event named signup_form_submit
  *
- * /about must not appear: the constraint keeps page views out, and is anchored,
+ * /about must not appear: the filter keeps page views out, and is anchored,
  * so an event that only CONTAINS form_submit -- the name a migrated 1.x action
  * "Signup Form Submit" gets -- is not a form submit.
  */
@@ -50,7 +51,7 @@ final class FormsReportTest extends TestCase
         $property->setProperties( [
             'id'            => self::PROPERTY,
             'name'          => 'Forms report fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain( self::PROPERTY ),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ] );
@@ -151,10 +152,9 @@ final class FormsReportTest extends TestCase
         $db->query( sprintf( "DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName(), $db->prepare( self::SITE ) ) );
 
-        $db->query( sprintf( 'DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName(), self::PROPERTY ) );
+        owa_test_remove_property( self::PROPERTY );
 
-        foreach ( [ '', '_rebuild', '_computed' ] as $suffix ) {
+        foreach ( [ '', '_rebuild', '_computed', '_lists' ] as $suffix ) {
             $db->query( sprintf( 'DROP TABLE IF EXISTS %s%s', Cubes::tableFor( self::PROPERTY ), $suffix ) );
         }
     }
@@ -172,18 +172,16 @@ final class FormsReportTest extends TestCase
     }
 
     /**
-     * The report's constraint string, built by ConfiguredReport itself: the
+     * The report's filter string, built as ConfiguredReport builds it: the
      * regular expression has to survive that string and its parse back, and a
      * hand-built copy could not show it does.
      */
-    private function constraints( array $report ): string
+    private function filters( array $report ): array
     {
-        $build = new \ReflectionMethod( \OWA\Core\ConfiguredReport::class, 'buildConstraints' );
-
-        return $build->invoke( null, $report['settings']['constraints'], [] );
+        return $report['settings']['dimensionFilters'];
     }
 
-    /** The named widget's query, run with the report's own constraints. */
+    /** The named widget's query, run with the report's own filters. */
     private function runWidget( string $widgetId ): array
     {
         $report = $this->report();
@@ -199,15 +197,15 @@ final class FormsReportTest extends TestCase
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( $query['metrics'] ?? $report['metrics'] );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $query['dimensions'] ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( $this->constraints( $report ) ) );
+        $rsm->setMetrics( $query['metrics'] ?? $report['metrics'] );
+        $rsm->setDimensions( $query['dimensions'] );
+        $rsm->setFilters( $this->filters( $report ) );
         $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
         $rsm->setSiteId( self::SITE );
         $rsm->setLimit( 100 );
 
         if ( ! empty( $query['sort'] ) ) {
-            $rsm->setSorts( $rsm->sortStringToArray( $query['sort'] ) );
+            $rsm->setSort( $query['sort'] );
         }
 
         $rs = $rsm->getResults();
@@ -262,18 +260,18 @@ final class FormsReportTest extends TestCase
     }
 
     /**
-     * The constraint matches form_start and form_submit and nothing else, so
+     * The filter matches form_start and form_submit and nothing else, so
      * eventCount under it is their sum: ten starts and six submits.
      */
-    public function testTheConstraintAdmitsOnlyTheTwoFormEvents(): void
+    public function testTheFilterAdmitsOnlyTheTwoFormEvents(): void
     {
         $report = $this->report();
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( 'eventCount' );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( 'eventName' ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( $this->constraints( $report ) ) );
+        $rsm->setMetrics( [ 'eventCount' ] );
+        $rsm->setDimensions( [ 'eventName' ] );
+        $rsm->setFilters( $this->filters( $report ) );
         $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
         $rsm->setSiteId( self::SITE );
         $rsm->setLimit( 100 );

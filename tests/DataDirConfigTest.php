@@ -87,6 +87,9 @@ final class DataDirConfigTest extends TestCase
         $this->fail("the probe printed nothing:\n" . $out . $err);
     }
 
+    /**
+     * @covers-setting base.data_dir
+     */
     public function testTheDataDirectoryMovesEverythingWrittenUnderIt(): void
     {
         $d = $this->probe(self::UNPINNED + self::SQS);
@@ -120,6 +123,9 @@ final class DataDirConfigTest extends TestCase
         $this->assertSame([], $r['warnings']);
     }
 
+    /**
+     * @covers-setting base.data_dir
+     */
     public function testWithNothingSetEverythingStaysInOwaData(): void
     {
         $r    = $this->probe(self::SQS);
@@ -134,6 +140,28 @@ final class DataDirConfigTest extends TestCase
         }
         $this->assertSame($r['queue_dir'], $r['fallback_dir'], 'the fallback queue sits with the file queue');
         $this->assertSame($data . 'maxmind/', $r['maxmind_dir']);
+        $this->assertSame([], $r['warnings']);
+    }
+
+    /**
+     * OWA_MAXMIND_DATA_DIR moves the GeoIP databases out of the data
+     * directory, given with or without its trailing slash.
+     *
+     * @covers-setting OWA_MAXMIND_DATA_DIR
+     */
+    public function testTheMaxmindDirectoryIsItsOwnWhenSet(): void
+    {
+
+        $geo = $this->dir . '/geoip';
+        $r   = $this->probe(['OWA_DATA_DIR' => $this->dir, 'OWA_MAXMIND_DATA_DIR' => $geo] + self::SQS);
+
+        $this->assertSame($geo . '/', $r['maxmind_dir']);
+        $this->assertStringStartsWith($geo . '/GeoLite2-', $r['maxmind_db']);
+        $this->assertSame($this->dir . '/', $r['data_dir'], 'the rest stays in the data directory');
+
+        $r = $this->probe(['OWA_MAXMIND_DATA_DIR' => $geo . '/'] + self::SQS);
+
+        $this->assertSame($geo . '/', $r['maxmind_dir']);
         $this->assertSame([], $r['warnings']);
     }
 }

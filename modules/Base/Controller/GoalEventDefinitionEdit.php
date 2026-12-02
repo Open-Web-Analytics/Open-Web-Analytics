@@ -8,10 +8,23 @@ namespace OWA\Module\Base\Controller;
  */
 class GoalEventDefinitionEdit extends \OWA\Core\AdminController {
 
+    // edit_settings, and access to the Property the request names, or the goal's.
+    use \OWA\Core\PropertyScopedAccess;
+
     public function __construct( $params ) {
 
         parent::__construct( $params );
         $this->setRequiredCapability( 'edit_settings' );
+    }
+
+    /**
+     * The Property of the goal event definition the request names.
+     *
+     * @return string|null
+     */
+    protected function requestObjectPropertyId() {
+
+        return \OWA\Module\Base\Entity\GoalEventDefinition::propertyIdOf( (string) $this->getParam( 'goalEventDefinitionId' ) );
     }
 
     public function action() {
@@ -144,13 +157,13 @@ class GoalEventDefinitionEdit extends \OWA\Core\AdminController {
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( 'eventCount' );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( 'eventName' ) );
+        $rsm->setMetrics( [ 'eventCount' ] );
+        $rsm->setDimensions( [ 'eventName' ] );
         $rsm->setPropertyId( (string) $propertyId );
         $rsm->setTimePeriod( 'date_range',
             date( 'Ymd', strtotime( '-' . ( self::CUSTOM_EVENT_DAYS - 1 ) . ' days' ) ), date( 'Ymd' ) );
-        $rsm->setConstraints( $rsm->constraintsStringToArray( 'isGoalEvent==0' ) );
-        $rsm->setSorts( $rsm->sortStringToArray( 'eventCount-' ) );
+        $rsm->setFilters( [ [ 'dimension' => 'isGoalEvent', 'value' => '0' ] ] );
+        $rsm->setSort( [ [ 'name' => 'eventCount', 'descending' => true ] ] );
         // Room for OWA's own events, which come back too and are dropped below.
         $rsm->setLimit( self::CUSTOM_EVENT_LIMIT + 50 );
 

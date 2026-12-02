@@ -18,15 +18,36 @@ final class DomstreamPlayerLauncherTest extends TestCase
     private const SITE = 'owa-player-launcher-site';
     private const RECORDING = '4921417228';
 
-    /** @return array<string, mixed> the fragment's params, decoded as the tracker decodes them */
+    /**
+     * The fragment's params, decoded in the tracker's steps
+     * (Tracker.checkForOverlaySession()): url-decode, base64, url-decode, JSON.
+     *
+     * @return array<string, mixed>
+     */
     private function params(): array
     {
         $fragment = PlayerLauncher::overlayParams( self::SITE, self::RECORDING );
-        $decoded  = json_decode( (string) base64_decode( rawurldecode( $fragment ), true ), true );
+        $decoded  = json_decode( self::urldecode( (string) base64_decode( self::urldecode( $fragment ), true ) ), true );
 
         $this->assertIsArray( $decoded, 'the fragment is not base64 JSON' );
 
         return $decoded;
+    }
+
+    /**
+     * Util.urldecode(): decodeURIComponent() after `+` becomes a space. A `%`
+     * not followed by two hex digits throws in the browser, where PHP's
+     * rawurldecode() leaves it.
+     */
+    private static function urldecode( string $value ): string
+    {
+        $value = str_replace( '+', '%20', $value );
+
+        if ( preg_match( '/%(?![0-9A-Fa-f]{2})/', $value ) ) {
+            self::fail( 'decodeURIComponent() would throw: a % is not an escape in ' . substr( $value, 0, 200 ) );
+        }
+
+        return rawurldecode( $value );
     }
 
     /** @return array<string, string> the data link's query */
@@ -43,7 +64,7 @@ final class DomstreamPlayerLauncherTest extends TestCase
         $query  = $this->query( $params['api_url'] );
 
         $this->assertSame( 'loadPlayer', $params['action'] );
-        $this->assertSame( 'domstreams', $query['do'] );
+        $this->assertSame( [ 'domstream', 'overlay', 'recording' ], [ $query['module'], $query['version'], $query['do'] ] );
         $this->assertSame( self::RECORDING, $query['recording_id'] );
         $this->assertSame( self::SITE, $query['siteId'] );
     }
@@ -55,7 +76,7 @@ final class DomstreamPlayerLauncherTest extends TestCase
         $claims = \OWA\Core\OverlayToken::verify( $query['overlayToken'] ?? null );
 
         $this->assertIsArray( $claims, 'the token does not verify' );
-        $this->assertSame( 'domstreams', $claims['action'] );
+        $this->assertSame( 'recording', $claims['action'] );
         $this->assertSame( 'recording_id', $claims['resource_key'] );
         $this->assertSame( self::RECORDING, $claims['resource'] );
         $this->assertSame( self::SITE, $claims['scope']['siteId'] );
@@ -64,7 +85,7 @@ final class DomstreamPlayerLauncherTest extends TestCase
 
         $reader = static fn( string $key ) => $query[ $key ] ?? '';
 
-        $this->assertTrue( \OWA\Core\OverlayToken::permits( $query['overlayToken'], 'domstreams', $reader ) );
+        $this->assertTrue( \OWA\Core\OverlayToken::permits( $query['overlayToken'], 'recording', $reader ) );
     }
 
     /** The player shows it in its status line when the fetch fails (Player.js). */
@@ -72,6 +93,24 @@ final class DomstreamPlayerLauncherTest extends TestCase
     {
         $this->assertSame( \OWA\Core\CoreAPI::t( 'The recording could not be loaded.' ),
             $this->params()['strings']['fetchFailed'] );
+    }
+
+    /** Every string Player.js shows is sent translated, under the key Player.js reads. */
+    public function testTheParamsCarryEveryPlayerString(): void
+    {
+        $source = (string) file_get_contents( __DIR__ . '/../modules/Domstream/src/tracker/Player.js' );
+
+        $this->assertSame( 1, preg_match( '/const STRINGS = \{(.*?)\n\};/s', $source, $m ), 'Player.js declares STRINGS' );
+        preg_match_all( "/^\s*(\w+):\s*'((?:[^'\\\\]|\\\\.)*)',?\s*$/m", $m[1], $pairs, PREG_SET_ORDER );
+
+        $english = [];
+        foreach ( $pairs as $pair ) {
+            $english[ $pair[1] ] = stripslashes( $pair[2] );
+        }
+
+        $this->assertNotEmpty( $english );
+        $this->assertSame( $english, PlayerLauncher::playerStrings(), 'the English matches, key for key' );
+        $this->assertSame( PlayerLauncher::playerStrings(), $this->params()['strings'] );
     }
 
     public function testARecordingIdThatIsNotOneOpensNothing(): void

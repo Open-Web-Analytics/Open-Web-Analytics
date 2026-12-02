@@ -123,7 +123,7 @@ final class WikiDocsTrackingTest extends TestCase
             return $m[0];
         };
 
-        $firstClass = $line( 'Is a first-class event' );
+        $firstClass = $line( 'Is a built-in event' );
 
         foreach ( TrackingEventHelpers::eventNames() as $name ) {
             self::assertStringContainsString( "`$name`", $firstClass, "$name is reserved" );
@@ -177,7 +177,7 @@ final class WikiDocsTrackingTest extends TestCase
         }
 
         self::assertSame( count( TrackingEventHelpers::CAMPAIGN_KEYS ), preg_match_all( '/^\| `\w+` \| `owa_/m', $md ) );
-        self::row( $md, '`search_terms`', '`tagged_search_terms`' );
+        self::assertStringNotContainsString( 'tagged_', $md, 'the end-user table names raw columns' );
     }
 
     public function testClickIdsListEveryId(): void

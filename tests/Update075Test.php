@@ -85,6 +85,9 @@ final class Update075Test extends TestCase
             \OWA\Core\CoreAPI::serviceSingleton()->getModule('base')->required_schema_version);
     }
 
+    /**
+     * @covers-setting base.goal_event_names_before_075
+     */
     public function testAGoalEventDefinitionIsRenamedToAUsableUniqueEventNameAndDownGivesItsNameBack(): void
     {
         $fine   = $this->goal('Already_fine_75', [['page_path', 'exact', '/z']]);
@@ -106,7 +109,7 @@ final class Update075Test extends TestCase
         // The two Bookshop ones are named in id order, which is not creation order.
         sort($names);
         $this->assertSame(['Bookshop_com_Buy', 'Bookshop_com_Buy_2', 'click_2'], $names,
-            'a second goal event of the Property cannot share the first one\'s rows, and click is an event OWA collects');
+            'a second goal event of the Property cannot share the first one\'s rows, and click is a built-in event');
 
         $before = (array) \OWA\Core\CoreAPI::getSetting('base', 'goal_event_names_before_075');
         $this->assertSame(['was' => 'click', 'now' => 'click_2'], $before[$click] ?? null);

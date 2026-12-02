@@ -26,14 +26,14 @@ final class FunnelStepValidationTest extends TestCase
      * @param array $steps  each { name?, event?, custom?, match?, conditions: [[property, operator, value]] }
      *                      or { name?, path } for a page, or raw old-kind fields
      */
-    private function params( array $steps, string $constraints = '' ): array
+    private function params( array $steps, string $filters = '' ): array
     {
         /*
          * On a Property, as the builder always posts one: a new funnel is
          * stored on it. Not digits, so nothing reads custom dimensions for it
          * from a database the no-database job does not have.
          */
-        $p = [ 'name' => 'Probe', 'propertyId' => 'funnel-step-validation', 'constraints' => $constraints,
+        $p = [ 'name' => 'Probe', 'propertyId' => 'funnel-step-validation', 'dimensionFilters' => $filters,
             'stepName' => [], 'stepEvent' => [],
             'stepCustomEvent' => [], 'stepMatch' => [], 'stepConditionProperty' => [],
             'stepConditionOperator' => [], 'stepConditionValue' => [] ];
@@ -69,9 +69,9 @@ final class FunnelStepValidationTest extends TestCase
     }
 
     /** The validation messages for these steps, field => message. */
-    private function errors( array $steps, string $constraints = '' ): array
+    private function errors( array $steps, string $filters = '' ): array
     {
-        $controller = new \OWA\Module\Base\Controller\VisualizationSave( $this->params( $steps, $constraints ) );
+        $controller = new \OWA\Module\Base\Controller\VisualizationSave( $this->params( $steps, $filters ) );
 
         $controller->validate();
 
@@ -87,9 +87,9 @@ final class FunnelStepValidationTest extends TestCase
         return $validator->hasErrors ? (array) $validator->getErrorMsgs() : [];
     }
 
-    private function refuses( array $steps, string $constraints = '' ): bool
+    private function refuses( array $steps, string $filters = '' ): bool
     {
-        return (bool) $this->errors( $steps, $constraints );
+        return (bool) $this->errors( $steps, $filters );
     }
 
     private function step( string $name, string $path ): array
@@ -183,14 +183,17 @@ final class FunnelStepValidationTest extends TestCase
             $this->errors( [ [ 'event' => 'click', 'conditions' => array_fill( 0, $max + 1, $one ) ] ] ) );
     }
 
-    /** A funnel's filter is checked the way a widget's is. */
+    /** A funnel's filter is posted as the JSON of its parts, and checked the way a widget's is. */
     public function testAFilterThatNamesNothingIsRefused(): void
     {
         $basket = [ 1 => $this->step( '', '/basket' ) ];
 
-        $this->assertFalse( $this->refuses( $basket, 'pagePath=@/blog/' ) );
-        $this->assertTrue( $this->refuses( $basket, 'notADimension==x' ) );
-        $this->assertTrue( $this->refuses( $basket, 'pagePath==' ) );
+        $this->assertFalse( $this->refuses( $basket, '[{"dimension":"pagePath","operator":"=@","value":"/blog/"}]' ) );
+        $this->assertFalse( $this->refuses( $basket, '[]' ) );
+        $this->assertTrue( $this->refuses( $basket, '[{"dimension":"notADimension","value":"x"}]' ) );
+        $this->assertTrue( $this->refuses( $basket, '[{"dimension":"pagePath","value":""}]' ) );
+        $this->assertSame( [ 'dimensionFilters' => 'The funnel: Not a list of filters.' ],
+            $this->errors( $basket, 'pagePath=@/blog/' ), 'text' );
     }
 
     /**
@@ -387,9 +390,9 @@ final class FunnelStepValidationTest extends TestCase
             // Written under the registry, so it reads them afresh.
             \OWA\Module\Base\Classes\DimensionRegistry::forget();
 
-            $save = function ( array $step, string $constraints = '' ) use ( $mine ) {
+            $save = function ( array $step, string $filters = '' ) use ( $mine ) {
                 $controller = new \OWA\Module\Base\Controller\VisualizationSave(
-                    [ 'propertyId' => $mine ] + $this->params( [ $step ], $constraints ) );
+                    [ 'propertyId' => $mine ] + $this->params( [ $step ], $filters ) );
                 $controller->validate();
                 $v = new \ReflectionProperty( \OWA\Core\Controller::class, 'v' );
                 $validator = $v->getValue( $controller );
@@ -404,8 +407,10 @@ final class FunnelStepValidationTest extends TestCase
                 "another Property's" );
 
             // The funnel's filter may name the Property's too, and only its.
-            $this->assertSame( [], $save( $plan, 'cd_plan==gold' ), 'a filter on one applied to this Property' );
-            $this->assertNotSame( [], $save( $plan, 'cd_seat==x' ), "a filter on another Property's" );
+            $this->assertSame( [], $save( $plan, '[{"dimension":"cd_plan","value":"gold"}]' ),
+                'a filter on one applied to this Property' );
+            $this->assertNotSame( [], $save( $plan, '[{"dimension":"cd_seat","value":"x"}]' ),
+                "a filter on another Property's" );
 
         } finally {
             $db->query( sprintf( 'DELETE FROM %s WHERE property_id IN (?, ?)', $table ), [ $mine, $theirs ] );

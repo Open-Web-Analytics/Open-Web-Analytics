@@ -40,6 +40,41 @@ final class CanonicalUrlQueryFiltersTest extends TestCase
         return (string) Helpers::makeUrlCanonical($url, $event);
     }
 
+    /**
+     * A Profile's filters are added to the install's for that Profile's
+     * events, and not for another Profile's.
+     *
+     * @covers-setting base.query_string_filters
+     */
+    public function testAProfilesFiltersAddToTheInstallsForItsEventsOnly(): void
+    {
+
+        if (!owa_test_db_available()) {
+
+            $this->markTestSkipped('stores a Profile setting');
+        }
+
+        $site  = 'owatest-qsf-profile';
+        $other = 'owatest-qsf-other';
+        $url   = 'https://shop.example.test/p?token=abc&sessionid=1&item=7';
+
+        \OWA\Core\CoreAPI::setSetting('base', 'query_string_filters', 'sessionid');
+
+        try {
+            $this->assertTrue((bool) \OWA\Core\CoreAPI::setScopedSetting('profile', $site, 'base', 'query_string_filters', 'token'));
+
+            foreach ([$site => 'https://shop.example.test/p?item=7', $other => 'https://shop.example.test/p?token=abc&item=7'] as $id => $expected) {
+
+                $event = \OWA\Core\CoreAPI::supportClassFactory('base', 'event');
+                $event->setSiteId($id);
+
+                $this->assertSame($expected, (string) Helpers::makeUrlCanonical($url, $event), $id);
+            }
+        } finally {
+            \OWA\Core\CoreAPI::clearScopedSetting('profile', $site, 'base', 'query_string_filters');
+        }
+    }
+
     public function testParametersSurviveWhenNoneIsFiltered(): void
     {
         $url = 'http://shop.example.com/index.php?route=product/product&path=59_65&product_id=50';
@@ -47,6 +82,9 @@ final class CanonicalUrlQueryFiltersTest extends TestCase
         $this->assertSame($url, $this->canonical($url));
     }
 
+    /**
+     * @covers-setting base.query_string_filters
+     */
     public function testAFilteredParameterLeavesTheOnesAfterIt(): void
     {
         $this->assertSame('http://shop.example.com/index.php?route=product/product&product_id=50',
@@ -85,7 +123,7 @@ final class CanonicalUrlQueryFiltersTest extends TestCase
 
         $this->assertContains('sessionid', $dropped);
 
-        $this->assertContains(\OWA\Core\CoreAPI::getSetting('base', 'ns') . 'search_terms', $dropped);
+        $this->assertContains(\OWA\Core\CoreAPI::NS . 'search_terms', $dropped);
 
         foreach ($dropped as $name) {
             $this->assertSame('http://shop.example.com/p?a=1',
@@ -102,5 +140,13 @@ final class CanonicalUrlQueryFiltersTest extends TestCase
     {
         $this->assertSame('http://shop.example.com/p?q=path%3D1&id=2',
             $this->canonical('http://shop.example.com/p?q=path%3D1&id=2', 'path'));
+    }
+
+    /** The feed subscriber parameter (owa_sid) went with feed tracking: kept, like any parameter not listed. */
+    public function testTheFeedSubscriberParameterIsNoLongerDropped(): void
+    {
+        $this->assertNotContains(\OWA\Core\CoreAPI::getSetting('base', 'ns') . 'sid', Helpers::droppedQueryParams('no-such-site-for-this-test'));
+        $this->assertSame([], \OWA\Core\CoreAPI::configSingleton()->registeredField('base', 'feed_subscription_param'));
+        $this->assertArrayHasKey('OWA_FEED_SUBSCRIPTION_PARAM', \OWA\Core\Requirements::RETIRED_CONSTANTS);
     }
 }

@@ -31,8 +31,8 @@ final class ReleaseListingNetworkTest extends TestCase
         if ($token !== '') {
             // For the listing, an API call. Redirects followed here, so the
             // token goes to api.github.com behind the update host and nowhere else.
-            // The user agent OWA sends: the update host's WAF lets only that through.
-            $agent = (string) \OWA\Core\CoreAPI::getSetting('base', 'owa_user_agent');
+            // The User-Agent OWA sends.
+            $agent = Releases::userAgent();
             Releases::$fetcher = static function ($url, $timeout, $sink) use ($token, $agent) {
                 $client = new \GuzzleHttp\Client(['timeout' => $timeout, 'allow_redirects' => false]);
                 // As Releases::get(): one stream, emptied for each response, the handle left open.
@@ -111,7 +111,7 @@ final class ReleaseListingNetworkTest extends TestCase
     public function testADownloadMatchesItsDigest(): void
     {
         $list    = Releases::fetch((string) \OWA\Core\CoreAPI::getSetting('base', 'auto_update_releases_url'));
-        $release = Releases::choose($list, '1.14.0', 'patch');
+        $release = array_values(array_filter(Releases::candidates($list, '1.14.0', 'minor'), static fn ($r) => $r['step'] === 'patch'))[0] ?? null;
 
         $this->assertNotNull($release);
         $this->assertSame('patch', $release['step']);

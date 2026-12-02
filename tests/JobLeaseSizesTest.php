@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/CliControllerTestCase.php');
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * The frequent jobs' leases are near twice their budget, not the six-hour
@@ -39,13 +40,12 @@ final class JobLeaseSizesTest extends CliControllerTestCase
                 \OWA\Core\CoreAPI::entityFactory($entity)->getTableName(), self::SITE));
         }
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
         \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base',
             \OWA\Module\Base\Classes\Cube\Builder::LAST_BUILD_SETTING);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }
@@ -56,7 +56,7 @@ final class JobLeaseSizesTest extends CliControllerTestCase
         $this->dropFixture();
 
         $property = \OWA\Core\CoreAPI::entityFactory('base.property');
-        $property->setProperties(['id' => self::PROPERTY, 'name' => 'Cube lease fixture', 'domain' => 'example.test',
+        $property->setProperties(['id' => self::PROPERTY, 'name' => 'Cube lease fixture', 'domain' => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB, 'creation_date' => time()]);
         $this->assertTrue((bool) $property->create(), 'seeding owa_property');
 
@@ -140,5 +140,29 @@ final class JobLeaseSizesTest extends CliControllerTestCase
         (new ReflectionMethod($cli, 'heartbeat'))->invoke($cli);
 
         $this->assertSame(600, $lease->asked);
+    }
+
+    /** apply-custom-dimensions runs every fifteen minutes: its lease is one cube's ALTER, not six hours. */
+    public function testTheCustomDimensionApplysLeaseIsOneCubesAlter(): void
+    {
+        $A = \OWA\Module\Base\Controller\CustomDimensionApplyCli::class;
+
+        $this->assertSame($A::APPLY_LEASE, (new $A([]))->getJobLease());
+        $this->assertLessThan(15 * 60 + 1, $A::JOB_LEASE);
+    }
+
+    /** A heartbeat whose lease is no longer the run's stops the run. */
+    public function testAHeartbeatOnALostLeaseStopsTheRun(): void
+    {
+        $lease = new class('1', 300) extends \OWA\Module\Base\Classes\JobQueueLease {
+            public function refresh($seconds) { return false; }
+        };
+
+        $cli = new \OWA\Module\Base\Controller\CubeRebuildCli([]);
+        $cli->setJobLease($lease);
+
+        $this->expectException(\OWA\Core\Controller\JobLeaseLost::class);
+
+        (new ReflectionMethod($cli, 'heartbeat'))->invoke($cli);
     }
 }

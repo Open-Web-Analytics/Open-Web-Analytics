@@ -3,7 +3,8 @@
 /**
  * Boots OWA and prints, as one JSON line, each setting named on the command
  * line as module.key, with the constant that governs it ('' for none)
- * (tests/InstallTimezoneTest.php, tests/UrlSettingsTest.php).
+ * (tests/InstallTimezoneTest.php, tests/UrlSettingsTest.php); then, as a
+ * second line, PHP's time zone after the boot.
  *
  *   php -d auto_prepend_file=role_constants_prepend.php settings_from_constants_probe.php base.timezone
  *
@@ -37,3 +38,13 @@ foreach ( array_slice( $argv, 1 ) as $id ) {
 }
 
 echo 'PROBE ' . json_encode( $settings ) . "\n";
+
+// The zone the boot left PHP's date functions in, and the day an event at
+// 2026-11-29 23:00 UTC is filed under (BootsWithConstants::bootClockWith()).
+$event = new \OWA\Module\Base\Classes\Event();
+$event->set( 'ts', 1795993200 * 1000000 );
+
+echo 'CLOCK ' . json_encode( [
+    'zone'     => date_default_timezone_get(),
+    'yyyymmdd' => \OWA\Module\Base\Classes\TrackingEventHelpers::deriveYyyymmdd( null, $event ),
+] ) . "\n";

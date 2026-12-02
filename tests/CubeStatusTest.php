@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Builder;
 use OWA\Module\Base\Classes\Cube\Cubes;
@@ -48,7 +49,7 @@ final class CubeStatusTest extends TestCase
             $property->setProperties([
                 'id'            => $property_id,
                 'name'          => 'Cube status fixture',
-                'domain'        => 'example.test',
+                'domain'        => owa_test_property_domain($property_id),
                 'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
                 'creation_date' => time(),
             ]);
@@ -128,10 +129,9 @@ final class CubeStatusTest extends TestCase
         }
 
         foreach ([self::PROPERTY, self::UNCUBED_PROPERTY] as $property_id) {
-            $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-                \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), $property_id));
+            owa_test_remove_property($property_id);
 
-            foreach (['', '_rebuild', '_computed'] as $suffix) {
+            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
                 $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor($property_id), $suffix));
             }
         }
@@ -360,10 +360,10 @@ final class CubeStatusTest extends TestCase
     public function testTheListRendersABadgePerCubeWithItsFirstProblem(): void
     {
         $html = $this->render('cube_status.php', ['cubes' => [
-            ['property_id' => '1', 'name' => 'Alice site', 'table' => 'owa_event_1', 'level' => 'red',
+            ['property_id' => '1', 'name' => 'First site', 'table' => 'owa_event_1', 'level' => 'red',
              'checks' => [['key' => 'a', 'label' => 'Scheduled build', 'level' => 'green', 'detail' => 'fine'],
                           ['key' => 'b', 'label' => 'Partitions', 'level' => 'red', 'detail' => 'Rows in the catch-all.']]],
-            ['property_id' => '2', 'name' => 'Bob site', 'table' => 'owa_event_2', 'level' => 'green',
+            ['property_id' => '2', 'name' => 'Second site', 'table' => 'owa_event_2', 'level' => 'green',
              'checks' => [['key' => 'a', 'label' => 'Scheduled build', 'level' => 'green', 'detail' => 'fine']]],
         ]]);
 
@@ -378,7 +378,7 @@ final class CubeStatusTest extends TestCase
     public function testTheDetailFlagsASettledDayThatDiffersFromRaw(): void
     {
         $cube = [
-            'property_id' => '1', 'name' => 'Alice site', 'table' => 'owa_event_1', 'level' => 'yellow',
+            'property_id' => '1', 'name' => 'First site', 'table' => 'owa_event_1', 'level' => 'yellow',
             'exists' => true, 'behind_from' => null, 'scheduler' => [],
             'checks' => [['key' => 'a', 'label' => 'Built through', 'level' => 'yellow', 'detail' => 'Behind.']],
             'days' => [

@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 use OWA\Module\Base\Classes\DimensionExpression;
@@ -71,7 +72,7 @@ final class DatePartDimensionTest extends TestCase
         $property->setProperties([
             'id'            => self::PROPERTY,
             'name'          => 'Date part fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ]);
@@ -134,10 +135,9 @@ final class DatePartDimensionTest extends TestCase
         $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName(), $db->prepare(self::SITE)));
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }
@@ -154,14 +154,14 @@ final class DatePartDimensionTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimension));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setTimePeriod('date_range', '20260101', '20261231');
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(100);
 
         if ($sorted) {
-            $rsm->setSorts($rsm->sortStringToArray($dimension));
+            $rsm->setSort( [ [ 'name' => $dimension ] ] );
         }
 
         $rs = $rsm->getResults();
@@ -193,6 +193,12 @@ final class DatePartDimensionTest extends TestCase
               . 'yyyymmdd already has the zone baked in and needs none.');
 
             $this->assertStringNotContainsString('FROM_UNIXTIME', $sql, $part);
+        }
+
+        // Nor do the clock parts: FROM_UNIXTIME answers in the connection's zone.
+        foreach (['hour', 'minute', 'dateHour'] as $part) {
+
+            $this->assertStringNotContainsString('FROM_UNIXTIME', DimensionExpression::datePart('ts', $part), $part);
         }
     }
 
@@ -337,6 +343,50 @@ final class DatePartDimensionTest extends TestCase
         $this->assertGreaterThanOrEqual(6, $differ,
             'the fixture must contain instants whose local hour differs from UTC, '
           . 'or the agreement test above cannot tell the two bases apart');
+    }
+
+    /**
+     * The clock parts do not depend on the connection's time_zone: under a
+     * session at +05:30 they are still the UTC instant in the configured
+     * zone. FROM_UNIXTIME answered in the session zone, which shifted every
+     * hour (and, at a half-hour offset, every minute) by it.
+     */
+    public function testTheClockPartsIgnoreTheSessionTimeZone(): void
+    {
+        $db  = \OWA\Core\CoreAPI::dbSingleton();
+        $row = $db->get_row('SELECT @@SESSION.time_zone AS tz');
+        $was = is_array($row) ? (string) $row['tz'] : 'SYSTEM';
+
+        $this->assertTrue($db->namedTimeZonesConvert(), 'the CI servers have the time zone tables loaded');
+
+        $expected = [ 'hour' => [], 'minute' => [], 'dateHour' => [] ];
+
+        foreach (self::instants() as $instant) {
+
+            $expected['hour'][]     = date('G', $instant);
+            $expected['minute'][]   = (string) (int) date('i', $instant);
+            $expected['dateHour'][] = date('YmdH', $instant);
+        }
+
+        $db->query("SET time_zone = '+05:30'");
+
+        try {
+            $check = $db->get_row('SELECT @@SESSION.time_zone AS tz');
+            $this->assertSame('+05:30', (string) ($check['tz'] ?? ''), 'the session zone was not changed');
+
+            foreach ($expected as $dimension => $values) {
+
+                $want = array_count_values($values);
+                $got  = $this->group($dimension);
+
+                ksort($want);
+                ksort($got);
+
+                $this->assertSame($want, $got, $dimension . ' moved with the session time zone');
+            }
+        } finally {
+            $db->query(sprintf("SET time_zone = '%s'", $db->prepare($was)));
+        }
     }
 
     /** Daylight saving is resolved per row, not once for the query. */

@@ -16,13 +16,14 @@ class OptionsUpdates extends \OWA\Core\AdminController {
 
     public function action() {
 
-        $owa_site_id = $this->resolveCurrentSiteId();
+        $owa_site_id = $this->resolveCurrentSiteId( $this->getParam( 'siteId' ) );
         $this->settingsChrome( [ 'siteId' => $owa_site_id ], '', \OWA\Module\Base\Classes\Cube\Cubes::propertyIdForSite( $owa_site_id ) );
         $this->setSubview( 'base.optionsUpdates', [
             'template' => 'options_updates.php',
             'vars'     => [
                 'settings_fieldsets' => \OWA\Module\Base\Classes\SettingsForm::pageFieldSets( 'base.optionsUpdates' ),
                 'updates_state'      => \OWA\Module\Base\Classes\AutoUpdate\UpdatesState::read(),
+                'posted',
             ] ] );
 
         return $this->data;

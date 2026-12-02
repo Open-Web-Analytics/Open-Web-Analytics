@@ -1,10 +1,11 @@
 <?php
 
 require_once __DIR__ . '/IngestionTestCase.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * The server resolves campaign tags by parsing the landing beacon's own URL,
- * so the answer is re-derivable: a fix to the parser, or a site changing `ns`,
+ * so the answer is re-derivable: a fix to the parser, or a site changing its campaignKeys,
  * applies on reprocess instead of being frozen in whatever a browser decided.
  *
  * On the session-starting beacon page_location IS the landing URL, and that
@@ -35,7 +36,7 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
 
     private function ns(): string
     {
-        $ns = (string) \OWA\Core\CoreAPI::getSetting('base', 'ns');
+        $ns = \OWA\Core\CoreAPI::NS;
 
         $this->assertNotSame('', $ns,
             'the campaign parameter names are ns + suffix, so an empty ns would make '
@@ -96,6 +97,8 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
     /**
      * A stored campaignKeys naming ad_type, a role that does not exist, is
      * ignored: the roles it names still read, and the parse does not fail.
+     *
+     * @covers-setting base.campaignKeys
      */
     public function testAStoredOverrideNamingAdTypeIsIgnored(): void
     {
@@ -282,7 +285,123 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
           . 'keyed on the URL alone');
     }
 
-    /** A role the setting omits keeps its ns-prefixed name rather than vanishing. */
+    /** Two Properties, each with one Profile: site_id => property id. */
+    private const SCOPED = [
+        'owatest-campaign-site-a' => 7777100000000001,
+        'owatest-campaign-site-b' => 7777100000000002,
+    ];
+
+    /** Create SCOPED, run $fn, and remove the Properties and what was stored for them. */
+    private function withTwoProperties(callable $fn): void
+    {
+
+        $remove = function () {
+
+            foreach (self::SCOPED as $site_id => $property_id) {
+
+                foreach (['campaignKeys', 'campaignUtmParams'] as $key) {
+
+                    \OWA\Core\CoreAPI::clearScopedSetting('property', (string) $property_id, 'base', $key);
+                    \OWA\Core\CoreAPI::clearScopedSetting('profile', $site_id, 'base', $key);
+                }
+
+                owa_test_remove_property($property_id);
+            }
+
+            \OWA\Module\Base\Classes\TrackingEventHelpers::forget();
+        };
+
+        $remove();
+
+        $c = \OWA\Core\CoreAPI::configSingleton();
+        $c->set('base', 'campaignKeys', []);
+        $c->set('base', 'campaignUtmParams', true);
+
+        try {
+            foreach (self::SCOPED as $site_id => $property_id) {
+
+                $property = \OWA\Core\CoreAPI::entityFactory('base.property');
+                $property->setProperties(['id' => $property_id, 'name' => 'Campaign ' . $site_id,
+                    'domain' => owa_test_property_domain($property_id),
+                    'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB, 'creation_date' => time()]);
+                $this->assertTrue((bool) $property->create(), "creating Property $property_id failed");
+
+                $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+                $site->setProperties(['id' => $property_id * 10, 'site_id' => $site_id, 'property_id' => $property_id,
+                    'name' => 'Campaign ' . $site_id, 'domain' => owa_test_property_domain($property_id)]);
+                $this->assertTrue((bool) $site->create(), "creating Profile $site_id failed");
+            }
+
+            $fn(array_keys(self::SCOPED), array_values(self::SCOPED));
+        } finally {
+            $remove();
+        }
+    }
+
+    /**
+     * campaignKeys set on one Property, or on one Profile, is read for that
+     * Property's events and not for another's.
+     *
+     * @covers-setting base.campaignKeys
+     */
+    public function testAPropertysOrProfilesCampaignKeysAreItsOwn(): void
+    {
+
+        $H   = '\OWA\Module\Base\Classes\TrackingEventHelpers';
+        $url = 'https://example.test/p?utm_source=utm_answer&' . $this->ns() . 'source=owa_answer';
+
+        $this->withTwoProperties(function (array $sites, array $properties) use ($H, $url) {
+
+            foreach (['property' => (string) $properties[0], 'profile' => $sites[0]] as $scope => $id) {
+
+                $this->assertTrue((bool) \OWA\Core\CoreAPI::setScopedSetting($scope, $id, 'base', 'campaignKeys',
+                    ['source' => 'utm_source']), "storing at $scope scope");
+                $H::forget();
+
+                $this->assertSame('utm_answer', $H::taggedValue(
+                    $this->event(['site_id' => $sites[0], 'page_location' => $url]), 'tagged_source'), $scope);
+                $this->assertSame('owa_answer', $H::taggedValue(
+                    $this->event(['site_id' => $sites[1], 'page_location' => $url]), 'tagged_source'),
+                    "another Property's, at $scope scope");
+
+                \OWA\Core\CoreAPI::clearScopedSetting($scope, $id, 'base', 'campaignKeys');
+            }
+        });
+    }
+
+    /**
+     * campaignUtmParams off on one Property: its events read no utm_ tag and
+     * keep utm_* in page_query; another Property's still read them.
+     *
+     * @covers-setting base.campaignUtmParams
+     */
+    public function testAPropertyCanSwitchUtmParametersOff(): void
+    {
+
+        $H   = '\OWA\Module\Base\Classes\TrackingEventHelpers';
+        $url = 'https://example.test/p?utm_source=newsletter&page_id=7';
+
+        $this->withTwoProperties(function (array $sites, array $properties) use ($H, $url) {
+
+            $this->assertTrue((bool) \OWA\Core\CoreAPI::setScopedSetting('property', (string) $properties[0], 'base',
+                'campaignUtmParams', false));
+            $H::forget();
+
+            $off = $this->event(['site_id' => $sites[0], 'page_location' => $url]);
+            $on  = $this->event(['site_id' => $sites[1], 'page_location' => $url]);
+
+            $this->assertNull($H::taggedValue($off, 'tagged_source'));
+            $this->assertSame('utm_source=newsletter&page_id=7', $H::derivePageQuery(null, $off));
+            $this->assertSame('newsletter', $H::taggedValue($on, 'tagged_source'));
+            $this->assertSame('page_id=7', $H::derivePageQuery(null, $on));
+        });
+    }
+
+    /**
+     * A role the setting omits keeps its ns-prefixed name rather than vanishing.
+     *
+     * @covers-setting base.campaignKeys
+     */
     public function testAPartialOverrideIsPartialRatherThanDestructive(): void
     {
         $H  = '\OWA\Module\Base\Classes\TrackingEventHelpers';
@@ -304,7 +423,11 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
           . 'silently disable the roles it does not mention');
     }
 
-    /** On by default: a utm_* link is read with no setting named. */
+    /**
+     * On by default: a utm_* link is read with no setting named.
+     *
+     * @covers-setting base.campaignUtmParams
+     */
     public function testUtmParametersAreReadByDefault(): void
     {
         $H = '\OWA\Module\Base\Classes\TrackingEventHelpers';
@@ -353,7 +476,7 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
     public function testPageQueryDropsTheCampaignTagsItReads(): void
     {
         $H  = '\OWA\Module\Base\Classes\TrackingEventHelpers';
-        $ns = (string) \OWA\Core\CoreAPI::getSetting('base', 'ns');
+        $ns = \OWA\Core\CoreAPI::NS;
         \OWA\Core\CoreAPI::configSingleton()->set('base', 'campaignKeys', []);
 
         $url = 'https://example.test/p?utm_source=newsletter&utm_medium=email&utm_campaign=spring'
@@ -367,7 +490,11 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
         $this->assertSame('email', $H::taggedValue($event, 'tagged_medium'), 'and the utm_ tags are still read');
     }
 
-    /** Switched off, utm_* is not a campaign tag, so it is the site's own and stays. */
+    /**
+     * Switched off, utm_* is not a campaign tag, so it is the site's own and stays.
+     *
+     * @covers-setting base.campaignUtmParams
+     */
     public function testPageQueryKeepsUtmWhenUtmIsNotRead(): void
     {
         $H = '\OWA\Module\Base\Classes\TrackingEventHelpers';
@@ -387,7 +514,11 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
         }
     }
 
-    /** A Property's own name for a campaign role is dropped with the rest. */
+    /**
+     * A Property's own name for a campaign role is dropped with the rest.
+     *
+     * @covers-setting base.campaignKeys
+     */
     public function testPageQueryDropsAConfiguredCampaignKey(): void
     {
         $H = '\OWA\Module\Base\Classes\TrackingEventHelpers';
@@ -406,7 +537,11 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
         }
     }
 
-    /** Switched off, utm_* is not read. */
+    /**
+     * Switched off, utm_* is not read.
+     *
+     * @covers-setting base.campaignUtmParams
+     */
     public function testUtmParametersCanBeSwitchedOff(): void
     {
         $H = '\OWA\Module\Base\Classes\TrackingEventHelpers';

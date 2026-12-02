@@ -102,4 +102,88 @@ final class SqlModeDefaultTest extends TestCase
             }
         }
     }
+
+    /**
+     * In a subprocess, with OWA_DB_SQL_MODE defined as $mode: each driver's
+     * session mode, and, when the test database is given, the sql_mode its
+     * connection runs with and the server's global one.
+     *
+     * @return array<string, array{asks: mixed, session: mixed, global: mixed}>
+     */
+    private function underConstant($mode, bool $connect): array
+    {
+        $setting = static fn (string $key) => (string) \OWA\Core\CoreAPI::getSetting('base', $key);
+        $db      = $connect ? [$setting('db_host'), $setting('db_port'), $setting('db_name'), $setting('db_user'), $setting('db_password')] : null;
+
+        $code = <<<'PHP'
+$_SERVER['HTTP_USER_AGENT'] = 'OWA sql mode probe';
+$probe = json_decode(getenv('OWA_PROBE'), true);
+define('OWA_DB_SQL_MODE', $probe['mode']);
+set_error_handler(static function () { return true; });
+require 'owa.php';
+define('OWA_INSTALLING', true);
+new owa(['request_type' => 'install']);
+$out = [];
+foreach (['mysqli' => \OWA\Core\Db\Mysql::class, 'pdo' => \OWA\Core\Db\PdoMysql::class] as $name => $class) {
+    $db  = $probe['db'] ? new $class(...$probe['db']) : new $class('h', '3306', 'n', 'u', 'p');
+    $row = $probe['db'] && $db->connect()
+        ? $db->get_row('SELECT @@SESSION.sql_mode AS session, @@GLOBAL.sql_mode AS global') : null;
+    $out[$name] = ['asks' => (new ReflectionMethod($db, 'sessionSqlMode'))->invoke($db),
+        'session' => $row['session'] ?? null, 'global' => $row['global'] ?? null];
+}
+echo 'PROBE ', json_encode($out), "\n";
+PHP;
+
+        $env  = array_merge(getenv(), ['OWA_PROBE' => json_encode(['mode' => $mode, 'db' => $db])]);
+        unset($env['OWA_DB_SQL_MODE']);
+        $proc = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $env);
+        $this->assertIsResource($proc);
+
+        $out = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+
+        $this->assertSame(1, preg_match('/^PROBE (.*)$/m', $out, $m), $out);
+
+        return json_decode($m[1], true);
+    }
+
+    /**
+     * The constant in owa-config.php is the mode both drivers ask for; null
+     * asks for none.
+     *
+     * @covers-setting OWA_DB_SQL_MODE
+     */
+    public function testTheConstantIsTheModeAskedFor(): void
+    {
+        foreach (['ANSI_QUOTES', '', null] as $mode) {
+            $asked = $this->underConstant($mode, false);
+
+            $this->assertSame($mode, $asked['mysqli']['asks'], var_export($mode, true));
+            $this->assertSame($mode, $asked['pdo']['asks'], var_export($mode, true));
+        }
+    }
+
+    /**
+     * On a connection: the constant's mode is the session's, and with null the
+     * session keeps the server's.
+     *
+     * @covers-setting OWA_DB_SQL_MODE
+     */
+    public function testTheConstantsModeIsTheConnections(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('connects to the test database');
+        }
+
+        foreach ($this->underConstant('ANSI_QUOTES', true) as $driver => $mode) {
+            $this->assertSame('ANSI_QUOTES', $mode['session'], $driver);
+        }
+
+        foreach ($this->underConstant(null, true) as $driver => $mode) {
+            $this->assertNotNull($mode['global'], "$driver connected");
+            $this->assertSame($mode['global'], $mode['session'], $driver);
+        }
+    }
 }

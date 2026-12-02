@@ -111,14 +111,21 @@ class Lib {
         // server, so any caller could tell OWA it was serving over TLS when it was
         // not -- and get_current_url() takes its scheme from here.
         //
-        // The forwarding headers are read: a terminating proxy sets them, and that is
-        // how TLS reaches OWA in a normal deployment.
+        // The forwarding headers are read only from a peer that is a proxy of
+        // this installation's (ClientAddress::peerIsProxy()): a terminating
+        // proxy sets them, and that is how TLS reaches OWA in a normal deployment.
         if(
-            ( isset( $_SERVER['HTTPS'] ) && strtolower( $_SERVER['HTTPS'] ) == 'on' )
-            || ( ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https' ) )
-            || ( ( isset( $_SERVER['HTTP_X_FORWARDED_PORT'] ) && $_SERVER['HTTP_X_FORWARDED_PORT'] == 443 ) )
+            ( isset( $_SERVER['HTTPS'] ) && strtolower( (string) $_SERVER['HTTPS'] ) == 'on' )
             || ( ( isset( $_SERVER['SERVER_PORT'] ) && $_SERVER['SERVER_PORT'] == 443 ) )
         ) {
+            return true;
+        }
+
+        $forwarded = ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https' )
+            || ( isset( $_SERVER['HTTP_X_FORWARDED_PORT'] ) && $_SERVER['HTTP_X_FORWARDED_PORT'] == 443 );
+
+        if ( $forwarded && ClientAddress::peerIsProxy() ) {
+
             return true;
         }
 
@@ -315,9 +322,11 @@ class Lib {
         $dir = str_replace('\\', '/', (string) $class_dir);
         $dir = trim($dir, '/');
 
-        // Everything from 'modules/' or 'Core/' onwards names the namespace.
+        // Everything from 'modules/', 'extensions/' or 'Core/' onwards names the namespace.
         if (preg_match('#(?:^|/)modules/(.+)$#', $dir, $m)) {
             $ns = 'OWA\\Module\\' . str_replace('/', '\\', trim($m[1], '/'));
+        } elseif (preg_match('#(?:^|/)extensions/(.+)$#', $dir, $m)) {
+            $ns = 'OWA\\Extension\\' . str_replace('/', '\\', trim($m[1], '/'));
         } elseif (preg_match('#(?:^|/)(Core(?:/.*)?)$#', $dir, $m)) {
             $ns = 'OWA\\' . str_replace('/', '\\', trim($m[1], '/'));
         } else {
@@ -335,7 +344,9 @@ class Lib {
     }
 
     /**
-     * 302 HTTP redirect the user to a new url
+     * A 302 to $url, resolved (resolveRedirectUrl()), on the response. The
+     * request goes on; the redirect is sent when the response is
+     * (Response::emit()).
      *
      * @param string $url
      * @param list<string> $also_hosts see resolveRedirectUrl()
@@ -343,9 +354,7 @@ class Lib {
      */
     public static function redirectBrowser($url, array $also_hosts = []) {
 
-        // 302 redirect to URL
-        header ('Location: '.\OWA\Core\Lib::resolveRedirectUrl( $url, $also_hosts ));
-        header ('HTTP/1.0 302 Found');
+        \OWA\Core\Response::current()->redirect( \OWA\Core\Lib::resolveRedirectUrl( $url, $also_hosts ) );
 
         return null;
     }
@@ -954,8 +963,7 @@ class Lib {
                                'csv' => 'text/csv'];
 
         if (array_key_exists($type, $content_types)) {
-            $mime = $content_types[$type];
-            header('Content-type: '.$mime);
+            \OWA\Core\Response::current()->setHeader('Content-Type', $content_types[$type]);
         }
     }
 

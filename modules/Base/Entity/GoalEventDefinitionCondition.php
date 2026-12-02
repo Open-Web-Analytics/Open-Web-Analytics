@@ -7,7 +7,7 @@ namespace OWA\Module\Base\Entity;
  *
  * Rows rather than one property / operator / value triple on the definition,
  * because a behaviour pattern -- "a purchase over 50 from the pricing page" --
- * is several conditions. A funnel step, a report constraint and a
+ * is several conditions. A funnel step, a report filter and a
  * definition's own test are each a condition, spelled the same way.
  *
  * How several combine is on the definition itself (condition_match), not here.

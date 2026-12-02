@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * A screen whose controller declares its template (Controller::setView(),
@@ -80,7 +81,7 @@ final class ScreenTemplateTest extends TestCase
         }
 
         if ( self::$propertyId !== '' ) {
-            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->delete( self::$propertyId );
+            owa_test_remove_property( self::$propertyId );
         }
     }
 
@@ -146,7 +147,7 @@ final class ScreenTemplateTest extends TestCase
 
                 $controller = new \OWA\Core\ConfiguredReport( [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days' ] );
                 $controller->setDefinition( [ 'title' => 'Fixture report', 'widgets' => [ [
-                    'type' => 'grid', 'id' => 'dim', 'query' => [ 'metrics' => 'sessions', 'dimensions' => 'pagePath' ] ] ] ] );
+                    'type' => 'grid', 'id' => 'dim', 'query' => [ 'metrics' => [ 'sessions' ], 'dimensions' => [ 'pagePath' ] ] ] ] ] );
                 ( new \ReflectionProperty( \OWA\Core\ReportController::class, 'reads_reporting_data' ) )->setValue( $controller, false );
 
                 return (array) $controller->doAction();

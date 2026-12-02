@@ -38,7 +38,7 @@ class Requirements {
     const PHP_EXTENSIONS = [
         'json'     => 'Encoding stored report definitions and API responses.',
         'mbstring' => 'Handling non-ASCII page titles, URLs and search terms.',
-        'pcre'     => 'Matching URLs, goal conditions and constraint values.',
+        'pcre'     => 'Matching URLs, goal conditions and filter values.',
         'zlib'     => 'Compressing and reading session recordings.',
     ];
 
@@ -78,8 +78,20 @@ class Requirements {
     /** The shortest secret accepted. The installer writes 64 characters. */
     const SECRET_MIN_LENGTH = 32;
 
-    /** owa-config-dist.php's example values of SECRET_CONSTANTS. */
-    const SECRET_PLACEHOLDERS = [ 'yournoncekeygoeshere', 'yournoncesaltgoeshere', 'yourauthkeygoeshere', 'yourauthsaltgoeshere' ];
+    /**
+     * The key this server's private file names are made with
+     * (CoreAPI::privateFilesHash()), needed on every role. Random, at least
+     * SECRET_MIN_LENGTH characters and not the example value, as
+     * SECRET_CONSTANTS are; cmd=reset-secrets never changes it. Generated at
+     * install, and on an upgrade by Base's Update106.
+     */
+    const INSTANCE_SECRET = 'OWA_SECRET';
+
+    /** A command that prints a value for INSTANCE_SECRET: 64 random hex characters. */
+    const INSTANCE_SECRET_COMMAND = 'php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"';
+
+    /** owa-config-dist.php's example values of SECRET_CONSTANTS, then INSTANCE_SECRET's. */
+    const SECRET_PLACEHOLDERS = [ 'yournoncekeygoeshere', 'yournoncesaltgoeshere', 'yourauthkeygoeshere', 'yourauthsaltgoeshere', 'yoursecretgoeshere' ];
 
     /**
      * Retired constants, and what replaces them. Each notice says whether
@@ -87,15 +99,21 @@ class Requirements {
      */
     const RETIRED_CONSTANTS = [
         'OWA_QUEUE_EVENTS'              => 'The 1.x name of OWA_QUEUE_TRACKING_EVENTS, still read while that is not set. Rename it.',
-        'OWA_USE_STATIC_CONFIG_ONLY'    => 'The 1.x switch, still read: stored settings are not read at boot. Set OWA_SERVER_ROLE instead, collector for a server that only receives beacons.',
+        'OWA_USE_STATIC_CONFIG_ONLY'    => 'The 1.x switch. It applies only to collectors, which read no stored settings; on a role with a database it is ignored. Set OWA_SERVER_ROLE to collector for a server that only receives beacons.',
         'OWA_QUEUE_TRACKER_INGEST'      => 'No longer read. Use OWA_QUEUE_TRACKING_EVENTS.',
         'OWA_TRACKER_INGEST_QUEUE_TYPE' => 'No longer read. The queue backend follows from the queue module\'s constant, such as OWA_SQS_QUEUE_URL.',
         'OWA_TRACKER_INGEST_DRAIN'      => 'No longer read. The servers whose role runs the scheduler drain the queue.',
-        'OWA_SCHEDULER_ENABLED'         => 'No longer read. The role decides: full and worker run the scheduler.',
+        'OWA_SCHEDULER_ENABLED'         => 'No longer read. The full server runs the scheduler.',
         'OWA_ACTIVE_MODULES'            => 'No longer read. A module with a constant of its own is active while it is set, such as OWA_SQS_QUEUE_URL.',
         'OWA_ERROR_HANDLER'             => 'No longer read. Set OWA_DEBUG to true for debug logging.',
         'OWA_LOG_PHP_ERRORS'            => 'No longer read. OWA_DEBUG also sends PHP\'s own errors to OWA\'s error log.',
+        'OWA_FEED_SUBSCRIPTION_PARAM'   => 'No longer read. Feed tracking is gone; list a parameter to remove from page URLs in query_string_filters.',
+        'OWA_UA_REGEXES_DIR'            => 'No longer read. The user-agent patterns ship with each release; OWA_UA_REGEXES names a file of your own.',
         'OWA_NEWS_URL'                  => 'No longer read. Release notifications come from the release check\'s listing, OWA_AUTO_UPDATE_RELEASES_URL.',
+        'OWA_NS'                        => 'No longer read. OWA\'s cookie names and the URL parameters it reads from tracked pages start with owa_.',
+        'OWA_LOG_VISITOR_PII'           => 'No longer read. A beacon\'s user_id, user_name and user_email are stored as it sends them.',
+        'OWA_USER_AGENT'                => 'No longer read. Requests to the update host send a fixed User-Agent naming OWA\'s version.',
+        'OWA_WIKI_URL'                  => 'No longer read. OWA\'s screens link to the documentation on GitHub.',
     ];
 
     /**

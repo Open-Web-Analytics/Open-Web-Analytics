@@ -99,8 +99,11 @@ class PlayerLauncher extends \OWA\Core\AdminController {
 
     /**
      * The fragment's overlay params: the player's data link with a fresh
-     * token, and the player's message for a failed fetch, base64 and
-     * urlencoded.
+     * token, and the player's text translated (playerStrings()). The JSON is
+     * urlencoded, then base64, then urlencoded again: the tracker
+     * (checkForOverlaySession()) url-decodes the fragment, decodes the base64
+     * and url-decodes the result before it reads the JSON, so a literal `%`
+     * in the JSON, as in `Pointer at %1$s`, would stop it.
      *
      * @param  string $site_id
      * @param  string $recording_id
@@ -114,16 +117,41 @@ class PlayerLauncher extends \OWA\Core\AdminController {
             'recording_id' => (string) $recording_id,
             'siteId'       => (string) $site_id,
             'module'       => 'domstream',
-            'version'      => 'v1',
-            'do'           => 'domstreams',
+            'version'      => 'overlay',
+            'do'           => 'recording',
         ], 'recording_id' );
 
-        return rawurlencode( base64_encode( (string) json_encode( [
+        return rawurlencode( base64_encode( rawurlencode( (string) json_encode( [
             'action'  => 'loadPlayer',
             'api_url' => $api_url,
-            'strings' => [
-                'fetchFailed' => \OWA\Core\CoreAPI::t( 'The recording could not be loaded.' ),
-            ],
-        ] ) ) );
+            'strings' => self::playerStrings(),
+        ] ) ) ) );
+    }
+
+    /**
+     * The player's text, translated: Player.js's STRINGS, by the same keys.
+     *
+     * @return array<string, string>
+     */
+    public static function playerStrings() {
+
+        return [
+            'fetchFailed'      => \OWA\Core\CoreAPI::t( 'The recording could not be loaded.' ),
+            'ready'            => \OWA\Core\CoreAPI::t( 'Ready.' ),
+            'noSamples'        => \OWA\Core\CoreAPI::t( 'This recording has no samples.' ),
+            'playing'          => \OWA\Core\CoreAPI::t( 'Playing...' ),
+            'finished'         => \OWA\Core\CoreAPI::t( 'Finished.' ),
+            'pointerAt'        => \OWA\Core\CoreAPI::t( 'Pointer at %1$s, %2$s' ),
+            'scrolledTo'       => \OWA\Core\CoreAPI::t( 'Scrolled to %s' ),
+            'clickAt'          => \OWA\Core\CoreAPI::t( 'Click at %1$s, %2$s' ),
+            'clicked'          => \OWA\Core\CoreAPI::t( 'Clicked:' ),
+            'thePage'          => \OWA\Core\CoreAPI::t( 'the page' ),
+            'keyPressedIn'     => \OWA\Core\CoreAPI::t( 'Key pressed in %s' ),
+            'keyPressedInPage' => \OWA\Core\CoreAPI::t( 'Key pressed in the page' ),
+            'play'             => \OWA\Core\CoreAPI::t( 'Play' ),
+            'pause'            => \OWA\Core\CoreAPI::t( 'Pause' ),
+            'hide'             => \OWA\Core\CoreAPI::t( 'Hide' ),
+            'showPlayer'       => \OWA\Core\CoreAPI::t( 'Show the player' ),
+        ];
     }
 }

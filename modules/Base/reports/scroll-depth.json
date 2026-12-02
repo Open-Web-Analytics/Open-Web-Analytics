@@ -1,7 +1,7 @@
 {
     "title": "Scroll Depth",
     "description": "How far down page views were scrolled, across the Property and by page: each page view that scrolled counts once, at the deepest threshold it reached, with the users who scrolled.",
-    "metrics": "eventCount",
+    "metrics": [ "eventCount" ],
     "widgets": [
         {
             "type": "trend",
@@ -9,9 +9,9 @@
             "container": "trend-chart",
             "chartMetric": "eventCount",
             "query": {
-                "dimensions": "date",
-                "sort": "date",
-                "metrics": "eventCount"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ],
+                "metrics": [ "eventCount" ]
             }
         },
         {
@@ -20,9 +20,9 @@
             "container": "depth-reached",
             "title": "Deepest Point Reached",
             "query": {
-                "metrics": "eventCount,scrolledUsers",
-                "dimensions": "scrollDepth",
-                "sort": "scrollDepth"
+                "metrics": [ "eventCount", "scrolledUsers" ],
+                "dimensions": [ "scrollDepth" ],
+                "sort": [ { "name": "scrollDepth" } ]
             }
         },
         {
@@ -31,17 +31,21 @@
             "container": "depth-by-page",
             "title": "Deepest Point Reached by Page",
             "query": {
-                "metrics": "eventCount,scrolledUsers",
-                "dimensions": "pagePath,scrollDepth",
-                "sort": "eventCount-"
+                "metrics": [ "eventCount", "scrolledUsers" ],
+                "dimensions": [ "pagePath", "scrollDepth" ],
+                "sort": [ { "name": "eventCount", "descending": true } ]
             }
         }
     ],
     "settings": {
-        "constraints": [
+        "dimensionFilters": [
             {
                 "dimension": "eventName",
                 "value": "scroll"
+            },
+            {
+                "dimension": "isDeepestScroll",
+                "value": "1"
             }
         ]
     }

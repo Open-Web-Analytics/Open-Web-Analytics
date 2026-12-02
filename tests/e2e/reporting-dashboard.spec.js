@@ -2,6 +2,8 @@ const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openDashboard, openReport } = require('./fixtures');
 const { fieldChooser, pickField } = require('./field-chooser.js');
 
+const { isReportQuery, queryOf, filtersOf } = require('./report-query.js');
+
 /**
  * A visits table's Visit Start cells, asserting it is the first column after
  * the row number.
@@ -299,7 +301,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             .filter((m) => m !== charted);
 
         const target = others[0];
-        const urlBefore = await page.evaluate(() => window.siteTrend.resultSet.self);
+        const queryBefore = await page.evaluate(() => JSON.stringify(window.siteTrend.resultSet.query));
 
         await page.locator(`#siteTrend-metrics .owa_metricInfobox[data-metric="${target}"]`).click();
 
@@ -318,7 +320,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             .toHaveClass(/owa_metricInfoboxCharted/);
 
         // ...and nothing was fetched to do it.
-        expect(await page.evaluate(() => window.siteTrend.resultSet.self)).toBe(urlBefore);
+        expect(await page.evaluate(() => JSON.stringify(window.siteTrend.resultSet.query))).toBe(queryBefore);
     });
 
     /**
@@ -435,9 +437,9 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
      * pagesPerVisit, visitDuration and drew uniqueVisitors, pageViews,
      * visitDuration, bounceRate, pagesPerVisit.
      *
-     * The order is recovered from resultSet.self -- the URL that produced this
-     * data carries `metrics` verbatim -- so it comes from the answer's own
-     * question and cannot drift from it.
+     * The order is recovered from resultSet.query -- the query that produced
+     * this data carries `metrics` verbatim -- so it comes from the answer's
+     * own question and cannot drift from it.
      */
     test('the metric boxes read in the order the query asked for', async ({ page }) => {
 
@@ -447,9 +449,8 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
          * Reversing the aggregates on the way in puts the reordering under
          * test.
          */
-        await page.route('**/api/index.php?*', async (route) => {
-            const url = route.request().url();
-            if (!/[?&]do=reports/.test(url) || !/[?&]metrics=/.test(url)) {
+        await page.route(/reportQueryAjax/, async (route) => {
+            if (!isReportQuery(route.request()) || !queryOf(route.request()).metrics) {
                 return route.continue();
             }
             const response = await route.fetch();
@@ -480,7 +481,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             }
 
             return {
-                asked: new URL(rs.self).searchParams.get('metrics').split(','),
+                asked: rs.query.metrics,
                 drawn: [...box.querySelectorAll('.owa_metricInfobox')]
                     .map((b) => b.getAttribute('data-metric')),
                 served,
@@ -624,9 +625,9 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
     /**
      * The referrers grid.
      *
-     * One row: the grid constrains to medium==referral, and of the four seeded
+     * One row: the grid filters to medium==referral, and of the four seeded
      * visits exactly one is a referral -- the other three are two organic
-     * searches and a direct. So the count is the constraint working.
+     * searches and a direct. So the count is the filter working.
      *
      * It shows the referring URL: referralPageTitle would need the referring
      * page fetched, which OWA does not do.
@@ -689,7 +690,7 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
             const chart = window.siteTrend.areaChart;
             const xs = chart.dataseries[0].data.map((p) => p[0]);
             return {
-                url: decodeURIComponent(window.siteTrend.resultSet.self),
+                query: window.siteTrend.resultSet.query,
                 x: chart.xDimension,
                 hours: xs.map((t) => new Date(t).getUTCHours()),
                 now: String(window.siteTrend.resultSet.timePeriod.currentHour),
@@ -703,8 +704,8 @@ test.describe('reporting dashboard renders (post-migration baseline)', () => {
         });
 
         expect(drawn.x).toBe('dateHour');
-        expect(drawn.url).toContain('dimensions=dateHour');
-        expect(drawn.url).toContain('sort=dateHour');
+        expect(drawn.query.dimensions).toContain('dateHour');
+        expect(drawn.query.sort.map((s) => s.name)).toContain('dateHour');
 
         // Midnight to the hour it is now, one point each.
         const nowHour = Number(drawn.now.substring(8, 10));
@@ -1151,8 +1152,8 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
 
     /*
      * The Filter button, its dialog and its chips, end to end: a filter is
-     * added, the grid requeries with it (constraint_change ->
-     * changeConstraints -> getNewResultSet with constraints=...), and its chip
+     * added, the grid requeries with it (filter_change ->
+     * changeFilters -> getNewResultSet, posting it as dimensionFilters), and its chip
      * takes it off again.
      *
      * Deterministic against the fixture: the Browser Types grid is a single
@@ -1176,11 +1177,11 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
             await pop.getByLabel('Value', { exact: true }).fill(value);
         }
 
-        const request = page.waitForRequest((r) => r.url().includes('constraints='));
+        const request = page.waitForRequest((r) => isReportQuery(r) && filtersOf(queryOf(r)) !== '');
 
         await pop.locator('.owa_gridPrimary').click();
 
-        return decodeURIComponent((await request).url().replace(/\+/g, ' '));
+        return filtersOf(queryOf(await request));
     };
 
     test('a filter requeries the grid, and its chip takes it off', async ({ page }) => {
@@ -1237,7 +1238,7 @@ test.describe('dimension report: tabs, secondary dimension + filter (post-1.13 u
         await pickField(page, page.locator('.owa_gridDimAdd').first(), 'date');
         await expect(page.locator('tr.owa_gridRow')).toHaveCount(7, { timeout: 15_000 });
 
-        let request = page.waitForRequest((r) => r.url().includes('resultsPerPage=10'));
+        let request = page.waitForRequest((r) => isReportQuery(r) && String(queryOf(r).resultsPerPage) === '10');
         await page.locator('.owa_gridPageSize').selectOption('10');
         await request;
 
@@ -1292,8 +1293,8 @@ test.describe('report freshness', () => {
     test('nothing polls: a loaded report makes no further data requests', async ({ page }) => {
         const requests = [];
         page.on('request', (r) => {
-            if (/[?&]do=reports(&|$)/.test(r.url())) {
-                requests.push(r.url());
+            if (isReportQuery(r)) {
+                requests.push(r.postData());
             }
         });
 
@@ -1319,11 +1320,11 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
     test('each press adds a step; the last one leaves a line saying so', async ({ page }) => {
         await login(page);
 
-        await page.route(/[?&]do=reports(&|$)/, (route) => {
-            const url = route.request().url();
+        await page.route(/reportQueryAjax/, (route) => {
+            const body = isReportQuery(route.request()) ? queryOf(route.request()) : {};
 
-            if (/[?&]dimensions=pagePath(&|$)/.test(url) && /[?&]resultsPerPage=10(&|$)/.test(url)) {
-                return route.continue({ url: url.replace(/([?&]resultsPerPage=)10(?=&|$)/, (m, name) => name + '1') });
+            if (JSON.stringify(body.dimensions) === '["pagePath"]' && String(body.resultsPerPage) === '10') {
+                return route.continue({ postData: JSON.stringify(Object.assign(body, { resultsPerPage: '1' })) });
             }
 
             return route.continue();
@@ -1347,8 +1348,15 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
         expect((await link.boundingBox()).y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
 
         // The same query from the first row, one more row, the sort kept.
-        const asked = page.waitForRequest((r) => /[?&]resultsPerPage=2(&|$)/.test(r.url())
-            && /[?&]page=1(&|$)/.test(r.url()) && /[?&]sort=pageViews-/.test(r.url()));
+        const asked = page.waitForRequest((r) => {
+            if (!isReportQuery(r)) {
+                return false;
+            }
+            const q = queryOf(r);
+            const first = (q.sort || [])[0] || {};
+            return String(q.resultsPerPage) === '2' && String(q.page) === '1'
+                && first.name === 'pageViews' && first.descending === true;
+        });
         await more.focus();
         await page.keyboard.press('Enter');
         await asked;
@@ -1375,7 +1383,7 @@ test.describe('a dashboard card shows more rows from the bar under them', () => 
 });
 
 /*
- * A compared card lists the rows of both periods (ReportsRest): a period with
+ * A compared card lists the rows of both periods (ReportQueryRunner): a period with
  * nothing in it shows the comparison's rows, each a count of 0 down 100%.
  */
 test.describe('a compared dashboard card', () => {

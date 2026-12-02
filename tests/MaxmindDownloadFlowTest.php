@@ -109,6 +109,8 @@ final class MaxmindDownloadFlowTest extends TestCase {
             extends \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli {
 
             public $downloads = 0;
+            /** @var list<string> the URLs downloaded, in order */
+            public $urls = [];
             public $head_requests = 0;
             public $messages = [];
             private $fixture;
@@ -129,6 +131,7 @@ final class MaxmindDownloadFlowTest extends TestCase {
             protected function download( $url, $destination ) {
 
                 $this->downloads++;
+                $this->urls[] = $url;
 
                 if ( isset( $this->options['download_fails'] ) ) {
                     $this->download_status = isset( $this->options['download_status'] ) ? $this->options['download_status'] : 0;
@@ -565,19 +568,82 @@ final class MaxmindDownloadFlowTest extends TestCase {
         $this->assertTrue( $c->said( 'licence key' ) );
     }
 
+    /**
+     * Run the command by hand, with no license-key=, under these settings of
+     * the module; they are put back after.
+     *
+     * @param array<string, mixed> $settings maxmind_geoip settings
+     */
+    private function runWithSettings( array $settings ) {
+
+        $config = \OWA\Core\CoreAPI::configSingleton();
+        $was    = [];
+
+        foreach ( $settings as $key => $value ) {
+
+            $was[ $key ] = \OWA\Core\CoreAPI::getSetting( 'maxmind_geoip', $key );
+            $config->set( 'maxmind_geoip', $key, $value );
+        }
+
+        try {
+            $c = $this->controller();
+            $c->action();
+
+            return [ $c, \OWA\Module\MaxmindGeoip\Classes\Maxmind::dbFile() ];
+        } finally {
+            foreach ( $was as $key => $value ) {
+
+                $config->set( 'maxmind_geoip', $key, $value );
+            }
+        }
+    }
+
+    /**
+     * The stored database key is the one the download is asked with; without
+     * one, the web service key.
+     *
+     * @covers-setting maxmind_geoip.db_license_key
+     */
+    public function testTheStoredLicenceKeyIsTheOneSent(): void {
+
+        [ $c ] = $this->runWithSettings( [ 'db_license_key' => 'owatest-db', 'ws_license_key' => 'owatest-ws' ] );
+
+        $this->assertCount( 1, $c->urls );
+        $this->assertStringContainsString( '&license_key=owatest-db&', $c->urls[0] );
+
+        [ $c ] = $this->runWithSettings( [ 'db_license_key' => '', 'ws_license_key' => 'owatest-ws' ] );
+
+        $this->assertStringContainsString( '&license_key=owatest-ws&', $c->urls[0] );
+    }
+
+    /**
+     * db_edition names the edition downloaded, the file written, and the
+     * file lookups read.
+     *
+     * @covers-setting maxmind_geoip.db_edition
+     */
+    public function testTheConfiguredEditionIsDownloadedAndRead(): void {
+
+        @unlink( $this->fixture );
+        $this->fixture = $this->buildArchive( 'GeoLite2-Country', 'COUNTRY-FIXTURE' );
+
+        [ $c, $dbFile ] = $this->runWithSettings( [ 'db_license_key' => 'owatest-db', 'db_edition' => 'GeoLite2-Country' ] );
+
+        $this->assertCount( 1, $c->urls );
+        $this->assertStringContainsString( '?edition_id=GeoLite2-Country&', $c->urls[0] );
+        $this->assertSame( 'COUNTRY-FIXTURE', (string) @file_get_contents( $this->dir . 'GeoLite2-Country.mmdb' ) );
+        $this->assertFileDoesNotExist( $this->dir . 'GeoLite2-City.mmdb' );
+        $this->assertSame( 'GeoLite2-Country.mmdb', basename( $dbFile ) );
+    }
+
+    /** Refused with the command's other arguments (Core\Params), before action() makes any request. */
     public function testAnEditionTheModuleCannotReadIsRefusedBeforeAnyRequest(): void {
 
-        $c = $this->controller( [
-            'params' => $this->withKey( [ 'edition' => 'GeoLite2-ASN' ] ),
-        ] );
-        $c->action();
-
-        $this->assertSame( 0, $c->downloads );
-        $this->assertTrue( $c->said( 'not an edition' ) );
-
-        // An argument the command cannot act on: a usage error, exit code 2.
-        $this->assertSame( 1, $c->usage_errors );
-        $this->assertSame( 'failed', $c->outcomeIs() );
+        $this->assertSame(
+            [ 'edition' => 'edition=GeoLite2-ASN: "GeoLite2-ASN" is not an allowed value. Allowed: '
+                . implode( ' | ', \OWA\Module\MaxmindGeoip\Classes\Maxmind::EDITIONS ) ],
+            \OWA\Core\Params::problems( \OWA\Module\MaxmindGeoip\Controller\GeoipUpdateDbCli::params(),
+                $this->withKey( [ 'edition' => 'GeoLite2-ASN' ] ) ) );
     }
 
     private function installDatabase( $found, $destination ) {

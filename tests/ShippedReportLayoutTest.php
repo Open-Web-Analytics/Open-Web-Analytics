@@ -105,7 +105,7 @@ final class ShippedReportLayoutTest extends TestCase
 
             foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
-                $key = json_encode( [ $widget['type'] ?? '', $widget['query'] ?? null, $widget['constraints'] ?? null ] );
+                $key = json_encode( [ $widget['type'] ?? '', $widget['query'] ?? null, $widget['dimensionFilters'] ?? null, $widget['metricFilters'] ?? null ] );
 
                 if ( isset( $seen[ $key ] ) ) {
 
@@ -126,20 +126,18 @@ final class ShippedReportLayoutTest extends TestCase
 
         foreach ( self::definitions() as $id => $definition ) {
 
-            $lists = [ 'report' => $definition['metrics'] ?? '' ];
+            $lists = [ 'report' => $definition['metrics'] ?? [] ];
 
             foreach ( (array) ( $definition['widgets'] ?? [] ) as $widget ) {
 
-                $lists[ $widget['id'] ?? '?' ] = $widget['query']['metrics'] ?? '';
+                $lists[ $widget['id'] ?? '?' ] = $widget['query']['metrics'] ?? [];
             }
 
-            foreach ( $lists as $where => $list ) {
-
-                $metrics = array_filter( explode( ',', $list ) );
+            foreach ( $lists as $where => $metrics ) {
 
                 if ( count( $metrics ) !== count( array_unique( $metrics ) ) ) {
 
-                    $twice[] = "$id.$where: $list";
+                    $twice[] = "$id.$where: " . implode( ',', $metrics );
                 }
             }
         }
@@ -158,8 +156,8 @@ final class ShippedReportLayoutTest extends TestCase
     {
         $definitions = self::definitions();
 
-        $constraints = [
-            'campaigns'      => $definitions['campaigns']['settings']['constraints'],
+        $filters = [
+            'campaigns'      => $definitions['campaigns']['settings']['dimensionFilters'],
             'traffic.Campaigns' => null,
         ];
 
@@ -167,15 +165,15 @@ final class ShippedReportLayoutTest extends TestCase
 
             if ( ( $widget['title'] ?? '' ) === 'Campaigns' ) {
 
-                $constraints['traffic.Campaigns'] = $widget['constraints'];
+                $filters['traffic.Campaigns'] = $widget['dimensionFilters'];
             }
         }
 
         $placeholders = array_merge( array_values( CampaignStep::PLACEHOLDERS ), [ CampaignStep::FALLBACK ] );
 
-        foreach ( $constraints as $where => $parts ) {
+        foreach ( $filters as $where => $parts ) {
 
-            $this->assertIsArray( $parts, "$where has no constraints" );
+            $this->assertIsArray( $parts, "$where has no filters" );
 
             $exclusion = null;
 

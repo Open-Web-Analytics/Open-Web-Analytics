@@ -14,8 +14,8 @@ namespace OWA\Core;
  * Property, and merged with whatever a report declares.
  *
  *
- * @phpstan-type MetricSet array{label: string, metrics: string, chartMetric: string}
- *         metrics is a comma-separated list of metric names
+ * @phpstan-type MetricSet array{label: string, metrics: list<string>, chartMetric: string}
+ *         metrics is a list of metric names, as a report query takes it
  */
 class MetricSets {
 
@@ -36,26 +36,29 @@ class MetricSets {
     const SETS = [
         self::DEFAULT_KEY => [
             'label'       => 'Site Usage',
-            'metrics'     => 'sessions,engagementRate,pageViewsPerSession,averageEngagementTimePerSession,totalUsers',
+            'metrics'     => [ 'sessions', 'engagementRate', 'pageViewsPerSession', 'averageEngagementTimePerSession', 'totalUsers' ],
             'chartMetric' => 'sessions',
         ],
         'goals' => [
             'label'       => 'Goals',
-            'metrics'     => 'sessions,goalEvents,goalValue,goalEventsPerSession',
+            'metrics'     => [ 'sessions', 'goalEvents', 'goalValue', 'goalEventsPerSession' ],
             'chartMetric' => 'goalEvents',
         ],
         'ecommerce' => [
             'label'       => 'Ecommerce',
-            'metrics'     => 'sessions,transactions,transactionRevenue,revenuePerSession,revenuePerTransaction,ecommerceConversionRate',
+            'metrics'     => [ 'sessions', 'transactions', 'transactionRevenue', 'revenuePerSession', 'revenuePerTransaction', 'ecommerceConversionRate' ],
             'chartMetric' => 'transactions',
         ],
     ];
 
-    /** When a Property has each set: the conditions forProperty() tests. */
+    /**
+     * When a Property has each set: the conditions forProperty() tests, in
+     * the words of the screens. A setting is named by its label.
+     */
     const SHOWN_WHEN = [
         self::DEFAULT_KEY => 'Always',
         'goals'           => 'The Property has an active goal event definition',
-        'ecommerce'       => '`enableEcommerceReporting` is on for the Property',
+        'ecommerce'       => '**e-commerce Reporting** is on for the Property',
     ];
 
     /**

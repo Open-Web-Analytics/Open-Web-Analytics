@@ -60,7 +60,10 @@ final class Update082Test extends TestCase
         $this->assertContains(\OWA\Module\Base\Update\CubeColumn::class,
             class_uses(\OWA\Module\Base\Update\Update073::class), 'the check can see the trait where it is used');
 
-        $this->assertSame(['spam_score', 'spam_rules'], array_slice($raw, -2), 'appended, in the order ADD COLUMN appends them');
+        // Appended by Update082; Update105's goal_trigger_event_name comes after them.
+        $at = array_search('spam_score', $raw, true);
+        $this->assertSame(['spam_score', 'spam_rules', 'goal_trigger_event_name'], array_slice($raw, (int) $at),
+            'appended, in the order ADD COLUMN appends them');
     }
 
     /** A score of 0.0 is a value: the decimal type is numeric to the entity layer, so set() keeps it. */

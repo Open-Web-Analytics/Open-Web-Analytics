@@ -48,7 +48,7 @@ function spyOnTransports() {
 }
 
 /** Open the page on an overlay link whose data comes from this OWA server. */
-function openOverlayLink(apiUrl = BASE_URL + 'api/index.php?owa_do=reports') {
+function openOverlayLink(apiUrl = BASE_URL + 'api/index.php?owa_do=clicks') {
     const { Util } = require('../../modules/Base/src/common/Util.js');
     const params = encodeURIComponent(Util.base64_encode(JSON.stringify({ action: 'loadTestOverlay', api_url: apiUrl })));
 
@@ -170,7 +170,7 @@ test('with no overlay link, a privacy signal still runs nothing', () => {
     loadWith(cmds);
 
     expect(window.owa_cmds).toBe(cmds);
-    expect(window.OWATracker).toBeUndefined();
+    expect(window.OWATracker.untracked).toBe(true);
     expect(sent).toHaveLength(0);
 });
 
@@ -178,4 +178,17 @@ test('a tracked browser is tracked as before', () => {
     loadWith(PAGE.slice());
 
     expect(sent.length).toBeGreaterThan(0);
+});
+
+test('in a tracked browser, restart() does not end an overlay session\'s pause', () => {
+    openOverlayLink();
+
+    loadWith([['setSiteId', 'overlay-site'], ['restart'], ['trackPageView']]);
+    window.OWATracker.restart();
+    window.OWATracker.trackPageView();
+    window.owa_cmds.push(['trackPageView']);
+
+    expect(window.OWATracker.overlayPaused).toBe(true);
+    expect(window.OWATracker.active).toBe(true);
+    expect(sent).toHaveLength(0);
 });

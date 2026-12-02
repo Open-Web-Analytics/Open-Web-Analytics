@@ -7,8 +7,8 @@
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             }
         },
         {
@@ -16,8 +16,8 @@
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "attributedSourceMedium",
-                "sort": "sessions",
+                "dimensions": [ "attributedSourceMedium" ],
+                "sort": [ { "name": "sessions", "descending": true } ],
                 "resultsPerPage": 30
             }
         }

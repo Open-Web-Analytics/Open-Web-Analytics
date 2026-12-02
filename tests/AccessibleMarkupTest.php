@@ -231,14 +231,14 @@ final class AccessibleMarkupTest extends TestCase
             'sites_addoredit, add' => ['sites_addoredit.php', $site, [
                 'propertyId' => 'Property:', 'name' => 'New Property Name:',
                 'streamType' => 'This Profile observes:', 'domain' => 'Domain:',
-                'appId' => 'App ID:', 'description' => 'Description:']],
+                'description' => 'Description:']],
             'sites_addoredit, edit' => ['sites_addoredit.php', array_merge($site, [
                 'edit' => true, 'action' => 'base.sitesEdit', 'propertyName' => 'A Property',
                 'site' => ['site_id' => 'x1', 'name' => 'Main', 'domain' => 'example.test']]), [
                 'name' => 'Profile Name:', 'description' => 'Description:']],
             'users_addoredit, add' => ['users_addoredit.php', [
                 'headline' => 'Add user', 'action' => 'base.usersAdd', 'edit' => false,
-                'isAdmin' => false, 'roles' => ['admin', 'viewer'], 'user' => [],
+                'roles' => ['admin', 'viewer'], 'user' => [],
             ], [
                 'user_id' => 'User Name', 'real_name' => 'Real Name',
                 'role' => 'Role', 'email_address' => 'E-mail Address']],
@@ -267,7 +267,7 @@ final class AccessibleMarkupTest extends TestCase
             "$template has controls with no name");
     }
 
-    /** The three password boxes share one title, so the title names their group. */
+    /** The two new-password boxes share one title, so the title names their group; the current password has a label of its own. */
     public function testThePasswordBoxesAreAGroupUnderTheirTitle(): void
     {
         $html = $this->render('my_profile.php', [
@@ -279,6 +279,8 @@ final class AccessibleMarkupTest extends TestCase
         $this->assertMatchesRegularExpression(
             '#<div class="owa_passwordFields" role="group" aria-labelledby="owa_myProfilePasswordTitle"#', $html);
         $this->assertStringContainsString('<div class="title" id="owa_myProfilePasswordTitle">Change password</div>', $html);
+        $this->assertStringContainsString('<label class="title" for="owa_myProfileCurrentPassword">Current password</label>', $html);
+        $this->assertStringContainsString('Needed to change your email address or your password.', $html);
     }
 
     /**

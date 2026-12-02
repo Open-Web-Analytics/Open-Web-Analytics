@@ -83,10 +83,19 @@ final class Update069Test extends TestCase
         $this->assertTrue($this->exists(self::SCRATCH));
     }
 
-    /** An upgraded install and a fresh one must not be told apart. */
+    /**
+     * An upgraded install and a fresh one must not be told apart: this
+     * update, then Update110 (drops scope), against the entity.
+     */
     public function testTheUpdateCreatesWhatTheEntityDeclares(): void
     {
         $this->update->up();
+
+        // The scratch table is empty, so Update110 keeps no scopes and never
+        // writes to the setting table it is pointed at.
+        $later = new \OWA\Module\Base\Update\Update110();
+        $later->tables = ['base.app_password' => self::SCRATCH, 'base.setting' => self::SCRATCH . '_setting'];
+        $this->assertTrue($later->up());
 
         $entity = \OWA\Core\CoreAPI::entityFactory('base.app_password');
         $entity->setTableName(self::ENTITY_SCRATCH);

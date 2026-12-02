@@ -3,7 +3,7 @@ namespace OWA\Module\Base\Controller;
 
 /**
  * The e-mail that tells an account an application password was made for it
- * (AppPasswords::announce()): its name, access, when and from where, and a
+ * (AppPasswords::announce()): its name, when and from where, and a
  * link that revokes it without signing in (base.appPasswordRevokeLink).
  */
 class AppPasswordCreatedMail extends \OWA\Core\Controller {
@@ -26,7 +26,6 @@ class AppPasswordCreatedMail extends \OWA\Core\Controller {
         $this->setView( 'base.appPasswordCreatedMail' );
         $this->set( 'email_address', $u->get( 'email_address' ) );
         $this->set( 'name', (string) ( $made['name'] ?? '' ) );
-        $this->set( 'scope', \OWA\Module\Base\Classes\AppPasswords::scopes()[ $made['scope'] ?? '' ] ?? '' );
         $this->set( 'created', date( 'Y-m-d H:i T', (int) ( $made['created_at'] ?? 0 ) ) );
         $this->set( 'from', (string) $this->getParam( 'from' ) );
         $this->set( 'lookup_id', (string) ( $made['lookup_id'] ?? '' ) );

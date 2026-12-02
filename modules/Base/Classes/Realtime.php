@@ -139,17 +139,21 @@ class Realtime {
     }
 
     /**
-     * Distinct visitors per minute, oldest first; the last is the current minute.
+     * Distinct visitors per clock minute, oldest first; the last is the
+     * current minute so far. Each bar is a minute of the clock, so its count
+     * is the same on the next poll.
      *
      * @return array<int, int>
      */
     private function perMinute() {
 
-        $out = array_fill( 0, self::WINDOW_MINUTES, 0 );
+        $out   = array_fill( 0, self::WINDOW_MINUTES, 0 );
+        $first = intdiv( $this->end, 60000000 ) - ( self::WINDOW_MINUTES - 1 );
 
         foreach ( $this->rows(
-                'SELECT LEAST(' . ( self::WINDOW_MINUTES - 1 ) . ', FLOOR((ts - ' . $this->start . ') / 60000000)) AS m,'
-              . ' COUNT(DISTINCT visitor_id) AS n FROM {raw} r WHERE {window} GROUP BY m' ) as $row ) {
+                'SELECT FLOOR(ts / 60000000) - ' . $first . ' AS m,'
+              . ' COUNT(DISTINCT visitor_id) AS n FROM {raw} r WHERE {window} GROUP BY m',
+                $first * 60000000 - 1 ) as $row ) {
 
             $m = (int) $row['m'];
 

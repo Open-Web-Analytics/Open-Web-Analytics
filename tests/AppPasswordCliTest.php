@@ -63,7 +63,7 @@ final class AppPasswordCliTest extends CliControllerTestCase
         \OWA\Core\Controller\Cli::$exit_code = 0;
 
         $cli = new $map[$class]($params);
-        $cli->action();
+        $cli->doAction();
 
         return [$cli, $cli->written];
     }
@@ -80,7 +80,7 @@ final class AppPasswordCliTest extends CliControllerTestCase
         $this->assertSame('base.appPasswordRevokeCli', $this->commandClass('app-password-revoke'));
     }
 
-    public function testCreatePrintsTheTokenAndDefaultsToReadOnly(): void
+    public function testCreatePrintsTheToken(): void
     {
         $user_id = $this->user();
 
@@ -93,8 +93,16 @@ final class AppPasswordCliTest extends CliControllerTestCase
 
         $row = AppPasswords::verify($token);
         $this->assertSame($user_id, $row['user_id']);
-        $this->assertSame('read', $row['scope']);
         $this->assertSame('Nightly export', $row['name']);
+    }
+
+    /** A password acts with its user's role: there is no scope to choose. */
+    public function testScopeIsNotAnArgument(): void
+    {
+        $class = \OWA\Module\Base\Controller\AppPasswordCreateCli::class;
+
+        $this->assertSame(['scope'], \OWA\Core\Controller\Cli::undeclaredArguments($class,
+            ['cmd' => 'app-password-create', 'user' => 'alice@example.com', 'name' => 'Deploy hook', 'scope' => 'full']));
     }
 
     /** notice() appends to the log file; the token goes to standard output only. */
@@ -105,7 +113,7 @@ final class AppPasswordCliTest extends CliControllerTestCase
 
         $before = is_file($log) ? filesize($log) : 0;
 
-        list(, $out) = $this->create(['user' => $this->user(), 'name' => 'Deploy hook', 'scope' => 'full']);
+        list(, $out) = $this->create(['user' => $this->user(), 'name' => 'Deploy hook']);
 
         clearstatcache();
         $logged = (string) file_get_contents($log, false, null, $before);
@@ -134,22 +142,22 @@ final class AppPasswordCliTest extends CliControllerTestCase
     {
         return [
             'no user'      => [['name' => 'x'], 2],
-            'unknown user' => [['user' => 'nobody-' . uniqid() . '@owatest.example.com', 'name' => 'x'], 1],
+            'unknown user' => [['user' => 'nobody-' . uniqid() . '@owatest.example.com', 'name' => 'x'], 2],
             'no name'      => [['user' => '{user}'], 2],
-            'bad scope'    => [['user' => '{user}', 'name' => 'x', 'scope' => 'admin'], 2],
         ];
     }
 
     public function testListShowsTheIdAndNoSecret(): void
     {
         $user_id = $this->user();
-        $made    = AppPasswords::create($user_id, 'Export script', AppPasswords::SCOPE_FULL);
+        $made    = AppPasswords::create($user_id, 'Export script');
 
         list(, $out) = $this->run_(\OWA\Module\Base\Controller\AppPasswordListCli::class, ['user' => $user_id]);
 
         $text = implode("\n", $out);
 
         $this->assertStringContainsString($made['lookup_id'], $text);
+        $this->assertMatchesRegularExpression('/^id +created +last used +from +name$/', $out[0]);
         $this->assertStringContainsString('Export script', $text);
         $this->assertStringContainsString('never', $text);
         $this->assertStringNotContainsString(substr($made['token'], 12), $text);
@@ -158,8 +166,8 @@ final class AppPasswordCliTest extends CliControllerTestCase
     public function testRevokeOne(): void
     {
         $user_id = $this->user();
-        $gone    = AppPasswords::create($user_id, 'Old', AppPasswords::SCOPE_FULL);
-        $kept    = AppPasswords::create($user_id, 'New', AppPasswords::SCOPE_FULL);
+        $gone    = AppPasswords::create($user_id, 'Old');
+        $kept    = AppPasswords::create($user_id, 'New');
 
         list($cli) = $this->run_(\OWA\Module\Base\Controller\AppPasswordRevokeCli::class,
             ['user' => $user_id, 'id' => $gone['lookup_id']]);
@@ -173,7 +181,7 @@ final class AppPasswordCliTest extends CliControllerTestCase
     {
         $owner = $this->user('owner');
         $other = $this->user('other');
-        $made  = AppPasswords::create($owner, 'Theirs', AppPasswords::SCOPE_FULL);
+        $made  = AppPasswords::create($owner, 'Theirs');
 
         list($cli) = $this->run_(\OWA\Module\Base\Controller\AppPasswordRevokeCli::class,
             ['user' => $other, 'id' => $made['lookup_id']]);
@@ -186,8 +194,8 @@ final class AppPasswordCliTest extends CliControllerTestCase
     public function testRevokeAll(): void
     {
         $user_id = $this->user();
-        AppPasswords::create($user_id, 'One', AppPasswords::SCOPE_FULL);
-        AppPasswords::create($user_id, 'Two', AppPasswords::SCOPE_READ);
+        AppPasswords::create($user_id, 'One');
+        AppPasswords::create($user_id, 'Two');
 
         list($cli) = $this->run_(\OWA\Module\Base\Controller\AppPasswordRevokeCli::class,
             ['user' => $user_id, 'all' => true]);
@@ -199,9 +207,22 @@ final class AppPasswordCliTest extends CliControllerTestCase
     public function testRevokeWithNeitherIdNorAllIsRefused(): void
     {
         $user_id = $this->user();
-        $made    = AppPasswords::create($user_id, 'Kept', AppPasswords::SCOPE_FULL);
+        $made    = AppPasswords::create($user_id, 'Kept');
 
         list($cli) = $this->run_(\OWA\Module\Base\Controller\AppPasswordRevokeCli::class, ['user' => $user_id]);
+
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertSame(2, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertNotNull(AppPasswords::verify($made['token']));
+    }
+
+    /** --all=false is off: with no id, nothing is revoked. */
+    public function testRevokeWithAllSetToFalseRevokesNothing(): void
+    {
+        $user_id = $this->user();
+        $made    = AppPasswords::create($user_id, 'Kept');
+
+        list($cli) = $this->run_(\OWA\Module\Base\Controller\AppPasswordRevokeCli::class, ['user' => $user_id, 'all' => 'false']);
 
         $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
         $this->assertSame(2, \OWA\Core\Controller\Cli::$exit_code);

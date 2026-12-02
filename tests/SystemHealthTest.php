@@ -122,7 +122,11 @@ final class SystemHealthTest extends TestCase
         $this->assertSame('red', self::levels(SystemHealth::intake())['Backlog']);
     }
 
-    /** A drained batch that cannot be archived is set aside, and red, with its reason. */
+    /**
+     * A drained batch that cannot be archived is set aside, and red, with its reason.
+     *
+     * @covers-setting base.archive_old_events
+     */
     public function testABatchSetAsideIsRed(): void
     {
         $was = \OWA\Core\CoreAPI::getSetting('base', 'archive_old_events');
@@ -210,6 +214,45 @@ final class SystemHealthTest extends TestCase
         $this->assertMatchesRegularExpression('#<code title="Ingests the beacons[^"]*">drain-tracker-ingest</code>#', $html,
             'each job\'s description is on its name, from its registration');
         $this->assertStringContainsString('&lt;b&gt;it broke&lt;/b&gt;', $html, 'a job\'s error is escaped');
+    }
+
+    /**
+     * A module's section comes after Base's (system_health_sections), and
+     * one under a key of Base's is not taken.
+     */
+    public function testAModulesSectionsFollowBases(): void
+    {
+        $ed  = \OWA\Core\CoreAPI::getEventDispatch();
+        $was = $ed->listenersByFilterType['system_health_sections'] ?? null;
+
+        \OWA\Core\CoreAPI::registerFilter('system_health_sections', function ($sections) {
+            $sections['owatest'] = SystemHealth::section('Module check', [SystemHealth::finding('yellow', 'Probe', 'Something to look at.')]);
+            $sections['scheduler'] = SystemHealth::section('Not the scheduler', []);
+
+            return $sections;
+        });
+
+        try {
+            $sections = SystemHealth::sections();
+
+            $this->assertSame('owatest', array_key_last($sections));
+            $this->assertSame('yellow', $sections['owatest']['level']);
+            $this->assertNotSame('Not the scheduler', $sections['scheduler']['title']);
+
+            $t = new \OWA\Core\Template('base');
+            $t->set('sections', $sections);
+            $this->assertTrue($t->set_template('system_health.php'));
+            $html = (string) $t->fetch();
+
+            $this->assertStringContainsString('Module check', $html);
+            $this->assertStringContainsString('Something to look at.', $html);
+        } finally {
+            if ($was === null) {
+                unset($ed->listenersByFilterType['system_health_sections']);
+            } else {
+                $ed->listenersByFilterType['system_health_sections'] = $was;
+            }
+        }
     }
 
     /** A fixture build and output directory for the bundle section, as TrackerBundleTest makes them. */
@@ -321,7 +364,11 @@ final class SystemHealthTest extends TestCase
         $this->assertNull(\OWA\Core\CoreAPI::dbSingleton()->tableSize('not a table'), 'a name that cannot be one is refused');
     }
 
-    /** No event-data window is said plainly: nothing is deleted. */
+    /**
+     * No event-data window is said plainly: nothing is deleted.
+     *
+     * @covers-setting base.scheduled_jobs
+     */
     public function testRetentionWithoutAWindowSaysNothingIsDeleted(): void
     {
         $was  = \OWA\Core\CoreAPI::getSetting('base', 'scheduled_jobs');
@@ -383,6 +430,27 @@ final class SystemHealthTest extends TestCase
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', 'backup_dir', $saved);
             rmdir($dir);
+        }
+    }
+
+    /** Without the database's time zone tables the clock dimensions are (not set): a yellow finding with the fix. */
+    public function testMissingTimeZoneTablesAreAWarning(): void
+    {
+        try {
+            \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(false);
+
+            $finding = SystemHealth::timeZoneTables();
+
+            $this->assertSame('yellow', $finding['level'] ?? null);
+            $this->assertStringContainsString('mysql_tzinfo_to_sql', (string) $finding['detail']);
+            $this->assertContains('Database time zones', array_column(SystemHealth::installation()['findings'], 'label'));
+
+            \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(true);
+
+            $this->assertNull(SystemHealth::timeZoneTables());
+            $this->assertNotContains('Database time zones', array_column(SystemHealth::installation()['findings'], 'label'));
+        } finally {
+            \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(null);
         }
     }
 
@@ -460,8 +528,8 @@ final class SystemHealthTest extends TestCase
             $this->assertSame('full (serves tracking, ui, rest, cli, install; runs the scheduler)',
                 SystemHealth::installation()['facts']['Server role']);
 
-            \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'console,api');
-            $this->assertSame('console,api (serves ui, rest, cli)', SystemHealth::installation()['facts']['Server role']);
+            \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'collector,api');
+            $this->assertSame('collector,api (serves tracking, rest, cli)', SystemHealth::installation()['facts']['Server role']);
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', 'server_role', $saved);
         }
@@ -484,7 +552,7 @@ final class SystemHealthTest extends TestCase
             $this->assertSame('green', $full['SQS configured, tracking events not queued'] ?? null);
             $this->assertSame('sqs', SystemHealth::intake()['type']);
 
-            \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'worker');
+            \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'api');
             $this->assertArrayNotHasKey('SQS configured, tracking events not queued',
                 array_column(SystemHealth::intake()['findings'], 'level', 'label'));
 
@@ -678,7 +746,11 @@ final class SystemHealthTest extends TestCase
 
             $finding = SystemHealth::writableCode($root, $owner + 1);
             $this->assertSame('yellow', $finding['level']);
-            $this->assertStringContainsString('(the OWA directory, owa.php, Core/, modules/)', $finding['detail']);
+            $this->assertStringContainsString('(the OWA directory, owa.php, Core/, modules/)', $finding['detail'], 'no extensions/: nothing said of it');
+
+            mkdir($root . '/extensions', 0775);
+            $this->assertStringContainsString('(the OWA directory, owa.php, Core/, modules/, extensions/)', SystemHealth::writableCode($root, $owner + 1)['detail']);
+            chmod($root . '/extensions', 0555);
 
             chmod($root . '/owa.php', 0444);
             chmod($root . '/Core', 0555);
@@ -694,7 +766,44 @@ final class SystemHealthTest extends TestCase
             chmod($root, 0755);
             chmod($root . '/Core', 0755);
             chmod($root . '/modules', 0755);
+            @chmod($root . '/extensions', 0755);
             exec('rm -rf ' . escapeshellarg($root));
+        }
+    }
+
+    public function testADisabledEndpointsValueOfNoUsableTypeIsShown(): void
+    {
+        $c     = \OWA\Core\CoreAPI::configSingleton();
+        $saved = $c->get('base', 'disabledEndpoints');
+
+        try {
+            $c->set('base', 'disabledEndpoints', 5);
+            $finding = array_column(SystemHealth::installation()['findings'], null, 'label')['OWA_DISABLED_ENDPOINTS'] ?? null;
+            $this->assertSame('yellow', $finding['level'] ?? null);
+            $this->assertStringContainsString('of type int', (string) $finding['detail']);
+
+            $c->set('base', 'disabledEndpoints', 'log.php, cli.php');
+            $this->assertArrayNotHasKey('OWA_DISABLED_ENDPOINTS', array_column(SystemHealth::installation()['findings'], null, 'label'));
+        } finally {
+            $c->set('base', 'disabledEndpoints', $saved);
+        }
+    }
+
+    public function testAMalformedUpdateWindowIsShown(): void
+    {
+        $c     = \OWA\Core\CoreAPI::configSingleton();
+        $saved = $c->get('base', 'auto_update_window');
+
+        try {
+            $c->set('base', 'auto_update_window', '2am-6am');
+            $finding = array_column(SystemHealth::installation()['findings'], null, 'label')['Update Window'] ?? null;
+            $this->assertSame('yellow', $finding['level'] ?? null);
+            $this->assertSame(\OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::ignoredWindow('2am-6am'), $finding['detail']);
+
+            $c->set('base', 'auto_update_window', '02:00-06:00');
+            $this->assertArrayNotHasKey('Update Window', array_column(SystemHealth::installation()['findings'], null, 'label'));
+        } finally {
+            $c->set('base', 'auto_update_window', $saved);
         }
     }
 }

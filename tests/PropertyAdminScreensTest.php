@@ -1,5 +1,7 @@
 <?php
 
+require_once( __DIR__ . '/AsAdministrator.php' );
+
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
@@ -15,6 +17,8 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class PropertyAdminScreensTest extends TestCase
 {
+    use AsAdministrator;
+
     private function data( $controller ): array
     {
         $property = new \ReflectionProperty( \OWA\Core\Controller::class, 'data' );
@@ -319,6 +323,79 @@ final class PropertyAdminScreensTest extends TestCase
     }
 
 
+    /** Changing who has a Property is a mutation: nonce-protected. */
+    public function testTheAccessSaveNeedsANonce(): void
+    {
+
+        $nonce = new \ReflectionProperty( \OWA\Core\Controller::class, 'is_nonce_required' );
+
+        $this->assertTrue( $nonce->getValue( new \OWA\Module\Base\Controller\PropertyAccessUpdate( [] ) ) );
+    }
+
+    /** The Organization's stored name, past the entity cache. */
+    private static function organizationName( $id ): string
+    {
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT name FROM %s WHERE id = ?',
+            \OWA\Core\CoreAPI::entityFactory( 'base.organization' )->getTableName() ), [ (string) $id ] );
+
+        return (string) ( (array) $row )['name'];
+    }
+
+    /**
+     * A rename stores the trimmed name on the one Organization and returns to
+     * its screen with its message; a blank one, through the dispatcher's
+     * checks, changes nothing and is drawn again with its reason.
+     */
+    public function testARenameIsStoredTrimmedAndABlankOneIsNot(): void
+    {
+
+        if ( ! owa_test_db_available() ) {
+
+            $this->markTestSkipped( 'renames the Organization' );
+        }
+
+        $id  = ( new \OWA\Module\Base\Classes\SiteManager() )->ensureOrganization();
+        $was = self::organizationName( $id );
+
+        try {
+            $rename = new \OWA\Module\Base\Controller\OrganizationEdit( [ 'name' => '  Renamed Organization  ' ] );
+            $rename->action();
+            $data = $this->data( $rename );
+
+            $this->assertSame( 'Renamed Organization', self::organizationName( $id ) );
+            $this->assertSame( 'redirect', $data['view_method'] ?? null );
+            $this->assertSame( 'base.organizationProfile', $data['do'] ?? null );
+            $this->assertSame( 3201, $data['status_code'] ?? null );
+
+            $refused = self::asAdministrator( function () {
+
+                $user = \OWA\Core\CoreAPI::getCurrentUser();
+                $auth = $user->isAuthenticated();
+                $user->setAuthStatus( true );
+
+                try {
+                    return (array) ( new \OWA\Module\Base\Controller\OrganizationEdit( [ 'do' => 'base.organizationEdit',
+                        'nonce' => \OWA\Core\CoreAPI::createNonce( 'base.organizationEdit' ), 'name' => '   ' ] ) )->doAction();
+                } finally {
+                    $user->setAuthStatus( $auth );
+                }
+            } );
+
+            // Refused by its validation, past the capability and nonce checks, and
+            // the Organization screen drawn again with the reason (SettingsForm::redrawRefused()).
+            $this->assertSame( 'base.organizationProfile', $refused['subview'] ?? null );
+            $this->assertStringContainsString( 'Name is required.', (string) json_encode( $refused['validation_errors'] ?? [] ) );
+            $this->assertArrayNotHasKey( 'status_code', $refused, 'not "renamed"' );
+            $this->assertSame( 'Renamed Organization', self::organizationName( $id ), 'a blank name is refused' );
+        } finally {
+            $restore = \OWA\Core\CoreAPI::entityFactory( 'base.organization' );
+            $restore->load( $id );
+            $restore->set( 'name', $was );
+            $restore->update();
+        }
+    }
+
     /**
      * The selector is enhanced with chosen, as the dimension pickers are.
      *
@@ -532,7 +609,7 @@ final class PropertyAdminScreensTest extends TestCase
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
 
-        $profiles = (array) ( $method->invoke( $controller, '', 'p' )['Profiles'] ?? [] );
+        $profiles = (array) ( self::asAdministrator( fn () => $method->invoke( $controller, '', 'p' ) )['Profiles'] ?? [] );
 
         $this->assertSame( 'base.sitesProfile', end( $profiles )['do'] ?? null,
             'No way from a Property to a new Profile.' );
@@ -649,7 +726,7 @@ final class PropertyAdminScreensTest extends TestCase
 
         /* With no context at all, only the Organization can be offered: there
            is no Property or Profile to name. */
-        $bare = (array) $method->invoke( $controller, '', '' );
+        $bare = (array) self::asAdministrator( fn () => $method->invoke( $controller, '', '' ) );
 
         /* Installation is always present -- it is install-wide and needs no
            context. What must NOT appear without a site is Property or Profile. */
@@ -667,7 +744,7 @@ final class PropertyAdminScreensTest extends TestCase
             'User accounts live in the Organization, so Users belongs under it.' );
 
         /* Given a Property, its group appears -- still without a Profile. */
-        $withProperty = (array) $method->invoke( $controller, '', 'some-property-id' );
+        $withProperty = (array) self::asAdministrator( fn () => $method->invoke( $controller, '', 'some-property-id' ) );
 
         $this->assertSame(
             [ 'My Preferences', 'Instance', 'Organization', 'Property', 'Profiles' ],
@@ -681,7 +758,7 @@ final class PropertyAdminScreensTest extends TestCase
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
 
-        foreach ( (array) $method->invoke( $controller, '', 'p' ) as $group => $items ) {
+        foreach ( (array) self::asAdministrator( fn () => $method->invoke( $controller, '', 'p' ) ) as $group => $items ) {
 
             foreach ( $items as $item ) {
 
@@ -725,7 +802,7 @@ final class PropertyAdminScreensTest extends TestCase
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
 
-        $nav = (array) $method->invoke( $controller, 'a-site', 'a-property' );
+        $nav = (array) self::asAdministrator( fn () => $method->invoke( $controller, 'a-site', 'a-property' ) );
 
         // The tabs of the Profile's page, in this order.
         $this->assertSame(
@@ -874,6 +951,76 @@ final class PropertyAdminScreensTest extends TestCase
         $this->assertContains(
             $method->invoke( new \OWA\Module\Base\Controller\OptionsGeneral( [ 'propertyId' => $propertyId ] ) ),
             $profiles, 'The propertyId on the request was ignored.' );
+    }
+
+    /**
+     * A screen opened with a Profile's siteId is of that Profile's Property.
+     * Users, the install-wide settings screens and System health ignored it
+     * and showed the first Property the user may see.
+     */
+    public function testASettingsScreenKeepsTheProfileOnTheRequest(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable.' );
+        }
+
+        // Two Properties of one Profile each, so one is not the fallback.
+        $properties = [ '7789000000000201', '7789000000000202' ];
+
+        foreach ( $properties as $i => $id ) {
+
+            owa_test_remove_property( $id );
+
+            $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+            $property->setProperties( [ 'id' => $id, 'name' => 'Keeps the Profile ' . $i,
+                'domain' => owa_test_property_domain( $id ),
+                'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB, 'creation_date' => time() ] );
+            $this->assertTrue( $property->create(), 'seeding owa_property' );
+
+            $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+            $site->setProperties( [ 'id' => (int) $id * 10, 'site_id' => 'keeps-profile-' . $i,
+                'property_id' => $id, 'name' => 'Keeps the Profile ' . $i, 'domain' => 'example.test' ] );
+            $this->assertTrue( $site->create(), 'seeding owa_site' );
+        }
+
+        \OWA\Core\CoreAPI::forgetRegisteredSites();
+
+        try {
+            $this->assertEachScreenKeeps( 'keeps-profile-0', 'keeps-profile-1' );
+        } finally {
+            foreach ( $properties as $id ) {
+                owa_test_remove_property( $id );
+            }
+        }
+    }
+
+    private function assertEachScreenKeeps( string $a, string $b ): void
+    {
+        $resolve  = new \ReflectionMethod( \OWA\Core\Controller::class, 'resolveCurrentSiteId' );
+        $fallback = (string) self::asAdministrator( fn () => $resolve->invoke( new \OWA\Module\Base\Controller\Users( [] ), '' ) );
+
+        // Not the fallback, which a screen that ignores the siteId shows.
+        $siteId = $fallback === $a ? $b : $a;
+
+        $screens = [
+            'Users'            => fn ( $c ) => $c->success(),
+            'OptionsGeneral'   => fn ( $c ) => $c->action(),
+            'OptionsModules'   => fn ( $c ) => $c->action(),
+            'OptionsRetention' => fn ( $c ) => $c->action(),
+            'OptionsUpdates'   => fn ( $c ) => $c->action(),
+            'CubeStatusDetail' => fn ( $c ) => \OWA\Module\Base\Controller\CubeStatus::hierarchy( $c ),
+        ];
+
+        foreach ( $screens as $class => $run ) {
+
+            $fqcn       = '\\OWA\\Module\\Base\\Controller\\' . $class;
+            $controller = new $fqcn( [ 'siteId' => $siteId ] );
+
+            self::asAdministrator( fn () => $run( $controller ) );
+
+            $this->assertSame( $siteId, (string) ( $this->data( $controller )['params']['siteId'] ?? '' ),
+                "$class ignored the siteId on the request." );
+        }
     }
 
     /** Each screen says what it is for, in the hierarchy's words. */
@@ -1286,7 +1433,7 @@ final class PropertyAdminScreensTest extends TestCase
 
         $method = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
 
-        $nav = (array) $method->invoke( $controller, '', '' );
+        $nav = (array) self::asAdministrator( fn () => $method->invoke( $controller, '', '' ) );
 
         /*
          * Install-wide options head the SCOPE CHAIN -- install, Organization,

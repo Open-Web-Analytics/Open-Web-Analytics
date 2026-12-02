@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * A screen's behaviour is in the reporting bundle (modules/Base/src/reporting),
@@ -56,7 +57,7 @@ final class TemplateScriptDataTest extends TestCase
         }
 
         if ( self::$propertyId !== '' ) {
-            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->delete( self::$propertyId );
+            owa_test_remove_property( self::$propertyId );
         }
     }
 
@@ -170,20 +171,22 @@ final class TemplateScriptDataTest extends TestCase
         $this->assertIsArray( $config['dimensions'] );
     }
 
-    /** Each URL carries the nonce for the method its call uses: a nonce is minted for one method (RestNonceMethodTest). */
-    public function testTheBellIsHandedAUrlPerMethod(): void
+    /** The bell is handed each Ajax action and its nonce. */
+    public function testTheBellIsHandedItsAjaxActions(): void
     {
         $this->requireDb();
 
         $html = $this->screen( '\\OWA\\Module\\Base\\Controller\\CustomReports', [ 'siteId' => self::$siteId ] );
 
-        foreach ( [ 'read' => 'GET', 'mark-read' => 'POST', 'dismiss' => 'DELETE' ] as $which => $method ) {
+        foreach ( [ 'read' => 'base.notificationsAjax', 'mark-read' => 'base.notificationMarkReadAjax',
+                    'dismiss' => 'base.notificationDismissAjax' ] as $which => $action ) {
 
             $this->assertSame( 1, preg_match( '~data-owa-notifications-' . $which . '="([^"]+)"~', $html, $m ), "no $which URL" );
             parse_str( (string) parse_url( html_entity_decode( $m[1] ), PHP_URL_QUERY ), $query );
-            $this->assertSame( 'notifications', $query['do'] ?? null, "$which URL names another route" );
-            $this->assertSame( \OWA\Core\CoreAPI::createRestApiNonce( 'v1', 'base', 'notifications', $method ), $query['nonce'] ?? null,
-                "the $which URL does not carry the nonce minted for $method" );
+            $this->assertSame( [ 'do' => $action ], $query, "$which URL" );
+
+            $this->assertSame( 1, preg_match( '~data-owa-notifications-' . $which . '-nonce="([^"]+)"~', $html, $m ), "no $which nonce" );
+            $this->assertSame( \OWA\Core\CoreAPI::createNonce( $action ), $m[1] );
         }
     }
 
@@ -239,7 +242,7 @@ final class TemplateScriptDataTest extends TestCase
 
     /**
      * Each widget is handed over as the global its explorer is published as,
-     * the element it draws into, its API link and what it is told to draw;
+     * the element it draws into, its query and what it is told to draw;
      * the set names the trend and grid that are linked.
      */
     public function testAReportHandsOverEachWidget(): void
@@ -256,9 +259,10 @@ final class TemplateScriptDataTest extends TestCase
             $this->assertStringContainsString( 'id="' . $widget['container'] . '"', $html, "$name draws into an element the page does not have" );
             $this->assertTrue( $widget['load'], "$name is not loaded" );
 
-            parse_str( (string) parse_url( $widget['url'], PHP_URL_QUERY ), $query );
-            $this->assertSame( 'reports', $query['do'] ?? null, "$name queries another route" );
-            $this->assertNotEmpty( $query['nonce'] ?? '', "$name's API link carries no nonce" );
+            $this->assertArrayNotHasKey( 'url', $widget, "$name is handed a link, not its query" );
+            $this->assertNotEmpty( $widget['query']['metrics'] ?? '', "$name's query names no metrics" );
+            $this->assertSame( [], array_intersect( [ 'do', 'module', 'version', 'format', 'nonce' ], array_keys( $widget['query'] ) ),
+                "$name's query names a route" );
         }
 
         $this->assertSame( 'trend-chart', $widgets['trend']['container'] );
@@ -286,8 +290,8 @@ final class TemplateScriptDataTest extends TestCase
         $this->requireDb();
 
         $html = $this->report( 'browsers', [
-            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => 'sessions', 'chartMetric' => 'sessions' ],
-            'ecommerce'  => [ 'label' => 'Sales & returns', 'metrics' => 'transactions', 'chartMetric' => 'transactions' ],
+            'site_usage' => [ 'label' => 'Site Usage', 'metrics' => [ 'sessions' ], 'chartMetric' => 'sessions' ],
+            'ecommerce'  => [ 'label' => 'Sales & returns', 'metrics' => [ 'transactions' ], 'chartMetric' => 'transactions' ],
         ] );
 
         $item = $this->configs( $html, 'report:item' );
@@ -361,7 +365,8 @@ final class TemplateScriptDataTest extends TestCase
     public function testTheFunnelIsHandedItsStepsAndFilter(): void
     {
         $table  = [ 'resultsRows' => [ [ 'step' => [ 'value' => 'Basket' ] ] ] ];
-        $filter = [ 'dimensions' => [ [ 'name' => 'medium' ] ], 'metrics' => [], 'constraints' => 'medium==</script>' ];
+        $filter = [ 'dimensions' => [ [ 'name' => 'medium' ] ], 'metrics' => [],
+            'filters' => [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => '</script>' ] ], 'metricFilters' => [] ] ];
 
         $t = new \OWA\Core\Template( 'base' );
 
@@ -378,35 +383,54 @@ final class TemplateScriptDataTest extends TestCase
         $this->assertStringContainsString( 'id="funnel-steps-grid"', $this->funnelWithSteps(), 'the grid draws into an element the funnel does not have' );
         $this->assertSame( 'funnelSteps', $config['item'] );
         $this->assertSame( $table, $config['table'] );
-        $this->assertSame( [ 'ids' => 'funnel', 'item' => 'funnelConstraints', 'firstPage' => false ] + $filter, $config['filter'] );
+        $this->assertSame( [ 'ids' => 'funnel', 'item' => 'funnelFilters' ] + $filter, $config['filter'] );
+        // The rows action it asks again, with the funnel's own parameters; the filters go in the body.
+        $this->assertStringContainsString( 'base.funnelRowsAjax', $config['rows']['url'] );
+        $this->assertNotSame( '', $config['rows']['nonce'] );
+        $this->assertSame( [ 'reportId' => 'custom-7', 'funnelScope' => 'visitor' ], $config['rows']['params'] );
+        $this->assertStringContainsString( 'data-rows-part="body"', $html );
         $this->assertSame( [ 'funnel-scope-visitor', 'funnel-scope-session' ], array_column( $config['reloadOn'], 'input' ) );
 
         foreach ( $config['reloadOn'] as $on ) {
             $this->assertStringContainsString( 'id="' . $on['input'] . '"', $html );
         }
-        $this->assertStringNotContainsString( 'medium==</script>', $html );
+        $this->assertStringNotContainsString( '</script>"', $html );
     }
 
     public function testTheRecordingsAreHandedTheirSegmentChoices(): void
     {
         $this->requireDb();
 
+        // The page reads no filters from its URL.
         $data = (array) ( new \OWA\Module\Domstream\Controller\ReportDomstreams(
-            [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days', 'constraints' => 'medium==email' ] ) )->doAction();
+            [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days', 'dimensionFilters' => '[{"dimension":"medium","value":"email"}]' ] ) )->doAction();
         $view = \OWA\Core\CoreAPI::viewFactory( $data['view'], $data );
         $view->setData( $data );
 
         $config = $this->config( (string) $view->assembleView( $data ), 'rows-report:config' );
 
         $this->assertSame( 'domstreams', $config['item'] );
-        $this->assertSame( 'domstreamConstraints', $config['filter']['item'] );
-        $this->assertTrue( $config['filter']['firstPage'] );
+        $this->assertSame( 'domstreamFilters', $config['filter']['item'] );
         $this->assertSame( [ 'play' => 'overlayLink' ], $config['gridOptions']['columnFormatters'] );
 
         $this->assertSame( (array) $data['domstreams_filter_dimensions'], $config['filter']['dimensions'] );
         $this->assertSame( (array) $data['domstreams_filter_metrics'], $config['filter']['metrics'] );
-        $this->assertSame( (string) $data['domstreams_constraints'], $config['filter']['constraints'] );
+        $this->assertSame( [ 'dimensionFilters' => [], 'metricFilters' => [] ], $config['filter']['filters'] );
         $this->assertSame( (array) $data['domstreams'], $config['table'] );
+
+        // The rows action it asks again, with the report's scope; the filters go in the body.
+        $this->assertStringContainsString( 'domstream.recordingsRowsAjax', $config['rows']['url'] );
+        $this->assertIsArray( $config['rows']['params'] );
+        $this->assertSame( [], array_diff( array_keys( $config['rows']['params'] ), \OWA\Module\Base\Classes\ReportSegment::SCOPE ),
+            'the scope from the link state, and no filter' );
+
+        // Given the filters, as the rows action gives them, the recordings are of them.
+        $rows = new \OWA\Module\Domstream\Controller\ReportDomstreams( [ 'siteId' => self::$siteId, 'period' => 'last_thirty_days' ] );
+        $rows->setReaderFilters( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ], 'metricFilters' => [] ] );
+        $rows = (array) $rows->doAction();
+
+        $this->assertSame( [ 'dimensionFilters' => [ [ 'dimension' => 'medium', 'value' => 'email' ] ], 'metricFilters' => [] ],
+            $rows['domstreams_filters'] );
     }
 
     public function testTheRealtimeReportIsHandedItsApiAndMap(): void
@@ -417,9 +441,9 @@ final class TemplateScriptDataTest extends TestCase
         $config = $this->config( $html, 'realtime:config' );
 
         parse_str( (string) parse_url( $config['apiUrl'], PHP_URL_QUERY ), $query );
-        $this->assertSame( 'realtime', $query['do'] ?? null );
-        $this->assertSame( self::$propertyId, $query['propertyId'] ?? null );
-        $this->assertSame( \OWA\Core\CoreAPI::createRestApiNonce( 'v1', 'base', 'realtime', 'GET' ), $query['nonce'] ?? null );
+        $this->assertSame( [ 'do' => 'base.realtimeAjax' ], $query );
+        $this->assertSame( (string) self::$propertyId, $config['propertyId'] );
+        $this->assertSame( \OWA\Core\CoreAPI::createNonce( 'base.realtimeAjax' ), $config['nonce'] );
         $this->assertStringEndsWith( 'base/i/world-110m.svg', $config['mapUrl'] );
         $this->assertIsString( $config['timezone'] );
     }

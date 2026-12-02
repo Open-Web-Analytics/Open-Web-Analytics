@@ -7,12 +7,12 @@ namespace OWA\Module\MaxmindGeoip;
 
 class Module extends \OWA\Core\Module {
 
+    const NAME = 'maxmind_geoip';
+
     /*
-     * Declared, not set in the constructor, so cmd=version-info reads both
+     * Declared, not set in the constructor, so cmd=version-info reads it
      * without constructing the module (Core\VersionInfo).
      */
-    public $name = 'maxmind_geoip';
-
     public $required_schema_version = 1;
 
     /**
@@ -50,10 +50,8 @@ class Module extends \OWA\Core\Module {
 
         $this->method = $method;
         
-        // turn on geo-location
+        // An active module resolves locations.
         \OWA\Core\CoreAPI::setSetting( 'base', 'geolocation_lookup', true );
-        // needed so default filters will not fun
-        \OWA\Core\CoreAPI::setSetting('base', 'geolocation_service', 'maxmind');
 
 
         parent::__construct();
@@ -74,17 +72,16 @@ class Module extends \OWA\Core\Module {
     }
 
     /**
-     * Keeping the database current, weekly, on the servers whose role runs the
-     * scheduler (the command's default roles, full and worker).
+     * Keeping the database current, weekly, on the full server, which runs
+     * the scheduler (ServerRole::SCHEDULER).
      *
      * Registered here for the reason the command is: a module's jobs are
      * collected from active modules only (Service::loadJobs()). Registered
      * whether or not a licence key is set, so the job is listed wherever it can
      * run; without a key the scheduled run is a success that says it skipped.
      *
-     * Unlike Base's ua-update-definitions, this outbound request ships on: an
-     * administrator who activated this module and saved a key has asked for
-     * the database.
+     * This outbound request ships on: an administrator who activated this
+     * module and saved a key has asked for the database.
      *
      * Weekly at a time each install derives, not '@weekly': MaxMind see every
      * install's check, and '@weekly' is Sunday midnight everywhere. The check
@@ -150,11 +147,50 @@ class Module extends \OWA\Core\Module {
         ] );
     }
 
+    /**
+     * The geolocation filter, and this module's System Health section.
+     * Registered whenever the module is active: filters are collected from
+     * active modules only.
+     */
     public function registerFilters() {
 
-        if ( \OWA\Core\CoreAPI::getSetting('base', 'geolocation_service') === 'maxmind' ) {
+        $this->registerFilter( 'geolocation', 'maxmind', $this->method, 0, 'classes' );
+        $this->registerFilter( 'system_health_sections', $this, 'systemHealthSection' );
+    }
 
-            $this->registerFilter('geolocation', 'maxmind', $this->method, 0, 'classes');
+    /**
+     * The GeoIP section of System Health, when lookups go to the web service:
+     * the last failure, red within a day of it.
+     *
+     * @param  array<string, array<string, mixed>> $sections a module's sections, key => section
+     * @param  int|null                            $now      unix time
+     * @return array<string, array<string, mixed>>
+     */
+    public function systemHealthSection( $sections, $now = null ) {
+
+        if ( \OWA\Core\CoreAPI::getSetting( self::NAME, 'lookup_method' ) !== 'geoip_city_isp_org_web_service' ) {
+
+            return $sections;
         }
+
+        $H    = \OWA\Module\Base\Classes\SystemHealth::class;
+        $now  = $now ?? time();
+        $last = (array) \OWA\Core\CoreAPI::getSetting( self::NAME, 'ws_last_failure' );
+
+        if ( empty( $last['at'] ) ) {
+
+            $finding = $H::finding( 'green', \OWA\Core\CoreAPI::t( 'Web service' ),
+                \OWA\Core\CoreAPI::t( 'No lookup has failed.' ) );
+
+        } else {
+
+            $finding = $H::finding( $now - (int) $last['at'] < 86400 ? 'red' : 'green', \OWA\Core\CoreAPI::t( 'Last failure' ),
+                sprintf( \OWA\Core\CoreAPI::t( '%1$s: %2$s. No location is recorded while lookups fail.' ),
+                    date( 'Y-m-d H:i', (int) $last['at'] ), (string) ( $last['message'] ?? '' ) ) );
+        }
+
+        $sections['geoip'] = $H::section( \OWA\Core\CoreAPI::t( 'GeoIP' ), [ $finding ] );
+
+        return $sections;
     }
 }

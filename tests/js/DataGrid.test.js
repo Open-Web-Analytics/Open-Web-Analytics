@@ -23,20 +23,14 @@ require('../../modules/Base/src/reporting/owa.fieldchooser.js');
  * refetches, so these assert what is drawn and what is published.
  */
 
-/*
- * What config_dom.php sets from ResultSetManager::CONSTRAINT_OPERATORS on every
- * page; ConstraintOperatorsJsTest checks that it does, and in this order.
- */
-const SERVER_OPERATORS = ['==', '!=', '>=', '<=', '>', '<', '=~', '!~', '=@', '!@'];
-
 beforeEach(() => {
-    OWA.setSetting('constraint_operators', SERVER_OPERATORS);
+    OWA.setSetting('metric_names', ['sessions', 'pageViews', 'bounceRate']);
+    OWA.setSetting('filter_empty_tests', { empty: '==(not set)', notEmpty: '!=(not set)' });
 });
 
-const API = 'https://owa.test/api/index.php?do=reports&module=base&version=v1';
-
+// A query as a result set answers with it (resultSet.query): an object.
 function url(params) {
-    return API + Object.keys(params).map((k) => '&' + k + '=' + encodeURIComponent(params[k])).join('');
+    return Object.assign({}, params);
 }
 
 function cell(name, type, value, formatted, extra) {
@@ -49,7 +43,7 @@ const LABELS = {
 };
 
 function resultSet(overrides = {}) {
-    const dims = overrides.dimensions || 'browserType';
+    const dims = overrides.dimensions || ['browserType'];
     const rows = overrides.rows || [
         { browserType: cell('browserType', 'dimension', 'Chrome'), sessions: cell('sessions', 'metric', 60), bounceRate: cell('bounceRate', 'metric', 0.4, '40.00%') },
         { browserType: cell('browserType', 'dimension', 'Firefox'), sessions: cell('sessions', 'metric', 30), bounceRate: cell('bounceRate', 'metric', 0.5, '50.00%') },
@@ -57,16 +51,12 @@ function resultSet(overrides = {}) {
     ];
 
     return Object.assign({
-        self: url(Object.assign({ dimensions: dims, metrics: 'sessions,bounceRate', page: overrides.page || 1 },
-            overrides.constraints ? { constraints: overrides.constraints } : {})),
+        // The filters ({name, operator, value} each) as the query's dimensionFilters and metricFilters.
+        query: OWA.reportQuery.withFilters(url({ dimensions: dims, metrics: ['sessions', 'bounceRate'], page: overrides.page || 1,
+            sort: [{ name: 'sessions', descending: true }] }), overrides.filters || []),
         resultsRows: rows,
-        resultsReturned: rows.length,
-        resultsTotal: rows.length,
         resultsPerPage: 25,
         page: 1,
-        total_pages: 1,
-        sortColumn: 'sessions',
-        sortOrder: 'desc',
         aggregates: {
             sessions: { name: 'sessions', value: 100, formatted_value: '100' },
             bounceRate: { name: 'bounceRate', value: 0.38, formatted_value: '38.00%' },
@@ -92,7 +82,7 @@ function draw(rs, options, $parent) {
     ($parent || $('body')).append('<div id="' + id + '"></div>');
     const grid = new OWA.dataGrid(id, Object.assign({ showRowNumbers: true, excludeColumns: [], columnFormatters: {}, showExplorerControls: true }, options || {}));
     const events = [];
-    ['page_forward', 'page_back', 'page_change', 'show_more', 'dimension_list_change', 'sort_column_change', 'constraint_change']
+    ['page_forward', 'page_back', 'page_change', 'show_more', 'dimension_list_change', 'sort_column_change', 'filter_change']
         .forEach((name) => $('#' + id).on(name, (e, ...args) => events.push([name, ...args])));
     grid.generate(rs);
     return { grid, $root: $('#' + id), events };
@@ -104,75 +94,35 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
-describe('the filters a grid is given', () => {
-
-    test('are read as the server reads them', () => {
-        expect(OWA.dataGrid.parseConstraints('pagePath=@/blog/,pageViews>50')).toEqual([
-            { name: 'pagePath', operator: '=@', value: '/blog/' },
-            { name: 'pageViews', operator: '>', value: '50' },
-        ]);
-    });
-
-    /* The server takes the first operator in its list that the clause contains. */
-    test('a value may hold an operator that comes later in the list', () => {
-        expect(OWA.dataGrid.parseConstraints('pageTitle==a>b')).toEqual([
-            { name: 'pageTitle', operator: '==', value: 'a>b' },
-        ]);
-    });
-
-    test('an empty test keeps (not set) as part of its operator', () => {
-        const list = OWA.dataGrid.parseConstraints('medium==(not set),source!=(not set)');
-
-        expect(list.map((c) => c.operator)).toEqual(['==(not set)', '!=(not set)']);
-        expect(OWA.dataGrid.formatConstraints(list)).toBe('medium==(not set),source!=(not set)');
-    });
-
-    /* ResultSetManager::constraintValue(): % and , are escaped, so a comma does not end a clause. */
-    test('a value holding a comma, a % or an escape round-trips', () => {
-        const values = ['/a,b', '50%', 'spring%26summer', '/x%2Cy', 'p#frag'];
-        const list = values.map((value) => ({ name: 'pagePath', operator: '==', value }));
-        const str = OWA.dataGrid.formatConstraints(list);
-
-        expect(str).toBe('pagePath==/a%2Cb,pagePath==50%25,pagePath==spring%2526summer,'
-            + 'pagePath==/x%252Cy,pagePath==p#frag');
-        expect(OWA.dataGrid.parseConstraints(str)).toEqual(list);
-        expect(OWA.dataGrid.parseConstraints('pageTitle==100%')[0].value).toBe('100%');
-    });
-
-    test('nothing is no filters', () => {
-        expect(OWA.dataGrid.parseConstraints('')).toEqual([]);
-        expect(OWA.dataGrid.parseConstraints(undefined)).toEqual([]);
-    });
-
-    /* The order is the page's, so a clause is read by the list the server sent. */
-    test('the operators are the ones the page was given', () => {
-        expect(OWA.dataGrid.parseConstraints('sessions>=5')).toEqual([
-            { name: 'sessions', operator: '>=', value: '5' },
-        ]);
-
-        OWA.setSetting('constraint_operators', ['>', '>=']);
-
-        expect(OWA.dataGrid.parseConstraints('sessions>=5')).toEqual([
-            { name: 'sessions', operator: '>', value: '=5' },
-        ]);
-    });
-});
-
 describe('which rows a page shows', () => {
 
     test('the total is the server\'s count', () => {
-        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 2, resultsReturned: 10, resultsTotal: 11, totalRows: 48, totalCapped: false }))
+        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 2, resultsRows: new Array(10).fill({}), more: true, totalRows: 48, totalCapped: false }))
             .toEqual({ start: 11, end: 20, total: 48, more: false });
     });
 
     test('a count stopped ten pages on is a lower bound', () => {
-        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsReturned: 10, resultsTotal: 11, totalRows: 100, totalCapped: true }))
+        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsRows: new Array(10).fill({}), more: true, totalRows: 100, totalCapped: true }))
             .toEqual({ start: 1, end: 10, total: 100, more: true });
     });
 
     test('a result set with no count is as many as it holds', () => {
-        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsReturned: 4 }))
+        expect(OWA.dataGrid.range({ resultsPerPage: 10, page: 1, resultsRows: new Array(4).fill({}) }))
             .toEqual({ start: 1, end: 4, total: 4, more: false });
+    });
+
+    test('the pages are the count over the page size; with no count, one past this page while there are more', () => {
+        expect(OWA.dataGrid.pages({ resultsPerPage: 10, page: 2, totalRows: 48 })).toBe(5);
+        expect(OWA.dataGrid.pages({ resultsPerPage: 10, page: 1, totalRows: 0 })).toBe(1);
+        expect(OWA.dataGrid.pages({ resultsPerPage: 10, page: 3, more: true, totalRows: null })).toBe(4);
+        expect(OWA.dataGrid.pages({ page: 3 })).toBe(3);
+    });
+
+    test('the sort is the first of the query\'s', () => {
+        expect(OWA.dataGrid.sortOf({ query: { sort: [{ name: 'sessions', descending: true }, { name: 'date' }] } })).toEqual({ name: 'sessions', desc: true });
+        expect(OWA.dataGrid.sortOf({ query: { sort: [{ name: 'date', descending: '1' }] } })).toEqual({ name: 'date', desc: true });
+        expect(OWA.dataGrid.sortOf({ query: { sort: [{ name: 'date' }] } })).toEqual({ name: 'date', desc: false });
+        expect(OWA.dataGrid.sortOf({ query: {} })).toEqual({ name: undefined, desc: false });
     });
 });
 
@@ -215,7 +165,7 @@ describe('the table', () => {
      * has its own cell under them rather than a Total spanning both.
      */
     test('the Total row has a cell of its own under the row numbers', () => {
-        const { $root } = draw(resultSet({ dimensions: 'browserType,osName', rows: [
+        const { $root } = draw(resultSet({ dimensions: ['browserType', 'osName'], rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), osName: cell('osName', 'dimension', 'Linux'),
               sessions: cell('sessions', 'metric', 60), bounceRate: cell('bounceRate', 'metric', 0.4, '40.00%') },
         ] }));
@@ -245,7 +195,7 @@ describe('the table', () => {
     });
 
     test('row numbers continue from the page before', () => {
-        const { $root } = draw(resultSet({ rs: { page: 3, resultsPerPage: 25, total_pages: 3, previous: 'x' } }));
+        const { $root } = draw(resultSet({ rs: { page: 3, resultsPerPage: 25, totalRows: 75 } }));
 
         expect($root.find('tr.owa_gridRow td.owa_gridRowNum').first().text()).toBe('51');
     });
@@ -331,22 +281,22 @@ describe('the table', () => {
 
     /* Top Referrers is sessions whose medium is referral; the reader set no filter. */
     test('no rows, under only the widget\'s own filter: the period has no data', () => {
-        const { $root } = draw(resultSet({ rows: [], constraints: 'medium==referral' }),
-            { ownConstraints: 'medium==referral' });
+        const { $root } = draw(resultSet({ rows: [], filters: [{ name: 'medium', operator: '==', value: 'referral' }] }),
+            { ownFilters: { dimensionFilters: [{ dimension: 'medium', value: 'referral' }] } });
 
         expect($root.find('.owa_gridEmpty').text()).toBe('No data for this period.');
     });
 
     test('no rows, under the widget\'s filter and the reader\'s: the filters emptied it', () => {
-        const { $root } = draw(resultSet({ rows: [], constraints: 'browserType==Lynx,medium==referral' }),
-            { ownConstraints: 'medium==referral' });
+        const { $root } = draw(resultSet({ rows: [], filters: [{ name: 'browserType', operator: '==', value: 'Lynx' }, { name: 'medium', operator: '==', value: 'referral' }] }),
+            { ownFilters: { dimensionFilters: [{ dimension: 'medium', value: 'referral' }] } });
 
         expect($root.find('.owa_gridEmpty').text()).toBe('No data matches these filters.');
     });
 
     /* The filter is what emptied it, so its chip stays to be removed. */
     test('no rows, under a filter: the chip is still there', () => {
-        const { $root } = draw(resultSet({ rows: [], constraints: 'browserType==Lynx' }));
+        const { $root } = draw(resultSet({ rows: [], filters: [{ name: 'browserType', operator: '==', value: 'Lynx' }] }));
 
         expect($root.find('.owa_gridEmpty').text()).toBe('No data matches these filters.');
         expect($root.find('.owa_gridChip').length).toBe(1);
@@ -385,7 +335,7 @@ describe('the headings', () => {
     });
 
     test('two dimensions: the second can be removed, and none added', () => {
-        const rs = resultSet({ dimensions: 'browserType,osName', rows: [
+        const rs = resultSet({ dimensions: ['browserType', 'osName'], rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), osName: cell('osName', 'dimension', 'Linux'), sessions: cell('sessions', 'metric', 1), bounceRate: cell('bounceRate', 'metric', 0, '0%') },
         ] });
         const { $root, events } = draw(rs);
@@ -400,7 +350,7 @@ describe('the headings', () => {
 
     /* A report grouped by more than the pickers hold keeps its dimensions. */
     test('three dimensions: the headings are plain', () => {
-        const rs = resultSet({ dimensions: 'browserType,osName,medium', rows: [
+        const rs = resultSet({ dimensions: ['browserType', 'osName', 'medium'], rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), osName: cell('osName', 'dimension', 'Linux'), medium: cell('medium', 'dimension', 'direct'), sessions: cell('sessions', 'metric', 1), bounceRate: cell('bounceRate', 'metric', 0, '0%') },
         ] });
         const { $root } = draw(rs);
@@ -410,7 +360,7 @@ describe('the headings', () => {
     });
 
     test('choosing a dimension replaces that heading\'s, and the excluded ones travel with it', () => {
-        const rs = resultSet({ dimensions: 'browserType,medium' });
+        const rs = resultSet({ dimensions: ['browserType', 'medium'] });
         const { $root, events } = draw(rs, { excludeColumns: ['medium'] });
 
         $root.find('.owa_gridDimButton').trigger('click');
@@ -510,7 +460,7 @@ describe('a heading\'s description', () => {
     test('the arrow points the way the sort goes: down unsorted, the direction when sorted', () => {
         const { $root } = draw(resultSet({ rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), sessions: cell('sessions', 'metric', 1), pageViews: cell('pageViews', 'metric', 2) },
-        ], rs: { self: url({ dimensions: 'browserType', metrics: 'sessions,pageViews', page: 1 }), sortOrder: 'asc' } }));
+        ], rs: { query: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1, sort: [{ name: 'sessions' }] }) } }));
 
         expect(arrow($root, 'sessions').find('.fa-arrow-up').length).toBe(1);
         expect(arrow($root, 'pageViews').find('.fa-arrow-down').length).toBe(1);
@@ -602,7 +552,7 @@ describe('a heading\'s description', () => {
     test('one is open at a time', () => {
         const { $root } = draw(resultSet({ rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), sessions: cell('sessions', 'metric', 1), pageViews: cell('pageViews', 'metric', 2) },
-        ], rs: { self: url({ dimensions: 'browserType', metrics: 'sessions,pageViews', page: 1 }) } }));
+        ], rs: { query: url({ dimensions: ['browserType'], metrics: ['sessions', 'pageViews'], page: 1 }) } }));
 
         name($root, 'sessions').trigger('click');
         name($root, 'pageViews').trigger('click');
@@ -658,24 +608,25 @@ describe('where a description opens', () => {
 describe('the bar', () => {
 
     test('a chip per filter, in words', () => {
-        const { $root } = draw(resultSet({ constraints: 'browserType=@Chro,sessions>5,medium==(not set)' }));
+        const { $root } = draw(resultSet({ filters: [{ name: 'browserType', operator: '=@', value: 'Chro' }, { name: 'sessions', operator: '>', value: '5' }, { name: 'medium', operator: '==(not set)', value: '' }] }));
 
         expect(texts($root.find('.owa_gridChipText'))).toEqual([
-            'Browser contains Chro', 'Sessions greater than 5', 'Medium is not set',
+            // Dimension filters, then metric filters: the two lists a query holds.
+            'Browser contains Chro', 'Medium is not set', 'Sessions greater than 5',
         ]);
         expect($root.find('.owa_gridChipText strong').first().text()).toBe('Chro');
     });
 
     test('removing a chip publishes the rest', () => {
-        const { $root, events } = draw(resultSet({ constraints: 'browserType=@Chro,sessions>5' }));
+        const { $root, events } = draw(resultSet({ filters: [{ name: 'browserType', operator: '=@', value: 'Chro' }, { name: 'sessions', operator: '>', value: '5' }] }));
 
         $root.find('.owa_gridChipRemove').first().trigger('click');
 
-        expect(events).toEqual([['constraint_change', 'sessions>5']]);
+        expect(events).toEqual([['filter_change', [{ name: 'sessions', operator: '>', value: '5' }]]]);
     });
 
     test('adding a filter appends it to those there are', () => {
-        const { $root, events } = draw(resultSet({ constraints: 'sessions>5' }));
+        const { $root, events } = draw(resultSet({ filters: [{ name: 'sessions', operator: '>', value: '5' }] }));
 
         $root.find('.owa_gridFilterButton').trigger('click');
 
@@ -687,7 +638,7 @@ describe('the bar', () => {
         $pop.find('.owa_gridFilterInput').val('Firefox').trigger('input');
         $pop.find('form').trigger('submit');
 
-        expect(events).toEqual([['constraint_change', 'sessions>5,browserType==Firefox']]);
+        expect(events).toEqual([['filter_change', [{ name: 'sessions', operator: '>', value: '5' }, { name: 'browserType', operator: '==', value: 'Firefox' }]]]);
     });
 
     test('a metric is filtered by greater or less than, picked in the field chooser', () => {
@@ -724,16 +675,16 @@ describe('the bar', () => {
         $root.find('.owa_filterYesNo input[value="No"]').prop('checked', true).trigger('change');
         $root.find('form').trigger('submit');
 
-        expect(events).toEqual([['constraint_change', 'isOutbound==No']]);
+        expect(events).toEqual([['filter_change', [{ name: 'isOutbound', operator: '==', value: 'No' }]]]);
 
-        const { $root: $after } = draw(resultSet({ constraints: 'isOutbound==1', rs: { relatedDimensions: {
+        const { $root: $after } = draw(resultSet({ filters: [{ name: 'isOutbound', operator: '==', value: '1' }], rs: { relatedDimensions: {
             event: [{ name: 'isOutbound', label: 'Outbound Click', data_type: 'boolean' }],
         } } }));
 
         expect($after.find('.owa_gridChipText').text()).toBe('Outbound Click is Yes');
     });
 
-    test('an empty test needs no value, and a comma is refused', () => {
+    test('an empty test needs no value, and a value may hold a comma', () => {
         const { $root, events } = draw(resultSet());
 
         $root.find('.owa_gridFilterButton').trigger('click');
@@ -743,18 +694,18 @@ describe('the bar', () => {
         expect($apply.prop('disabled')).toBe(true);
 
         $root.find('.owa_gridFilterInput').val('a,b').trigger('input');
-        expect($apply.prop('disabled')).toBe(true);
-        expect($root.find('.owa_gridPopHint').text()).toBe('A value cannot contain a comma.');
+        expect($apply.prop('disabled')).toBe(false);
+        expect($root.find('.owa_gridPopHint').text()).toBe('Rows must match every filter.');
 
         $root.find('input[type="radio"][value="==(not set)"]').prop('checked', true).trigger('change');
         expect($apply.prop('disabled')).toBe(false);
 
         $root.find('form').trigger('submit');
-        expect(events).toEqual([['constraint_change', 'browserType==(not set)']]);
+        expect(events).toEqual([['filter_change', [{ name: 'browserType', operator: '==(not set)', value: '' }]]]);
     });
 
     test('the pager names the rows, and Rows per page starts again at page one', () => {
-        const rs = resultSet({ rs: { page: 2, resultsPerPage: 25, resultsReturned: 3, resultsTotal: 3, total_pages: 2, previous: 'p' } });
+        const rs = resultSet({ rs: { page: 2, resultsPerPage: 25, totalRows: 28 } });
         const { $root, events } = draw(rs);
 
         expect($root.find('.owa_gridRange').text()).toBe('26–28 of 28');
@@ -768,7 +719,7 @@ describe('the bar', () => {
     });
 
     test('Go to is held to the pages there are', () => {
-        const { $root, events } = draw(resultSet({ rs: { resultsPerPage: 25, total_pages: 4, next: 'n' } }));
+        const { $root, events } = draw(resultSet({ rs: { resultsPerPage: 25, more: true, totalRows: 100 } }));
 
         $root.find('.owa_gridGoTo').val('9').trigger('change');
 
@@ -791,7 +742,7 @@ describe('the bar', () => {
     });
 
     test('without explorer controls, more than one page still pages', () => {
-        const { $root } = draw(resultSet({ rs: { total_pages: 2, next: 'n' } }), { showExplorerControls: false });
+        const { $root } = draw(resultSet({ rs: { more: true, totalRows: 50 } }), { showExplorerControls: false });
 
         expect($root.find('.owa_gridFilterButton').length).toBe(0);
         expect($root.find('.owa_gridPageSize').length).toBe(0);
@@ -818,8 +769,8 @@ describe('a card\'s summary', () => {
     });
 
     test('says the card\'s own filters, not the report\'s', () => {
-        const rs = resultSet({ constraints: 'medium==referral,osName!=(not set),browserType=@fox' });
-        const { $root } = draw(rs, Object.assign({ ownConstraints: 'medium==referral,osName!=(not set)' }, CARD));
+        const rs = resultSet({ filters: [{ name: 'medium', operator: '==', value: 'referral' }, { name: 'osName', operator: '!=(not set)', value: '' }, { name: 'browserType', operator: '=@', value: 'fox' }] });
+        const { $root } = draw(rs, Object.assign({ ownFilters: { dimensionFilters: [{ dimension: 'medium', value: 'referral' }, { dimension: 'osName', operator: 'notEmpty' }] } }, CARD));
 
         expect($root.find('[data-ui="card-explain"]').text())
             .toBe('Sessions by Browser, where Medium is referral and Operating System has a value');
@@ -873,15 +824,12 @@ describe('a card\'s Show more', () => {
     function card(shown, total, extra) {
         return resultSet({
             rows: rows(Math.min(shown, total)),
-            constraints: 'medium==referral',
+            filters: [{ name: 'medium', operator: '==', value: 'referral' }],
             rs: Object.assign({
                 resultsPerPage: shown,
-                resultsReturned: Math.min(shown, total),
-                resultsTotal: Math.min(total, shown + 1),
                 totalRows: total,
                 totalCapped: false,
-                total_pages: Math.ceil(total / shown),
-                next: total > shown ? 'n' : undefined,
+                more: total > shown,
             }, extra || {}),
         });
     }
@@ -1015,7 +963,7 @@ describe('a card\'s Show more', () => {
     test('a redraw that was not asked for by the bar moves no focus', () => {
         const { $root } = draw(card(10, 23), CARD);
 
-        $root.trigger('new_result_set', [card(10, 23, { sortColumn: 'browserType', sortOrder: 'asc' })]);
+        $root.trigger('new_result_set', [card(10, 23, { query: Object.assign({}, card(10, 23).query, { sort: [{ name: 'browserType' }] }) })]);
 
         expect(bar($root).length).toBe(1);
         expect(document.activeElement).toBe(document.body);
@@ -1061,21 +1009,19 @@ describe('a card\'s explorer', () => {
 
         const asked = [];
 
-        jest.spyOn($, 'getJSON').mockImplementation((u, d, done) => {
+        jest.spyOn(OWA.reportQuery, 'getJSON').mockImplementation((u, done) => {
             asked.push(u);
-            const q = new URL(u).searchParams;
-            const per = parseInt(q.get('resultsPerPage'), 10);
+            const per = parseInt(u.resultsPerPage, 10);
             const total = 23;
             const shown = Math.min(per, total);
             done({
                 guid: 'g' + asked.length,
-                self: u,
+                query: u,
                 resultsRows: Array.from({ length: shown }, (_, i) => ({
                     browserType: cell('browserType', 'dimension', 'Browser ' + i),
                     sessions: cell('sessions', 'metric', 100 - i),
                 })),
-                resultsPerPage: per, resultsReturned: shown, resultsTotal: Math.min(total, per + 1), totalRows: total, totalCapped: false, page: 1,
-                total_pages: Math.ceil(total / per), sortColumn: 'sessions', sortOrder: 'desc',
+                resultsPerPage: per, more: per < total, totalRows: total, totalCapped: false, page: 1,
             });
             return $.Deferred().resolve().promise();
         });
@@ -1085,19 +1031,19 @@ describe('a card\'s explorer', () => {
         explorer.options.grid.showExplorerControls = false;
         explorer.asyncQueue.push(['refreshGrid']);
         explorer.load(url({
-            dimensions: 'browserType', metrics: 'sessions', sort: 'sessions-',
-            constraints: 'medium==referral', period: 'last_seven_days', page: 3, resultsPerPage: 10,
+            dimensions: ['browserType'], metrics: ['sessions'], sort: [{ name: 'sessions', descending: true }],
+            dimensionFilters: [{ dimension: 'medium', value: 'referral' }], period: 'last_seven_days', page: 3, resultsPerPage: 10,
         }));
 
         $('#card [data-ui="grid-show-more"]').trigger('click');
 
-        const q = new URL(asked[1]).searchParams;
+        const q = asked[1];
 
-        expect(q.get('page')).toBe('1');
-        expect(q.get('resultsPerPage')).toBe('20');
-        expect(q.get('sort')).toBe('sessions-');
-        expect(q.get('constraints')).toBe('medium==referral');
-        expect(q.get('period')).toBe('last_seven_days');
+        expect(String(q.page)).toBe('1');
+        expect(String(q.resultsPerPage)).toBe('20');
+        expect(q.sort).toEqual([{ name: 'sessions', descending: true }]);
+        expect(q.dimensionFilters).toEqual([{ dimension: 'medium', value: 'referral' }]);
+        expect(q.period).toBe('last_seven_days');
         expect($('#card tr.owa_gridRow').length).toBe(20);
         expect($('#card [data-ui="grid-show-more"]').attr('aria-label')).toBe('Show 3 more rows');
     });
@@ -1125,7 +1071,7 @@ describe('popovers', () => {
         const { $root } = draw(resultSet());
 
         $root.find('.owa_gridFilterButton').trigger('click');
-        $root.trigger('new_result_set', [resultSet({ rs: { sortColumn: 'bounceRate' } })]);
+        $root.trigger('new_result_set', [resultSet({ rs: { query: Object.assign({}, resultSet().query, { sort: [{ name: 'bounceRate' }] }) } })]);
 
         expect($root.find('.owa_gridPop').length).toBe(0);
         expect($root.find('.owa_grid').length).toBe(1);
@@ -1328,14 +1274,14 @@ describe('in a translated locale', () => {
             'contains': 'contient',
         };
 
-        const { $root } = draw(resultSet({ constraints: 'browserType=@Chro,medium==(not set)' }));
+        const { $root } = draw(resultSet({ filters: [{ name: 'browserType', operator: '=@', value: 'Chro' }, { name: 'medium', operator: '==(not set)', value: '' }] }));
 
         expect(texts($root.find('.owa_gridChipText'))).toEqual(['Chro : Browser (contient)', 'Medium — is not set']);
         expect($root.find('.owa_gridChipText strong').first().text()).toBe('Chro');
     });
 
     test('Rows per page and Go to are one sentence each, with the control where the translation puts it', () => {
-        const paged = () => draw(resultSet({ rs: { resultsPerPage: 25, total_pages: 4, next: 'n' } })).$root;
+        const paged = () => draw(resultSet({ rs: { resultsPerPage: 25, more: true, totalRows: 100 } })).$root;
 
         let $labels = paged().find('label.owa_gridPagingItem');
 
@@ -1363,7 +1309,7 @@ describe('in a translated locale', () => {
             '%1$s–%2$s of %3$s+': '%1$s à %2$s sur plus de %3$s',
         };
 
-        const paged = resultSet({ rs: { page: 2, resultsPerPage: 25, resultsReturned: 3, resultsTotal: 3, total_pages: 2, previous: 'p' } });
+        const paged = resultSet({ rs: { page: 2, resultsPerPage: 25, totalRows: 28 } });
 
         expect(draw(paged).$root.find('.owa_gridRange').text()).toBe('26 à 28 sur 28');
 
@@ -1371,7 +1317,7 @@ describe('in a translated locale', () => {
     });
 
     test('the remove and row-action buttons are named with the value in the sentence', () => {
-        const rs = resultSet({ dimensions: 'browserType,osName', rows: [
+        const rs = resultSet({ dimensions: ['browserType', 'osName'], rows: [
             { browserType: cell('browserType', 'dimension', 'Chrome'), osName: cell('osName', 'dimension', 'Linux'), sessions: cell('sessions', 'metric', 1), bounceRate: cell('bounceRate', 'metric', 0, '0%') },
         ] });
         const actions = [{ id: 'clicks', label: 'Element clicks', href: '?x=__OWA_ROW_browserType__', params: { browserType: 'browserType' }, first: '' }];
@@ -1454,7 +1400,7 @@ describe('the scroll cue', () => {
 });
 
 /**
- * A compared grid lists the rows of both periods (ReportsRest): the period's
+ * A compared grid lists the rows of both periods (ReportQueryRunner): the period's
  * own, then the rows only the comparison has. In those a count is 0 and
  * changed by -100%, and any other metric has no value; the comparison's
  * number is in the change's title.
@@ -1551,8 +1497,7 @@ describe('a compared grid\'s rows only the comparison has', () => {
         const page = (shown) => {
             const all = [own('Chrome', 60, 50), own('Safari', 30, 20), only('Firefox', 12), only('Edge', 3)];
             const rows = all.slice(0, shown);
-            return compared(rows, { resultsPerPage: shown, resultsReturned: rows.length, resultsTotal: Math.min(all.length, shown + 1), totalRows: all.length, totalCapped: false,
-                total_pages: Math.ceil(all.length / shown), next: all.length > shown ? 'n' : undefined });
+            return compared(rows, { resultsPerPage: shown, totalRows: all.length, totalCapped: false, more: all.length > shown });
         };
 
         const { $root, events } = draw(page(2), CARD);

@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 
@@ -12,7 +13,7 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  *
  * Runs the report's OWN widget queries, read from reports/site-search.json,
  * against a fixture cube. Every session also has a page view, which the
- * report's constraint must keep out of every count.
+ * report's filter must keep out of every count.
  *
  *   session 1   boots, boots, Red Shoes
  *   session 2   boots
@@ -48,7 +49,7 @@ final class SiteSearchReportTest extends TestCase
         $property->setProperties( [
             'id'            => self::PROPERTY,
             'name'          => 'Site search report fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain( self::PROPERTY ),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ] );
@@ -143,10 +144,9 @@ final class SiteSearchReportTest extends TestCase
         $db->query( sprintf( "DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName(), $db->prepare( self::SITE ) ) );
 
-        $db->query( sprintf( 'DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName(), self::PROPERTY ) );
+        owa_test_remove_property( self::PROPERTY );
 
-        foreach ( [ '', '_rebuild', '_computed' ] as $suffix ) {
+        foreach ( [ '', '_rebuild', '_computed', '_lists' ] as $suffix ) {
             $db->query( sprintf( 'DROP TABLE IF EXISTS %s%s', Cubes::tableFor( self::PROPERTY ), $suffix ) );
         }
     }
@@ -162,7 +162,7 @@ final class SiteSearchReportTest extends TestCase
         return $definition;
     }
 
-    /** The named widget's query, run with the report's own constraints. */
+    /** The named widget's query, run with the report's own filters. */
     private function runWidget( string $widgetId ): array
     {
         $report = $this->report();
@@ -176,25 +176,20 @@ final class SiteSearchReportTest extends TestCase
 
         $this->assertNotNull( $query, "the report has no widget '$widgetId'" );
 
-        $constraints = [];
-
-        foreach ( (array) ( $report['settings']['constraints'] ?? [] ) as $c ) {
-            if ( isset( $c['value'] ) ) {
-                $constraints[] = $c['dimension'] . '==' . $c['value'];
-            }
-        }
+        $filters = array_values( array_filter( (array) ( $report['settings']['dimensionFilters'] ?? [] ),
+            static fn ( $c ) => isset( $c['value'] ) ) );
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray( $query['metrics'] ?? $report['metrics'] );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $query['dimensions'] ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( implode( ',', $constraints ) ) );
+        $rsm->setMetrics( $query['metrics'] ?? $report['metrics'] );
+        $rsm->setDimensions( $query['dimensions'] );
+        $rsm->setFilters( $filters );
         $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
         $rsm->setSiteId( self::SITE );
         $rsm->setLimit( 100 );
 
         if ( ! empty( $query['sort'] ) ) {
-            $rsm->setSorts( $rsm->sortStringToArray( $query['sort'] ) );
+            $rsm->setSort( $query['sort'] );
         }
 
         $rs = $rsm->getResults();

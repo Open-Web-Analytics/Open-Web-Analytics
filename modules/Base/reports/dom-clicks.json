@@ -5,7 +5,7 @@
     "params": {
         "pagePath": {}
     },
-    "metrics": "eventCount",
+    "metrics": [ "eventCount" ],
     "widgets": [
         {
             "type": "trend",
@@ -13,8 +13,8 @@
             "container": "trend-chart",
             "chartMetric": "eventCount",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             }
         },
         {
@@ -23,8 +23,8 @@
             "container": "topDomIds",
             "title": "Dom IDs",
             "query": {
-                "dimensions": "domElementId",
-                "sort": "eventCount-",
+                "dimensions": [ "domElementId" ],
+                "sort": [ { "name": "eventCount", "descending": true } ],
                 "resultsPerPage": 5
             }
         },
@@ -34,14 +34,14 @@
             "container": "topHtmlTags",
             "title": "HTML Tags",
             "query": {
-                "dimensions": "domElementTag",
-                "sort": "eventCount-",
+                "dimensions": [ "domElementTag" ],
+                "sort": [ { "name": "eventCount", "descending": true } ],
                 "resultsPerPage": 5
             }
         }
     ],
     "settings": {
-        "constraints": [
+        "dimensionFilters": [
             {
                 "dimension": "pagePath",
                 "fromParam": "pagePath"

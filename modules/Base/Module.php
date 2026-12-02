@@ -7,13 +7,69 @@ namespace OWA\Module\Base;
 
 class Module extends \OWA\Core\Module {
 
+    const NAME = 'base';
+
+    const ENTITIES = [
+        'site',
+        'organization',
+        'property',
+        /*
+         * 'configuration' is NOT here: Update043 unpacked that table into
+         * install-scope rows of owa_setting and dropped it, and its presence is what
+         * tells Settings the blob is still the store of record.
+         *
+         * The entity class stays: the rollback recreates the table, and entityFactory
+         * resolves by PSR-4 rather than from this list.
+         */
+        'setting',
+        'goal_event_definition',
+        'goal_event_definition_condition',
+        'user',
+        'scheduled_job',
+        'notification',
+        'notification_state',
+        'custom_report',
+        'custom_report_favorite',
+        'job_lock',
+        // One-off admin jobs, run by the scheduler.
+        'job_queue',
+        // Application passwords for the REST API.
+        'app_password',
+        // Failed sign-ins (Classes\LoginThrottle).
+        'login_failure',
+        'site_user',
+        /*
+         * v2. Registered unconditionally so cmd=core-update-schema creates them and
+         * the partition commands find them -- neither is conditional on
+         * anything, and a table nothing writes to costs an empty
+         * tablespace. Handler\EventRawHandlers writes both, for every
+         * site.
+         *
+         * `event` IS NOT HERE, and that is not an omission. There is no
+         * owa_event: the reporting cube is one table per Property,
+         * named and created by Classes\Cube\Cubes, so Entity\Event is
+         * a shape rather than a table. Registering it would have this
+         * module's install create owa_event, and would have the
+         * partition commands maintain a lead on a table nothing writes
+         * to.
+         */
+        'event_raw',
+        'visitor_acquisition',
+        'custom_dimension',
+        // Beacons spam detection blocked, per day, Profile and rule (Classes\Spam\Blocks).
+        'spam_block',
+        // How far the v1 migration has got, and what it wrote
+        // (Classes\Migration).
+        'migration_progress',
+        'migration_tally',
+        'migration_day_visitor',
+    ];
+
     /*
-     * Declared, not set in the constructor, so cmd=version-info reads both
+     * Declared, not set in the constructor, so cmd=version-info reads it
      * without constructing the module (Core\VersionInfo).
      */
-    public $name = 'base';
-
-    public $required_schema_version = 97;
+    public $required_schema_version = 111;
 
     /**
      * Constructor
@@ -40,10 +96,21 @@ class Module extends \OWA\Core\Module {
     /**
      * Refuse an installation older than 1.14.0 before applying anything.
      *
-     * No recorded version is refused too. Module::install() records one when it
-     * creates every table, so its absence means tables made by something older.
+     * No recorded version is refused too: with tables, the state of the tables
+     * is unknown (Core\Module::hasUnknownSchemaState()), and without them
+     * there is nothing to update.
      */
     public function update() {
+
+        // Tables with no recorded version: nothing is applied (Core\Module::hasUnknownSchemaState()).
+        $this->update_problem = $this->unknownSchemaStateProblem();
+
+        if ( $this->update_problem !== '' ) {
+
+            \OWA\Core\CoreAPI::notice( $this->update_problem );
+
+            return false;
+        }
 
         /*
          * Before any update: an installation on a server 2.0 cannot run on
@@ -429,9 +496,9 @@ class Module extends \OWA\Core\Module {
         $this->registerReport( 'clicks', 'reports/clicks.json' );
         $this->registerReport( 'dom-clicks', 'reports/dom-clicks.json' );
         /*
-         * HOW FAR DOWN PEOPLE READ. Scroll events grouped by the threshold passed,
-         * site-wide and by page. Every threshold a page view crosses raises its own
-         * event, so each row's count is "how many reached at least this far".
+         * HOW FAR DOWN PEOPLE READ. Scroll events grouped by threshold, site-wide
+         * and by page, counting only each page view's deepest (isDeepestScroll),
+         * so each row's count is "how many page views stopped here".
          */
         $this->registerReport( 'scroll-depth', 'reports/scroll-depth.json' );
         /*
@@ -491,20 +558,6 @@ class Module extends \OWA\Core\Module {
     public function _registerEventHandlers() {
 
         /*
-         * Notification handler.
-         *
-         * announce_visitors and notice_email are per-Profile now, and this
-         * runs at module-registration time -- there is no event and no site
-         * here to ask about. So the handler registers unconditionally and
-         * makes the decision itself, where it has a site_id. The only test
-         * left that is knowable this early is the CLI one.
-         */
-        if ( ! defined('OWA_CLI') ) {
-
-            $this->registerEventHandler( 'base.new_session', 'notifyHandlers' );
-        }
-
-        /*
          * EVERY TRACKING EVENT BASE PROCESSES, as a namespace rather than a list.
          *
          * base.processRequest dispatches each event it processes under
@@ -530,7 +583,8 @@ class Module extends \OWA\Core\Module {
         // Install-level tag settings saved: every Profile's bundle may change.
         $this->registerEventHandler('base.install_settings_saved', $this, 'tagSettingsSavedHandler');
         // User management
-        $this->registerEventHandler(['base.set_password', 'base.reset_password', 'base.new_user_account'], 'userHandlers');
+        $this->registerEventHandler(['base.set_password', 'base.reset_password', 'base.new_user_account',
+            'base.email_address_changed'], 'userHandlers');
     }
 
     public function _registerEventProcessors() {
@@ -549,64 +603,6 @@ class Module extends \OWA\Core\Module {
          * the tracking.* namespace, resolved last by getEventProcessor().
          */
         $this->addEventProcessor( \OWA\Core\CoreAPI::anyTrackingEvent(), 'base.processRequest' );
-    }
-
-    public function _registerEntities() {
-
-        $this->registerEntity([
-                'site',
-                'organization',
-                'property',
-            /*
-             * 'configuration' is NOT here: Update043 unpacked that table into
-             * install-scope rows of owa_setting and dropped it, and its presence is what
-             * tells Settings the blob is still the store of record.
-             *
-             * The entity class stays: the rollback recreates the table, and entityFactory
-             * resolves by PSR-4 rather than from this list.
-             */
-            'setting',
-            'goal_event_definition',
-            'goal_event_definition_condition',
-                'user',
-                'scheduled_job',
-                'notification',
-                'notification_state',
-                'custom_report',
-                'custom_report_favorite',
-                'job_lock',
-                // One-off admin jobs, run by the scheduler.
-                'job_queue',
-                // Application passwords for the REST API.
-                'app_password',
-                'site_user',
-                /*
-                 * v2. Registered unconditionally so cmd=core-update-schema creates them and
-                 * the partition commands find them -- neither is conditional on
-                 * anything, and a table nothing writes to costs an empty
-                 * tablespace. Handler\EventRawHandlers writes both, for every
-                 * site.
-                 *
-                 * `event` IS NOT HERE, and that is not an omission. There is no
-                 * owa_event: the reporting cube is one table per Property,
-                 * named and created by Classes\Cube\Cubes, so Entity\Event is
-                 * a shape rather than a table. Registering it would have this
-                 * module's install create owa_event, and would have the
-                 * partition commands maintain a lead on a table nothing writes
-                 * to.
-                 */
-                'event_raw',
-                'visitor_acquisition',
-                'custom_dimension',
-                // Beacons spam detection blocked, per day, Profile and rule (Classes\Spam\Blocks).
-                'spam_block',
-                // How far the v1 migration has got, and what it wrote
-                // (Classes\Migration).
-                'migration_progress',
-                'migration_tally',
-                'migration_day_visitor']
-            );
-
     }
 
     /**

@@ -132,4 +132,118 @@ PHP;
 
         $this->assertSame(['answer' => false, 'log' => ''], json_decode($m[1], true));
     }
+
+    /**
+     * Boot in a subprocess with the test database's credentials as
+     * owa-config.php constants, these over them, and run $sql on OWA's
+     * connection. Booted as install.php boots, which reads nothing from the
+     * database before $sql.
+     *
+     * @param  array<string, mixed> $constants
+     * @return array{connected: bool, row: mixed}
+     */
+    private function bootAndQuery(array $constants, string $sql): array
+    {
+
+        $setting = static fn (string $key) => (string) \OWA\Core\CoreAPI::getSetting('base', $key);
+
+        $constants += [
+            'OWA_DB_HOST'     => $setting('db_host'),
+            'OWA_DB_PORT'     => $setting('db_port'),
+            'OWA_DB_NAME'     => $setting('db_name'),
+            'OWA_DB_USER'     => $setting('db_user'),
+            'OWA_DB_PASSWORD' => $setting('db_password'),
+        ];
+
+        $code = <<<'PHP'
+$_SERVER['HTTP_USER_AGENT'] = 'OWA connect probe';
+foreach (json_decode(getenv('OWA_PROBE_CONSTANTS'), true) as $name => $value) {
+    define($name, $value);
+}
+set_error_handler(static function () { return true; });
+require 'owa.php';
+define('OWA_INSTALLING', true);
+new owa(['request_type' => 'install']);
+$db = \OWA\Core\CoreAPI::dbFactory();
+$connected = $db->canConnect();
+echo 'PROBE ', json_encode(['connected' => $connected,
+    'row' => $connected ? $db->get_row(getenv('OWA_PROBE_SQL')) : null]), "\n";
+PHP;
+
+        $env  = array_merge(getenv(), ['OWA_PROBE_CONSTANTS' => json_encode($constants), 'OWA_PROBE_SQL' => $sql]);
+        $proc = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $env);
+        $this->assertIsResource($proc);
+
+        $out = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+
+        $this->assertSame(1, preg_match('/^PROBE (.*)$/m', $out, $m), $out);
+
+        return json_decode($m[1], true);
+    }
+
+    /**
+     * OWA_DB_PORT is the port OWA connects to: the test database's own
+     * connects, and with only the port changed nothing does.
+     *
+     * @covers-setting base.db_port
+     */
+    public function testTheConfiguredPortIsTheOneConnectedTo(): void
+    {
+
+        if (!owa_test_db_available()) {
+
+            $this->markTestSkipped('connects to the test database');
+        }
+
+        $host = (string) \OWA\Core\CoreAPI::getSetting('base', 'db_host');
+
+        if ($host === 'localhost' || $host === '') {
+
+            $this->markTestSkipped('on localhost the client takes the socket and no port');
+        }
+
+        $port = (string) ((int) \OWA\Core\CoreAPI::getSetting('base', 'db_port') ?: 3306);
+
+        $this->assertSame(['connected' => true, 'row' => ['port' => $port]],
+            $this->bootAndQuery(['OWA_DB_PORT' => $port], 'SELECT @@port AS port'));
+        $this->assertSame(['connected' => false, 'row' => null],
+            $this->bootAndQuery(['OWA_DB_PORT' => '1'], 'SELECT @@port AS port'));
+    }
+
+    /**
+     * OWA_MYSQL_CLIENT_FLAGS reaches the mysqli connect: with
+     * MYSQLI_CLIENT_SSL the session is encrypted, without it it is not.
+     *
+     * @covers-setting OWA_MYSQL_CLIENT_FLAGS
+     */
+    public function testTheClientFlagsReachTheMysqliConnect(): void
+    {
+
+        if (!owa_test_db_available() || !extension_loaded('mysqli')) {
+
+            $this->markTestSkipped('connects to the test database with mysqli');
+        }
+
+        $ssl = \OWA\Core\CoreAPI::dbSingleton()->get_row("SHOW VARIABLES LIKE 'have_ssl'");
+
+        if (strtoupper((string) ($ssl['Value'] ?? '')) !== 'YES') {
+
+            $this->markTestSkipped('the test database takes no TLS connection');
+        }
+
+        $sql = "SHOW SESSION STATUS LIKE 'Ssl_cipher'";
+
+        // Verify-server-cert off: the test server's certificate is its own.
+        $with = $this->bootAndQuery(['OWA_DB_TYPE' => 'mysqli',
+            'OWA_MYSQL_CLIENT_FLAGS' => MYSQLI_CLIENT_SSL | MYSQLI_CLIENT_SSL_DONT_VERIFY_SERVER_CERT], $sql);
+        $without = $this->bootAndQuery(['OWA_DB_TYPE' => 'mysqli'], $sql);
+
+        $this->assertTrue($with['connected']);
+        $this->assertNotSame('', (string) ($with['row']['Value'] ?? ''), 'an encrypted session');
+        $this->assertTrue($without['connected']);
+        $this->assertSame('', (string) ($without['row']['Value'] ?? ''), 'a plain one');
+    }
 }

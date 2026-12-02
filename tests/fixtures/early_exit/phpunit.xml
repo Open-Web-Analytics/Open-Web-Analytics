@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Run by EarlyExitCheckTest only. -->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         bootstrap="bootstrap.php"
+         cacheResult="false">
+    <testsuites>
+        <testsuite name="early exit">
+            <directory suffix="Fixture.php">.</directory>
+        </testsuite>
+    </testsuites>
+    <extensions>
+        <bootstrap class="EarlyExitCheck"/>
+    </extensions>
+</phpunit>

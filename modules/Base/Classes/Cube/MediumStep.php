@@ -8,7 +8,7 @@ namespace OWA\Module\Base\Classes\Cube;
  *   no referrer                           (none)
  *   an AI assistant (conf/aiassistants)   ai-agent
  *   a search engine (conf/searchengines)  organic
- *   any other site, social ones included  referral
+ *   any other site, social and webmail    referral
  *
  * A MEDIUM, NOT A CHANNEL. Social, paid and the rest are the channel's to say
  * (ChannelStep), from the source and the medium together; a Facebook visit is
@@ -81,12 +81,12 @@ class MediumStep extends Step {
 
         $host = sprintf( 'LOWER(%s)', $this->host );
 
-        // AI assistants first: gemini.google.com is an assistant, and on the
-        // search list's `google` it would read as organic.
+        // The host's one list, by its longest matching entry (SiteLists):
+        // gemini.google.com is an assistant and mail.google.com webmail,
+        // although both match the search list's `google`.
         return sprintf( "CASE WHEN %1\$s IS NULL OR %1\$s = '' THEN '(none)'"
-          . " WHEN %2\$s THEN 'ai-agent' WHEN %3\$s THEN 'organic' ELSE 'referral' END",
+          . " ELSE CASE %2\$s WHEN 'ai' THEN 'ai-agent' WHEN 'search' THEN 'organic' ELSE 'referral' END END",
             $this->host,
-            SiteLists::matches( $host, 'ai', $context ),
-            SiteLists::matches( $host, 'search', $context ) );
+            SiteLists::lookup( $host, $context ) );
     }
 }

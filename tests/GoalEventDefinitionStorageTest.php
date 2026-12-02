@@ -314,8 +314,8 @@ final class GoalEventDefinitionStorageTest extends TestCase
     {
         $this->assertContains( 'A name starts with a letter and has up to 40 letters, digits and underscores.',
             $this->saveErrors( 'x', [ 'name' => 'Signup by email' ] ) );
-        $this->assertContains( 'click is an event OWA collects.', $this->saveErrors( 'x', [ 'name' => 'click' ] ) );
-        $this->assertContains( 'Page_View is an event OWA collects.', $this->saveErrors( 'x', [ 'name' => 'Page_View' ] ) );
+        $this->assertContains( 'click is a built-in event.', $this->saveErrors( 'x', [ 'name' => 'click' ] ) );
+        $this->assertContains( 'Page_View is a built-in event.', $this->saveErrors( 'x', [ 'name' => 'Page_View' ] ) );
         $this->assertSame( [], array_filter( $this->saveErrors( 'x', [ 'name' => 'Unused_name_75' ] ),
             static function ( $m ) { return strpos( $m, 'name' ) !== false; } ) );
     }
@@ -378,7 +378,7 @@ final class GoalEventDefinitionStorageTest extends TestCase
         $modules = array_values( array_diff( \OWA\Core\CoreAPI::trackingEventTypes(),
             \OWA\Module\Base\Classes\TrackingEventHelpers::eventNames() ) );
 
-        foreach ( array_merge( [ 'exception', 'owa_signup', 'Owa_signup', '9lives', 'two words',
+        foreach ( array_merge( [ 'exception', 'owa_signup', 'Owa_signup', '9lives', 'two words', 'Purchase', 'PAGE_VIEW', 'Session_Start',
                 \OWA\Module\Base\Entity\GoalEventDefinition::TRIGGER_CUSTOM, str_repeat( 'a', 41 ) ], $modules ) as $refused ) {
             $this->assertNotSame( '', $problem( $refused ), $refused );
             $this->assertFalse( $custom( $refused ), $refused );

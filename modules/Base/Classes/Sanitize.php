@@ -142,7 +142,7 @@ class Sanitize {
             // A tag is a < followed by a letter, /, ! or ?, as an HTML parser
             // reads one; it runs to the next > or, unclosed, to the end. Any
             // other < is text: strip_tags() treated "<5" as an unclosed tag, so
-            // the constraint pageViews<5 arrived as "pageViews".
+            // the filter pageViews<5 arrived as "pageViews".
             $output = (string) preg_replace( '/<!--.*?(?:-->|$)|<[a-zA-Z\/!?][^>]*(?:>|$)/s', '', $input );
         }
 
@@ -406,12 +406,9 @@ class Sanitize {
 
         $illegals = \OWA\Core\CoreAPI::getSetting('base', 'user_id_illegal_chars');
 
-         foreach ( $illegals as $k => $char ) {
+         if ( is_scalar( $user_id ) ) {
 
-             if ( strpos( $user_id, $char ) ) {
-
-                 $user_id = str_replace( $char, "", $user_id);
-             }
+             $user_id = str_replace( array_map( 'strval', (array) $illegals ), '', (string) $user_id );
          }
 
          return \OWA\Module\Base\Classes\Sanitize::cleanInput($user_id, [] );

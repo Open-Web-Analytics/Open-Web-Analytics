@@ -24,7 +24,7 @@ namespace OWA\Core;
  * could build its own request URL and the fragment could carry the token alone.
  * It cannot: the tracker's base URL is where it *logs*, and OWA supports split
  * deployment on purpose (independent logger/API endpoints, server roles: a
- * collector that only receives beacons, a console and an api elsewhere). The reporting origin is
+ * collector that only receives beacons, an api elsewhere). The reporting origin is
  * the only party that knows where reporting lives. See the note on
  * Template::makeOverlayApiLink().
  */
@@ -41,14 +41,15 @@ class OverlayToken {
 
     /**
      * Request parameters a token is also bound to, beside its action and
-     * resource: the Profile and Property, what it may ask of them, and the
-     * dates it may ask about. A key absent when the token was minted must be
-     * absent from the request.
+     * resource: the Profile and Property, the page it may ask about (both
+     * ways of naming one, so a token for one cannot be used with the other),
+     * and the dates. A key absent when the token was minted must be absent
+     * from the request.
      *
      * It sits in the URL fragment on the tracked site, where any other script on
      * that page can read it, so it answers only the query it was minted for.
      */
-    const SCOPE = [ 'siteId', 'propertyId', 'metrics', 'dimensions',
+    const SCOPE = [ 'siteId', 'propertyId', 'pagePath', 'pagePathPlusQuery',
         'period', 'startDate', 'endDate', 'startTime', 'endTime',
         'compare', 'compareStartDate', 'compareEndDate' ];
 
@@ -192,8 +193,13 @@ class OverlayToken {
         }
 
         // Each scoped parameter as the token was made for, absent included: a
-        // token minted without a propertyId does not accept one.
+        // token minted without a propertyId does not accept one. The resource
+        // is checked above.
         foreach ( self::SCOPE as $key ) {
+
+            if ( $key === (string) $claims['resource_key'] ) {
+                continue;
+            }
 
             $bound = (string) ( ( (array) $claims['scope'] )[ $key ] ?? '' );
 

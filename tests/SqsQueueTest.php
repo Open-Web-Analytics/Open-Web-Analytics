@@ -97,6 +97,9 @@ final class SqsQueueTest extends TestCase
     // Names
     // ---------------------------------------------------------------------
 
+    /**
+     * @covers-setting base.db_name
+     */
     public function testTheNameIsDerivedFromWhereTheBeaconsLand(): void
     {
         $saved = \OWA\Core\CoreAPI::getSetting('base', 'db_name');
@@ -113,6 +116,14 @@ final class SqsQueueTest extends TestCase
         }
 
         $this->assertSame($a . '-dlq', Sqs::deadLetterName($a));
+    }
+
+    /** The name a queue was created under while the ns setting had its default, owa_. */
+    public function testTheNameIsTheOneTheDefaultPrefixGave(): void
+    {
+        $id = \OWA\Core\CoreAPI::getSetting('base', 'db_host') . '|' . \OWA\Core\CoreAPI::getSetting('base', 'db_name') . '|owa_';
+
+        $this->assertSame('owa-tracker-ingest-' . substr(hash('sha256', $id), 0, 12), Sqs::queueName());
     }
 
     public function testThereIsNoQueueNameSetting(): void
@@ -194,7 +205,11 @@ final class SqsQueueTest extends TestCase
         $this->assertSame(['GetQueueUrl', 'SendMessage', 'SendMessage'], array_column($this->sent, 0));
     }
 
-    /** What provisioning recorded names both queues: no lookup at all. */
+    /**
+     * What provisioning recorded names both queues: no lookup at all.
+     *
+     * @covers-setting sqs.provisioned
+     */
     public function testTheProvisioningRecordNamesTheUrls(): void
     {
         $was = \OWA\Core\CoreAPI::getSetting('sqs', 'provisioned');

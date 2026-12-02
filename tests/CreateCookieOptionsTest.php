@@ -95,6 +95,24 @@ final class CreateCookieOptionsTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/; secure\b/i', $this->setCookieHeader([], false));
     }
 
+    /**
+     * With cookie_persistence off a cookie given an expiry is a session
+     * cookie; on, it carries the expiry.
+     *
+     * @covers-setting base.cookie_persistence
+     */
+    public function testWithoutPersistenceACookieLastsTheSession(): void
+    {
+
+        $expires = time() + 86400;
+        $on      = $this->setCookieHeader(['PROBE_EXPIRES' => (string) $expires, 'PROBE_PERSISTENCE' => '1'], false);
+        $off     = $this->setCookieHeader(['PROBE_EXPIRES' => (string) $expires, 'PROBE_PERSISTENCE' => '0'], false);
+
+        $this->assertMatchesRegularExpression('/; expires=/i', $on);
+        $this->assertMatchesRegularExpression('/; Max-Age=/i', $on);
+        $this->assertDoesNotMatchRegularExpression('/; (expires|Max-Age)=/i', $off);
+    }
+
     /** The Set-Cookie header tests/fixtures/create_cookie_probe.php's request answers with. */
     private function setCookieHeader(array $server, bool $secure): string
     {
@@ -109,6 +127,8 @@ final class CreateCookieOptionsTest extends TestCase
      * A sign-in cookie is host-only, on the install's path, and HttpOnly; and
      * the same name at cookie_domain and / is expired before it, as a browser
      * holding one there would send it first.
+     *
+     * @covers-setting base.cookie_domain
      */
     public function testASignInCookieIsSentOnlyToThisInstall(): void
     {
@@ -129,7 +149,11 @@ final class CreateCookieOptionsTest extends TestCase
         $this->assertMatchesRegularExpression('/; domain=\.?example\.com/i', $expired);
     }
 
-    /** At the root of its host with no cookie_domain, the one scope is the old one too: nothing else is expired. */
+    /**
+     * At the root of its host with no cookie_domain, the one scope is the old one too: nothing else is expired.
+     *
+     * @covers-setting base.cookie_domain
+     */
     public function testAtTheRootWithNoCookieDomainOnlyTheCookieIsSet(): void
     {
         $headers = $this->cgiHeaders('tests/fixtures/sign_in_cookie_probe.php', [

@@ -37,8 +37,32 @@ final class InternalDimensionTest extends TestCase
 
     public function testEveryDimensionTheHeatmapAsksForStillResolves(): void
     {
-        foreach ( explode( ',', OverlayLauncher::HEATMAP_DIMENSIONS ) as $name ) {
+        foreach ( OverlayLauncher::HEATMAP_DIMENSIONS as $name ) {
             $this->assertTrue( \OWA\Module\Base\Classes\CustomReports::isDimension( $name ), $name );
+        }
+    }
+
+    /** Nor in a grid's table chooser or the segment picker, which read relatedDimensions(). */
+    public function testTheChoosersLeaveThemOut(): void
+    {
+        $offered = [];
+
+        foreach ( ( new \OWA\Module\Base\Classes\ResultSetManager() )->relatedDimensions() as $group ) {
+            $offered = array_merge( $offered, array_column( $group, 'name' ) );
+        }
+
+        $this->assertContains( 'viewportWidth', $offered );
+
+        foreach ( self::INTERNAL as $name ) {
+            $this->assertNotContains( $name, $offered, "$name is offered in a table chooser" );
+        }
+
+        $segment = ( new \OWA\Module\Base\Classes\ReportSegment( '', 'today', '', '' ) )->options();
+
+        foreach ( (array) $segment['dimensions'] as $group ) {
+            foreach ( self::INTERNAL as $name ) {
+                $this->assertNotContains( $name, array_column( $group, 'name' ), "$name is offered in the segment picker" );
+            }
         }
     }
 

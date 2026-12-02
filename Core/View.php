@@ -125,6 +125,13 @@ class View extends \OWA\Core\Base {
 
         $this->e->debug('Assembling view: '.get_class($this));
 
+        // The response's headers are this view's kind's: the last view to render is the response's.
+        $kind = $this->is_subview ? null : $this->responseKind();
+
+        if ( $kind !== null ) {
+
+            \OWA\Core\Response::current()->setKind( $kind );
+        }
 
         // set view name in template class. used for navigation.
         if (array_key_exists('view', $this->data)) {
@@ -663,7 +670,21 @@ class View extends \OWA\Core\Base {
     }
 
     /**
-     * @param  string $type
+     * The kind of response this view renders (Response::SETS): a page. A
+     * view that renders no response, a mail or a command's output, answers
+     * null.
+     *
+     * @return string|null
+     */
+    public function responseKind() {
+
+        return \OWA\Core\Response::PAGE;
+    }
+
+    /**
+     * Sets the response's Content-Type (Lib::setContentTypeHeader()).
+     *
+     * @param  string $type html, xml, json or csv
      * @return void
      */
     public function setContentTypeHeader($type = 'html') {

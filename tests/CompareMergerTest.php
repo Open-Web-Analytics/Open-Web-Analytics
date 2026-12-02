@@ -8,7 +8,7 @@ use OWA\Module\Base\Classes\CompareMerger;
 
 /**
  * A comparison period's numbers put beside a result set's (CompareMerger),
- * and the `in` constraint the comparison query is restricted with.
+ * and the `in` filter the comparison query is restricted with.
  */
 final class CompareMergerTest extends TestCase
 {
@@ -44,6 +44,16 @@ final class CompareMergerTest extends TestCase
         $this->assertSame( [ 'compare' => 'previous_period_dow', 'startDate' => '20260915', 'endDate' => '20261012' ],
             array_intersect_key( $rs->compare, array_flip( [ 'compare', 'startDate', 'endDate' ] ) ) );
         $this->assertSame( 100, $rs->compare['aggregates']['pageViews']['value'] );
+    }
+
+    /** The change divides by the earlier value's magnitude: a rise is positive whatever its sign. */
+    public function testTheChangeFromANegativeValueKeepsItsDirection(): void
+    {
+        $this->assertEqualsWithDelta( 0.5, CompareMerger::change( -50, -100 ), 1e-9 );
+        $this->assertEqualsWithDelta( -1.0, CompareMerger::change( -200, -100 ), 1e-9 );
+        $this->assertEqualsWithDelta( 2.0, CompareMerger::change( 100, -100 ), 1e-9 );
+        $this->assertEqualsWithDelta( -0.5, CompareMerger::change( 50, 100 ), 1e-9 );
+        $this->assertNull( CompareMerger::change( -50, 0 ) );
     }
 
     public function testRowsAreMatchedOnTheirDimensionValues(): void
@@ -169,7 +179,7 @@ final class CompareMergerTest extends TestCase
             CompareMerger::restrictable( [ 'date', 'medium', 'dateHour', 'dayOfWeek', 'yearMonth', 'year' ] ) );
     }
 
-    public function testTheInConstraintBindsEachValue(): void
+    public function testTheInFilterBindsEachValue(): void
     {
         if ( ! owa_test_db_available() ) {
             $this->markTestSkipped( 'Building SQL needs the configured driver.' );
@@ -187,9 +197,9 @@ final class CompareMergerTest extends TestCase
         $this->assertStringNotContainsString( 'DROP TABLE', $sql, 'the values are bound, not written into the SQL' );
     }
 
-    public function testInIsNotPartOfTheRestConstraintSyntax(): void
+    public function testInIsNotPartOfTheRestFilterSyntax(): void
     {
-        $this->assertArrayNotHasKey( 'in', \OWA\Module\Base\Classes\ResultSetManager::CONSTRAINT_OPERATORS );
+        $this->assertArrayNotHasKey( 'in', \OWA\Module\Base\Classes\ResultSetManager::FILTER_OPERATORS );
         $this->assertContains( 'in', \OWA\Core\Db::ALLOWED_OPERATORS );
     }
 

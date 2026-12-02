@@ -259,7 +259,9 @@ namespace OWA\Module\Base\Classes;
              \OWA\Core\ConfigFile::messages( $this->config_file_problems, $this->config_file_checked ),
              $this->role_capability_problems,
              defined( \OWA\Core\ClientAddress::CONSTANT )
-                 ? \OWA\Core\ClientAddress::configProblems( constant( \OWA\Core\ClientAddress::CONSTANT ) ) : [] );
+                 ? \OWA\Core\ClientAddress::configProblems( constant( \OWA\Core\ClientAddress::CONSTANT ) ) : [],
+             defined( \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::LEVEL_CONSTANT )
+                 ? \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::levelProblems( constant( \OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck::LEVEL_CONSTANT ) ) : [] );
      }
 
      /**
@@ -537,14 +539,6 @@ namespace OWA\Module\Base\Classes;
             $this->setFromConfigConstant( 'base', 'server_role', (string) OWA_SERVER_ROLE, 'OWA_SERVER_ROLE');
         }
 
-        /*
-         * The 1.x switch: stored settings are not read at boot, and nothing
-         * else. ServerRole::upgradeNotices() asks for OWA_SERVER_ROLE instead.
-         */
-        if (defined('OWA_USE_STATIC_CONFIG_ONLY') && OWA_USE_STATIC_CONFIG_ONLY) {
-            $this->setFromConfigConstant( 'base', 'skip_stored_settings', true, 'OWA_USE_STATIC_CONFIG_ONLY');
-        }
-
         /* DATABASE CONFIGURATION */
 
         // This needs to come before the fetch of user overrides from the DB
@@ -652,10 +646,8 @@ namespace OWA\Module\Base\Classes;
       * OWA_ROLE_CAPABILITIES: role => capabilities, ADDED to the roles that
       * exist. Nothing is taken away. A role that does not exist is refused --
       * nothing from the constant is applied, and configProblems() says why --
-      * so a misspelt role cannot leave a grant silently missing. Whether a
-      * capability needs site access follows capabilitiesThatRequireSiteAccess,
-      * which the constant does not change. A retired capability is dropped
-      * with one notice.
+      * so a misspelt role cannot leave a grant silently missing. A retired
+      * capability is dropped with one notice.
       *
       * @param  mixed $grants
       * @return void
@@ -1043,6 +1035,32 @@ namespace OWA\Module\Base\Classes;
      public function settingStoreRecheck() {
 
         $this->legacy_blob_present = null;
+     }
+
+     /**
+      * Forget every setting read from the database, and hold the defaults and
+      * the config file's constants again, as a new installation's process
+      * does. For cmd=core-install --force once Base's tables, owa_setting
+      * among them, are moved aside: what the old rows held is not written to
+      * the new table. Reads after this consult the store again.
+      *
+      * @return void
+      */
+     public function forgetStored() {
+
+        $this->db_settings    = [];
+        $this->config_from_db = false;
+        $this->is_dirty       = false;
+        $this->loaded         = [];
+        $this->loaded_at_boot = [];
+        $this->pending        = [];
+
+        $this->config->set( 'settings', $this->default_config );
+        $this->applyRegistry();
+        $this->setMailerDomain();
+        $this->applyConfigConstants();
+        $this->setupPaths();
+        $this->settingStoreRecheck();
      }
 
      /**
@@ -2577,7 +2595,7 @@ namespace OWA\Module\Base\Classes;
              return null;
          }
 
-         if ( ! is_dir( \OWA\Core\Env::modulesDir() . \OWA\Core\Lib::moduleDirName( (string) $module ) ) ) {
+         if ( ! is_dir( \OWA\Core\Env::moduleDir( (string) $module ) ) ) {
 
              return null;
          }
@@ -2992,8 +3010,11 @@ namespace OWA\Module\Base\Classes;
             $this->set('base','public_path', $public_path);
         }
 
+        // The public URL (OWA_PUBLIC_URL), ending in one slash; '' stays ''.
+        $public_url = self::withSlash( (string) $this->get( 'base', 'public_url' ) );
+        $this->set( 'base', 'public_url', $public_url );
+
         // set various paths
-        $public_url = $this->get('base', 'public_url');
         $main_url = $public_url.'index.php';
         $this->set('base','main_url', $main_url);
         $this->set('base','main_absolute_url', $main_url);
@@ -3152,6 +3173,9 @@ namespace OWA\Module\Base\Classes;
                 case "define('OWA_AUTH_SAL":
                     fwrite($handle, str_replace("yourauthsaltgoeshere", \OWA\Core\CoreAPI::secureRandomString(64), $line));
                     break;
+                case "define('OWA_SECRET',":
+                    fwrite($handle, str_replace("yoursecretgoeshere", \OWA\Core\CoreAPI::secureRandomString(64), $line));
+                    break;
                 default:
                     fwrite($handle, $line);
             }
@@ -3195,11 +3219,12 @@ namespace OWA\Module\Base\Classes;
     /**
      * Put a module's stored settings back to their defaults.
      *
-     * The module's own stored values are replaced. Its mechanical settings
-     * (Module::mechanicalSettings()) are kept: they are database state, not
-     * configuration -- dropping is_active would deactivate the module, and
-     * dropping schema_version would re-run its updates. Base also keeps its
-     * install flag.
+     * Every install-scope row the module holds is deleted, autoloaded or
+     * not, but for its database state: the mechanical settings
+     * (Module::mechanicalSettings()) -- dropping is_active would deactivate
+     * the module, and dropping schema_version would re-run its updates --
+     * Base's install flag, and every setting the module declares `internal`,
+     * such as base.tracker_build. Property and Profile rows are not touched.
      *
      * A module with no stored schema version is not installed, and is refused
      * rather than given a settings row of its own.
@@ -3237,9 +3262,85 @@ namespace OWA\Module\Base\Classes;
             }
         }
 
+        $fields = \OWA\Core\Module::settingsRegistry()['fields'];
+
+        $current = isset( $this->db_settings[ $module ] ) && is_array( $this->db_settings[ $module ] )
+            ? $this->db_settings[ $module ] : [];
+
+        $keep = $defaults;
+
+        foreach ( $fields as $id => $args ) {
+
+            list( $field_module, $key ) = explode( '|', $id, 2 );
+
+            if ( $field_module !== $module || empty( $args['internal'] ) ) {
+
+                continue;
+            }
+
+            $keep[ $key ] = true;
+
+            if ( array_key_exists( $key, $current ) ) {
+
+                $defaults[ $key ] = $current[ $key ];
+            }
+        }
+
         $this->replace( $module, $defaults, true );
 
+        if ( ! $this->legacyBlobIsAuthoritative() && ! $this->deleteInstallSettingsExcept( $module, array_keys( $keep ) ) ) {
+
+            return false;
+        }
+
         return $this->save();
+    }
+
+    /**
+     * Delete a module's install-scope rows, but for the named keys.
+     *
+     * save() prunes only the rows boot reads, so a setting fetched on demand
+     * would otherwise outlive a reset.
+     *
+     * @param  string        $module
+     * @param  array<string> $keep
+     * @return bool
+     */
+    protected function deleteInstallSettingsExcept( $module, array $keep ) {
+
+        $db = \OWA\Core\CoreAPI::dbSingleton();
+
+        $entity = \OWA\Core\CoreAPI::entityFactory( 'base.setting' );
+
+        $errors = $db->queryErrorCount();
+
+        $rows = (array) $db->get_results(
+            sprintf( "SELECT name FROM %s WHERE scope_type = 'install' AND module = ?", $entity->getTableName() ),
+            [ (string) $module ] );
+
+        if ( $db->queryErrorCount() !== $errors ) {
+
+            return false;
+        }
+
+        $status = true;
+
+        foreach ( $rows as $row ) {
+
+            $key = (string) ( $row['name'] ?? '' );
+
+            if ( $key === '' || in_array( $key, $keep, true ) ) {
+
+                continue;
+            }
+
+            if ( ! $this->deleteInstallSetting( $module, $key ) ) {
+
+                $status = false;
+            }
+        }
+
+        return $status;
     }
 
     /**
@@ -3332,19 +3433,17 @@ namespace OWA\Module\Base\Classes;
     }
 
     /**
-     * Adds a capability ot a role, creating the role if it does
-     * not already exist. Also adds the capability to the
-     * siteAccessRequired list if role is not 'everyone'.
+     * Adds a capability to a role, creating the role if it does
+     * not already exist.
      *
      * For a module's code. owa-config.php uses OWA_ROLE_CAPABILITIES
      * (applyRoleCapabilities()).
      *
-     * @param string               $role                 role name.
-     * @param string|array<string> $capability           capability name, or several.
-     * @param bool                 $isSiteAccessRequired flag for adding to SA list.
+     * @param string               $role       role name.
+     * @param string|array<string> $capability capability name, or several.
      * @return void
      */
-    public function addCapabilityToRole( $role, $capability, $isSiteAccessRequired = false ) {
+    public function addCapabilityToRole( $role, $capability ) {
 
         $caps = $this->get('base', 'capabilities');
 
@@ -3366,19 +3465,6 @@ namespace OWA\Module\Base\Classes;
         // set new values
 
         $this->set('base', 'capabilities', $caps);
-
-        // make site access required, if role is not 'everyone'.
-        // this read `! $role === 'everyone'`, which PHP parses as
-        // `(! $role) === 'everyone'` -- a boolean compared identically against
-        // a string, so always false, so the body never ran and no caller could
-        // ever add a capability to the site-access list.
-        if ( $role !== 'everyone' && $isSiteAccessRequired ) {
-            $sar = (array) $this->get('base', 'capabilitiesThatRequireSiteAccess');
-            $sar = array_merge( $sar, (array) $capability );
-            // unique the array
-            $sar = array_values( array_unique( $sar ) );
-            $this->set('base', 'capabilitiesThatRequireSiteAccess', $sar);
-        }
     }
 
 }

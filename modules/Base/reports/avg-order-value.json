@@ -1,15 +1,15 @@
 {
     "title": "Average Order Value",
     "description": "Average revenue per transaction, by day, and by attributed channel.",
-    "metrics": "revenuePerTransaction",
+    "metrics": [ "revenuePerTransaction" ],
     "widgets": [
         {
             "type": "trend",
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             },
             "chartMetric": "revenuePerTransaction"
         },
@@ -18,8 +18,8 @@
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "attributedChannel",
-                "sort": "revenuePerTransaction-",
+                "dimensions": [ "attributedChannel" ],
+                "sort": [ { "name": "revenuePerTransaction", "descending": true } ],
                 "resultsPerPage": 30
             }
         }

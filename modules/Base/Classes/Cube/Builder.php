@@ -110,6 +110,12 @@ class Builder {
     /** Suffix of the side table the compute steps write. */
     const COMPUTED_SUFFIX = '_computed';
 
+    /** Suffix of the table of values on a site list (writeLists()). */
+    const LISTS_SUFFIX = '_lists';
+
+    /** Distinct values read into PHP at a time, to classify against the site lists. */
+    const LIST_PAGE = 10000;
+
     /**
      * Candidate rows read into PHP at a time.
      *
@@ -136,10 +142,13 @@ class Builder {
     /** @var int rows per candidate page; a test sets it small to cross pages */
     public $candidate_page = self::CANDIDATE_PAGE;
 
+    /** @var int distinct values per page of writeLists(); a test sets it small to cross pages */
+    public $list_page = self::LIST_PAGE;
+
     /** @var \OWA\Core\Db */
     protected $db;
 
-    /** @var array<string, string> table name by role: target, raw, visitors, staging, computed */
+    /** @var array<string, string> table name by role: target, raw, visitors, staging, computed, lists */
     protected $tables = [];
 
     /** @var Step[] keyed by column */
@@ -179,6 +188,7 @@ class Builder {
 
         $this->tables['staging']  = $this->tables['target'] . self::STAGING_SUFFIX;
         $this->tables['computed'] = $this->tables['target'] . self::COMPUTED_SUFFIX;
+        $this->tables['lists']    = $this->tables['target'] . self::LISTS_SUFFIX;
 
         $this->columns = new Columns();
         $this->steps   = $this->columns->steps( $this->derivedColumns() );
@@ -460,6 +470,18 @@ class Builder {
             ' AND (%1$s.site_id, %1$s.visitor_id, %1$s.session_id) IN (SELECT ss.site_id, ss.visitor_id,'
           . ' ss.session_id FROM %2$s ss WHERE ss.yyyymmdd >= %3$d AND ss.yyyymmdd < %4$d%5$s)',
             $alias, $this->tables['raw'], (int) $start, (int) $end, $this->siteFilter( 'ss' ) );
+    }
+
+    /**
+     * The start, inclusive, of the raw a build of a partition starting at
+     * $start reads: LOOKBACK_DAYS before it.
+     *
+     * @param int $start yyyymmdd, the partition's start
+     * @return int yyyymmdd
+     */
+    protected function lookbehind( $start ) {
+
+        return (int) gmdate( 'Ymd', strtotime( $start . ' -' . self::LOOKBACK_DAYS . ' day' ) );
     }
 
     /**
@@ -837,6 +859,8 @@ class Builder {
         $context = new Context( $span, $built_at, $this->closedBefore( $built_at ),
             self::lookbackDays( $this->property_id ) );
 
+        $context->lists = $this->tables['lists'];
+
         try {
 
             /*
@@ -873,6 +897,17 @@ class Builder {
 
             $expressions = $this->runSteps( $context );
 
+            /*
+             * The values the site lists classify: before the build statement,
+             * what its steps look up; after it, what the statements over the
+             * staging table do (Step::after()).
+             */
+            $listed_before   = $this->sourceSelects( $span, $this->collectedLists( $context->listed ) );
+            $context->listed = [];
+
+            $after        = $this->afterStatements( $context );
+            $listed_after = array_keys( $context->listed );
+
         } catch ( \RuntimeException $e ) {
 
             $result['failed'] = $this->countFailed();
@@ -888,7 +923,7 @@ class Builder {
         $result['sql']      = $this->statement( $span, $expressions );
 
         // What runs after the build statement, so a dry run shows it too.
-        $result['after'] = $this->afterStatements( $context );
+        $result['after'] = $after;
 
         if ( $dry_run ) {
 
@@ -913,6 +948,16 @@ class Builder {
             return $result;
         }
 
+        if ( ( $listed_before || $listed_after )
+             && ! ( $this->makeLists() && $this->writeLists( $listed_before ) ) ) {
+
+            $result['error'] = 'classifying the site list values failed';
+
+            $this->dropWorkingTables();
+
+            return $result;
+        }
+
         if ( $this->db->query( $result['sql'] ) === false ) {
 
             \OWA\Core\CoreAPI::error( sprintf(
@@ -926,12 +971,21 @@ class Builder {
             return $result;
         }
 
+        if ( ! $this->writeLists( $this->stagingSelects( $listed_after ) ) ) {
+
+            $result['error'] = 'classifying the site list values failed';
+
+            $this->dropWorkingTables();
+
+            return $result;
+        }
+
         /*
          * The columns computed from other columns of the same row (Step::
          * after()), now that the row holds them. Before the count and the
          * swap, so a refused one publishes nothing.
          */
-        foreach ( $this->afterStatements( $context ) as $column => $sql ) {
+        foreach ( $after as $column => $sql ) {
 
             if ( $this->db->query( $sql ) === false ) {
 
@@ -1108,12 +1162,16 @@ class Builder {
         $reads = [];
         $where = [];
 
+        $session_scoped = false;
+
         foreach ( $this->steps as $step ) {
 
             if ( ! $step instanceof ComputeStep ) {
 
                 continue;
             }
+
+            $session_scoped = $session_scoped || $step->scope() === ComputeStep::SCOPE_SESSION;
 
             foreach ( $step->reads() as $column ) {
 
@@ -1145,6 +1203,20 @@ class Builder {
             return [];
         }
 
+        /*
+         * A session-scoped step reads the session's first row, which can be in
+         * the days around the span, so the candidates cover the days the
+         * session window reads.
+         */
+        $from_day = (int) $span['start'];
+        $to_day   = (int) $span['less_than'];
+
+        if ( $session_scoped ) {
+
+            $from_day = $this->lookbehind( $from_day );
+            $to_day   = $this->lookahead( $to_day );
+        }
+
         $columns = 'r.' . implode( ', r.', array_merge( [ 'id', 'yyyymmdd' ], array_keys( $reads ) ) );
         $after   = null;
 
@@ -1162,8 +1234,8 @@ class Builder {
               . ' ORDER BY r.yyyymmdd, r.id LIMIT %d',
                 $columns,
                 $this->tables['raw'],
-                (int) $span['start'],
-                (int) $span['less_than'],
+                $from_day,
+                $to_day,
                 $this->siteFilter( 'r' ),
                 $from,
                 implode( ' OR ', $where ),
@@ -1336,6 +1408,200 @@ class Builder {
     }
 
     /**
+     * The sources whose values the build statement's site list lookups read,
+     * from what the steps looked up.
+     *
+     * A lookup finds only the values collected into the lists table. One of
+     * an expression whose values are not collected would read every row as
+     * on no list, so the build refuses it.
+     *
+     * @param  array<string, true> $listed  Context::$listed after the steps ran
+     * @return array<string, string> logical source => its SQL (Columns::listedSources())
+     * @throws \RuntimeException
+     */
+    protected function collectedLists( array $listed ) {
+
+        $sources = $this->columns->listedSources();
+        $known   = [];
+
+        foreach ( $sources as $sql ) {
+
+            $known[ sprintf( 'LOWER(%s)', $sql ) ] = true;
+        }
+
+        foreach ( array_keys( $listed ) as $expression ) {
+
+            if ( ! isset( $known[ $expression ] ) ) {
+
+                throw new \RuntimeException( sprintf(
+                    'the build statement looks up %s in the site lists, and the build collects no values for it',
+                    $expression ) );
+            }
+        }
+
+        return $listed ? $sources : [];
+    }
+
+    /**
+     * The lists table, empty: a value on a site list => that list.
+     *
+     * @return bool
+     */
+    protected function makeLists() {
+
+        $this->db->query( sprintf( OWA_SQL_DROP_TABLE, $this->tables['lists'] ) );
+
+        if ( ! $this->db->query( sprintf( 'CREATE TABLE %s (%s VARCHAR(255) NOT NULL, %s VARCHAR(16) NOT NULL, PRIMARY KEY (%s)) %s',
+                $this->tables['lists'], SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN,
+                SiteLists::VALUE_COLUMN, $this->db->tableOptions() ) ) ) {
+
+            \OWA\Core\CoreAPI::error( sprintf( 'Cube build: could not create %s.', $this->tables['lists'] ) );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Queries for the values of each listed source, a superset of what the
+     * build statement reads: a session value from every raw row the session
+     * window reads, a visitor value from the visitors with a row in the span.
+     *
+     * @param  Span $span
+     * @param  array<string, string> $sources  logical source => its SQL, from collectedLists()
+     * @return list<string> SQL, each selecting one column, list_value
+     * @throws \RuntimeException
+     */
+    protected function sourceSelects( array $span, array $sources ) {
+
+        $out = [];
+
+        foreach ( array_keys( $sources ) as $source ) {
+
+            list( $scope, $name ) = array_pad( explode( '.', (string) $source, 2 ), 2, '' );
+
+            if ( $scope === 'session' && in_array( $name, $this->rawColumns(), true ) ) {
+
+                $out[] = sprintf( 'SELECT LOWER(w.%1$s) AS list_value FROM %2$s w'
+                  . ' WHERE w.yyyymmdd >= %3$d AND w.yyyymmdd < %4$d%5$s AND w.%1$s IS NOT NULL',
+                    $name, $this->tables['raw'],
+                    $this->lookbehind( (int) $span['start'] ), $this->lookahead( (int) $span['less_than'] ),
+                    $this->siteFilter( 'w' ) );
+
+                continue;
+            }
+
+            if ( $scope === 'visitor' ) {
+
+                $out[] = sprintf( 'SELECT LOWER(va.%1$s) AS list_value FROM %2$s va WHERE va.%1$s IS NOT NULL'
+                  . ' AND va.visitor_id IN (SELECT r.visitor_id FROM %3$s r'
+                  . ' WHERE r.yyyymmdd >= %4$d AND r.yyyymmdd < %5$d%6$s)',
+                    $name, $this->tables['visitors'], $this->tables['raw'],
+                    (int) $span['start'], (int) $span['less_than'], $this->siteFilter( 'r' ) );
+
+                continue;
+            }
+
+            throw new \RuntimeException( sprintf(
+                'a medium is read from %s, and the site lists can classify only a session or visitor value',
+                $source ) );
+        }
+
+        return $out;
+    }
+
+    /**
+     * Queries for the values the statements over the staging table look up.
+     *
+     * @param  list<string> $expressions  over the staging table's columns
+     * @return list<string> SQL, each selecting one column, list_value
+     */
+    protected function stagingSelects( array $expressions ) {
+
+        $out = [];
+
+        foreach ( $expressions as $expression ) {
+
+            $out[] = sprintf( 'SELECT %1$s AS list_value FROM %2$s WHERE %1$s IS NOT NULL',
+                $expression, $this->tables['staging'] );
+        }
+
+        return $out;
+    }
+
+    /**
+     * Classify the distinct values the queries return, and write the ones on
+     * a site list to the lists table.
+     *
+     * A page of values at a time, in the database's order, so a partition
+     * with an unbounded number of distinct hosts is never held in PHP at
+     * once. A value already in the table is not read again.
+     *
+     * @param  list<string> $selects  each selecting one column, list_value
+     * @return bool
+     */
+    protected function writeLists( array $selects ) {
+
+        if ( ! $selects ) {
+
+            return true;
+        }
+
+        $ranked = SiteLists::ranked();
+        $last   = null;
+
+        do {
+
+            $refused = $this->db->queryErrorCount();
+
+            $rows = (array) $this->db->get_results( sprintf(
+                "SELECT DISTINCT u.list_value FROM (%s) u WHERE u.list_value <> ''%s"
+              . ' AND NOT EXISTS (SELECT 1 FROM %s sl WHERE sl.%s = u.list_value)'
+              . ' ORDER BY u.list_value LIMIT %d',
+                implode( ' UNION ', $selects ),
+                $last === null ? '' : sprintf( " AND u.list_value > '%s'", $this->db->prepare( $last ) ),
+                $this->tables['lists'], SiteLists::VALUE_COLUMN, max( 1, (int) $this->list_page ) ) );
+
+            if ( $this->db->queryErrorCount() !== $refused ) {
+
+                \OWA\Core\CoreAPI::error( 'Cube build: reading the values to classify failed.' );
+
+                return false;
+            }
+
+            $values = array_map( 'strval', array_column( $rows, 'list_value' ) );
+            $found  = SiteLists::listsOf( $values, $ranked );
+
+            // Chunked so one oversized statement cannot exceed max_allowed_packet.
+            foreach ( array_chunk( $found, 500, true ) as $chunk ) {
+
+                $params = [];
+
+                foreach ( $chunk as $value => $list ) {
+
+                    $params[] = (string) $value;
+                    $params[] = $list;
+                }
+
+                if ( ! $this->db->query( sprintf( 'INSERT INTO %s (%s, %s) VALUES %s',
+                        $this->tables['lists'], SiteLists::VALUE_COLUMN, SiteLists::LIST_COLUMN,
+                        implode( ', ', array_fill( 0, count( $chunk ), '(?, ?)' ) ) ), $params ) ) {
+
+                    \OWA\Core\CoreAPI::error( 'Cube build: writing the site list values failed.' );
+
+                    return false;
+                }
+            }
+
+            $last = $values ? end( $values ) : null;
+
+        } while ( count( $values ) === max( 1, (int) $this->list_page ) );
+
+        return true;
+    }
+
+    /**
      * Which joins some registered step asked for.
      *
      * @return array<string, true> alias => true
@@ -1368,8 +1634,7 @@ class Builder {
 
         $start    = (int) $span['start'];
         $end      = (int) $span['less_than'];
-        $lookback = (int) gmdate( 'Ymd',
-            strtotime( $start . ' -' . self::LOOKBACK_DAYS . ' day' ) );
+        $lookback = $this->lookbehind( $start );
         $ahead    = $this->lookahead( $end );
 
         $select = [];
@@ -1409,6 +1674,13 @@ class Builder {
                 Context::PAGES, Context::RAW, Context::PAGES, Context::RAW );
         }
 
+        if ( isset( $required[ Context::SCROLLS ] ) ) {
+
+            $joins .= sprintf( ' %s (%s) %s ON %s.sc_id = %s.id AND %s.sc_yyyymmdd = %s.yyyymmdd',
+                OWA_SQL_JOIN_LEFT_OUTER, $this->scrollsRaw( $lookback, $ahead, $start, $end ), Context::SCROLLS,
+                Context::SCROLLS, Context::RAW, Context::SCROLLS, Context::RAW );
+        }
+
         if ( isset( $required[ Context::VISITOR ] ) ) {
 
             $joins .= sprintf( ' %s %s %s ON %s.visitor_id = %s.visitor_id',
@@ -1429,6 +1701,16 @@ class Builder {
             $joins .= sprintf( ' %s %s %s ON %s.c_id = %s.id AND %s.c_yyyymmdd = %s.yyyymmdd',
                 OWA_SQL_JOIN_LEFT_OUTER, $this->tables['computed'], Context::COMPUTED,
                 Context::COMPUTED, Context::RAW, Context::COMPUTED, Context::RAW );
+        }
+
+        // The side table again, on the session's first row: a session-scoped
+        // compute step's value (ComputeStep::SCOPE_SESSION).
+        if ( isset( $required[ Context::COMPUTED_SESSION ] ) ) {
+
+            $joins .= sprintf( ' %s %s %s ON %s.c_id = %s.%s AND %s.c_yyyymmdd = %s.%s',
+                OWA_SQL_JOIN_LEFT_OUTER, $this->tables['computed'], Context::COMPUTED_SESSION,
+                Context::COMPUTED_SESSION, Context::SESSION, Columns::SESSION['id'],
+                Context::COMPUTED_SESSION, Context::SESSION, Columns::SESSION['yyyymmdd'] );
         }
 
         return sprintf(
@@ -1509,8 +1791,11 @@ class Builder {
          * WHAT DECIDES WHETHER THE SESSION WAS ENGAGED -- see IsEngagedSessionStep.
          *
          * Aggregates over the same window, so they cost no second sort. The goal
-         * test leaves out materialized events: a goal event triggered by
-         * session_start or first_visit is not the visitor engaging.
+         * test leaves out goal events met by a materialized event: a goal event
+         * triggered by session_start or first_visit is not the visitor engaging.
+         * The trigger is goal_trigger_event_name on the goal row (GoalMarking::
+         * goalEvent()); a row with none is read by its own event_type, which is
+         * the shape a flagged row had before Update075.
          */
         $materialized = [];
 
@@ -1520,7 +1805,7 @@ class Builder {
         }
 
         $not_materialized = $materialized
-            ? 'w.event_type NOT IN (' . implode( ', ', $materialized ) . ')'
+            ? 'COALESCE(w.goal_trigger_event_name, w.event_type) NOT IN (' . implode( ', ', $materialized ) . ')'
             : '1 = 1';
 
         $columns[] = 'SUM(COALESCE(w.engagement_msec, 0)) OVER session_w AS session_engagement_msec';
@@ -1632,6 +1917,49 @@ class Builder {
     }
 
     /**
+     * Each scroll's rank among the scrolls of its page view, deepest first,
+     * keyed back to the row like windowedRaw().
+     *
+     * A page view can send more than one scroll: the tracker sends again,
+     * deeper, when a hidden page is shown and scrolled further. The page view a
+     * scroll happened on is the latest page view at or before it in the
+     * session window's order, named by its position (Context::pageViewKey).
+     * Rank 1 is the deepest, and among equal depths the first in that order,
+     * so each page view that scrolled has exactly one.
+     *
+     * Over page views and scrolls only, in two steps: a running MAX finds each
+     * scroll's page view, and ROW_NUMBER ranks the scrolls of each. Joined only
+     * when a step requires Context::SCROLLS. Reads only the sessions that have a
+     * row in the span, as windowedRaw() does.
+     *
+     * @param int $from  yyyymmdd, inclusive: the span's start less LOOKBACK_DAYS
+     * @param int $to    yyyymmdd, exclusive: the span's end plus LOOKAHEAD_DAYS
+     * @param int $start yyyymmdd, inclusive: the span's start
+     * @param int $end   yyyymmdd, exclusive: the span's end
+     * @return string
+     */
+    protected function scrollsRaw( $from, $to, $start, $end ) {
+
+        return sprintf(
+            'SELECT x.id AS sc_id, x.yyyymmdd AS sc_yyyymmdd, ROW_NUMBER() OVER '
+          . '(PARTITION BY x.site_id, x.visitor_id, x.session_id, x.pv_key '
+          . 'ORDER BY x.scroll_depth DESC, COALESCE(x.event_seq, 0), x.ts, x.id) AS sc_rank FROM '
+          . '(SELECT p.id, p.yyyymmdd, p.site_id, p.visitor_id, p.session_id, p.event_type, p.scroll_depth, '
+          . 'p.event_seq, p.ts, MAX(CASE WHEN p.event_type = \'page_view\' THEN %s END) OVER '
+          . '(PARTITION BY p.site_id, p.visitor_id, p.session_id ORDER BY COALESCE(p.event_seq, 0), p.ts, p.id '
+          . 'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS pv_key '
+          . "FROM %s p WHERE p.event_type IN ('page_view', 'scroll') AND p.yyyymmdd >= %d AND p.yyyymmdd < %d%s%s) x "
+          . "WHERE x.event_type = 'scroll' AND x.scroll_depth IS NOT NULL",
+            Context::pageViewKey( 'p' ),
+            $this->tables['raw'],
+            (int) $from,
+            (int) $to,
+            $this->siteFilter( 'p' ),
+            $this->spanSessions( 'p', $start, $end )
+        );
+    }
+
+    /**
      * An empty, unpartitioned copy of the cube.
      *
      * Dropped first: a run that died before its swap left one behind, holding a
@@ -1691,7 +2019,7 @@ class Builder {
     /** @return void */
     protected function dropWorkingTables() {
 
-        foreach ( [ 'staging', 'computed' ] as $role ) {
+        foreach ( [ 'staging', 'computed', 'lists' ] as $role ) {
 
             $this->db->query( sprintf( OWA_SQL_DROP_TABLE, $this->tables[ $role ] ) );
         }

@@ -1,5 +1,8 @@
 <?php
 
+require_once( __DIR__ . '/AsAdministrator.php' );
+require_once( __DIR__ . '/SettingsSingletonSnapshot.php' );
+
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
@@ -22,6 +25,9 @@ use OWA\Module\Base\Classes\Cube\Dimensions;
  */
 final class CustomDimensionScreenTest extends TestCase
 {
+    use AsAdministrator;
+    use SettingsSingletonSnapshot;
+
     const PROPERTY = 7772000000000001;
     const PROPERTY_WITH_CUBE = 7772000000000002;
 
@@ -81,8 +87,9 @@ final class CustomDimensionScreenTest extends TestCase
      */
     public function testTheNavOffersItUnderProperty(): void
     {
-        $nav = ( new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' ) )
-            ->invoke( new \OWA\Module\Base\Controller\CustomDimensions( [] ), '', self::PROPERTY );
+        // The Property group is listed for a Property the user may access: an administrator has every one.
+        $nav = self::asAdministrator( fn () => ( new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' ) )
+            ->invoke( new \OWA\Module\Base\Controller\CustomDimensions( [] ), '', self::PROPERTY ) );
 
         $groups = [];
 
@@ -126,6 +133,66 @@ final class CustomDimensionScreenTest extends TestCase
         }
     }
 
+    /** A signed-in user of $role, granted one Profile of $property. In memory: nothing is read from the database. */
+    private static function userWithProperty( string $role, string $property ): \OWA\Module\Base\Classes\ServiceUser
+    {
+
+        $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' );
+        $site->set( 'site_id', 'owatest-cd-site' );
+        $site->set( 'property_id', $property );
+
+        $user = new \OWA\Module\Base\Classes\ServiceUser();
+        $user->setRole( $role );
+        $user->setUserData( 'user_id', 'owatest-cd-user' );
+        $user->setAuthStatus( true );
+        $user->assignedSites = [ 'owatest-cd-site' => $site ];
+
+        return $user;
+    }
+
+    /**
+     * The list and the register screen need edit_settings as well as the
+     * Property: a user who has the Property and every other capability is
+     * refused, and one with only edit_settings is let in.
+     */
+    public function testTheScreensNeedEditSettingsOnAnAccessibleProperty(): void
+    {
+
+        $this->snapshotSettings();
+        $previous = \OWA\Core\CoreAPI::serviceSingleton()->getCurrentUser();
+        $property = 'owatest-cd-property';
+
+        try {
+            $all = (array) ( \OWA\Core\CoreAPI::getSetting( 'base', 'capabilities' )['admin'] ?? [] );
+
+            $this->assertContains( 'edit_settings', $all );
+            $this->settings()->addCapabilityToRole( 'owatest_all_but_edit_settings', array_values( array_diff( $all, [ 'edit_settings' ] ) ) );
+            $this->settings()->addCapabilityToRole( 'owatest_edit_settings_only', [ 'edit_settings' ] );
+
+            foreach ( [
+                \OWA\Module\Base\Controller\CustomDimensions::class,
+                \OWA\Module\Base\Controller\CustomDimensionEdit::class,
+            ] as $class ) {
+
+                $controller = new $class( [ 'propertyId' => $property ] );
+                $capable    = new ReflectionMethod( $controller, 'isCurrentUserCapable' );
+
+                $this->assertSame( 'edit_settings', $controller->getRequiredCapability(), $class );
+
+                foreach ( [ 'owatest_all_but_edit_settings' => false, 'owatest_edit_settings_only' => true ] as $role => $allowed ) {
+
+                    $user = self::userWithProperty( $role, $property );
+                    \OWA\Core\CoreAPI::serviceSingleton()->current_user = $user;
+
+                    $this->assertSame( $allowed, (bool) $capable->invoke( $controller, $user ), "$class, $role" );
+                }
+            }
+        } finally {
+            \OWA\Core\CoreAPI::serviceSingleton()->current_user = $previous;
+            $this->restoreSettings();
+        }
+    }
+
     public function testANamelessRegistrationIsRefused(): void
     {
         $controller = new \OWA\Module\Base\Controller\CustomDimensionSave(
@@ -144,6 +211,164 @@ final class CustomDimensionScreenTest extends TestCase
         $controller->validate();
 
         $this->assertContains( 'propertyId', $this->validatedNames( $controller ) );
+    }
+
+    /** The capacities Dimensions has measured in this request: property id => count. */
+    private function measured(): array
+    {
+        return (array) ( new \ReflectionProperty( Dimensions::class, 'capacity' ) )->getValue();
+    }
+
+    /** Constructing the save registers no validation, so nothing asks the registrar. */
+    public function testConstructingTheSaveMeasuresNothing(): void
+    {
+        Dimensions::forgetCapacity();
+
+        $controller = new \OWA\Module\Base\Controller\CustomDimensionSave( [
+            'propertyId' => (string) self::PROPERTY_WITH_CUBE, 'dimensionKey' => 'plan', 'scope' => 'event',
+        ] );
+
+        $this->assertNull( ( new \ReflectionProperty( \OWA\Core\Controller::class, 'v' ) )->getValue( $controller ) );
+        $this->assertSame( [], $this->measured() );
+    }
+
+    /** The pre-check's budget: a capacity already measured, else the outer cap. */
+    public function testTheKnownCapacityIsTheMeasuredOneElseTheCap(): void
+    {
+        $capacity = new \ReflectionProperty( Dimensions::class, 'capacity' );
+        $was      = $capacity->getValue();
+
+        try {
+            Dimensions::forgetCapacity();
+
+            $this->assertSame( Dimensions::MAX_PER_PROPERTY, Dimensions::knownCapacityFor( self::PROPERTY ) );
+            $this->assertSame( [], $this->measured(), 'knownCapacityFor() measured' );
+
+            $capacity->setValue( null, [ (string) self::PROPERTY => 3 ] );
+
+            $this->assertSame( 3, Dimensions::knownCapacityFor( self::PROPERTY ) );
+        } finally {
+            $capacity->setValue( null, $was );
+        }
+    }
+
+    /** validate() runs the registrar's rules without measuring the cube. */
+    public function testValidatingTheSaveMeasuresNothing(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'the rules are asked of a cube that exists' );
+        }
+
+        $property = self::PROPERTY_WITH_CUBE;
+
+        $this->assertTrue( Cubes::create( $property ), 'creating the fixture cube failed' );
+        Cubes::forgetExistence();
+        Dimensions::forgetCapacity();
+
+        try {
+            $controller = new \OWA\Module\Base\Controller\CustomDimensionSave(
+                [ 'propertyId' => (string) $property, 'dimensionKey' => 'plan', 'scope' => 'event' ] );
+
+            $controller->validate();
+
+            $this->assertSame( '', $this->validationMessages( $controller ) );
+            $this->assertSame( [], $this->measured(), 'validate() measured the cube' );
+        } finally {
+            \OWA\Core\CoreAPI::dbSingleton()->query( sprintf( 'DROP TABLE IF EXISTS %s', Cubes::tableFor( $property ) ) );
+            Cubes::forgetExistence();
+        }
+    }
+
+    /**
+     * A refusal from the measured budget, found by register() in action(),
+     * comes back on the register screen with its reason and nothing written.
+     */
+    public function testARefusalFromTheMeasuredBudgetComesBackOnTheForm(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'register() reads the cube and the registry' );
+        }
+
+        $property = self::PROPERTY_WITH_CUBE;
+        $capacity = new \ReflectionProperty( Dimensions::class, 'capacity' );
+        $was      = $capacity->getValue();
+
+        $this->assertTrue( Cubes::create( $property ), 'creating the fixture cube failed' );
+        Cubes::forgetExistence();
+
+        try {
+            // What this server takes, as capacityFor() measured it: none.
+            $capacity->setValue( null, [ (string) $property => 0 ] );
+
+            $controller = new \OWA\Module\Base\Controller\CustomDimensionSave( [
+                'propertyId' => (string) $property, 'dimensionKey' => 'plan',
+                'scope' => 'event', 'dataType' => 'string', 'label' => 'Plan',
+            ] );
+
+            $data = (array) $controller->action();
+
+            $this->assertSame( 'base.customDimensionEdit', $data['subview'] ?? null );
+            $this->assertStringContainsString( 'room for 0', (string) ( $data['validation_errors']['dimensionKey'] ?? '' ) );
+            $this->assertNotSame( 'redirect', $data['view_method'] ?? null );
+            $this->assertSame( 'plan', $data['submitted']['dimensionKey'] ?? null );
+            $this->assertSame( [], Dimensions::forProperty( $property ), 'a refused registration was written' );
+        } finally {
+            $capacity->setValue( null, $was );
+            \OWA\Core\CoreAPI::dbSingleton()->query( sprintf( 'DROP TABLE IF EXISTS %s', Cubes::tableFor( $property ) ) );
+            Cubes::forgetExistence();
+        }
+    }
+
+    /**
+     * A registration the cube has room for is written as one pending row for
+     * the Property, and the save goes back to the list with its status.
+     */
+    public function testAnAcceptedRegistrationIsWrittenAndGoesBackToTheList(): void
+    {
+
+        if ( ! owa_test_db_available() ) {
+
+            $this->markTestSkipped( 'register() reads the cube and writes the registry' );
+        }
+
+        $property = self::PROPERTY_WITH_CUBE;
+        $capacity = new \ReflectionProperty( Dimensions::class, 'capacity' );
+        $was      = $capacity->getValue();
+        $registry = \OWA\Core\CoreAPI::entityFactory( 'base.custom_dimension' )->getTableName();
+        $db       = \OWA\Core\CoreAPI::dbSingleton();
+
+        $this->assertTrue( Cubes::create( $property ), 'creating the fixture cube failed' );
+        Cubes::forgetExistence();
+
+        try {
+            $capacity->setValue( null, [ (string) $property => 20 ] );
+
+            $controller = new \OWA\Module\Base\Controller\CustomDimensionSave( [
+                'propertyId' => (string) $property, 'dimensionKey' => ' plan ',
+                'scope' => 'event', 'dataType' => 'string', 'label' => ' Plan ',
+            ] );
+
+            $controller->action();
+
+            $rows = Dimensions::forProperty( $property );
+
+            $this->assertCount( 1, $rows );
+            $this->assertSame( 'plan', $rows[0]['dimension_key'] );
+            $this->assertSame( Dimensions::columnFor( 'plan' ), $rows[0]['column_name'] );
+            $this->assertSame( 'event', $rows[0]['scope'] );
+            $this->assertSame( 'Plan', $rows[0]['label'] );
+            $this->assertSame( \OWA\Module\Base\Entity\CustomDimension::STATE_PENDING, $rows[0]['state'] );
+
+            $this->assertSame( 'redirect', $controller->data['view_method'] ?? null );
+            $this->assertSame( 'base.customDimensions', $controller->data['do'] ?? null );
+            $this->assertSame( 3210, $controller->data['status_code'] ?? null );
+            $this->assertSame( (string) $property, $controller->data['propertyId'] ?? null );
+        } finally {
+            $capacity->setValue( null, $was );
+            $db->query( sprintf( 'DELETE FROM %s WHERE property_id = ?', $registry ), [ (string) $property ] );
+            $db->query( sprintf( 'DROP TABLE IF EXISTS %s', Cubes::tableFor( $property ) ) );
+            Cubes::forgetExistence();
+        }
     }
 
     /**
@@ -517,15 +742,15 @@ final class CustomDimensionScreenTest extends TestCase
     public function testARefusalShowsTheReasonAndWhatWasTyped(): void
     {
         $html = $this->renderRegister( [
-            'validation_errors' => ['dimensionKey' => 'Alice is not a usable name.'],
-            'submitted'         => ['dimensionKey' => 'bob.plan', 'scope' => 'user',
-                                    'dataType' => 'integer', 'label' => 'Bob plan'],
+            'validation_errors' => ['dimensionKey' => 'Customer is not a usable name.'],
+            'submitted'         => ['dimensionKey' => 'customer.plan', 'scope' => 'user',
+                                    'dataType' => 'integer', 'label' => 'Customer plan'],
         ] );
 
         $this->assertMatchesRegularExpression(
-            '/class="validation_error">Alice is not a usable name\.</', $html );
-        $this->assertStringContainsString( 'value="bob.plan"', $html );
-        $this->assertStringContainsString( 'value="Bob plan"', $html );
+            '/class="validation_error">Customer is not a usable name\.</', $html );
+        $this->assertStringContainsString( 'value="customer.plan"', $html );
+        $this->assertStringContainsString( 'value="Customer plan"', $html );
         $this->assertMatchesRegularExpression( '/value="user"\s+selected/', $html );
         $this->assertMatchesRegularExpression( '/value="integer"\s+selected/', $html );
     }
@@ -558,16 +783,16 @@ final class CustomDimensionScreenTest extends TestCase
         }
 
         $controller = new \OWA\Module\Base\Controller\CustomDimensionSave( [
-            'propertyId' => (string) self::PROPERTY, 'dimensionKey' => ' bob.plan ',
-            'scope' => 'user', 'dataType' => 'integer', 'label' => 'Bob plan',
+            'propertyId' => (string) self::PROPERTY, 'dimensionKey' => ' customer.plan ',
+            'scope' => 'user', 'dataType' => 'integer', 'label' => 'Customer plan',
         ] );
 
         $controller->errorAction();
 
         $this->assertSame( 'base.customDimensionEdit', $controller->data['subview'] );
         $this->assertSame( [
-            'dimensionKey' => 'bob.plan', 'scope' => 'user',
-            'dataType' => 'integer', 'label' => 'Bob plan',
+            'dimensionKey' => 'customer.plan', 'scope' => 'user',
+            'dataType' => 'integer', 'label' => 'Customer plan',
         ], $controller->data['submitted'] );
     }
 

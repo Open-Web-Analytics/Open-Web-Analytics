@@ -125,7 +125,11 @@ class Update061 extends \OWA\Core\Update {
                 continue;
             }
 
-            $error = \OWA\Module\Base\Classes\CustomReports::validate( $result['definition'] );
+            // As it is drawn once Update109 has stored its filters as parts and
+            // Update111 its query as lists.
+            $parts = Update109::toParts( $result['definition'] ) ?? $result['definition'];
+            $error = \OWA\Module\Base\Classes\CustomReports::validate( Update111::toNew( $parts,
+                static fn ( $name ) => \OWA\Module\Base\Classes\CustomReports::isMetric( $name ) ) ?? $parts );
 
             if ( $error !== '' ) {
 

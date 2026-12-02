@@ -1,15 +1,15 @@
 {
     "title": "Page Types",
     "description": "Sessions and page views by content group.",
-    "metrics": "sessions,pageViews",
+    "metrics": [ "sessions", "pageViews" ],
     "widgets": [
         {
             "type": "trend",
             "id": "trend",
             "container": "trend-chart",
             "query": {
-                "dimensions": "date",
-                "sort": "date"
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             },
             "chartMetric": "pageViews"
         },
@@ -18,8 +18,8 @@
             "id": "dim",
             "container": "dimension-grid",
             "query": {
-                "dimensions": "contentGroup",
-                "sort": "pageViews-",
+                "dimensions": [ "contentGroup" ],
+                "sort": [ { "name": "pageViews", "descending": true } ],
                 "resultsPerPage": 25
             }
         }

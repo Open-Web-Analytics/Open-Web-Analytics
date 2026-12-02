@@ -14,11 +14,12 @@ require_once __DIR__ . '/SettingsSingletonSnapshot.php';
  * - The admin, the first site, the timezone and the install-complete flag are
  *   saved together or not at all (InstallManager::finishInstall()), so a step
  *   that fails part way can be run again.
- * - The finish page writes nothing; base.installBase renders it.
- * - A nonce is checked against the action that runs.
+ * - There is no finish action; base.installBase renders the finish screen.
+ * - A nonce is checked against the action that runs, and a step whose nonce
+ *   failed is drawn again with what was submitted, but not its password.
  * - The pages anyone can open before OWA is installed show no absolute paths,
  *   and the database form escapes what it shows back.
- * - The CLI install never makes the database password the admin's.
+ * - cmd=core-install never makes the database password the admin's.
  */
 final class InstallLastStepTest extends TestCase
 {
@@ -117,20 +118,28 @@ final class InstallLastStepTest extends TestCase
             'the flag is set by finishInstall() only');
     }
 
-    /** cmd=install does the same, without a timezone of its own. */
+    /** The wizard's last form as cmd=core-install takes it: no password, no timezone. */
+    private function cliPost(): array
+    {
+        return array_diff_key($this->wizardPost(), ['password' => 1, 'timezone' => 1]);
+    }
+
+    /** cmd=core-install does the same, without a timezone of its own, then the permissions. */
     public function testTheCliInstallSavesTheLastStepTogetherThenAnnouncesIt(): void
     {
         $this->settings()->set('base', 'install_complete', false);
 
-        $this->installCli($this->wizardPost())->action();
+        $this->coreInstallCli($this->cliPost())->action();
 
         $this->assertSame([
+            'writeInstanceSecret',
             'installSchema',
             'finishInstall:begin',
             'createAdminUser:owatest-admin',
             'createDefaultSite:https://example.test',
             'finishInstall:end',
             'announceInstallComplete:owatest-admin:owatest-site',
+            'secureDataDir:',
         ], InstallerRecording::$calls);
 
         $this->assertFalse((bool) $this->settings()->get('base', 'install_complete'),
@@ -149,24 +158,18 @@ final class InstallLastStepTest extends TestCase
         $this->assertStringContainsString('nothing was saved', (string) $wizard->data['error_msg']);
 
         InstallerRecording::$calls = [];
-        $cli = $this->installCli($this->wizardPost());
+        $cli = $this->coreInstallCli($this->cliPost());
         $cli->action();
 
         $this->assertSame([], $this->recorded('announceInstallComplete'));
         $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
     }
 
-    /** It redirects to the start, and writes nothing. */
-    public function testTheFinishPageWritesNothing(): void
+    /** base.installBase renders the finish screen; there is no action of its own. */
+    public function testThereIsNoFinishAction(): void
     {
-        $this->settings()->set('base', 'install_complete', false);
-
-        $finish = $this->installController(\OWA\Module\Base\Controller\InstallFinish::class, []);
-        $finish->action();
-
-        $this->assertSame([], InstallerRecording::$calls);
-        $this->assertFalse((bool) $this->settings()->get('base', 'install_complete'));
-        $this->assertSame('base.installStart', $finish->data['do']);
+        $this->assertEmpty(\OWA\Core\CoreAPI::serviceSingleton()->getMapValue('actions', 'base.installFinish'));
+        $this->assertFalse(class_exists('OWA\\Module\\Base\\Controller\\InstallFinish'));
     }
 
     public function testANonceIsCheckedAgainstTheActionThatRuns(): void
@@ -177,6 +180,71 @@ final class InstallLastStepTest extends TestCase
         // The dispatcher runs `action`; a nonce for the `do` beside it is not one for it.
         $this->assertNotTrue($c->verifyNonce(\OWA\Core\CoreAPI::createNonce('base.installBase')));
         $this->assertTrue($c->verifyNonce(\OWA\Core\CoreAPI::createNonce('base.installConfig')));
+    }
+
+    /** @return iterable<string, array{class-string, array<string, string>, string, string, string}> */
+    public static function nonceSteps(): iterable
+    {
+        yield 'the defaults step' => [
+            \OWA\Module\Base\Controller\InstallBase::class,
+            ['action' => 'base.installBase', 'domain' => 'https://example.test', 'user_id' => 'owatest-admin',
+             'email_address' => 'owatest-admin@example.test', 'password' => 'owatest-admin-password', 'timezone' => 'Europe/Berlin'],
+            'base.installDefaultsEntry', 'defaults', 'password',
+        ];
+        yield 'the database step' => [
+            \OWA\Module\Base\Controller\InstallConfig::class,
+            ['action' => 'base.installConfig', 'db_host' => '127.0.0.1', 'db_name' => 'owatest', 'db_user' => 'owatest',
+             'db_password' => 'owatest-db-password', 'db_type' => 'mysql', 'public_url' => 'https://owa.example.test/'],
+            'base.installConfigEntry', 'config', 'db_password',
+        ];
+    }
+
+    /**
+     * A step posted with an expired or missing nonce is drawn again, with
+     * what was submitted except its password and the "no longer valid"
+     * message. It does not go to the login form, and runs nothing.
+     *
+     * @dataProvider nonceSteps
+     */
+    public function testANonceFailureRedrawsTheStep(string $class, array $post, string $subview, string $var, string $password): void
+    {
+        // install.php's request type: an earlier test may have left the CLI's, which checks no nonce.
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', \OWA\Core\RequestType::INSTALL);
+        $this->settings->present = false;
+
+        foreach (['missing' => null, 'expired' => 'owatest-not-a-nonce'] as $case => $nonce) {
+            InstallerRecording::$calls = [];
+            $step = $this->installController($class, $nonce === null ? $post : $post + ['nonce' => $nonce]);
+            $step->doAction();
+
+            $this->assertSame([], InstallerRecording::$calls, "$case: nothing ran");
+            $this->assertSame('base.install', $step->data['view'] ?? null, $case);
+            $this->assertSame($subview, $step->data['subview'] ?? null, "$case: the same step");
+            $this->assertArrayNotHasKey('redirect_action', $step->data, "$case: not the login form");
+            $this->assertNotSame('base.loginForm', $step->data['do'] ?? null, $case);
+            $this->assertSame(\OWA\Core\CoreAPI::t('This form is no longer valid'), $step->data['error_msg']['headline'] ?? null, $case);
+
+            $shown = $step->data[$var];
+            $this->assertArrayNotHasKey($password, $shown, "$case: the password is not drawn back");
+            $expected = $post;
+            unset($expected[$password]);
+            $this->assertSame($expected, array_intersect_key($shown, $expected), "$case: every other value is");
+        }
+    }
+
+    /** Only the steps that write check a nonce; the rest draw or redirect whatever is posted. */
+    public function testOnlyTheStepsThatWriteNeedANonce(): void
+    {
+        $needs = [];
+
+        foreach (['InstallStart', 'InstallCheckEnv', 'InstallConfig', 'InstallDefaultsEntry', 'InstallBase'] as $name) {
+            $class = '\\OWA\\Module\\Base\\Controller\\' . $name;
+            if ((new $class([]))->is_nonce_required) {
+                $needs[] = $name;
+            }
+        }
+
+        $this->assertSame(['InstallConfig', 'InstallBase'], $needs);
     }
 
     public function testTheDatabaseFormEscapesWhatItShows(): void
@@ -263,28 +331,27 @@ final class InstallLastStepTest extends TestCase
     }
 
     /**
-     * cmd=install takes the admin's password from password= only: none given,
-     * none used, whatever the database password is.
+     * cmd=core-install generates the admin's password when none is piped in,
+     * whatever the database password is.
      */
     public function testTheCliInstallNeverUsesTheDatabasePassword(): void
     {
         $this->settings()->set('base', 'db_password', 'owatest-db-password');
 
-        $post = $this->wizardPost();
-        unset($post['password']);
+        $this->coreInstallCli($this->cliPost())->action();
 
-        $this->installCli($post)->action();
-
-        $this->assertSame([null], $this->im->passwords);
+        $this->assertCount(1, $this->im->passwords);
+        $this->assertNotSame('owatest-db-password', $this->im->passwords[0]);
+        $this->assertSame(\OWA\Module\Base\Classes\InstallManager::GENERATED_PASSWORD_LENGTH, strlen((string) $this->im->passwords[0]));
     }
 
     /**
      * The first Profile's tracking bundle, which the tag on the finish screen
-     * loads, is published when the install completes, by the wizard and by
-     * cmd=install alike; one that cannot be written then is queued. Before,
-     * neither published it and the tag answered 404.
+     * loads, is queued when the install completes, by the wizard and by
+     * cmd=core-install alike, and nothing is written: the scheduler's
+     * publish-trackers run writes it.
      */
-    public function testTheFirstProfileSBundleIsPublishedOrQueued(): void
+    public function testTheFirstProfileSBundleIsQueued(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('needs the database');
@@ -299,8 +366,9 @@ final class InstallLastStepTest extends TestCase
         $db->query('DROP TABLE IF EXISTS ' . $table);
         $db->query('CREATE TABLE ' . $table . ' LIKE owa_job_queue');
         \OWA\Module\Base\Classes\JobQueue::$table = $table;
-        // No build manifest, so the bundle cannot be written now and is queued.
-        \OWA\Module\Base\Classes\TrackerBundle::$buildDir = $noBuild;
+        // Bundles go to an empty directory of the test's own, which stays empty.
+        $outWas = \OWA\Module\Base\Classes\TrackerBundle::$outDir;
+        \OWA\Module\Base\Classes\TrackerBundle::$outDir = $noBuild;
 
         try {
             $im = \OWA\Core\CoreAPI::supportClassFactory('base', 'installManager');
@@ -315,9 +383,10 @@ final class InstallLastStepTest extends TestCase
             }));
 
             $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('publish-trackers', 'publish-trackers:' . $siteId),
-                'the first Profile\'s bundle was neither published nor queued');
+                'the first Profile\'s bundle was not queued');
+            $this->assertSame([], glob($noBuild . '*'), 'nothing written');
         } finally {
-            \OWA\Module\Base\Classes\TrackerBundle::$buildDir = null;
+            \OWA\Module\Base\Classes\TrackerBundle::$outDir = $outWas;
             \OWA\Module\Base\Classes\JobQueue::$table = null;
             $db->query('DROP TABLE IF EXISTS ' . $table);
             $db->query(sprintf("DELETE FROM owa_site WHERE site_id = '%s'", addslashes($siteId)));

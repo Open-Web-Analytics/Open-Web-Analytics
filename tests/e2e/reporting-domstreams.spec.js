@@ -17,21 +17,29 @@
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login } = require('./fixtures');
 const {
-    filterForm, pillButton, openFilterForm, fillFilter, offeredDimensions, reloadedBy,
+    filterForm, pillButton, openFilterForm, fillFilter, offeredDimensions, requeriedBy,
 } = require('./filter-pills');
 
 const DS = FIXTURE.domstreams;
 
-/** The report, optionally with a segment applied and more on the URL. */
-async function openDomstreams(page, constraints, extra = '') {
+/**
+ * The report, with more on the URL, and optionally a segment (dimension
+ * filter parts) applied as the pills apply one: the rows asked for again,
+ * the filters in the request's JSON body. No URL carries a filter.
+ */
+async function openDomstreams(page, filters, extra = '') {
     await page.goto(
         `?owa_do=base.report&owa_reportId=domstreams`
         + `&owa_siteId=${FIXTURE.siteId}`
         + `&owa_period=last_thirty_days`
-        + (constraints ? `&owa_constraints=${encodeURIComponent(constraints)}` : '')
         + extra,
         { waitUntil: 'networkidle' }
     );
+
+    if (filters && filters.length) {
+        await requeriedBy(page, () => page.evaluate(
+            (parts) => window.OWA.items.domstreamFilters.apply(parts), filters));
+    }
 }
 
 /** The grid's data rows, once it has drawn. */
@@ -144,7 +152,7 @@ test.describe('reporting: domstreams', () => {
     test.describe('the segment filter', () => {
 
         test('narrows the list to the visits it selects', async ({ page }) => {
-            await openDomstreams(page, `sessionMedium==${DS.a.medium}`);
+            await openDomstreams(page, [{ dimension: 'sessionMedium', value: DS.a.medium }]);
             await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
             await expect(rows(page)).toHaveCount(1);
@@ -157,7 +165,7 @@ test.describe('reporting: domstreams', () => {
          * filter that always returned the first row would pass the test above.
          */
         test('a different segment selects a different recording', async ({ page }) => {
-            await openDomstreams(page, `sessionMedium==${DS.b.medium}`);
+            await openDomstreams(page, [{ dimension: 'sessionMedium', value: DS.b.medium }]);
             await page.waitForSelector('#domstreams-grid tr.owa_gridRow', { timeout: 20_000 });
 
             await expect(rows(page)).toHaveCount(1);
@@ -165,11 +173,11 @@ test.describe('reporting: domstreams', () => {
         });
 
         /**
-         * A refused constraint SAYS SO. An empty list with no explanation reads
+         * A refused filter SAYS SO. An empty list with no explanation reads
          * as "nothing was recorded", which is a different claim.
          */
-        test('says so when the constraint names nothing real', async ({ page }) => {
-            await openDomstreams(page, 'notADimension==x');
+        test('says so when the filter names nothing real', async ({ page }) => {
+            await openDomstreams(page, [{ dimension: 'notADimension', value: 'x' }]);
 
             await expect(page.locator('.notice')).toContainText('notADimension');
             await expect(rows(page)).toHaveCount(0);
@@ -198,44 +206,45 @@ test.describe('reporting: domstreams', () => {
         });
 
         /**
-         * A filter added in the pills reloads the list with it as the segment,
-         * from its first page; its X takes it off again.
+         * A filter added in the pills asks for the list again with it as the
+         * segment, from its first page; its X takes it off again.
          */
         test('a filter added with the pills narrows the list, and its X removes it', async ({ page }) => {
             // A page past the last: the new filter starts the list again.
-            await openDomstreams(page, '', '&page=2');
+            await openDomstreams(page, [], '&page=2');
             await expect(rows(page)).toHaveCount(0);
 
             await openFilterForm(page);
             await fillFilter(page, { dimension: 'sessionMedium', condition: 'is', value: DS.a.medium });
 
-            const added = await reloadedBy(page,
+            const added = await requeriedBy(page,
                 () => filterForm(page).getByRole('button', { name: 'Add filter' }).click());
 
-            expect(added.get('owa_constraints')).toBe(`sessionMedium==${DS.a.medium}`);
-            expect(added.has('page')).toBe(false);
+            expect(added.dimensionFilters).toEqual([{ dimension: 'sessionMedium', value: DS.a.medium }]);
+            expect(added.page).toBeUndefined();
+            expect(new URL(page.url()).searchParams.has('owa_dimensionFilters')).toBe(false);
 
             await expect(rows(page)).toHaveCount(1);
             await expect(rowFor(page, DS.a.page)).toHaveCount(1);
 
-            const removed = await reloadedBy(page,
+            const removed = await requeriedBy(page,
                 () => pillButton(page, 'Remove', `Medium is ${DS.a.medium}`).click());
 
-            expect(removed.get('owa_constraints')).toBe('');
+            expect(removed.dimensionFilters).toEqual([]);
             await expect(rows(page)).toHaveCount(DS.recordings);
         });
 
-        /** A pill from the URL is changed in place, and the list follows it. */
+        /** A pill is changed in place, and the list follows it. */
         test('a pill changed in place selects the other recording', async ({ page }) => {
-            await openDomstreams(page, `sessionMedium==${DS.a.medium}`);
+            await openDomstreams(page, [{ dimension: 'sessionMedium', value: DS.a.medium }]);
 
             await pillButton(page, 'Change', `Medium is ${DS.a.medium}`).click();
             await fillFilter(page, { condition: 'is not' });
 
-            const changed = await reloadedBy(page,
+            const changed = await requeriedBy(page,
                 () => filterForm(page).getByRole('button', { name: 'Update filter' }).click());
 
-            expect(changed.get('owa_constraints')).toBe(`sessionMedium!=${DS.a.medium}`);
+            expect(changed.dimensionFilters).toEqual([{ dimension: 'sessionMedium', operator: '!=', value: DS.a.medium }]);
             await expect(rowFor(page, DS.a.page)).toHaveCount(0);
             await expect(rowFor(page, DS.b.page)).toHaveCount(1);
         });

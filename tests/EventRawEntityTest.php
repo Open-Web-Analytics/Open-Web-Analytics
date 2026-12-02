@@ -32,8 +32,8 @@ final class EventRawEntityTest extends TestCase
          * 37 on MySQL 8.4, so most stay in the bag -- most installs will never group by
          * an element class or a form name. This number moving is how promoting one
          * gets noticed. Columns that are raw only (created_at, prior_touch_*,
-         * spam_score, spam_rules) are dropped by the cube entity and cost the ceiling
-         * nothing.
+         * spam_score, spam_rules, goal_trigger_event_name) are dropped by the cube
+         * entity and cost the ceiling nothing.
          */
         $this->assertCount(78, $columns);
 
@@ -58,7 +58,7 @@ final class EventRawEntityTest extends TestCase
             'element_anchor', 'anchor_x', 'anchor_y',
             'user_id', 'content_group', 'currency', 'session_start_ts',
             'device_type', 'device_brand', 'device_model', 'raw_ua', 'params',
-            'referer_host', 'referer_query', 'prior_session_start_ts',
+            'referer_host', 'referer_query',
             // Device order, so a late beacon does not sort after events that
             // happened after it.
             'event_seq',
@@ -97,6 +97,8 @@ final class EventRawEntityTest extends TestCase
              * dimension. Update074 dropped it.
              */
             'remote_host',
+            // The previous session's start, which nothing read. Update108 dropped it.
+            'prior_session_start_ts',
         ] as $name) {
             $this->assertNotContains($name, $columns,
                 "$name is deliberately not a raw column -- it is a derivation, a dimension "

@@ -1,7 +1,7 @@
 {
     "title": "Visitors",
     "description": "Users, new users and sessions, by new or returning, device, country, browser, operating system and number of prior sessions.",
-    "metrics": "totalUsers,newUsers,sessions",
+    "metrics": [ "totalUsers", "newUsers", "sessions" ],
     "widgets": [
         {
             "type": "trend-card",
@@ -10,9 +10,9 @@
             "colspan": 12,
             "chartMetric": "totalUsers",
             "query": {
-                "metrics": "totalUsers,newUsers",
-                "dimensions": "date",
-                "sort": "date"
+                "metrics": [ "totalUsers", "newUsers" ],
+                "dimensions": [ "date" ],
+                "sort": [ { "name": "date" } ]
             }
         },
         {
@@ -23,9 +23,9 @@
             "colspan": 4,
             "chartMetric": "sessions",
             "query": {
-                "metrics": "sessions",
-                "dimensions": "newVsReturning",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "newVsReturning" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             }
         },
         {
@@ -35,9 +35,9 @@
             "title": "Device Types",
             "colspan": 4,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "deviceType",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "deviceType" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "devices"
@@ -49,9 +49,9 @@
             "container": "visitor-loyalty",
             "title": "Visitor Loyalty",
             "query": {
-                "metrics": "totalUsers",
-                "dimensions": "priorSessionCount",
-                "sort": "priorSessionCount"
+                "metrics": [ "totalUsers" ],
+                "dimensions": [ "priorSessionCount" ],
+                "sort": [ { "name": "priorSessionCount" } ]
             },
             "more": {
                 "reportId": "visitors-loyalty"
@@ -65,9 +65,9 @@
             "title": "Countries",
             "colspan": 4,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "country",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "country" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "geolocation"
@@ -80,9 +80,9 @@
             "title": "Browser Types",
             "colspan": 4,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "browserType",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "browserType" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "browsers"
@@ -95,9 +95,9 @@
             "title": "Operating Systems",
             "colspan": 4,
             "query": {
-                "metrics": "sessions",
-                "dimensions": "osType",
-                "sort": "sessions-"
+                "metrics": [ "sessions" ],
+                "dimensions": [ "osType" ],
+                "sort": [ { "name": "sessions", "descending": true } ]
             },
             "more": {
                 "reportId": "os"

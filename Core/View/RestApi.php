@@ -19,6 +19,17 @@ class RestApi extends \OWA\Core\View {
     }
     
     /**
+     * JSON for a request to the REST API. Rendered for any other request, it
+     * is answered as a page.
+     *
+     * @return string|null
+     */
+    public function responseKind() {
+
+        return \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ? \OWA\Core\Response::JSON : \OWA\Core\Response::PAGE;
+    }
+
+    /**
      * Used to set values of the response that we do not want the
      * abstract view to worry about or have ot deal with.
      *
@@ -26,22 +37,13 @@ class RestApi extends \OWA\Core\View {
      */
     public function pre() {
 
-        // The response is JSON, never JSONP: a body wrapped in a caller-named
-        // function is a same-origin-policy bypass. The overlays fetch over CORS.
-        $type = 'json';
+        // The response is JSON (responseKind()), never JSONP: a body wrapped
+        // in a caller-named function is a same-origin-policy bypass. The
+        // overlays fetch over CORS.
+        if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST ) ) {
 
-       // set header if the request is from the API endpoint. Could be an internal request.
-       
-       if ( \OWA\Core\RequestType::is( \OWA\Core\RequestType::REST )) {
-           
-            \OWA\Core\Lib::setContentTypeHeader( $type );
-            
-            // set cahce-control header to avid downstream caching.
-            header("Cache-Control: max-age=0");
-
-            // add CORS request headers
-            $this->addCorsHeaders();
-       }
+            self::addCorsHeaders();
+        }
 
        
         // Generate GUID for response
@@ -64,7 +66,7 @@ class RestApi extends \OWA\Core\View {
         
         $http_response = [
             
-            'status_code'   => http_response_code()
+            'status_code'   => \OWA\Core\Response::current()->status()
         ];
         
         $this->body->set('http_response', $http_response);
@@ -237,16 +239,30 @@ class RestApi extends \OWA\Core\View {
     }
 
     /**
+     * Sends corsHeaders() for the request's Origin. Every answer of this view
+     * to a REST request, and every answer of a Controller\Rest\Overlay.
+     *
      * @return void
      */
-    public function addCorsHeaders() {
+    public static function addCorsHeaders() {
 
         $origin = \OWA\Core\RequestOrigin::header();
 
+        $response = \OWA\Core\Response::current();
+
         foreach ( self::corsHeaders( $origin, $origin ? \OWA\Core\CoreAPI::getSitesList() : [] ) as $header ) {
 
+            [ $name, $value ] = array_map( 'trim', explode( ':', $header, 2 ) );
+
             // Vary is added to, not replaced.
-            header( $header, strpos( $header, 'Vary:' ) !== 0 );
+            if ( strcasecmp( $name, 'Vary' ) === 0 ) {
+
+                $response->addHeader( $name, $value );
+
+            } else {
+
+                $response->setHeader( $name, $value );
+            }
         }
     }
 }

@@ -212,6 +212,8 @@ final class ScheduleCliTest extends CliControllerTestCase
      * they run; a schema behind stops them. Without the split, a
      * release with a new tracker would pause the drain, the cube and the job
      * queue until someone applied the update.
+     *
+     * @covers-setting base.tracker_build
      */
     public function testOnlyASchemaBehindStopsTheJobs()
     {
@@ -235,10 +237,42 @@ final class ScheduleCliTest extends CliControllerTestCase
         $this->assertFalse($s->isSchemaUpdateRequired());
     }
 
+    /** Notices logged while $fn runs. */
+    private function noticesDuring(callable $fn): string
+    {
+        $e = \OWA\Core\CoreAPI::errorSingleton();
+        $p = new ReflectionProperty($e, 'sinks');
+        $was = $p->getValue($e);
+        $stream = fopen('php://memory', 'w+');
+        $p->setValue($e, [['path' => null, 'stream' => $stream]]);
+        try {
+            $fn();
+        } finally {
+            $p->setValue($e, $was);
+        }
+        rewind($stream);
+
+        return (string) stream_get_contents($stream);
+    }
+
+    /** A runner that records the jobs it considers and whether it drained the queue. */
+    private function recordingRunner(array $params): object
+    {
+        return new class($params) extends \OWA\Module\Base\Controller\ScheduleRunCli {
+            public array $considered = [];
+            public bool $drained = false;
+            protected function considerJob($name, $job, $force, $dry_run) { $this->considered[] = $name; }
+            protected function drainQueue($deadline) { $this->drained = true; }
+        };
+    }
+
     /**
-     * With the schema behind, schedule-run runs only the jobs registered to
-     * run then (the release check), leaves the rest due, unrecorded, and
-     * drains no queue; pruning is refused, since it would see a filtered list.
+     * With the schema behind, schedule-run, run as cli.php runs it
+     * (doAction()), runs only the jobs registered to run then (core-update),
+     * leaves the rest due, unrecorded, and drains no queue; a named job that
+     * may not run then, and pruning, are refused.
+     *
+     * @covers-setting base.schema_version
      */
     public function testASchemaBehindRunsOnlyTheJobsThatMayRunThen()
     {
@@ -246,37 +280,127 @@ final class ScheduleCliTest extends CliControllerTestCase
         $base = \OWA\Core\CoreAPI::serviceSingleton()->getModule('base');
         $was  = $c->get('base', 'schema_version');
 
-        $runner = static fn (array $params) => new class($params) extends \OWA\Module\Base\Controller\ScheduleRunCli {
-            public array $considered = [];
-            public bool $drained = false;
-            protected function considerJob($name, $job, $force, $dry_run) { $this->considered[] = $name; }
-            protected function drainQueue($deadline) { $this->drained = true; }
-        };
-
         try {
             $c->set('base', 'schema_version', (int) $base->required_schema_version - 1);
+            $this->assertTrue(\OWA\Core\CoreAPI::isSchemaUpdateRequired());
 
-            $run = $runner([]);
-            $run->action();
+            $run = $this->recordingRunner([]);
+            $run->doAction();
+            $this->assertSame('ok', $run->getCliOutcome()['outcome']);
             $this->assertSame(['core-update'], $run->considered);
             $this->assertFalse($run->drained);
 
-            $prune = $runner(['prune-orphans' => true]);
-            $prune->action();
+            $prune = $this->recordingRunner(['prune-orphans' => true]);
+            $prune->doAction();
             $this->assertSame('refused', $prune->getCliOutcome()['outcome']);
+            $this->assertStringContainsString('so only core-update can run', $prune->getCliOutcome()['message']);
 
-            $named = $runner(['job' => 'rebuild-cube']);
-            $named->action();
+            $named = $this->recordingRunner(['job' => 'rebuild-cube']);
+            $named->doAction();
             $this->assertSame('refused', $named->getCliOutcome()['outcome']);
             $this->assertStringContainsString('so rebuild-cube cannot run', $named->getCliOutcome()['message']);
+            $this->assertSame([], $named->considered);
+
+            // A command that needs the schema is still refused by doAction().
+            $rebuild = new \OWA\Module\Base\Controller\CubeRebuildCli([]);
+            $rebuild->doAction();
+            $this->assertSame('schema updates are pending', $rebuild->getCliOutcome()['message']);
+            \OWA\Core\Controller\Cli::$exit_code = 0;
         } finally {
             $c->set('base', 'schema_version', $was);
         }
 
-        $all = $runner([]);
-        $all->action();
+        $all = $this->recordingRunner([]);
+        $all->doAction();
         $this->assertContains('rebuild-cube', $all->considered, 'and every job once the schema is current');
         $this->assertTrue($all->drained);
+    }
+
+    /** schedule-status, run through doAction(), reports pending schema updates and what still runs. */
+    public function testStatusReportsPendingSchemaUpdates()
+    {
+        $c    = \OWA\Core\CoreAPI::configSingleton();
+        $base = \OWA\Core\CoreAPI::serviceSingleton()->getModule('base');
+        $was  = $c->get('base', 'schema_version');
+
+        $status = new class([]) extends \OWA\Module\Base\Controller\ScheduleStatusCli {
+            public array $lines = [];
+            protected function write($lines) { $this->lines = array_merge($this->lines, (array) $lines); }
+        };
+
+        try {
+            $c->set('base', 'schema_version', (int) $base->required_schema_version - 1);
+            $status->doAction();
+        } finally {
+            $c->set('base', 'schema_version', $was);
+        }
+
+        $this->assertSame('ok', $status->getCliOutcome()['outcome']);
+        $this->assertContains(
+            'ACTION: schema updates are pending, so the dispatcher runs only core-update. Apply them with cmd=core-update-schema. No other job below runs until you do.',
+            $status->lines);
+    }
+
+    /** --force applies to one named job: without job= it is a usage error, and nothing runs. */
+    public function testForceWithoutAJobIsAUsageError()
+    {
+        $run = $this->recordingRunner(['force' => true]);
+        $run->doAction();
+
+        $this->assertSame('failed', $run->getCliOutcome()['outcome']);
+        $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code);
+        $this->assertSame('--force runs one job: name it with job=. Nothing was run.', $run->getCliOutcome()['message']);
+        $this->assertSame([], $run->considered);
+        \OWA\Core\Controller\Cli::$exit_code = 0;
+    }
+
+    /** --dry-run with --prune-orphans names what would be pruned and deletes nothing. */
+    public function testADryRunPruneDeletesNothing()
+    {
+        $name = $this->track('owa_test_orphan_' . bin2hex(random_bytes(3)));
+        $db   = \OWA\Core\CoreAPI::dbSingleton();
+
+        $db->query(sprintf(
+            "INSERT INTO owa_scheduled_job (id, job_name, last_status, last_message, last_params, last_run_at, run_count)
+             VALUES (%d, '%s', 'ok', '-', '-', %d, 4)",
+            crc32($name), $db->prepare($name), time() - 100
+        ));
+
+        $lease = new \OWA\Module\Base\Classes\JobLease($name);
+        $this->assertTrue($lease->acquire(3600));
+
+        $log = $this->noticesDuring(fn () => $this->runner(['prune-orphans' => true, 'dry-run' => true])->doAction());
+
+        $this->assertStringContainsString(sprintf('Would prune orphaned job "%s".', $name), $log);
+        $this->assertStringContainsString('would be pruned. Nothing was changed.', $log);
+        $this->assertNotNull($this->callProtected($this->statusCli(), 'state', [$name]), 'the state row stays');
+        $this->assertNotNull($db->getJobLock($name), 'and so does the lock');
+
+        $this->runner(['prune-orphans' => true])->doAction();
+
+        $this->assertNull($this->callProtected($this->statusCli(), 'state', [$name]), 'a real run prunes it');
+        $this->assertNull($db->getJobLock($name));
+    }
+
+    /** --dry-run with --force-release names the lock and its holder and releases nothing. */
+    public function testADryRunForceReleaseReleasesNothing()
+    {
+        $name = $this->track('owa_test_release_' . bin2hex(random_bytes(3)));
+        $db   = \OWA\Core\CoreAPI::dbSingleton();
+
+        $lease = new \OWA\Module\Base\Classes\JobLease($name);
+        $this->assertTrue($lease->acquire(3600));
+        $owner = $db->getJobLock($name)['owner'];
+
+        $log = $this->noticesDuring(fn () => $this->runner(['force-release' => true, 'job' => $name, 'dry-run' => true])->doAction());
+
+        $this->assertStringContainsString(sprintf('Would release the lock on "%s"', $name), $log);
+        $this->assertStringContainsString('by ' . $owner . '. Nothing was changed.', $log);
+        $this->assertSame($owner, $db->getJobLock($name)['owner'], 'the lock is still held');
+
+        $this->runner(['force-release' => true, 'job' => $name])->doAction();
+
+        $this->assertNull($db->getJobLock($name));
     }
 
     /**
@@ -530,7 +654,11 @@ final class ScheduleCliTest extends CliControllerTestCase
     // OWA_SCHEDULED_JOBS -- every row of the merge table
     // -----------------------------------------------------------------------
 
-    /** Giving only params keeps the shipped schedule, and vice versa. */
+    /**
+     * Giving only params keeps the shipped schedule, and vice versa.
+     *
+     * @covers-setting base.scheduled_jobs
+     */
     public function testConfigOverridesPerKey()
     {
         $jobs = $this->jobsWith(['rotate-partitions' => ['params' => ['months-ahead' => 6]]]);
@@ -570,7 +698,11 @@ final class ScheduleCliTest extends CliControllerTestCase
         $this->assertNotNull(\OWA\Core\Cron::parse('0 4 1 * *'), 'the documented expression must parse');
     }
 
-    /** A job the release never registered can be added outright. */
+    /**
+     * A job the release never registered can be added outright.
+     *
+     * @covers-setting base.scheduled_jobs
+     */
     public function testConfigCanAddAJob()
     {
         $jobs = $this->jobsWith([
@@ -671,7 +803,7 @@ final class ScheduleCliTest extends CliControllerTestCase
      */
     public function testDangerousCommandsAreRefusedEvenFromConfig()
     {
-        foreach (['install', 'core-update-schema', 'reset-secrets'] as $command) {
+        foreach (['core-install', 'core-update-schema', 'reset-secrets'] as $command) {
             $jobs = $this->jobsWith(['harmless-sounding' => ['command' => $command, 'schedule' => '@daily']]);
 
             $this->assertArrayNotHasKey('harmless-sounding', $jobs, "$command must never be schedulable");
@@ -778,7 +910,7 @@ final class ScheduleCliTest extends CliControllerTestCase
             \OWA\Core\Controller\Cli::$exit_code = 0;
 
             $ctrl = new \OWA\Module\Base\Controller\PartitionRotateCli($bad);
-            $ctrl->action();
+            $ctrl->doAction();
 
             $this->assertSame('failed', $ctrl->getCliOutcome()['outcome'], json_encode($bad) . ' should be refused');
             $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code, json_encode($bad));
@@ -888,7 +1020,7 @@ final class ScheduleCliTest extends CliControllerTestCase
     /** A server whose role does not run the scheduler runs nothing and says so. */
     public function testARoleWithoutTheSchedulerRefusesToRun()
     {
-        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'console');
+        \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'api');
 
         $ctrl = $this->runner();
         $ctrl->action();
@@ -1628,6 +1760,41 @@ final class ScheduleCliTest extends CliControllerTestCase
         $replacement->release();
     }
 
+    /**
+     * Through heartbeat(): a run whose lock another run has taken over is
+     * stopped, and the lock stays the replacement's.
+     */
+    public function testAHeartbeatAfterTheLockWasTakenOverStopsTheRun()
+    {
+        $name = $this->track('owa_test_hb_' . bin2hex(random_bytes(3)));
+        $db   = \OWA\Core\CoreAPI::dbSingleton();
+
+        $overrunning = new \OWA\Module\Base\Classes\JobLease($name);
+        $this->assertTrue($overrunning->acquire(300));
+
+        $db->query(sprintf(
+            "UPDATE owa_job_lock SET expires_at = %d WHERE job_name = '%s'",
+            time() - 10, $db->prepare($name)
+        ));
+
+        $replacement = new \OWA\Module\Base\Classes\JobLease($name);
+        $this->assertTrue($replacement->acquire(300));
+
+        $ctrl = new \OWA\Module\Base\Controller\PartitionStatusCli([]);
+        $ctrl->setJobLease($overrunning);
+
+        try {
+            $this->callProtected($ctrl, 'heartbeat');
+            $this->fail('the superseded run carried on');
+        } catch (\OWA\Core\Controller\JobLeaseLost $e) {
+            $this->assertStringContainsString('lost its job lease', $e->getMessage());
+        }
+
+        $this->assertSame($replacement->getOwner(), $db->getJobLock($name)['owner'], 'the lock is still the replacement\'s');
+
+        $replacement->release();
+    }
+
     /** Run by hand, with no lease injected, heartbeat() does nothing at all. */
     public function testHeartbeatIsANoOpWhenRunByHand()
     {
@@ -2000,10 +2167,10 @@ class OwaTestStateStubCli extends \OWA\Core\Controller\Cli {
     public static function usage() {
 
         return [ 'description' => 'A test stub that reads its own state row.', 'arguments' => [
-            'job=<name>' => 'Its job name.',
-            'fail=1'     => 'Fail.',
-            'final=1'    => 'Fail, and give up.',
-            'usage=1'    => 'Fail with a usage error.',
+            'job'     => [ 'type' => 'string', 'description' => 'Its job name.' ],
+            '--fail'  => [ 'type' => 'flag', 'description' => 'Fail.' ],
+            '--final' => [ 'type' => 'flag', 'description' => 'Fail, and give up.' ],
+            '--usage' => [ 'type' => 'flag', 'description' => 'Fail with a usage error.' ],
         ] ];
     }
 
@@ -2018,19 +2185,19 @@ class OwaTestStateStubCli extends \OWA\Core\Controller\Cli {
 
         self::$seen = (array) \OWA\Core\CoreAPI::dbSingleton()->get_row(
             'SELECT last_run_at, last_finished_at FROM owa_scheduled_job WHERE job_name = ?',
-            [ (string) $this->getParam( 'job' ) ] );
+            [ (string) $this->param( 'job' ) ] );
 
-        if ( $this->getParam( 'final' ) ) {
+        if ( $this->param( 'final' ) ) {
 
             return $this->fail( 'told to give up', true );
         }
 
-        if ( $this->getParam( 'usage' ) ) {
+        if ( $this->param( 'usage' ) ) {
 
             return $this->usageError( 'told to fail with a usage error' );
         }
 
-        if ( $this->getParam( 'fail' ) ) {
+        if ( $this->param( 'fail' ) ) {
 
             return $this->fail( 'told to fail' );
         }

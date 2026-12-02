@@ -30,11 +30,15 @@
  * redefine.
  *
  * NOTE: this makes the DB-dependent suites SKIP on CI rather than run. Standing up
- * a real installed schema in CI (mysql service + headless cmd=install) so they
+ * a real installed schema in CI (mysql service + headless cmd=core-install) so they
  * actually execute is tracked as its own install-testing phase.
  */
 
 require_once __DIR__ . '/../vendor/autoload.php';
+
+// The extension phpunit.xml registers: a run may not leave a cube without its Property.
+require_once __DIR__ . '/OrphanCubeCheck.php';
+require_once __DIR__ . '/EarlyExitCheck.php';
 
 if (!defined('OWA_DB_TYPE') && !file_exists(__DIR__ . '/../owa-config.php')) {
     // No install config in this environment; give entityFactory() a storage
@@ -52,3 +56,10 @@ if (!defined('OWA_AUTH_KEY') && !file_exists(__DIR__ . '/../owa-config.php')) {
     // may depend on a particular key.
     define('OWA_AUTH_KEY', 'test-suite-not-a-real-key');
 }
+
+/*
+ * Failed sign-ins are not counted or refused (Classes\LoginThrottle): every
+ * test signs in from one address, so a suite's wrong passwords would refuse
+ * its later sign-ins. LoginThrottleTest turns it on for itself.
+ */
+\OWA\Module\Base\Classes\LoginThrottle::$enabled = false;

@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 use OWA\Module\Base\Classes\DimensionExpression;
@@ -63,7 +64,7 @@ final class JoinedDimensionTest extends TestCase
         $property->setProperties([
             'id'            => self::PROPERTY,
             'name'          => 'Joined dimension fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ]);
@@ -131,10 +132,9 @@ final class JoinedDimensionTest extends TestCase
         $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName(), $db->prepare(self::SITE)));
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }
@@ -150,8 +150,8 @@ final class JoinedDimensionTest extends TestCase
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
 
-        $rsm->metrics = $rsm->metricsStringToArray('pageViews');
-        $rsm->setDimensions($rsm->dimensionsStringToArray($dimension));
+        $rsm->setMetrics( [ 'pageViews' ] );
+        $rsm->setDimensions( [ $dimension ] );
         $rsm->setTimePeriod('date_range', date('Ymd'), date('Ymd'));
         $rsm->setSiteId(self::SITE);
         $rsm->setLimit(25);
@@ -359,11 +359,11 @@ final class JoinedDimensionTest extends TestCase
         $this->assertSame(2, $rows['/pricing'] ?? null);
     }
 
-    /** It can be CONSTRAINED on, not merely grouped by. */
-    public function testAJoinedDimensionCanBeConstrained(): void
+    /** It can be FILTERED on, not merely grouped by. */
+    public function testAJoinedDimensionCanBeFiltered(): void
     {
         $rsm = $this->manager('pagePathPlusQuery');
-        $rsm->setConstraints($rsm->parseConstraintsString('pagePathPlusQuery==/pricing?plan=pro'));
+        $rsm->setFilters( [ [ 'dimension' => 'pagePathPlusQuery', 'value' => '/pricing?plan=pro' ] ] );
 
         $rs = $rsm->getResults();
 
@@ -371,7 +371,7 @@ final class JoinedDimensionTest extends TestCase
 
         $rows = $rs->getResultsRows();
 
-        $this->assertCount(1, $rows, 'the constraint matched the joined value itself');
+        $this->assertCount(1, $rows, 'the filter matched the joined value itself');
         $this->assertSame('/pricing?plan=pro', $rows[0]['pagePathPlusQuery']['value']);
         $this->assertSame(2, (int) $rows[0]['pageViews']['value']);
     }
@@ -379,14 +379,14 @@ final class JoinedDimensionTest extends TestCase
     /**
      * ...and SORTED on, which is a separate claim.
      *
-     * setSorts( sortStringToArray( ... ) ) is the path the REST
+     * setSort() is the path the REST
      * controller uses, and the ordering is asserted against values chosen so
      * that grouped order and sorted order differ.
      */
     public function testAJoinedDimensionCanBeSortedOn(): void
     {
         $rsm = $this->manager('pagePathPlusQuery');
-        $rsm->setSorts($rsm->sortStringToArray('pagePathPlusQuery'));
+        $rsm->setSort( [ [ 'name' => 'pagePathPlusQuery' ] ] );
 
         $rs = $rsm->getResults();
 

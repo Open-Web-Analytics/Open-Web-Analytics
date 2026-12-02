@@ -339,6 +339,8 @@ td#panel {margin: 0px; padding-top:0px;width:;border-collapse: collapse;border:0
 .owa-override input:focus-visible {outline:2px solid #2a7ae2; outline-offset:2px;}
 .setting .owa-inherit-note {font-size:var(--owa-text-xs, 0.6875rem); color:#666666; padding:2px 0;}
 .setting .owa-inherit-note code {font-size:inherit; background:#f2f2f2; padding:0 3px; border-radius:2px;}
+/* Why a refused save's value for this field was refused (SettingsForm::problemNote()). */
+.setting .owa-settingProblem {color:#b00020; font-weight:bold; padding:2px 0;}
 
 /* LAYOUT */
 #keywords{width:400px;}
@@ -557,6 +559,15 @@ td#panel {margin: 0px; padding-top:0px;width:;border-collapse: collapse;border:0
     line-height: 1.5;
 }
 
+/* Shown, not blocking: the admin's password on a page served without HTTPS. */
+.owa_installWarning {
+    display: block;
+    margin-top: 5px;
+    color: #99321f;
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
 /* The environment report. Every check is listed, passed or not: a list of only
    the failures cannot distinguish "checked and fine" from "never looked at". */
 .owa_installChecks {
@@ -585,6 +596,12 @@ td#panel {margin: 0px; padding-top:0px;width:;border-collapse: collapse;border:0
 
 .owa_installCheck.is-bad .owa_installCheckMark {
     color: #99321f;
+}
+
+/* A warning: shown, and the install goes on. */
+.owa_installCheck.is-warn .owa_installCheckMark,
+.owa_installCheck.is-warn .owa_installCheckValue {
+    color: #8a5a00;
 }
 
 .owa_installCheckName {

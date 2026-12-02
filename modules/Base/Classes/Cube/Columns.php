@@ -31,6 +31,10 @@ class Columns {
         'tagged_search_terms' => 's_tagged_search_terms',
         'referer_host'        => 's_referer_host',
         'ts'                  => 's_ts',
+        // The first row's key, which a session-scoped compute step's value is
+        // joined on (ComputeStep::SCOPE_SESSION).
+        'id'                  => 's_id',
+        'yyyymmdd'            => 's_yyyymmdd',
         'prior_touch_source'       => 'pt_source',
         'prior_touch_medium'       => 'pt_medium',
         'prior_touch_campaign'     => 'pt_campaign',
@@ -75,6 +79,9 @@ class Columns {
 
     /** @var array<string, true> logical session name => true, for the ones referenced */
     private $session_used = [];
+
+    /** @var array<string, string> logical source => its SQL, for each host a medium is read from */
+    private $listed = [];
 
     /** @var array<mixed> the definitions: column => its definition, as cube_columns.php gives them */
     private $definitions;
@@ -128,6 +135,20 @@ class Columns {
     }
 
     /**
+     * The hosts a medium is read from, which the site lists classify: logical
+     * source => its SQL in the build statement.
+     *
+     * The builder collects each one's values from raw or the visitor store
+     * before the build statement runs (Builder::writeLists()).
+     *
+     * @return array<string, string>
+     */
+    public function listedSources() {
+
+        return $this->listed;
+    }
+
+    /**
      * Which session values the definitions referenced.
      *
      * @return array<string, string> logical name => window alias
@@ -173,7 +194,7 @@ class Columns {
             case 'medium':
                 return new MediumStep( $column,
                     $this->resolve( $definition['tag'] ),
-                    $this->resolve( $definition['host'] ),
+                    $this->listed( $definition['host'] ),
                     $this->join( $definition['tag'] ),
                     $this->test( $definition ) );
 
@@ -184,7 +205,7 @@ class Columns {
                     // The same medium as the column beside it, for the placeholder.
                     new MediumStep( $column,
                         $this->resolve( $definition['medium']['tag'] ),
-                        $this->resolve( $definition['medium']['host'] ),
+                        $this->listed( $definition['medium']['host'] ),
                         $this->join( $definition['medium']['tag'] ) ),
                     $this->join( $definition['tag'] ),
                     $this->test( $definition ) );
@@ -227,6 +248,9 @@ class Columns {
             case 'is_engaged_session':
                 return new IsEngagedSessionStep( $column );
 
+            case 'is_deepest_scroll':
+                return new IsDeepestScrollStep( $column );
+
             case 'literal':
                 return new LiteralStep( $column, [ $this, 'literalValue' ] );
 
@@ -263,8 +287,16 @@ class Columns {
         }
 
         // Its fallback may read the window; reads() names RAW columns, which
-        // the candidate query projects and the window never sees.
-        foreach ( $step->sessionReads() as $name ) {
+        // the candidate query projects and the window never sees. A
+        // session-scoped step's value is joined on the first row's key.
+        $reads = $step->sessionReads();
+
+        if ( $step->scope() === ComputeStep::SCOPE_SESSION ) {
+
+            $reads = array_merge( $reads, [ 'id', 'yyyymmdd' ] );
+        }
+
+        foreach ( $reads as $name ) {
 
             if ( ! isset( self::SESSION[ $name ] ) ) {
 
@@ -335,6 +367,23 @@ class Columns {
         }
 
         return ( $scope === 'profile' ? Context::PROFILE : Context::VISITOR ) . '.' . $name;
+    }
+
+    /**
+     * resolve(), for a host the site lists classify: recorded for
+     * listedSources().
+     *
+     * @param string $source
+     * @return string
+     * @throws \RuntimeException
+     */
+    private function listed( $source ) {
+
+        $sql = $this->resolve( $source );
+
+        $this->listed[ (string) $source ] = $sql;
+
+        return $sql;
     }
 
     /**

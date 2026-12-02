@@ -1,5 +1,7 @@
 <?php
 
+require_once( __DIR__ . '/AsAdministrator.php' );
+
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
@@ -13,6 +15,8 @@ require_once __DIR__ . '/bootstrap_owa.php';
  */
 final class RetentionPagesTest extends TestCase
 {
+    use AsAdministrator;
+
     const ACTIONS = [
         'base.optionsRetention'        => \OWA\Module\Base\Controller\OptionsRetention::class,
         'base.optionsRetentionUpdate'  => \OWA\Module\Base\Controller\OptionsRetentionUpdate::class,
@@ -20,8 +24,8 @@ final class RetentionPagesTest extends TestCase
         'base.propertyRetentionUpdate' => \OWA\Module\Base\Controller\PropertyRetentionUpdate::class,
     ];
 
-    /** Reached by its REST route only (v1/retentionPreview). */
-    const PREVIEW = \OWA\Module\Base\Controller\RetentionPreviewRest::class;
+    /** What the confirmation asks (base.retentionPreviewAjax). */
+    const PREVIEW = \OWA\Module\Base\Controller\RetentionPreviewAjax::class;
 
     public function testEveryActionAndTheRouteAreRegistered(): void
     {
@@ -31,15 +35,16 @@ final class RetentionPagesTest extends TestCase
             $this->assertArrayHasKey( $action, $actions, "$action is linked to but not registered" );
         }
 
-        $this->assertSame( self::PREVIEW,
-            \OWA\Core\CoreAPI::serviceSingleton()->getRestApiRoute( 'base', 'v1', 'retentionPreview', 'GET' )['class_name'] ?? null,
-            'GET v1/retentionPreview is what the confirmation asks' );
+        $this->assertSame( self::PREVIEW, $actions['base.retentionPreviewAjax']['class_name'] ?? null,
+            'base.retentionPreviewAjax is what the confirmation asks' );
+        $this->assertNull( \OWA\Core\CoreAPI::serviceSingleton()->getRestApiRoute( 'base', 'v1', 'retentionPreview', 'GET' ),
+            'the preview is not a REST route' );
     }
 
     /** Retention is an install administrator's, even where it is set per Property. */
     public function testEveryScreenNeedsEditSettings(): void
     {
-        foreach ( self::ACTIONS + [ 'v1/retentionPreview' => self::PREVIEW ] as $action => $class ) {
+        foreach ( self::ACTIONS + [ 'base.retentionPreviewAjax' => self::PREVIEW ] as $action => $class ) {
             $this->assertSame( 'edit_settings', ( new $class( [] ) )->getRequiredCapability(), $action );
         }
 
@@ -73,7 +78,8 @@ final class RetentionPagesTest extends TestCase
         $this->assertStringContainsString( 'config[base.cube_retention_months]', $html );
         $this->assertStringContainsString( 'data-owa-retention-form="install"', $html );
         $this->assertStringContainsString( 'data-owa-retention-preview=', $html );
-        $this->assertStringContainsString( 'retentionPreview', $html );
+        $this->assertStringContainsString( 'base.retentionPreviewAjax', $html );
+        $this->assertStringContainsString( 'data-owa-retention-preview-nonce=', $html );
         $this->assertStringContainsString( 'value="base.optionsRetentionUpdate"', $html );
     }
 
@@ -82,7 +88,7 @@ final class RetentionPagesTest extends TestCase
         $template = new \OWA\Core\Template( 'base' );
         $template->set_template( 'property_retention.php' );
         $template->set( 'headline', 'Data Retention' );
-        $template->set( 'property', [ 'id' => '7781000000000009', 'name' => 'Alice\'s shop' ] );
+        $template->set( 'property', [ 'id' => '7781000000000009', 'name' => 'Owner\'s shop' ] );
 
         return (string) $template->fetch();
     }
@@ -105,7 +111,7 @@ final class RetentionPagesTest extends TestCase
             $this->assertStringNotContainsString( 'data-owa-override=', $html, 'nothing set above, nothing to override' );
             $this->assertStringContainsString( 'data-owa-retention-form="property"', $html );
             $this->assertStringContainsString( 'data-owa-retention-property="7781000000000009"', $html );
-            $this->assertStringContainsString( 'Alice&#039;s shop', $html, 'named, and escaped' );
+            $this->assertStringContainsString( 'Owner&#039;s shop', $html, 'named, and escaped' );
 
             \OWA\Core\CoreAPI::setSetting( 'base', 'cube_retention_months', 12 );
             $this->assertStringContainsString( 'data-owa-override=', $this->renderPropertyPage(),
@@ -152,7 +158,7 @@ final class RetentionPagesTest extends TestCase
         $controller = new \OWA\Module\Base\Controller\PropertyRetention( [] );
         $nav = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
 
-        $entries = array_filter( (array) ( $nav->invoke( $controller, '', '7781000000000009' )['Property'] ?? [] ),
+        $entries = array_filter( (array) ( self::asAdministrator( fn () => $nav->invoke( $controller, '', '7781000000000009' ) )['Property'] ?? [] ),
             fn ( $e ) => $e['do'] === 'base.propertyRetention' );
 
         $this->assertCount( 1, $entries );

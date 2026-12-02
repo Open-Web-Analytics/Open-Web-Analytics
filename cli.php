@@ -17,7 +17,8 @@ if (!OWA_CLI)
     // Fail with 404 if called over HTTP so it looks like the script
     // just doesn't exist.
     if (isset($_SERVER['SERVER_PROTOCOL'])) {
-        header("$_SERVER[SERVER_PROTOCOL] 404 Not Found");
+        require_once(__DIR__ . '/Core/Response.php');
+        \OWA\Core\Response::current()->setStatus(404)->emit();
     }
     exit();
 }
@@ -97,6 +98,13 @@ if ($without_boot) {
         exit(2);
     }
 
+    $refused = \OWA\Core\Controller\Cli::argumentProblem($without_boot, $params);
+
+    if ($refused !== null) {
+        fwrite(STDERR, $refused . "\n");
+        exit(2);
+    }
+
     exit((int) $without_boot::runWithoutBoot($params));
 }
 
@@ -114,8 +122,8 @@ $owa = $owa ?? new owa( $config );
 
 if ( $owa->isEndpointEnabled( basename( __FILE__ ) ) ) {
 
-    // An admin with no user_id. A login name here would reach nonces,
-    // named-user logging and anything stored per user.
+    // An admin with no user_id. A login name here would reach nonces
+    // and anything stored per user.
     $owa->setCurrentUser('admin');
     // run controller or view and echo page content
     $s = \OWA\Core\CoreAPI::serviceSingleton();

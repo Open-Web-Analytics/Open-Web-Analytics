@@ -9,34 +9,32 @@
  *
  * What this server does. One server doing everything is the default, and
  * needs nothing here. To split an install across servers, give each one a
- * role; they share the database and, between collector and worker, a queue.
+ * role; they share the database and, between collector and full, a queue.
+ * An install has exactly one full server.
  *
  *   full       tracking (log.php), the admin and report screens (index.php),
  *              the REST API (api/), the CLI, the installer; runs the scheduler.
- *   collector  log.php only, with no database. Every beacon is queued for a
- *              worker. Needs a queue other than the file queue:
+ *   collector  log.php only, with no database. Every beacon is queued for
+ *              the full server. Needs a queue other than the file queue:
  *
  *                define('OWA_SERVER_ROLE', 'collector');
  *                define('OWA_SQS_QUEUE_URL', 'https://sqs.us-east-1.amazonaws.com/123456789012/owa-tracker-ingest');
  *
- *              and no database settings or public URL. Credentials as in AWS
- *              SQS below. Run from its cron, to forward beacons the queue did
- *              not take:
+ *              and OWA_SECRET (below), but no database settings or public
+ *              URL. Credentials as in AWS SQS below. Run from its cron, to
+ *              forward beacons the queue did not take:
  *
  *                * * * * * cd /path/to/owa && php cli.php cmd=drain-tracker-ingest forward_only=1
  *
- *   worker     the CLI and the scheduler: drains the queue, builds the cubes,
- *              rotates partitions. The database settings, keys and public URL
- *              below; with collectors, the same OWA_SQS_QUEUE_URL. Its crontab
- *              runs cmd=schedule-run (see SCHEDULED JOBS).
- *   console    the admin and report screens. The database settings, keys and
- *              public URL.
  *   api        the REST API. The database settings, keys and public URL.
  *
- * A comma list combines roles: 'console,api'. A request the role does not serve
- * is answered with a 404 (a CLI command with a refusal), and a missing setting
- * the role needs stops every request with a line in the error log.
- * collector, console and api run only the CLI commands marked for them;
+ * The full server drains the queue: with collectors, it has the same
+ * OWA_SQS_QUEUE_URL.
+ *
+ * A comma list combines roles: 'collector,api'. A request the role does not
+ * serve is answered with a 404 (a CLI command with a refusal), and a missing
+ * setting the role needs stops every request with a line in the error log.
+ * collector and api run only the CLI commands marked for them;
  * cmd=server-check and cmd=instance-info run everywhere.
  *
  * Check a server with:
@@ -66,27 +64,36 @@ define('OWA_DB_PASSWORD', 'yourdbpasswordgoeshere'); // database user's password
  *
  * OWA_DB_SQL_MODE -- the session sql_mode.
  *
- * Defaults to STRICT_ALL_TABLES, under which the database REFUSES a value that
- * does not fit rather than silently trimming it. A silent trim is data you
- * never learn you lost, which is why refusing is the default.
- *
- * Set it empty to restore the older permissive behaviour:
+ * Defaults to STRICT_ALL_TABLES, under which the database refuses a value that
+ * does not fit instead of trimming it. Set it empty to trim instead:
  *
  *      define('OWA_DB_SQL_MODE', '');
  *
- * Character encoding is NOT set here. The connection negotiates the widest
- * encoding automatically, and each table's encoding belongs to the entity that
- * defines it -- see Entity::setCharacterEncoding().
+ * OWA_MYSQL_CLIENT_FLAGS -- the client flags the mysqli driver connects with,
+ * such as MYSQLI_CLIENT_SSL. Read only by the mysqli driver (OWA_DB_TYPE
+ * mysqli, or mysql where pdo_mysql is not present); pdo_mysql ignores it.
+ *
+ *      define('OWA_MYSQL_CLIENT_FLAGS', MYSQLI_CLIENT_SSL);
+ *
+ * Character encoding is not set here: the connection uses the widest encoding
+ * the server offers, and each table has its own (Entity::setCharacterEncoding()).
  */
 /**
  * AUTHENTICATION KEYS AND SALTS
  *
- * Change these to different unique phrases.
+ * Each must be a different random string of at least 32 characters. While one
+ * is empty, shorter or still the value below, a server with a database answers
+ * every web request, beacons included, with HTTP 503. The installer writes them; to replace
+ * all four:
+ *
+ *   php cli.php cmd=reset-secrets
  */
 define('OWA_NONCE_KEY', 'yournoncekeygoeshere');
 define('OWA_NONCE_SALT', 'yournoncesaltgoeshere');
 define('OWA_AUTH_KEY', 'yourauthkeygoeshere');
 define('OWA_AUTH_SALT', 'yourauthsaltgoeshere');
+// Names this server's private files (its error log, its file queue). Generated once; cmd=reset-secrets never changes it.
+define('OWA_SECRET', 'yoursecretgoeshere');
 
 /**
  * PUBLIC URL
@@ -111,9 +118,12 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
  *                     Default: OWA_PUBLIC_URL followed by public/.
  *
  * Tracking tags and bundles send beacons to OWA_TRACKING_URL and load the
- * tracker from OWA_ASSETS_URL; changing either republishes the bundles
- * (cmd=publish-trackers, or the scheduler). Set them on the servers that build
- * pages and bundles (full, console, worker); a collector needs neither.
+ * tracker from OWA_ASSETS_URL. After changing either, republish the bundles:
+ *
+ *   php cli.php cmd=publish-trackers
+ *
+ * Set them on the servers that build pages and bundles (full); a collector
+ * needs neither.
  *
  * A CDN, best first:
  *
@@ -194,8 +204,9 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
  * runs the scheduler. Off by default; a collector always queues. OWA_QUEUE_EVENTS,
  * the 1.x name, is still read while this is not set.
  *
- * The queue is the file queue under owa-data/logs/ unless a queue module's
- * constant is set: OWA_SQS_QUEUE_URL makes it AWS SQS. Set one at most.
+ * The queue is the file queue, in owa-data/queue/ with its inbox in
+ * owa-data/logs/incoming-tracking-events/, unless a queue module's constant is
+ * set: OWA_SQS_QUEUE_URL makes it AWS SQS. Set one at most.
  */
 
 //define('OWA_QUEUE_TRACKING_EVENTS', true);
@@ -223,15 +234,12 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
 /**
  * SCHEDULED JOBS
  *
- * OWA runs its periodic maintenance from a SINGLE cron entry, on each server
- * whose role is full or worker:
+ * OWA runs its periodic maintenance from a SINGLE cron entry, on the full
+ * server:
  *
  *   * * * * * cd /path/to/owa && php cli.php cmd=schedule-run
  *
- * Every minute, because that line is not the schedule -- it is the finest
- * resolution the schedules below can use. Each job decides for itself how often
- * it actually runs. A boot costs about 66ms, so a day of ticks is roughly 95
- * seconds of CPU.
+ * Each job runs on its own schedule; a schedule can be no finer than a minute.
  *
  * These jobs ship (schedule-status lists them, with their schedules):
  *
@@ -269,9 +277,10 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
  *
  * Schedules are standard five-field cron expressions, or the usual @hourly,
  * @daily, @weekly, @monthly and @yearly shorthands, or 'off'. They are read in
- * this installation's configured timezone. An entry that cannot be read disables
- * THAT job and nothing else -- it is never given a default, because running
- * something on a cadence nobody chose is worse than not running it.
+ * this installation's configured timezone. A schedule that cannot be parsed
+ * stops that job; it is not given a default. Any other entry that cannot be
+ * used is skipped with a notice: a shipped job keeps running as shipped, and a
+ * new job is not added.
  *
  * Check what is registered, and why anything is not running, with:
  *
@@ -304,33 +313,21 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
 /**
  * REPORTING TIMEZONE
  *
- * The timezone statistics are bucketed into calendar days with. Defaults to
- * America/Los_Angeles if you set nothing, which is unlikely to be what you want.
+ * The timezone each event's calendar day is worked out in. Default:
+ * America/Los_Angeles.
  *
  *      define('OWA_TIMEZONE', 'Europe/London');
  *
- * SET THIS BEFORE YOU COLLECT DATA. The choice is not retroactive: each request
- * is filed under a calendar day at the moment it is recorded, using the timezone
- * in force then, and that day is written into the row. Changing it later applies
- * only to new traffic -- existing data keeps the boundaries it was recorded
- * with, and reports spanning the change will mix the two. Depending on how far
- * apart the zones are, a day boundary can move by up to 21 hours.
+ * Set it before you collect data. A change is not retroactive: each event keeps
+ * the day it was recorded under, so reports spanning the change mix the two.
  *
- * IF YOU SET THIS, IT WINS. The admin UI can also set the timezone (Settings ->
- * Server configuration -> General), but a constant defined here overrides whatever is stored in the
- * database, for as long as it stays defined. Comment it out again and the stored
- * value takes over.
+ * Settings -> Server configuration -> General also sets the timezone. A constant
+ * defined here overrides the stored value while it stays defined, as every
+ * constant in this file does: undefined, OWA uses the stored value, then the
+ * built-in default. A settings screen says when a constant overrides a field.
  *
- * That is true of every constant in this file: define it and it is authoritative;
- * leave it undefined and OWA uses the database value, then the built-in default.
- * The options form will tell you when a setting you are changing is being
- * overridden from here.
- *
- * Use any identifier from https://www.php.net/manual/en/timezones.php. An
- * unrecognised value is ignored rather than applied, because a timezone that
- * silently failed to take effect would file every subsequent request under the
- * wrong day. Note the UI's picker is organised by country and so does not offer
- * UTC -- this constant does.
+ * Use any identifier from https://www.php.net/manual/en/timezones.php, UTC
+ * included. An unrecognised value is ignored.
  */
 //define('OWA_TIMEZONE', 'Europe/London');
 
@@ -350,10 +347,8 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
  * on Settings -> Server configuration -> GeoIP; set here, the screen shows it
  * and cannot change it.
  *
- * The GeoLite2 City database OWA looks IP addresses up in is free, but MaxMind
- * closed anonymous downloads at the end of 2019, so fetching it is
- * authenticated. Create a key at maxmind.com -- the account and the key cost
- * nothing -- and set it here:
+ * Downloading the GeoLite2 database needs a licence key. Create one, free, at
+ * maxmind.com and set it here:
  *
  *      define('OWA_MAXMIND_LICENSE_KEY', 'your-key-here');
  *
@@ -364,9 +359,6 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
  * at once:
  *
  *      php cli.php cmd=geoip-update-db
- *
- * IP ranges move between countries and cities continuously, and a stale file
- * does not fail -- it answers, wrongly, and the reports look normal.
  */
 
 //define('OWA_MAXMIND_LICENSE_KEY', 'your-key-here');

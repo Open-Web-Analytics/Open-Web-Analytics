@@ -15,52 +15,73 @@ const path = require('path');
 /**
  * The reporting bundle's own URLs carry bare parameter names.
  *
- *   config.ns  'owa_'  -- the WIRE namespace, shared with the tracker.
  *   OWA's OWN admin/reporting URLs carry bare names: OWA owns the entire query
- *   string.
+ *   string. nsAll() prefixes with owa_, a constant, not a setting.
  */
 describe('the reporting bundle keeps the wire namespace out of its own URLs', () => {
 
     afterEach(() => {
-        OWA.setOption('ns', 'owa_');
+        delete OWA.config.ns;
     });
 
-    test('the wire namespace is still owa_, and there is no app namespace', () => {
-        expect(OWA.config.ns).toBe('owa_');
+    test('the prefix is owa_ whatever the config says, and there is no app namespace', () => {
+        expect('ns' in OWA.config).toBe(false);
+        OWA.setOption('ns', 'xy_');
+        expect(OWA.util.nsAll({ do: 'base.reportDashboard' })).toEqual({ owa_do: 'base.reportDashboard' });
         expect('app_ns' in OWA.config).toBe(false);
         expect(OWA.util.appNs).toBeUndefined();
     });
 
     /**
-     * Report URLs are built by the SERVER (PaginatedResultSet emits the result
-     * set's own self/next/previous links) and taken apart again here, so both
-     * ends have to agree on bare names.
+     * No URL carries a report query: a query is an object, posted as JSON
+     * (OWA.reportQuery). So no script puts a query's part on a URL, under
+     * either name, and none hardcodes the wire prefix.
      */
-    describe('the results explorer builds URLs with bare names', () => {
+    describe('no script puts a report query on a URL', () => {
 
-        const src = fs.readFileSync(
-            path.join(__dirname, '../../../modules/Base/src/reporting/owa.resultSetExplorer.js'),
-            'utf8'
-        );
+        const PARTS = ['metrics', 'dimensions', 'sort', 'segment', 'dimensionFilters', 'metricFilters'];
 
-        // Only unambiguous param contexts -- CSS class names in this file are
-        // owa_-prefixed too and are none of this test's business.
+        function sources(dir) {
+            return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+                const at = path.join(dir, e.name);
+                if (e.isDirectory()) {
+                    return e.name === 'dist' || e.name === 'node_modules' ? [] : sources(at);
+                }
+                return e.name.endsWith('.js') ? [at] : [];
+            });
+        }
+
+        const modules = path.join(__dirname, '../../../modules');
+        const files = fs.readdirSync(modules)
+            .map((m) => path.join(modules, m, 'src'))
+            .filter((d) => fs.existsSync(d))
+            .flatMap(sources);
+
+        const names = '(?:owa_)?(?:' + PARTS.join('|') + ')';
+        // A query part set on a URL's parameters, or written into a query string.
+        const ON_URL = new RegExp(
+            "searchParams\\.(?:set|append)\\(\\s*['\"]" + names + "['\"]"
+            + "|['\"][?&]" + names + "=", 'g');
         const HARDCODED = /searchParams\.(?:get|set|delete|has)\(\s*'owa_|'owa_do=|'&owa_/g;
 
-        test('the scan can actually fail', () => {
-            // Guard against the regex quietly matching nothing forever.
+        test('the scans can actually fail', () => {
+            expect("url.searchParams.set( 'dimensionFilters', x )").toMatch(ON_URL);
+            expect("url.searchParams.append('owa_metrics', x)").toMatch(ON_URL);
+            expect("'&sort=' + x").toMatch(ON_URL);
             expect("url.searchParams.set('owa_sort', x)").toMatch(HARDCODED);
-            expect(src.length).toBeGreaterThan(1000);
+            expect(files.length).toBeGreaterThan(10);
         });
 
-        test('no param name is hardcoded with the wire prefix', () => {
+        test.each(files.map((f) => [path.relative(modules, f), f]))('%s', (name, file) => {
+            const src = fs.readFileSync(file, 'utf8');
+
+            expect(src.match(ON_URL)).toBeNull();
+        });
+
+        test('the results explorer hardcodes no wire prefix', () => {
+            const src = fs.readFileSync(path.join(modules, 'Base/src/reporting/owa.resultSetExplorer.js'), 'utf8');
+
             expect(src.match(HARDCODED)).toBeNull();
-        });
-
-        test('the param names are bare', () => {
-            expect(src).toContain("url.searchParams.set('sort', ");
-            expect(src).toContain("url.searchParams.set('constraints', ");
-            expect(src).toContain("url.searchParams.get('dimensions')");
             expect(src).not.toContain('appNs');
         });
     });

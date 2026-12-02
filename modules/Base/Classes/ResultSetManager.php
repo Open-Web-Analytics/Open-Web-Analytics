@@ -13,8 +13,8 @@ namespace OWA\Module\Base\Classes;
  * @phpstan-import-type ResultRow from \OWA\Module\Base\Classes\PaginatedResultSet
  * @phpstan-import-type RelatedDimensions from \OWA\Module\Base\Classes\PaginatedResultSet
  * @phpstan-import-type RelatedMetrics from \OWA\Module\Base\Classes\PaginatedResultSet
- * @phpstan-type Constraint array{name: string, value: mixed, operator: string, key?: string}
- * @phpstan-type Segment array{metrics: array<string, Constraint>, dimensions: array<string, Constraint>}
+ * @phpstan-type Filter array{name: string, value: mixed, operator: string, key?: string}
+ * @phpstan-type Segment array{metrics: array<string, Filter>, dimensions: array<string, Filter>}
  * @phpstan-type Sort array{0: string, 1: string}
  */
 
@@ -28,15 +28,15 @@ class ResultSetManager extends \OWA\Core\Base {
     const DEFAULT_RESULTS_PER_PAGE = 25;
 
     /**
-     * The constraint a time period bounds the clock with (setTimePeriod()):
-     * unix seconds, start and end. Not a dimension; applyConstraint() reads
+     * The filter a time period bounds the clock with (setTimePeriod()):
+     * unix seconds, start and end. Not a dimension; applyFilter() reads
      * it against the cube's `ts`.
      */
     const TIME_BOUND = 'timestamp';
 
     /**
-     * The params of the caller, either a report or graph: constraints
-     * (name => Constraint), orderby (Sorts), offset, period (a TimePeriod)
+     * The params of the caller, either a report or graph: filters
+     * (name => Filter), orderby (Sorts), offset, period (a TimePeriod)
      *
      * @var array<string, mixed>
      */
@@ -68,11 +68,11 @@ class ResultSetManager extends \OWA\Core\Base {
     /** @var int|string|null rows per page */
     public $limit;
     /**
-     * The constraint operators, in the order a clause is tested against them,
+     * The filter operators, in the order a clause is tested against them,
      * and what each means. The first found in a clause is the one it means, so
      * a value may contain any operator that comes later.
      */
-    const CONSTRAINT_OPERATORS = [
+    const FILTER_OPERATORS = [
         '==' => 'is',
         '!=' => 'is not',
         '>=' => 'is at least',
@@ -85,8 +85,8 @@ class ResultSetManager extends \OWA\Core\Base {
         '!@' => 'does not contain',
     ];
 
-    /** @var list<string> The keys of CONSTRAINT_OPERATORS, set by the constructor. */
-    public $constraint_operators = [];
+    /** @var list<string> The keys of FILTER_OPERATORS, set by the constructor. */
+    public $filter_operators = [];
     /** @var \OWA\Module\Base\Classes\PaginatedResultSet */
     public $resultSet;
     /** @var list<string> the metrics asked for */
@@ -108,7 +108,7 @@ class ResultSetManager extends \OWA\Core\Base {
      * Errors that mean the REQUEST is malformed, as opposed to noise.
      *
      * Kept apart from $errors because entries there can be routine: an
-     * unknown sort column, a calculated metric as a constraint.
+     * unknown sort column, a calculated metric as a filter.
      *
      * So "any error" cannot gate the query; only these can.
      *
@@ -132,7 +132,7 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function __construct($db = '') {
 
-        $this->constraint_operators = array_keys( self::CONSTRAINT_OPERATORS );
+        $this->filter_operators = array_keys( self::FILTER_OPERATORS );
 
         if ($db) {
             $this->db = $db;
@@ -148,7 +148,8 @@ class ResultSetManager extends \OWA\Core\Base {
             'boolean'         => [$this, 'booleanFormatter'],
             'milliseconds'    => [$this, 'formatMilliseconds'],
             'datetime'        => [$this, 'formatDateTime'],
-            'currency'        => [$this, 'formatCurrency']
+            'currency'        => [$this, 'formatCurrency'],
+            'decimal'         => [$this, 'formatDecimal']
         ];
         
         $this->resultSet = new \OWA\Module\Base\Classes\PaginatedResultSet();
@@ -163,167 +164,384 @@ class ResultSetManager extends \OWA\Core\Base {
      * @param  string $operator
      * @return void
      */
-    public function setConstraint($name, $value, $operator = '') {
+    public function addFilter($name, $value, $operator = '') {
 
         if (empty($operator)) {
             $operator = '=';
         }
 
         if ( ! \OWA\Core\Lib::isEmpty( $value ) ) {
-            $this->params['constraints'][$name] = ['operator' => $operator, 'value' => $value, 'name' => $name];
+            $this->params['filters'][$name] = ['operator' => $operator, 'value' => $value, 'name' => $name];
         }
     }
 
     /**
-     * Apply a set of constraints a CALLER asked for.
+     * A query's parts as data, declared once. REST and Ajax take them as
+     * these parameters (Controller\Traits\ReportQuery::params()), and the
+     * setters -- setMetrics(), setDimensions(), setSort(), setSegment(),
+     * setFilters() -- check what they are given against the same
+     * declarations (Core\Params::problems()), so a query is refused for the
+     * same reasons, in the same words, however it arrives.
+     */
+    const QUERY_PARAMS = [
+        'metrics' => [
+            'type'        => 'names',
+            'kind'        => 'metric',
+            'value'       => '["<metric>", ...]',
+            'description' => 'The metrics.',
+        ],
+        'dimensions' => [
+            'type'        => 'names',
+            'kind'        => 'dimension',
+            'value'       => '["<dimension>", ...]',
+            'description' => 'The dimensions to break the metrics down by.',
+        ],
+        'sort' => [
+            'type'        => 'sorts',
+            'value'       => '[{"name": <name>, "descending": <true|false>}, ...]',
+            'description' => 'The sort order, by metrics and dimensions of the query; descending is false when left out.',
+        ],
+        'segment' => [
+            'type'        => 'filters',
+            'kind'        => 'dimension',
+            'value'       => '[{"dimension": <name>, "operator": <operator>, "value": <value>}, ...]',
+            'description' => 'A segment: the sessions or visitors to count, as dimension filters.',
+        ],
+    ] + self::FILTER_PARAMS;
+
+    /** The filters of QUERY_PARAMS. */
+    const FILTER_PARAMS = [
+        'dimensionFilters' => [
+            'type'        => 'filters',
+            'kind'        => 'dimension',
+            'value'       => '[{"dimension": <name>, "operator": <operator>, "value": <value>}, ...]',
+            'description' => 'Conditions on dimensions, all of which a row meets. operator is == when left out; empty and notEmpty take no value.',
+        ],
+        'metricFilters' => [
+            'type'        => 'filters',
+            'kind'        => 'metric',
+            'value'       => '[{"metric": <name>, "operator": <operator>, "value": <number>}, ...]',
+            'description' => 'Conditions on the metrics\' values for each row, all of which a row meets. operator is == when left out.',
+        ],
+    ];
+
+    /**
+     * $value as QUERY_PARAMS takes $field, a list, or null when it is
+     * refused, each reason a request error.
      *
-     * Unlike setConstraint(), an empty value here is an error rather than a
-     * no-op. setConstraint() drops empty values silently, which is right for the
-     * internal calls that pass an optional value -- but wrong for constraints
-     * that arrived on a request, because there "no value" means the value went
-     * missing, not that the caller wanted everything.
+     * @param  string $field
+     * @param  mixed  $value
+     * @return array<mixed>|null
+     */
+    private function takes( $field, $value ) {
+
+        $declared = [ $field => self::QUERY_PARAMS[ $field ] ];
+        $problems = \OWA\Core\Params::problems( $declared, [ $field => $value ] );
+
+        foreach ( $problems as $problem ) {
+
+            $this->addRequestError( $problem );
+        }
+
+        return $problems ? null : (array) $value;
+    }
+
+    /**
+     * The metrics, a list of names: [ 'sessions', 'pageViews' ].
      *
-     * Silently dropping them made a lost parameter indistinguishable from an
-     * unfiltered request: "source==" produced the full unfiltered total, and the
-     * Source Detail report showed the same visit count for every source with no
-     * error anywhere. Reported the same way an unknown sort column is.
-     *
-     * @param  list<array{name: string, value: mixed, operator: string}>|null $array as parseConstraintsString() makes them
+     * @param  mixed $metrics
      * @return void
      */
-    public function setConstraints($array) {
+    public function setMetrics( $metrics ) {
 
-        if (is_array($array)) {
+        $metrics = $this->takes( 'metrics', $metrics );
 
-            if ( ! isset($this->params['constraints']) ) {
-                $this->params['constraints'] = [];
+        if ( $metrics !== null ) {
+
+            $this->metrics = array_values( $metrics );
+            $this->query_params['metrics'] = $this->metrics;
+        }
+    }
+
+    /**
+     * The sort, a list of { name, descending }: [ [ 'name' => 'sessions',
+     * 'descending' => true ] ]. A name not among the query's metrics and
+     * dimensions is not sorted by.
+     *
+     * @param  mixed $sort
+     * @return void
+     */
+    public function setSort( $sort ) {
+
+        $sort = $this->takes( 'sort', $sort );
+
+        if ( $sort === null ) {
+
+            return;
+        }
+
+        // As the query is answered with it: descending only where it is.
+        $this->query_params['sort'] = array_map( static fn ( $item ) => [ 'name' => (string) $item['name'] ]
+            + ( self::descending( $item ) ? [ 'descending' => true ] : [] ), array_values( $sort ) );
+
+        $sorts = [];
+
+        foreach ( $sort as $item ) {
+
+            if ( $this->isSortValid( $item['name'] ) ) {
+
+                $sorts[] = [ $item['name'], self::descending( $item ) ? 'DESC' : 'ASC' ];
+            }
+        }
+
+        $this->setSorts( $sorts );
+    }
+
+    /**
+     * Whether a sort item is descending: true, or '1' as a form value gives it
+     * (QueryParts::sortProblems()).
+     *
+     * @param  array<string, mixed> $item
+     * @return bool
+     */
+    private static function descending( array $item ) {
+
+        return in_array( $item['descending'] ?? false, [ true, '1', 1 ], true );
+    }
+
+    /**
+     * Filter the query: dimension filters before the metrics are counted,
+     * metric filters on each row's counted values. Each is a list of parts
+     * (Classes\FilterParts), as REST takes them:
+     *
+     *   $rsm->setFilters(
+     *       [ [ 'dimension' => 'deviceType', 'value' => 'mobile' ] ],
+     *       [ [ 'metric' => 'pageViews', 'operator' => '>=', 'value' => 10 ] ] );
+     *
+     * A filter that is refused is a request error (getRequestErrors()), and
+     * the query is not run without it: a filter that went missing is not a
+     * request for everything.
+     *
+     * @param  mixed $dimensionFilters list of { dimension, operator, value }
+     * @param  mixed $metricFilters    list of { metric, operator, value }
+     * @return void
+     */
+    public function setFilters( $dimensionFilters, $metricFilters = [] ) {
+
+        $this->filter( $dimensionFilters, $metricFilters );
+    }
+
+    /**
+     * Check filters as setFilters() takes them and apply those taken.
+     *
+     * The shape is Core\Params' check of FILTER_PARAMS; the names, types and
+     * patterns are checked here. Nothing is applied when the shape is refused.
+     * The result set's query echoes them (PaginatedResultSet).
+     *
+     * @param  mixed $dimensionFilters
+     * @param  mixed $metricFilters
+     * @return void
+     */
+    private function filter( $dimensionFilters, $metricFilters ) {
+
+        $lists = [];
+
+        foreach ( [ 'dimensionFilters' => $dimensionFilters, 'metricFilters' => $metricFilters ] as $field => $parts ) {
+
+            if ( $parts === null || $parts === [] || $parts === '' ) {
+
+                continue;
             }
 
-            // How many times each name has come up in this list.
-            $seen = [];
+            $parts = $this->takes( $field, $parts );
 
-            foreach ($array as $constraint) {
+            if ( $parts === null ) {
 
-                if ( \OWA\Core\Lib::isEmpty( $constraint['value'] ) ) {
+                return;
+            }
 
-                    $this->addRequestError( sprintf(
-                        \OWA\Core\CoreAPI::t( 'The "%s" constraint was given no value. Refusing to run the '
-                        . 'query unconstrained -- a missing value is not a request for '
-                        . 'everything.' ),
-                        $constraint['name']
-                    ) );
+            $lists[ $field ] = $parts;
+        }
 
+        $filters = [];
+
+        foreach ( [ 'dimension' => $lists['dimensionFilters'] ?? [], 'metric' => $lists['metricFilters'] ?? [] ] as $kind => $parts ) {
+
+            foreach ( $parts as $part ) {
+
+                $name = (string) $part[ $kind ];
+
+                if ( $kind === 'dimension' && $this->isMetric( $name ) ) {
+
+                    $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t( '%s is a metric: filter it in metricFilters.' ), $name ) );
                     continue;
                 }
 
-                /*
-                 * A name that resolves to nothing is refused for the same
-                 * reason, and reported here rather than where the constraint is
-                 * applied: applyConstraint() runs once for the result set and
-                 * again for the aggregates, so the same misspelling would be
-                 * reported twice.
-                 *
-                 * Ignored, the query would run WITHOUT that filter and answer
-                 * with the unconstrained total -- the failure the check above
-                 * exists to stop, from a misspelled name rather than a lost
-                 * value.
-                 */
-                if ( ! $this->isDimension( $constraint['name'] )
-                     && ! $this->isMetric( $constraint['name'] ) ) {
+                if ( $kind === 'metric' && ! $this->isMetric( $name ) ) {
 
-                    $this->addRequestError( sprintf(
-                        \OWA\Core\CoreAPI::t( '"%s" is not a dimension or a metric, so it cannot be constrained '
-                        . 'on. Refusing to run the query unconstrained -- an unknown name '
-                        . 'is not a request for everything.' ),
-                        $constraint['name']
-                    ) );
-
+                    $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t( '%s is not a metric.' ), $name ) );
                     continue;
                 }
 
-                /*
-                 * A metric is tested on its aggregate (HAVING). "(not set)" is
-                 * an empty test, which only a dimension has, and a calculated
-                 * metric has no aggregate of its own. Refused here: at query
-                 * time the query would run without the filter.
-                 */
-                if ( $this->isMetric( $constraint['name'] ) ) {
+                $filters[] = self::filterOf( $part, $kind );
+            }
+        }
 
-                    if ( self::emptyTestFor( $constraint ) ) {
+        foreach ( $lists as $field => $parts ) {
 
-                        $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t( '%s is a metric; only a dimension can be %s.' ),
-                            $constraint['name'], self::NOT_SET_LABEL ) );
+            $this->query_params[ $field ] = array_merge( (array) ( $this->query_params[ $field ] ?? [] ), $parts );
+        }
 
-                        continue;
-                    }
+        $this->keepFilters( $filters );
+    }
 
-                    if ( $this->isCalculatedMetric( $constraint['name'] ) ) {
+    /**
+     * A part whose shape was taken as the name, operator and value a query
+     * applies: an empty test as `==` or `!=` with the value (not set)
+     * (emptyTestFor()).
+     *
+     * @param  array<string, mixed> $part
+     * @param  string               $kind dimension or metric
+     * @return array{name: string, operator: string, value: string}
+     */
+    private static function filterOf( array $part, $kind ) {
 
-                        $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
-                            '"%s" is calculated from other metrics, so it cannot be constrained on.' ), $constraint['name'] ) );
+        $name     = (string) $part[ $kind ];
+        $operator = (string) ( $part['operator'] ?? '==' );
 
-                        continue;
-                    }
+        if ( isset( FilterParts::EMPTY_TESTS[ $operator ] ) ) {
+
+            $test = FilterParts::EMPTY_TESTS[ $operator ];
+
+            return [ 'name' => $name, 'operator' => substr( $test, 0, 2 ), 'value' => substr( $test, 2 ) ];
+        }
+
+        return [ 'name' => $name, 'operator' => $operator, 'value' => (string) $part['value'] ];
+    }
+
+    /**
+     * Keep filters whose shape and kind were checked (filter()): refuse a
+     * name that is neither a dimension nor a metric, a calculated metric, an
+     * empty test of a Yes/No dimension, a value a Yes/No dimension does not
+     * take and a pattern that could run too long; keep a name given twice as
+     * two filters.
+     *
+     * @param  list<array{name: string, value: string, operator: string}> $array
+     * @return void
+     */
+    private function keepFilters( array $array ) {
+
+        if ( ! isset($this->params['filters']) ) {
+            $this->params['filters'] = [];
+        }
+
+        // How many times each name has come up in this list.
+        $seen = [];
+
+        foreach ($array as $filter) {
+
+            /*
+             * A name that resolves to nothing is refused, as a filter with
+             * no value is (FilterParts::problems()), and reported here
+             * rather than where the filter is applied: applyFilter()
+             * runs once for the result set and again for the aggregates, so
+             * the same misspelling would be reported twice.
+             *
+             * Ignored, the query would run WITHOUT that filter and answer
+             * with the unfiltered total.
+             */
+            if ( ! $this->isDimension( $filter['name'] )
+                 && ! $this->isMetric( $filter['name'] ) ) {
+
+                $this->addRequestError( sprintf(
+                    \OWA\Core\CoreAPI::t( '"%s" is not a dimension or a metric, so it cannot be filtered '
+                    . 'on. Refusing to run the query unfiltered -- an unknown name '
+                    . 'is not a request for everything.' ),
+                    $filter['name']
+                ) );
+
+                continue;
+            }
+
+            /*
+             * A metric is tested on its aggregate (HAVING), and a
+             * calculated metric has no aggregate of its own. Refused here:
+             * at query time the query would run without the filter. An
+             * empty test of a metric is refused with the shape
+             * (FilterParts::problems()).
+             */
+            if ( $this->isMetric( $filter['name'] ) && $this->isCalculatedMetric( $filter['name'] ) ) {
+
+                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
+                    '"%s" is calculated from other metrics, so it cannot be filtered on.' ), $filter['name'] ) );
+
+                continue;
+            }
+
+            // A Yes/No dimension takes Yes or No, with is or is not (booleanFilter()).
+            $entry = $this->isDimension( $filter['name'] ) ? ( $this->dimensionRegistry()->all()[ $filter['name'] ] ?? null ) : null;
+
+            if ( ( $entry['data_type'] ?? null ) === 'boolean' && self::emptyTestFor( $filter ) ) {
+
+                $this->addRequestError( sprintf( self::booleanEmptyTestRefusal(), $entry['label'] ?? $filter['name'], self::NOT_SET_LABEL ) );
+
+                continue;
+            }
+
+            if ( ( $entry['data_type'] ?? null ) === 'boolean' && ! self::emptyTestFor( $filter ) ) {
+
+                $flag = self::booleanFilter( $filter['operator'] ?? '', $filter['value'] );
+
+                if ( ! is_array( $flag ) ) {
+
+                    $this->addRequestError( sprintf( $flag, $entry['label'] ?? $filter['name'] ) );
+
+                    continue;
                 }
+            }
 
-                // A Yes/No dimension takes Yes or No, with is or is not (booleanConstraint()).
-                $entry = $this->isDimension( $constraint['name'] ) ? ( $this->dimensionRegistry()->all()[ $constraint['name'] ] ?? null ) : null;
+            if ( in_array( $filter['operator'] ?? '', [ '=~', '!~' ], true ) ) {
 
-                if ( ( $entry['data_type'] ?? null ) === 'boolean' && ! self::emptyTestFor( $constraint ) ) {
+                $problem = self::regexProblem( (string) $filter['value'] );
 
-                    $flag = self::booleanConstraint( $constraint['operator'] ?? '', $constraint['value'] );
+                if ( $problem !== null ) {
 
-                    if ( ! is_array( $flag ) ) {
+                    $this->addRequestError( sprintf(
+                        \OWA\Core\CoreAPI::t( 'The "%1$s" pattern was refused: %2$s' ), $filter['name'], $problem ) );
 
-                        $this->addRequestError( sprintf( $flag, $entry['label'] ?? $constraint['name'] ) );
-
-                        continue;
-                    }
+                    continue;
                 }
+            }
 
-                if ( in_array( $constraint['operator'] ?? '', [ '=~', '!~' ], true ) ) {
+            /*
+             * A name given twice in one request is two filters, and both
+             * apply: pagePath=@/blog,pagePath!@/blog/tag is the blog without
+             * its tag pages. Filters are kept by name, so the second
+             * replaced the first and the numbers came out wider than asked,
+             * with no error -- from filter pills, a saved report, or a
+             * widget's filter on a dimension its report also filters.
+             *
+             * The first keeps the name as its key, so getFilter() still
+             * finds it, and replaces one set earlier, as it always has.
+             */
+            $name = $filter['name'];
+            $seen[ $name ] = isset( $seen[ $name ] ) ? $seen[ $name ] + 1 : 0;
 
-                    $problem = self::regexProblem( (string) $constraint['value'] );
+            if ( $seen[ $name ] === 0 ) {
 
-                    if ( $problem !== null ) {
+                $this->addFilter( $name, $filter['value'], $filter['operator'] );
 
-                        $this->addRequestError( sprintf(
-                            \OWA\Core\CoreAPI::t( 'The "%1$s" pattern was refused: %2$s' ), $constraint['name'], $problem ) );
+            } else {
 
-                        continue;
-                    }
-                }
+                $key = $name . '#' . $seen[ $name ];
 
-                /*
-                 * A name given twice in one request is two filters, and both
-                 * apply: pagePath=@/blog,pagePath!@/blog/tag is the blog without
-                 * its tag pages. Constraints are kept by name, so the second
-                 * replaced the first and the numbers came out wider than asked,
-                 * with no error -- from filter pills, a saved report, or a
-                 * widget's filter on a dimension its report also filters.
-                 *
-                 * The first keeps the name as its key, so getConstraint() still
-                 * finds it, and replaces one set earlier, as it always has.
-                 */
-                $name = $constraint['name'];
-                $seen[ $name ] = isset( $seen[ $name ] ) ? $seen[ $name ] + 1 : 0;
-
-                if ( $seen[ $name ] === 0 ) {
-
-                    $this->setConstraint( $name, $constraint['value'], $constraint['operator'] );
-
-                } else {
-
-                    $key = $name . '#' . $seen[ $name ];
-
-                    // 'key' keeps it apart in the query too (Db::where()).
-                    $this->params['constraints'][ $key ] = [
-                        'operator' => $constraint['operator'] ?: '=',
-                        'value'    => $constraint['value'],
-                        'name'     => $name,
-                        'key'      => $key,
-                    ];
-                }
+                // 'key' keeps it apart in the query too (Db::where()).
+                $this->params['filters'][ $key ] = [
+                    'operator' => $filter['operator'] ?: '=',
+                    'value'    => $filter['value'],
+                    'name'     => $name,
+                    'key'      => $key,
+                ];
             }
         }
     }
@@ -645,7 +863,7 @@ class ResultSetManager extends \OWA\Core\Base {
     /**
      * Narrow the query to one Profile of its Property.
      *
-     * A constraint, as any dimension filter is. Without a propertyId the
+     * A siteId filter, applied as any dimension filter is. Without a propertyId the
      * Profile also names the Property whose cube is read, and whose dimensions
      * the query may name (dimensionRegistry()).
      *
@@ -656,7 +874,7 @@ class ResultSetManager extends \OWA\Core\Base {
 
         //used for urls
         $this->query_params['siteId'] = $siteId;
-        $this->setConstraint('siteId', $siteId);
+        $this->addFilter('siteId', $siteId);
     }
 
     /**
@@ -678,11 +896,11 @@ class ResultSetManager extends \OWA\Core\Base {
      * Whose dimensions the names in this query are, before it is told which
      * Property and Profile it reads.
      *
-     * For a caller that validates names (setConstraints(), setSegment()) before
-     * it sets the Property and the siteId filter, as ReportsRest does. The
+     * For a caller that validates names (keepFilters(), setSegment()) before
+     * it sets the Property and the siteId filter, as ReportQueryRunner does. The
      * siteId filter is applied last on purpose: setSiteId() then replaces any
-     * siteId constraint the request itself carried. Setting the siteId first
-     * to get its Property's vocabulary would let that constraint win instead.
+     * siteId filter the request itself carried. Setting the siteId first
+     * to get its Property's vocabulary would let that filter win instead.
      * So the Property is named here for the vocabulary alone, and filters
      * nothing.
      *
@@ -712,18 +930,18 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * The Profile this query is narrowed to: the siteId constraint, which
+     * The Profile this query is narrowed to: the siteId filter, which
      * setSiteId() sets, else $params['siteId'].
      *
      * @return mixed|void nothing when neither is set
      */
     public function getSiteId() {
 
-        $constraint = $this->getConstraint( 'siteId' );
+        $filter = $this->getFilter( 'siteId' );
 
-        if ( is_array( $constraint ) && isset( $constraint['value'] ) ) {
+        if ( is_array( $filter ) && isset( $filter['value'] ) ) {
 
-            return $constraint['value'];
+            return $filter['value'];
         }
 
         if ( isset( $this->params['siteId'] ) ) {
@@ -733,112 +951,21 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * @param  string|null $string
-     * @return list<array{name: string, value: string, operator: string}>|void nothing for an empty string
+     * @return array<string, Filter> key => filter
      */
-    public function constraintsStringToArray($string) {
+    public function getFilters() {
 
-        if ($string) {
-            // add string to query params array for use in URLs.
-            $this->query_params['constraints'] = $string;
-
-            return $this->parseConstraintsString($string);
-        }
-    }
-    
-    /**
-     * Transforms a comma separated string of constraints into array
-     * The string format is used in REST API calls.
-     *
-     * @param  string|null $string
-     * @return list<array{name: string, value: string, operator: string}>
-     */
-    public function parseConstraintsString($string) {
-
-        $constraints = explode(',', (string) $string);
-        $constraint_array = [];
-
-        foreach($constraints as $constraint) {
-
-            // Nothing between two commas, or after the last, says nothing.
-            if ( trim( $constraint ) === '' ) {
-
-                continue;
-            }
-
-            $parsed = false;
-
-            foreach ($this->constraint_operators as $operator) {
-
-                if (strpos($constraint, $operator)) {
-
-                    // At the first operator: the value may hold one too.
-                    list ($name, $value) = explode($operator, $constraint, 2);
-                    // As written, less the escapes constraintValue() adds: stored
-                    // values are the text that was sent, so a filter on
-                    // "Tom &amp; Jerry" means those characters.
-                    $constraint_array[] = ['name' => $name, 'value' => self::readConstraintValue( $value ), 'operator' => $operator];
-                    $parsed = true;
-                    break;
-                }
-            }
-
-            // Refused, not dropped: dropped, the query ran without it.
-            if ( ! $parsed ) {
-
-                $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
-                    '"%s" is not a constraint: it needs a name, an operator and a value.' ), $constraint ) );
-            }
-        }
-
-        return $constraint_array;
-    }
-
-    /**
-     * A value as a constraints string holds it: each % as %25 and each comma
-     * as %2C, so a comma in a value does not end its clause. A link carries
-     * the string urlencoded as well: PHP's decoding of the query string
-     * removes that, and parseConstraintsString() these.
-     *
-     * @param  string $value
-     * @return string
-     */
-    public static function constraintValue( $value ) {
-
-        return str_replace( [ '%', ',' ], [ '%25', '%2C' ], (string) $value );
-    }
-
-    /**
-     * A constraint's value with constraintValue()'s escapes read back. Any
-     * other % is the value's own.
-     *
-     * @param  string $value
-     * @return string
-     */
-    public static function readConstraintValue( $value ) {
-
-        return (string) preg_replace_callback( '/%(25|2C)/i', static function ( $m ) {
-
-            return $m[1] === '25' ? '%' : ',';
-        }, (string) $value );
-    }
-
-    /**
-     * @return array<string, Constraint> key => constraint
-     */
-    public function getConstraints() {
-
-        return $this->params['constraints'];
+        return $this->params['filters'] ?? [];
     }
 
     /**
      * @param  string $key
-     * @return Constraint|void
+     * @return Filter|void
      */
-    public function getConstraint( $key ) {
+    public function getFilter( $key ) {
 
-        if ( isset( $this->params['constraints'][$key] ) ) {
-            return $this->params['constraints'][$key];
+        if ( isset( $this->params['filters'][$key] ) ) {
+            return $this->params['filters'][$key];
         }
     }
 
@@ -906,23 +1033,23 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * @param  array<string, Constraint>|'' $constraints '' for the query's own
+     * @param  array<string, Filter>|'' $filters '' for the query's own
      * @param  \OWA\Core\Db|''              $db          '' for this manager's
      * @param  \OWA\Core\Entity|''          $entity      '' for the base entity
      * @return void
      */
-    public function applyConstraints( $constraints = '', $db = '', $entity = '') {
+    public function applyFilters( $filters = '', $db = '', $entity = '') {
 
         if ( !$db ) {
             $db = $this->db;
         }
 
-        if ( ! $constraints ) {
-            $constraints = $this->getConstraints();
+        if ( ! $filters ) {
+            $filters = $this->getFilters();
         }
-        foreach ($constraints as $k => $constraint) {
+        foreach ($filters as $k => $filter) {
 
-            $this->applyConstraint($constraint, $db, $entity);
+            $this->applyFilter($filter, $db, $entity);
         }
 
         $this->applySharedMetricCondition( $db );
@@ -942,7 +1069,7 @@ class ResultSetManager extends \OWA\Core\Base {
          * clause too. Page Views by page path counts page_view rows; tested
          * only inside the count, every path with any event came back, the
          * ones nobody viewed at 0. In the WHERE clause they do not, and every
-         * count is what it was. Not a constraint: nobody asked for it, so a
+         * count is what it was. Not a filter: nobody asked for it, so a
          * report does not say it (internal, unlike the request's own).
          */
         $shared = $db === $this->db && ! $this->segment ? $this->sharedMetricCondition() : null;
@@ -980,11 +1107,11 @@ class ResultSetManager extends \OWA\Core\Base {
          */
         $read = (array) $this->metrics;
 
-        foreach ( (array) $this->getConstraints() as $constraint ) {
+        foreach ( (array) $this->getFilters() as $filter ) {
 
-            if ( isset( $constraint['name'] ) && $this->isMetric( $constraint['name'] ) ) {
+            if ( isset( $filter['name'] ) && $this->isMetric( $filter['name'] ) ) {
 
-                $read[] = $constraint['name'];
+                $read[] = $filter['name'];
             }
         }
 
@@ -1027,33 +1154,33 @@ class ResultSetManager extends \OWA\Core\Base {
     }
     
     /**
-     * Generate constraint clause using metrics and dimensions
+     * Generate filter clause using metrics and dimensions
      *
-     * @param  Constraint             $constraint
+     * @param  Filter             $filter
      * @param  \OWA\Core\Db|''        $db     the query it is applied to
      * @param  \OWA\Core\Entity|''    $entity '' for the base entity
      * @return void
      */
-    public function applyConstraint( $constraint, $db = '', $entity= '') {
+    public function applyFilter( $filter, $db = '', $entity= '') {
 
         if ( ! $entity ) {
             $entity = $this->baseEntity;
         }
 
-        // A constraint with NO VALUE is refused, not quietly ignored.
+        // A filter with NO VALUE is refused, not quietly ignored.
         //
-        // Db::where() skips a constraint whose value isEmpty(), so an empty one would
-        // mean "no filter": the query would run unconstrained and return the full total
+        // Db::where() skips a filter whose value isEmpty(), so an empty one would
+        // mean "no filter": the query would run unfiltered and return the full total
         // with no error anywhere, and a lost parameter would be indistinguishable from
         // a request for everything -- "source==" reaches here whenever owa_source goes
         // missing from the request.
         //
         // Refused the same way an unknown sort column is, so the caller sees an error
         // instead of plausible wrong numbers.
-        if ( \OWA\Core\Lib::isEmpty( $constraint['value'] ) ) {
+        if ( \OWA\Core\Lib::isEmpty( $filter['value'] ) ) {
 
             $this->addError( sprintf(
-                \OWA\Core\CoreAPI::t( 'The %s constraint has no value.' ), $constraint['name'] ) );
+                \OWA\Core\CoreAPI::t( 'The filter on %s has no value.' ), $filter['name'] ) );
 
             return;
         }
@@ -1062,12 +1189,12 @@ class ResultSetManager extends \OWA\Core\Base {
          * The period's clock bound, in seconds, on the cube's `ts`: the edge
          * stamp in microseconds. The end second is counted whole.
          */
-        if ( $constraint['name'] === self::TIME_BOUND && is_array( $constraint['value'] ) ) {
+        if ( $filter['name'] === self::TIME_BOUND && is_array( $filter['value'] ) ) {
 
             $db->where( $entity->getTableAlias() . '.ts', [
-                'start' => (int) $constraint['value']['start'] * 1000000,
-                'end'   => (int) $constraint['value']['end'] * 1000000 + 999999,
-            ], 'BETWEEN', $constraint['key'] ?? null );
+                'start' => (int) $filter['value']['start'] * 1000000,
+                'end'   => (int) $filter['value']['end'] * 1000000 + 999999,
+            ], 'BETWEEN', $filter['key'] ?? null );
 
             return;
         }
@@ -1080,61 +1207,105 @@ class ResultSetManager extends \OWA\Core\Base {
          * and `!=` loses the null tolerance a negation otherwise gets, which
          * would keep exactly the rows it is asked to drop.
          */
-        $unary = self::emptyTestFor( $constraint );
+        $unary = self::emptyTestFor( $filter );
 
-        if ( $unary && $this->isMetric( $constraint['name'] ) ) {
+        if ( $unary && $this->isMetric( $filter['name'] ) ) {
 
             $this->addError( sprintf( \OWA\Core\CoreAPI::t( '%s is a metric; only a dimension can be %s.' ),
-                $constraint['name'], self::NOT_SET_LABEL ) );
+                $filter['name'], self::NOT_SET_LABEL ) );
             return;
         }
 
         if ( $unary ) {
 
-            $constraint['operator'] = $unary;
+            $filter['operator'] = $unary;
         }
 
-        if ( $this->isDimension( $constraint['name'] ) ) {
+        if ( $this->isDimension( $filter['name'] ) ) {
 
-            $dim = $this->lookupDimension($constraint['name'], $entity);
+            $dim = $this->lookupDimension($filter['name'], $entity);
 
-            // A Yes/No dimension, filtered in the words its cells show; a request's is checked in setConstraints().
-            if ( ! $unary && ( $dim['data_type'] ?? null ) === 'boolean' ) {
+            $data_type = $dim['data_type'] ?? null;
 
-                $flag = self::booleanConstraint( $constraint['operator'], $constraint['value'] );
+            /*
+             * The empty test by type. A Yes/No dimension has no unset state to
+             * test (false is NULL), and a number column compared with '' casts
+             * it to 0, so there "(not set)" is NULL alone.
+             */
+            if ( $unary && $data_type === 'boolean' ) {
+
+                $this->addError( sprintf( self::booleanEmptyTestRefusal(), $dim['label'] ?? $filter['name'], self::NOT_SET_LABEL ) );
+                return;
+            }
+
+            if ( $unary && in_array( $data_type, self::NUMERIC_DIMENSION_TYPES, true ) ) {
+
+                $filter['operator'] = $unary === 'empty' ? 'null' : 'notnull';
+            }
+
+            if ( ! $unary && is_scalar( $filter['value'] ) && ! in_array( $filter['operator'], [ '=~', '!~' ], true ) ) {
+
+                // "(unknown)" is how the sentinel a build could not resolve is
+                // shown; in a joined dimension it is one part of the value.
+                $filter['value'] = str_replace( self::UNKNOWN_LABEL,
+                    \OWA\Module\Base\Classes\V2Event::UNRESOLVED, (string) $filter['value'] );
+
+                // A stored word, given as it is shown in the locale in use.
+                if ( ! empty( $dim['label_set'] ) ) {
+
+                    $filter['value'] = \OWA\Module\Base\Classes\StoredLabels::stored( $dim['label_set'], $filter['value'] );
+                }
+            }
+
+            // A date typed into a date-and-time dimension: the day's span of epoch seconds.
+            if ( ! $unary && $data_type === 'datetime' ) {
+
+                $day = self::daySpan( $filter['value'] );
+
+                if ( $day !== null ) {
+
+                    $this->applyDayFilter( $db, $dim['column'], $filter, $day );
+                    return;
+                }
+            }
+
+            // A Yes/No dimension, filtered in the words its cells show; a request's is checked in keepFilters().
+            if ( ! $unary && $data_type === 'boolean' ) {
+
+                $flag = self::booleanFilter( $filter['operator'], $filter['value'] );
 
                 if ( ! is_array( $flag ) ) {
 
-                    $this->addError( sprintf( $flag, $dim['label'] ?? $constraint['name'] ) );
+                    $this->addError( sprintf( $flag, $dim['label'] ?? $filter['name'] ) );
                     return;
                 }
 
-                [ $constraint['operator'], $constraint['value'] ] = $flag;
+                [ $filter['operator'], $filter['value'] ] = $flag;
             }
 
             $col = $dim['column'];
-            $constraint['name'] = $col;
+            $filter['name'] = $col;
 
-            $db->where($constraint['name'], $constraint['value'], $constraint['operator'], $constraint['key'] ?? null);
+            $db->where($filter['name'], $filter['value'], $filter['operator'], $filter['key'] ?? null);
         }
 
-        if ( $this->isMetric( $constraint['name'] ) ) {
+        if ( $this->isMetric( $filter['name'] ) ) {
 
             // get metric object
-            $m = $this->getMetricImplementation( $constraint['name'] );
+            $m = $this->getMetricImplementation( $filter['name'] );
             // if not calculated
             if ( ! $m->isCalculated() ) {
                 $col = $m->getSelectWithNoAlias();
-                $db->having($col, $constraint['value'], $constraint['operator'], $constraint['key'] ?? null);
+                $db->having($col, $filter['value'], $filter['operator'], $filter['key'] ?? null);
             } else {
 
-                $this->addError( \OWA\Core\CoreAPI::t( 'A calculated metric cannot be a constraint.' ) );
+                $this->addError( \OWA\Core\CoreAPI::t( 'A calculated metric cannot be filtered on.' ) );
             }
         }
     }
 
     /**
-     * A constraint on a boolean dimension as the column holds it: [operator,
+     * A filter on a boolean dimension as the column holds it: [operator,
      * value], or why it is refused, a sprintf() format for the dimension's label.
      *
      * The value is what its cells show: Yes or No (in the page's language and
@@ -1148,7 +1319,7 @@ class ResultSetManager extends \OWA\Core\Base {
      * @param  mixed  $value
      * @return array{0: string, 1: int}|string
      */
-    public static function booleanConstraint( $operator, $value ) {
+    public static function booleanFilter( $operator, $value ) {
 
         $v   = mb_strtolower( trim( (string) $value ) );
         $yes = in_array( $v, [ '1', 'true', 'yes', mb_strtolower( \OWA\Core\CoreAPI::t( 'Yes' ) ) ], true );
@@ -1168,21 +1339,21 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * The Db operator a constraint's empty test maps to, or '' if it is not one.
+     * The Db operator a filter's empty test maps to, or '' if it is not one.
      *
-     * @param array<string, mixed> $constraint name, value, operator
+     * @param array<string, mixed> $filter name, value, operator
      * @return string 'empty', 'notempty' or ''
      */
-    public static function emptyTestFor( array $constraint ) {
+    public static function emptyTestFor( array $filter ) {
 
-        // A BETWEEN constraint's value is array( 'start', 'end' ), never the label.
-        if ( ! isset( $constraint['value'] ) || ! is_scalar( $constraint['value'] )
-            || trim( (string) $constraint['value'] ) !== self::NOT_SET_LABEL ) {
+        // A BETWEEN filter's value is array( 'start', 'end' ), never the label.
+        if ( ! isset( $filter['value'] ) || ! is_scalar( $filter['value'] )
+            || trim( (string) $filter['value'] ) !== self::NOT_SET_LABEL ) {
 
             return '';
         }
 
-        switch ( isset( $constraint['operator'] ) ? $constraint['operator'] : '' ) {
+        switch ( isset( $filter['operator'] ) ? $filter['operator'] : '' ) {
 
             case '==':
                 return 'empty';
@@ -1194,34 +1365,109 @@ class ResultSetManager extends \OWA\Core\Base {
         return '';
     }
 
+    /** Dimension data types whose empty test is NULL alone: '' compares as 0. */
+    const NUMERIC_DIMENSION_TYPES = [ 'integer', 'decimal', 'datetime', 'yyyymmdd', 'yyyymm', 'yyyymmddhh', 'timestamp' ];
+
     /**
-     * @param  string $segment a constraints string, optionally after dynamic::
+     * Why a Yes/No dimension cannot take the empty test: a sprintf() format
+     * for the dimension's label and the (not set) label.
+     *
+     * @return string
+     */
+    public static function booleanEmptyTestRefusal() {
+
+        return \OWA\Core\CoreAPI::t( '%1$s is Yes or No, so it cannot be %2$s. Filter on Yes or No.' );
+    }
+
+    /**
+     * A yyyymmdd value as the day's first and last epoch second in the
+     * configured timezone, or null when it is not a date.
+     *
+     * Eight digits only: an epoch second of this century has ten, so a value
+     * of eight is a date.
+     *
+     * @param  mixed $value
+     * @return array{0: int, 1: int}|null
+     */
+    public static function daySpan( $value ) {
+
+        if ( ! is_scalar( $value ) || ! preg_match( '/^(\d{4})(\d{2})(\d{2})$/', trim( (string) $value ), $m )
+             || ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) ) {
+
+            return null;
+        }
+
+        $start = new \DateTimeImmutable( sprintf( '%s-%s-%s 00:00:00', $m[1], $m[2], $m[3] ),
+            new \DateTimeZone( date_default_timezone_get() ) );
+
+        return [ $start->getTimestamp(), $start->modify( '+1 day' )->getTimestamp() - 1 ];
+    }
+
+    /**
+     * A comparison with a day on a column of epoch seconds: is the day, before
+     * it, after it, and the inclusive forms.
+     *
+     * @param  \OWA\Core\Db $db
+     * @param  string $column
+     * @param  Filter $filter
+     * @param  array{0: int, 1: int} $day
+     * @return void
+     */
+    private function applyDayFilter( $db, $column, $filter, array $day ) {
+
+        [ $first, $last ] = $day;
+        $key = $filter['key'] ?? $column;
+
+        switch ( $filter['operator'] ) {
+
+            case '!=':
+                $db->whereSql( $key, sprintf( '( %1$s < ? OR %1$s > ? OR %1$s IS NULL )', $column ), [ $first, $last ] );
+                return;
+
+            case '<':
+                $db->where( $column, $first, '<', $key );
+                return;
+
+            case '<=':
+                $db->where( $column, $last, '<=', $key );
+                return;
+
+            case '>':
+                $db->where( $column, $last, '>', $key );
+                return;
+
+            case '>=':
+                $db->where( $column, $first, '>=', $key );
+                return;
+
+            default:
+                $db->where( $column, [ 'start' => $first, 'end' => $last ], 'BETWEEN', $key );
+        }
+    }
+
+    /**
+     * The segment: the sessions or visitors the query counts, as dimension
+     * filters (a list of parts, as setFilters() takes them).
+     *
+     * @param  mixed $segment
      * @return void
      */
     public function setSegment($segment) {
 
-        $this->query_params['segment'] = $segment;
+        $segment = $this->takes( 'segment', $segment );
 
-        /*
-         * A saved segment (id::) is not implemented. Refused: with no
-         * conditions read, the query would run over everybody.
-         */
-        if ( substr($segment, 0, 4) === 'id::') {
-
-            $this->addRequestError( \OWA\Core\CoreAPI::t( 'A saved segment (id::) is not supported. Send its conditions as dynamic::.' ) );
+        if ( $segment === null ) {
 
             return;
         }
 
-        if ( substr($segment, 0, 9) === 'dynamic::') {
+        $this->query_params['segment'] = $segment;
 
-            $segment = substr($segment, 9);
-        }
-
-        $parsed = $this->parseConstraintsString( $segment );
         $dimensions = [];
 
-        foreach ( $parsed as $item ) {
+        foreach ( $segment as $part ) {
+
+            $item = self::filterOf( $part, 'dimension' );
 
             if ( $this->isMetric( $item['name'] ) ) {
 
@@ -1229,10 +1475,10 @@ class ResultSetManager extends \OWA\Core\Base {
                 $this->addRequestError( sprintf( \OWA\Core\CoreAPI::t(
                     '"%s" is a metric; a segment can select only on dimensions.' ), $item['name'] ) );
 
-            } elseif ( in_array( $item['operator'] ?? '', [ '=~', '!~' ], true )
+            } elseif ( in_array( $item['operator'], [ '=~', '!~' ], true )
                     && ( $problem = self::regexProblem( (string) $item['value'] ) ) !== null ) {
 
-                // Run in the database as a filter's pattern is, so refused as one is (setConstraints()).
+                // Run in the database as a filter's pattern is, so refused as one is (keepFilters()).
                 $this->addRequestError( sprintf(
                     \OWA\Core\CoreAPI::t( 'The "%1$s" pattern was refused: %2$s' ), $item['name'], $problem ) );
 
@@ -1242,7 +1488,7 @@ class ResultSetManager extends \OWA\Core\Base {
             } else {
 
                 /*
-                 * Refused, as an unknown constraint name is (setConstraints()).
+                 * Refused, as an unknown filter name is (keepFilters()).
                  * Dropped, it took that condition out of the segment and the
                  * query answered for everybody the rest of it selects.
                  */
@@ -1286,7 +1532,7 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function loadBaseEntity() {
 
-        foreach ( array_unique( array_merge( $this->metrics, $this->getMetricNamesFromConstraints() ) ) as $metric_name ) {
+        foreach ( array_unique( array_merge( $this->metrics, $this->getMetricNamesFromFilters() ) ) as $metric_name ) {
 
             if ( ! $this->loadMetric( $metric_name ) ) {
 
@@ -1304,7 +1550,7 @@ class ResultSetManager extends \OWA\Core\Base {
         $entity = $this->entityFor( \OWA\Core\Module::FACT_ENTITY );
 
         $dimensions = array_merge( $this->getDimensionNamesFromSegment(), $this->dimensions,
-            $this->getDimensionsFromConstraints() );
+            $this->getDimensionsFromFilters() );
 
         foreach ( array_unique( $dimensions ) as $dimension ) {
 
@@ -1322,14 +1568,14 @@ class ResultSetManager extends \OWA\Core\Base {
     /**
      * @return list<string>
      */
-    public function getDimensionsFromConstraints() {
+    public function getDimensionsFromFilters() {
 
         $dims = [];
 
-        $constraints = $this->getConstraints();
-        if (!empty($constraints)) {
+        $filters = $this->getFilters();
+        if (!empty($filters)) {
 
-            foreach ($constraints as $carray) {
+            foreach ($filters as $carray) {
 
                 if ($this->isDimension( $carray['name'] ) ) {
                     $dims[] = $carray['name'];
@@ -1343,13 +1589,13 @@ class ResultSetManager extends \OWA\Core\Base {
     /**
      * @return list<string>
      */
-    public function getMetricNamesFromConstraints() {
+    public function getMetricNamesFromFilters() {
 
         $metrics = [];
-        foreach ($this->getConstraints() as $k => $constraint) {
+        foreach ($this->getFilters() as $k => $filter) {
 
-            if ( $this->isMetric( $constraint['name'] ) ) {
-                $metrics[] = $constraint['name'];
+            if ( $this->isMetric( $filter['name'] ) ) {
+                $metrics[] = $filter['name'];
             }
         }
 
@@ -1385,6 +1631,11 @@ class ResultSetManager extends \OWA\Core\Base {
                 }
 
             } else {
+
+                // A money metric's input is expressed in this Property's currency,
+                // resolved here, before any query is being built.
+                $property_id = $this->propertyIdForRequest();
+                $m->setPropertyId( $property_id, \OWA\Module\Base\Classes\Currency::ofProperty( $property_id ) );
 
                 $this->metricObjects[ $metric_name ] = $m;
             }
@@ -1487,7 +1738,7 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * @param  array<Sort>|null $array as sortStringToArray() makes them
+     * @param  array<Sort>|null $array [ name, ASC|DESC ] each, as setSort() makes them
      * @return void
      */
     public function setSorts($array) {
@@ -1571,51 +1822,6 @@ class ResultSetManager extends \OWA\Core\Base {
                 $this->db->orderBy($sort_col, $sort[1]);
             }
          }
-    }
-
-    /**
-     * @param  string|null $string
-     * @return array<string, Sort>|void nothing for an empty string
-     */
-    public function sortStringToArray($string) {
-
-        if ($string) {
-
-            // add string to query params array for use in URLs.
-            $this->query_params['sort'] = $string;
-
-            $sorts = explode(',', $string);
-
-            $sort_array = [];
-
-            foreach ($sorts as $sort) {
-
-                if (strpos($sort, '-')) {
-                    $column = substr($sort, 0, -1);
-                    $order = 'DESC';
-                } else {
-                    $column = $sort;
-                    $order = 'ASC';
-                }
-
-                $check = $this->isSortValid($column);
-
-                if ($check) {
-
-                    $col_name = $column;
-
-                    if ($col_name) {
-                        $sort_array[$sort][0] = $col_name;
-                        $sort_array[$sort][1] = $order;
-
-                    } else {
-                        $this->addError("$column is not a valid column to sort on");
-                    }
-                }
-            }
-
-            return $sort_array;
-        }
     }
 
     /**
@@ -1766,8 +1972,8 @@ class ResultSetManager extends \OWA\Core\Base {
         $start = $this->timePeriod->startDate->get($format);
         $end = $this->timePeriod->endDate->get($format);
       
-        // set time period constraint for query
-        $this->setConstraint($dimension_name, ['start' => $start, 'end' => $end], 'BETWEEN');
+        // set time period filter for query
+        $this->addFilter($dimension_name, ['start' => $start, 'end' => $end], 'BETWEEN');
 
         // A TIME bound also gets a closed DATE bound, derived here.
         //
@@ -1787,7 +1993,7 @@ class ResultSetManager extends \OWA\Core\Base {
         // and still prunes to those two partitions.
         if ( $dimension_name === self::TIME_BOUND && $start && $end ) {
 
-            $this->setConstraint(
+            $this->addFilter(
                 'date',
                 [ 'start' => date( 'Ymd', (int) $start ), 'end' => date( 'Ymd', (int) $end ) ],
                 'BETWEEN'
@@ -1798,7 +2004,7 @@ class ResultSetManager extends \OWA\Core\Base {
         // well, or it silently widens to the whole day.
         //
         // last_half_hour and last_hour are allowlisted periods that produced
-        // exactly the same constraint as `today` -- date BETWEEN D AND D, with no
+        // exactly the same filter as `today` -- date BETWEEN D AND D, with no
         // timestamp bound at all. The period knew it meant 22:15-22:45; the query
         // asked for all 1,440 minutes. Wrong answers, not merely slow ones, and
         // nothing reported it.
@@ -1829,7 +2035,7 @@ class ResultSetManager extends \OWA\Core\Base {
             // currently last_half_hour and last_hour.
             if ( ( $endTs - $startTs ) < 86400 && date( 'His', $startTs ) !== '000000' ) {
 
-                $this->setConstraint(
+                $this->addFilter(
                     self::TIME_BOUND,
                     [ 'start' => $startTs, 'end' => $endTs ],
                     'BETWEEN'
@@ -1878,14 +2084,19 @@ class ResultSetManager extends \OWA\Core\Base {
              */
             $type      = null;
             $data_type = null;
+            $precision = null;
+            $label_set = null;
 
             if (in_array($k, $this->dimensions)) {
                 $type = 'dimension';
                 $dim = $this->lookupDimension($k, $this->baseEntity);
                 $data_type = $dim['data_type'];
+                $label_set = $dim['label_set'] ?? null;
             } elseif (in_array($k, $this->metrics)){
                 $type = 'metric';
-                $data_type = $this->getMetric($k)->getDataType();
+                $metric = $this->getMetric($k);
+                $data_type = $metric->getDataType();
+                $precision = $metric->getPrecision();
             }
             else {
                 // can't throw exception here as the metrics are sometimes used to geenrate calculated metrics
@@ -1899,8 +2110,10 @@ class ResultSetManager extends \OWA\Core\Base {
                 'name'           => $k,
                 'value'       => $v,
                 'formatted_value' => $type === 'dimension'
-                                     ? $this->formatDimensionValue( $data_type, $v )
-                                     : $this->formatValue($data_type, $v),
+                                     ? ( $label_set !== null
+                                         ? \OWA\Module\Base\Classes\StoredLabels::shown( $label_set, $this->formatDimensionValue( $data_type, $v ) )
+                                         : $this->formatDimensionValue( $data_type, $v ) )
+                                     : $this->formatValue($data_type, $v, $precision),
                 'label' => $this->getLabel($k), 'data_type' => $data_type];
         }
 
@@ -1977,15 +2190,28 @@ class ResultSetManager extends \OWA\Core\Base {
                 self::UNKNOWN_LABEL, (string) $value );
         }
 
+        // A decimal dimension (a custom dimension's value) shows every place it
+        // was recorded with: the decimal formatter is a metric's, to its precision.
+        if ( $data_type === 'decimal' ) {
+
+            return $value;
+        }
+
         return $this->formatValue( $data_type, $value );
     }
 
     /**
      * @param  string|null $type a data type
      * @param  mixed       $value
+     * @param  int|null    $precision a decimal metric's places (Metric::getPrecision()); null for 2
      * @return mixed the formatter's answer; the value itself when the type has none
      */
-    public function formatValue($type, $value) {
+    public function formatValue($type, $value, $precision = null) {
+
+        if ( $type === 'decimal' ) {
+
+            return $this->formatDecimal( $value, $precision );
+        }
 
         if ($type !== null && array_key_exists($type, $this->formatters)) {
 
@@ -1993,6 +2219,24 @@ class ResultSetManager extends \OWA\Core\Base {
         }
 
         return $value;
+    }
+
+    /**
+     * A decimal in the locale in use, to the metric's places: 2.33 in English,
+     * 2,33 in German. NULL stays NULL, as numberFormatter() keeps it.
+     *
+     * @param  mixed    $value
+     * @param  int|null $precision decimal places; null for 2
+     * @return mixed
+     */
+    public function formatDecimal( $value, $precision = null ) {
+
+        if ( $value === null || $value === '' || ! is_numeric( $value ) ) {
+
+            return $value;
+        }
+
+        return \OWA\Core\Strings::formatNumber( $value, $precision === null ? 2 : (int) $precision );
     }
 
     /**
@@ -2230,42 +2474,27 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * @param  list<string>|null $array
+     * The dimensions, a list of names: [ 'pagePath' ].
+     *
+     * @param  mixed $array
      * @return void
      */
     public function setDimensions($array) {
 
-        if ($array) {
+        $array = $array === null || $array === [] ? null : $this->takes( 'dimensions', $array );
 
-            foreach($array as $name) {
+        if ( $array === null ) {
 
-                $this->setDimension($name);
-            }
+            return;
+        }
+
+        $this->query_params['dimensions'] = $array;
+
+        foreach ( $array as $name ) {
+
+            $this->setDimension( $name );
         }
     }
-
-    /**
-     * @param  string $string comma-separated
-     * @return list<string>
-     */
-    public function dimensionsStringToArray($string) {
-
-        // add string to query params array for use in URLs.
-        $this->query_params['dimensions'] = $string;
-        return explode(',', $string);
-    }
-
-    /**
-     * @param  string $string comma-separated
-     * @return list<string>
-     */
-    public function metricsStringToArray($string) {
-
-        // add string to query params array for use in URLs.
-        $this->query_params['metrics'] = $string;
-        return explode(',', $string);
-    }
-
 
     /**
      * Applies dimensional sql to dao object
@@ -2281,6 +2510,43 @@ class ResultSetManager extends \OWA\Core\Base {
             // add groupby
             $this->db->groupBy($dim['column']);
             $this->addLabel($dim['name'], $dim['label']);
+        }
+    }
+
+    /**
+     * Orders the rows by every dimension of the query, after the sorts it
+     * names, so each group has one place in the order. A page is then the
+     * same rows on every request: without it, a query with no sort, or one
+     * whose sort ties, comes back in whatever order the server groups it, and
+     * the next page can repeat rows of the last and skip others.
+     *
+     * @return void
+     */
+    public function applyTieBreak() {
+
+        $sorted = [];
+
+        foreach ( (array) ( $this->params['orderby'] ?? [] ) as $sort ) {
+
+            if ( isset( $sort[0] ) ) {
+
+                $sorted[ $sort[0] ] = true;
+            }
+        }
+
+        foreach ( $this->dimensions as $dimension_name ) {
+
+            if ( isset( $sorted[ $dimension_name ] ) ) {
+
+                continue;
+            }
+
+            $dim = $this->lookupDimension( $dimension_name, $this->baseEntity );
+
+            if ( ! empty( $dim['column'] ) ) {
+
+                $this->db->orderBy( $dim['column'], 'ASC' );
+            }
         }
     }
 
@@ -2370,7 +2636,7 @@ class ResultSetManager extends \OWA\Core\Base {
      * Sets a metric's column name into the all_columns map
      *
      * this is needed when combining metrics so that sort and
-     * constraint column names can be looked up fro ma single map.
+     * filter column names can be looked up fro ma single map.
      *
      * NEEDED???
      *
@@ -2438,13 +2704,13 @@ class ResultSetManager extends \OWA\Core\Base {
          * and the totals read only their rows (keptGroupsCondition()), so a
          * distinct count is distinct across them, not a sum of each group's.
          */
-        $metric_constraints = $this->dimensions ? $this->metricConstraints() : [];
+        $metric_filters = $this->dimensions ? $this->metricFilters() : [];
 
-        if ( $metric_constraints ) {
+        if ( $metric_filters ) {
 
-            foreach ( array_diff_key( (array) $this->getConstraints(), $metric_constraints ) as $constraint ) {
+            foreach ( array_diff_key( (array) $this->getFilters(), $metric_filters ) as $filter ) {
 
-                $this->applyConstraint( $constraint, $this->db );
+                $this->applyFilter( $filter, $this->db );
             }
 
             $this->applySharedMetricCondition( $this->db );
@@ -2459,7 +2725,7 @@ class ResultSetManager extends \OWA\Core\Base {
         } else {
 
             // generates where clause based on metrics and dimensions
-            $this->applyConstraints();
+            $this->applyFilters();
         }
         
         // generates select statement from metrics
@@ -2512,19 +2778,19 @@ class ResultSetManager extends \OWA\Core\Base {
     }
     
     /**
-     * The request's constraints on metrics, by their key.
+     * The request's filters on metrics, by their key.
      *
-     * @return array<string, Constraint>
+     * @return array<string, Filter>
      */
-    public function metricConstraints() {
+    public function metricFilters() {
 
         $out = [];
 
-        foreach ( (array) $this->getConstraints() as $key => $constraint ) {
+        foreach ( (array) $this->getFilters() as $key => $filter ) {
 
-            if ( isset( $constraint['name'] ) && $this->isMetric( $constraint['name'] ) ) {
+            if ( isset( $filter['name'] ) && $this->isMetric( $filter['name'] ) ) {
 
-                $out[ $key ] = $constraint;
+                $out[ $key ] = $filter;
             }
         }
 
@@ -2532,7 +2798,7 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
-     * The rows of the groups the metric constraints keep, as a WHERE test:
+     * The rows of the groups the metric filters keep, as a WHERE test:
      * array( SQL, bindings ), or null when there are no dimensions to group by.
      *
      * The row's key (groupKeySql()) IN the keys of the grid's own groups
@@ -2644,9 +2910,9 @@ class ResultSetManager extends \OWA\Core\Base {
         }
 
         // The grid's WHERE and HAVING, the HAVING now over its groups.
-        foreach ( (array) $this->getConstraints() as $constraint ) {
+        foreach ( (array) $this->getFilters() as $filter ) {
 
-            $this->applyConstraint( $constraint, $inner );
+            $this->applyFilter( $filter, $inner );
         }
 
         $shared = ! $this->segment ? $this->sharedMetricCondition() : null;
@@ -2723,7 +2989,7 @@ class ResultSetManager extends \OWA\Core\Base {
 
         if ( ! $this->resultSet->more ) {
 
-            $returned = (int) $this->resultSet->resultsReturned;
+            $returned = count( (array) $this->resultSet->resultsRows );
 
             // A page past the last row says nothing of where they end: counted.
             $this->resultSet->setTotalRows( $returned || ! $offset ? $offset + $returned : $this->countGroups(), false );
@@ -2866,9 +3132,11 @@ class ResultSetManager extends \OWA\Core\Base {
         // apply dimensional SQL
         $this->applyDimensions();
 
+        $this->applyTieBreak();
+
         $this->applyMetrics();
         
-        $this->applyConstraints();
+        $this->applyFilters();
 
         $this->applyGroupConditions( $this->db );
 
@@ -3037,22 +3305,10 @@ class ResultSetManager extends \OWA\Core\Base {
                 
                     $sorts = $this->params['orderby'];
                     
-                    // apply sort by
+                    // apply sort by; the result set says it in its query's sort
                     if ($sorts) {
-                        
+
                         $this->applySorts();
-                    
-                        foreach ($sorts as $sort) {
-                            $this->resultSet->sortColumn = $sort[0];
-                            
-                            if (isset($sort[1])){
-                                
-                                $this->resultSet->sortOrder = strtolower($sort[1]);
-                            } else {
-                                
-                                $this->resultSet->sortOrder = 'asc';
-                            }
-                        }
                     }
                 }
 
@@ -3138,21 +3394,21 @@ class ResultSetManager extends \OWA\Core\Base {
 
             if ( isset( $segment['dimensions'] ) ) {
 
-                $this->applyConstraints( $segment['dimensions'], $db, $segment_entity);
+                $this->applyFilters( $segment['dimensions'], $db, $segment_entity);
 
-                // apply siteId, startDate, and endDate constraints
-                $constraint_names = ['siteId', 'date'];
-                $constraints_apply = [];
-                foreach ( $constraint_names as $name ) {
+                // apply siteId, startDate, and endDate filters
+                $filter_names = ['siteId', 'date'];
+                $filters_apply = [];
+                foreach ( $filter_names as $name ) {
 
-                    $con = $this->getConstraint( $name );
+                    $con = $this->getFilter( $name );
                     if ( $con ) {
-                        $constraints_apply[$name] = $con;
+                        $filters_apply[$name] = $con;
                     }
                 }
 
-                if ( $constraints_apply ) {
-                    $this->applyConstraints( $constraints_apply, $db, $segment_entity);
+                if ( $filters_apply ) {
+                    $this->applyFilters( $filters_apply, $db, $segment_entity);
                 }
             }
 
@@ -3179,7 +3435,7 @@ class ResultSetManager extends \OWA\Core\Base {
                     $rs->getAggregateMetric( $cm->getSubtrahend() ) );
 
                 $rs->setAggregateMetric( $cm->getName(), $value, $cm->getLabel(),
-                    $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value ) );
+                    $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value, $cm->getPrecision() ) );
 
                 foreach ( $rs->getRowCount() > 0 ? $rs->resultsRows : [] as $k => $row ) {
 
@@ -3188,7 +3444,7 @@ class ResultSetManager extends \OWA\Core\Base {
                         $row[ $cm->getSubtrahend() ]['value'] ?? null );
 
                     $rs->appendRow( $k, 'metric', $cm->getName(), $v, $cm->getLabel(),
-                        $cm->getDataType(), $this->formatValue( $cm->getDataType(), $v ) );
+                        $cm->getDataType(), $this->formatValue( $cm->getDataType(), $v, $cm->getPrecision() ) );
                 }
 
                 continue;
@@ -3202,7 +3458,7 @@ class ResultSetManager extends \OWA\Core\Base {
                     $rs->getAggregateMetric( $cm->getDenominator() ) );
 
                 $rs->setAggregateMetric( $cm->getName(), $value, $cm->getLabel(),
-                    $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value ) );
+                    $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value, $cm->getPrecision() ) );
 
                 $this->appendRatioRows( $rs, $cm );
 
@@ -3249,7 +3505,7 @@ class ResultSetManager extends \OWA\Core\Base {
                 array_key_exists( $denominator, $row ) ? $row[ $denominator ]['value'] : null );
 
             $rs->appendRow( $k, 'metric', $cm->getName(), $value, $cm->getLabel(),
-                $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value ) );
+                $cm->getDataType(), $this->formatValue( $cm->getDataType(), $value, $cm->getPrecision() ) );
         }
     }
 
@@ -3272,6 +3528,7 @@ class ResultSetManager extends \OWA\Core\Base {
     /**
      * The dimensions a query can group by, by family, each with what the
      * choosers show: its description, its family's name and its value type.
+     * An internal dimension (the heatmap's) is queryable and not offered.
      *
      * @return RelatedDimensions
      */
@@ -3280,6 +3537,11 @@ class ResultSetManager extends \OWA\Core\Base {
         $dims = [];
 
         foreach ( $this->dimensionRegistry()->onEntity( \OWA\Core\Module::FACT_ENTITY ) as $ddim ) {
+
+            if ( ! empty( $ddim['internal'] ) ) {
+
+                continue;
+            }
 
             $dims[ $ddim['family'] ][] = [
                 'name'        => $ddim['name'],

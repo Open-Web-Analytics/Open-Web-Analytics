@@ -32,6 +32,12 @@ class TrackerIngest {
     const ENVELOPE_VERSION = 1;
 
     /**
+     * The type of cmd=server-check's test message. The drain deletes one
+     * (ingestMessage()), counted as discarded.
+     */
+    const CHECK_TYPE = 'owa-server-check';
+
+    /**
      * Attempts before a beacon goes to the dead-letter queue: the queue's
      * redrive limit (max_receives in its registration; maxReceiveCount on
      * SQS), and the attempt on which a failure is dead-lettered rather than
@@ -419,6 +425,13 @@ class TrackerIngest {
             return true;
         }
 
+        if ( ! self::applyAddressRules( $event ) ) {
+
+            \OWA\Core\CoreAPI::debug( 'Tracker ingest: the IP address is excluded for this Profile; event dropped.' );
+
+            return true;
+        }
+
         $processor = \OWA\Core\CoreAPI::getEventProcessor( $event );
 
         if ( ! $processor ) {
@@ -433,16 +446,77 @@ class TrackerIngest {
     }
 
     /**
+     * The Profile's excluded_ips and anonymize_ips, applied to a queued event's
+     * address: false when it is excluded; otherwise true, with the address
+     * masked when the Profile anonymizes, and removed when it cannot be.
+     *
+     * At the drain because a collector has no database to read a Profile's
+     * settings from: it queues the address it chose unchanged
+     * (TrackingEventHelpers::ipAddressDefault()). Exclusion first, since an
+     * exclusion names a full address; the masked one is tested too, as at the
+     * edge, so a list written with masked addresses matches. For a beacon the
+     * full server queued itself, both were applied at the edge already, and
+     * applying them again changes nothing.
+     *
+     * @param  Event $event
+     * @return bool
+     */
+    public static function applyAddressRules( $event ) {
+
+        $ip = $event->get( 'ip_address' );
+
+        if ( ! is_string( $ip ) || $ip === '' ) {
+
+            return true;
+        }
+
+        $site      = (string) $event->getSiteId();
+        $anonymize = (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'anonymize_ips', 'profile', $site );
+        $masked    = $anonymize ? \OWA\Core\Lib::anonymizeIp( $ip ) : null;
+
+        foreach ( array_unique( array_filter( [ $ip, (string) $masked ] ) ) as $address ) {
+
+            if ( \OWA\Core\CoreAPI::isIpAddressExcluded( $address, $site ) ) {
+
+                return false;
+            }
+        }
+
+        if ( $anonymize ) {
+
+            if ( $masked ) {
+
+                $event->set( 'ip_address', $masked );
+
+            } else {
+
+                $event->delete( 'ip_address' );
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Deal with one received message: ingest and ack it, release it to retry,
      * or dead-letter it. The queue itself moves a message past its receive
      * limit to the dead-letter queue before a consumer sees it -- the case of
      * a message that kills its consumer, which no code here survives.
      *
+     * A server-check test message (CHECK_TYPE) is deleted.
+     *
      * What an external consumer calls per message, with the same queue.
      *
-     * @return string ingested, released, dead
+     * @return string ingested, released, dead, discarded
      */
     public static function ingestMessage( \OWA\Core\IntakeQueue $queue, \OWA\Core\IntakeMessage $message ) {
+
+        if ( ( $message->envelope['type'] ?? null ) === self::CHECK_TYPE ) {
+
+            $queue->ack( $message );
+
+            return 'discarded';
+        }
 
         $event = $message->envelope !== null ? self::event( $message->envelope ) : null;
 
@@ -561,11 +635,11 @@ class TrackerIngest {
      * Receive and ingest until the intake is empty or the deadline passes.
      *
      * @param  int $deadline unix time
-     * @return array{ingested: int, released: int, dead: int} counts
+     * @return array{ingested: int, released: int, dead: int, discarded: int} counts; discarded counts server-check test messages
      */
     public static function drain( $deadline ) {
 
-        $counts = [ 'ingested' => 0, 'released' => 0, 'dead' => 0 ];
+        $counts = [ 'ingested' => 0, 'released' => 0, 'dead' => 0, 'discarded' => 0 ];
         $queue  = self::queue();
 
         // So queueError() afterwards speaks for this drain.

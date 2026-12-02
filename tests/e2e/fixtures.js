@@ -196,8 +196,8 @@ const FIXTURE = {
  * authenticated. Leaves the page on the post-login redirect (base.sites).
  *
  * FIELD NAMES ARE UN-NAMESPACED: OWA owns its own admin query string and has
- * nothing to collide with. The wire namespace ('ns', still 'owa_') names
- * cookies and tracker params. If the form's names ever gain a prefix, every
+ * nothing to collide with. The prefix owa_ is on cookie names and tracker
+ * params. If the form's names ever gain a prefix, every
  * selector in this suite goes stale at once, so the field is checked before it
  * is filled and says so rather than timing out forty times.
  *
@@ -335,7 +335,7 @@ async function openConfiguredReport(page, { reportId, period = 'last_thirty_days
     /*
      * Every parameter the definition DECLARES, supplied.
      *
-     * A report that enumerates a constraint is refused outright when the value
+     * A report that enumerates a filter is refused outright when the value
      * behind it is missing -- rendering a detail report's heading over
      * site-wide data is worse than an error. So a sweep that opens every report
      * has to arrive with each one's parameters, or it is opening the error view

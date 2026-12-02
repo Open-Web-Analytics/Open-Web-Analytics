@@ -165,8 +165,8 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_id        = preg_replace( '/[^A-Za-z0-9_]/', '_', $owa_prefix . (string) ( $owa_w['id'] ?? 'widget' ) );
     $owa_id        = preg_match( '/^[0-9]/', $owa_id ) ? 'w' . $owa_id : $owa_id;
     $owa_container = preg_replace( '/[^A-Za-z0-9_-]/', '_', $owa_prefix . (string) ( $owa_w['container'] ?? ( $owa_w['id'] ?? 'widget' ) ) );
-    // A widget's own query wins, so a widget CAN ask for different metrics --
-    // none does today, and the report-wide value is what a metric set replaces.
+    // A widget's own query metrics win; without them it shows the report-wide
+    // value, which is what a metric set replaces.
     /*
      * A TREND CARD NEVER INHERITS A METRIC SET.
      *
@@ -181,14 +181,10 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      */
     $owa_ownMetrics = ( $owa_w['type'] ?? '' ) === 'trend-card';
 
+    // The report's filters apply to every widget; one with filters of its own carries both already.
     $owa_query     = (array) ( $owa_w['query'] ?? [] ) + [
-        'metrics'     => $owa_ownMetrics ? '' : ( $owa_set['metrics'] ?? $view->metrics ),
-        'do'          => 'reports',
-        'module'      => 'base',
-        'version'     => 'v1',
-        'format'      => 'json',
-        'constraints' => $view->constraints,
-    ];
+        'metrics'     => $owa_ownMetrics ? [] : ( $owa_set['metrics'] ?? $view->metrics ),
+    ] + (array) $view->filters;
 
     /*
      * The metric a chart draws: the widget's own, or the metric set's.
@@ -217,7 +213,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      */
     if ( $owa_chartMetric === '' && $owa_ownMetrics ) {
 
-        $owa_chartMetric = trim( (string) strtok( (string) $owa_query['metrics'], ',' ) );
+        $owa_chartMetric = (string) ( ( (array) $owa_query['metrics'] )[0] ?? '' );
     }
 
     /*
@@ -236,8 +232,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
         $owa_query = \OWA\Core\ConfiguredReport::trendQuery( $owa_query, $view->period_obj ?? null );
     }
 
-    $owa_trendDims = array_values( array_filter( array_map( 'trim',
-        explode( ',', (string) ( $owa_query['dimensions'] ?? '' ) ) ) ) );
+    $owa_trendDims = array_values( (array) ( $owa_query['dimensions'] ?? [] ) );
 
     $owa_chartSeries = [ [
         'x' => $owa_trendDims[0] ?? 'date',
@@ -259,7 +254,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
          * A broken-out trend is one row per (date, value) pair, and the chart
          * sums those rows to draw its total and ranks them to pick its six
          * lines. Both are wrong if the result set was paginated -- and
-         * makeApiLink carries the report's state, so this query would otherwise
+         * reportQuery() carries the report's state, so this query would otherwise
          * inherit whatever page size the reader last used on a grid.
          *
          * A date-only trend never noticed: one row per day is inside any page
@@ -285,16 +280,15 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
          * silently wrong, because the sum still looks like a number.
          *
          * The x dimension is dropped and everything else travels: same metrics,
-         * same constraints, so the two are measuring the same thing.
+         * same filters, so the two are measuring the same thing.
          */
         $owa_breakdownQuery = $owa_query;
 
-        $owa_breakdownQuery['dimensions'] = $owa_breakdown;
+        $owa_breakdownQuery['dimensions'] = [ $owa_breakdown ];
 
         /*
          * Ordered by what the chart draws, descending, so the rows at the top
-         * of the grid are the lines at the top of the chart. `-` suffixed is
-         * how the reporting API spells descending; see the shipped grids.
+         * of the grid are the lines at the top of the chart.
          *
          * Falls back to the first metric when a trend names no chart metric --
          * a grid still has to be ordered by something, and the first metric is
@@ -302,9 +296,9 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
          */
         $owa_breakdownSort = $owa_chartMetric !== ''
             ? $owa_chartMetric
-            : trim( (string) strtok( (string) $owa_breakdownQuery['metrics'], ',' ) );
+            : (string) ( ( (array) $owa_breakdownQuery['metrics'] )[0] ?? '' );
 
-        $owa_breakdownQuery['sort'] = $owa_breakdownSort . '-';
+        $owa_breakdownQuery['sort'] = [ [ 'name' => $owa_breakdownSort, 'descending' => true ] ];
 
         // A page of rows, not the thousand the chart needs. The grid pages.
         $owa_breakdownQuery['resultsPerPage'] = (int) ( $owa_w['breakdownRows'] ?? 25 );
@@ -368,8 +362,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      */
     $owa_ownsTitle = ( $owa_w['type'] ?? '' ) === 'metric-boxes'
         && empty( $owa_w['showTitle'] )
-        && count( array_filter( array_map( 'trim',
-            explode( ',', (string) ( $owa_w['query']['metrics'] ?? '' ) ) ) ) ) <= 1;
+        && count( (array) ( $owa_w['query']['metrics'] ?? [] ) ) <= 1;
 
     $owa_showTitle = ! $owa_ownsTitle
         && ! empty( $owa_w['title'] )
@@ -460,13 +453,13 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
 <?php
     /*
      * The widget, as owa.reportWidgets.js builds it: an explorer published as
-     * `$owa_id` with its URL as `$owa_id`url, the options it is given and the
-     * commands it runs on its rows. In a multi-set report the tab loads it.
+     * `$owa_id` with its query as `$owa_id`query, the options it is given
+     * and the commands it runs on its rows. In a multi-set report the tab loads it.
      */
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, true ),
+        'query'     => $view->reportQuery( $owa_query, true ),
         'options'   => [ 'sparkline' => [ 'metric' => 'sessions' ] ],
         'queue'     => [],
         'load'      => ! $owa_multiSet,
@@ -528,7 +521,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
         $owa_desc['breakdown'] = [
             'name'      => $owa_id . 'Breakdown',
             'container' => $owa_id . '-breakdown',
-            'url'       => $view->makeApiLink( $owa_breakdownQuery, true ),
+            'query'     => $view->reportQuery( $owa_breakdownQuery, true ),
             'queue'     => [ [ 'refreshGrid' ] ],
         ];
     }
@@ -562,7 +555,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
      * Separate from `trend`, which also draws boxes but as part of a chart:
      * these stand alone and each one measures its OWN rows. `traffic` is the
      * case -- three boxes, same metric, one per medium -- which is why a
-     * widget can carry a constraint of its own.
+     * widget can carry a filter of its own.
      */
 ?>
         <div id="<?php $view->out( $owa_container ); ?>"></div>
@@ -571,7 +564,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, true ),
+        'query'     => $view->reportQuery( $owa_query, true ),
         'options'   => [],
         /*
          * The label sits inside the box; see $owa_ownsTitle above. Only a
@@ -614,10 +607,10 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, $owa_shareState ),
+        'query'     => $view->reportQuery( $owa_query, $owa_shareState ),
         'options'   => [ 'shareChart' => [
             'metric'    => (string) $owa_chartMetric,
-            'dimension' => (string) ( $owa_query['dimensions'] ?? '' ),
+            'dimension' => (string) ( ( (array) ( $owa_query['dimensions'] ?? [] ) )[0] ?? '' ),
         ] ],
         'queue'     => [ [ 'makeShareChart' ] ],
         'load'      => ! $owa_multiSet,
@@ -629,9 +622,9 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
         $owa_desc['options']['shareChart']['valueLabels'] = (object) $owa_w['valueLabels'];
     }
 
-    if ( ! empty( $owa_w['ownConstraints'] ) ) {
+    if ( ! empty( $owa_w['ownFilters'] ) ) {
 
-        $owa_desc['options']['shareChart']['ownConstraints'] = (string) $owa_w['ownConstraints'];
+        $owa_desc['options']['shareChart']['ownFilters'] = $owa_w['ownFilters'];
     }
 ?>
         <script type="application/json" data-ui="report-widget:config"><?php echo $view->scriptJson( $owa_desc ); ?></script>
@@ -741,7 +734,7 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
     $owa_desc = [
         'name'      => $owa_id,
         'container' => $owa_container,
-        'url'       => $view->makeApiLink( $owa_query, $owa_gridState ),
+        'query'     => $view->reportQuery( $owa_query, $owa_gridState ),
         'options'   => [],
         'queue'     => [ [ 'refreshGrid' ] ],
         'load'      => ! $owa_multiSet,
@@ -806,9 +799,9 @@ $owa_multiSet = ! $view->metrics && ! $owa_authored
         $owa_desc['options']['grid']['columnFormatters'] = (object) $owa_w['formatters'];
     }
 
-    if ( ! empty( $owa_w['ownConstraints'] ) ) {
+    if ( ! empty( $owa_w['ownFilters'] ) ) {
 
-        $owa_desc['options']['grid']['ownConstraints'] = (string) $owa_w['ownConstraints'];
+        $owa_desc['options']['grid']['ownFilters'] = $owa_w['ownFilters'];
     }
 
     /*

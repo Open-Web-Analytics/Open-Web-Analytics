@@ -11,7 +11,8 @@
  *   - anonymous -> 401. Proves the request reached OWA's auth layer rather than
  *                  dying earlier (a 404 or 500 here means the route did not
  *                  resolve at all, which is the failure mode being guarded).
- *   - authenticated (an application password) -> not 401, and not a 500. The status varies by route (a GET
+ *   - authenticated (an application password) -> not 401, and not a 500, but
+ *                  401 on an overlay's route, which takes its token alone. The status varies by route (a GET
  *                  lists, a POST without a body fails validation), so the
  *                  assertion is deliberately about the route RESOLVING and the
  *                  controller RUNNING, not about its business logic -- that is
@@ -79,68 +80,85 @@ test.describe('every registered REST route answers over HTTP @selfhost-only', ()
     });
 
     /**
-     * Every route registered by a module, as <module>/<version>/<name>, with the
-     * method it is registered for and the minimum params its controller needs to
-     * get past argument handling.
+     * The parameters a route needs to run its controller, keyed by
+     * "<METHOD> <module>/<version>/<route>"; {site} is the fixture's Profile.
+     * A route not named here is called with none: a POST without its required
+     * parameters answers 400, which still shows that it resolved and ran.
      */
-    function routes() {
-        return [
-            { route: 'base/v1/sites',      method: 'GET',    query: '' },
-            { route: 'base/v1/sites',      method: 'POST',   query: '' },
-            { route: 'base/v1/users',      method: 'GET',    query: '' },
-            { route: 'base/v1/users',      method: 'POST',   query: '' },
-            { route: 'base/v1/users',      method: 'DELETE', query: '' },
-            { route: 'base/v1/siteUsers',  method: 'POST',   query: '' },
-            { route: 'base/v1/reports',    method: 'GET',    query: 'owa_reportName=dashboard' },
-            // Domstream registers its route only when the module is active, and
-            // 'modules' defaults to ['base'] on a fresh install. Marked so the
-            // assertions below can require registration rather than assume it.
-            { route: 'domstream/v1/domstreams', method: 'GET', query: '', module: 'domstream' },
-        ];
+    const QUERIES = {
+        'GET base/overlay/clicks':           'owa_pagePath=%2F&owa_siteId={site}',
+        'GET domstream/overlay/recording':   'owa_siteId={site}&owa_recording_id=1',
+    };
+
+    /** A route reached at a path of its own: <route>/<child> is at <route>/<id>/<child>. */
+    const PATHS = {
+        'POST base/v2/profiles/users':   'base/v2/profiles/{site}/users',
+    };
+
+    /** The overlays' routes, which take the overlay's token alone, not an application password. */
+    const OVERLAY = ['GET base/overlay/clicks', 'GET domstream/overlay/recording'];
+
+    /**
+     * Every route the install registers, read from its registry when the test
+     * runs (rest_e2e_helper.php routes): a module's routes exist only while it
+     * is active, and another spec may switch one on or off.
+     *
+     * @return {{label: string, method: string, route: string, query: string}[]}
+     */
+    function registered() {
+        return helper('routes').routes.map((label) => {
+            const [method, route] = label.split(' ');
+            const query = (QUERIES[label] || '').replace('{site}', encodeURIComponent(creds.site_id));
+            const path  = (PATHS[label] || route).replace('{site}', encodeURIComponent(creds.site_id));
+
+            return { label, method, route: path, query };
+        });
     }
 
-    /** Modules active on this install, so route expectations match reality. */
-    function activeModules() {
-        return helper('modules').active;
-    }
+    test('the base routes are registered', () => {
+        const labels = registered().map((r) => r.label);
 
-    for (const r of routes()) {
+        for (const label of ['GET base/v1/sites', 'POST base/v1/sites', 'GET base/overlay/clicks', 'GET base/v2/profiles',
+            'POST base/v2/profiles/users', 'GET base/v2/users', 'POST base/v2/users', 'DELETE base/v2/users', 'POST base/v2/reports']) {
+            expect(labels).toContain(label);
+        }
+    });
 
-        const label = `${r.method} ${r.route}`;
+    test('every registered route rejects an anonymous request with 401', async ({ request }) => {
+        const root = installRoot(test.info().project.use.baseURL);
 
-        test(`${label} - rejects an anonymous request with 401`, async ({ request }) => {
-            test.skip(!!r.module && !activeModules().includes(r.module),
-                `the ${r.module} module is not active on this install, so its route is not registered`);
-
-            const root = installRoot(test.info().project.use.baseURL);
-            const res = await request.fetch(routeUrl(root, r.route, r.query), {
-                method: r.method,
-            });
+        for (const r of registered()) {
+            const res = await request.fetch(routeUrl(root, r.route, r.query), { method: r.method });
 
             // A 404 or 500 here would mean the route never resolved -- the class
             // is missing, or the registration does not match the URL.
-            expect(res.status(), `${label} did not reach the auth layer`).toBe(401);
-        });
+            expect(res.status(), `${r.label} did not reach the auth layer`).toBe(401);
+        }
+    });
 
-        test(`${label} - resolves and runs when authenticated`, async ({ request }) => {
-            test.skip(!!r.module && !activeModules().includes(r.module),
-                `the ${r.module} module is not active on this install, so its route is not registered`);
+    test('every registered route resolves and runs when authenticated', async ({ request }) => {
+        const root = installRoot(test.info().project.use.baseURL);
 
-            const root = installRoot(test.info().project.use.baseURL);
-            const url = routeUrl(root, r.route, r.query);
-            const res = await request.fetch(url, { method: r.method, headers: authed(creds) });
+        for (const r of registered()) {
+            const res = await request.fetch(routeUrl(root, r.route, r.query), { method: r.method, headers: authed(creds) });
 
-            expect(res.status(), `${label} rejected an authenticated request`).not.toBe(401);
+            if (OVERLAY.includes(r.label)) {
+                expect(res.status(), `${r.label} took an application password`).toBe(401);
+                continue;
+            }
+
+            expect(res.status(), `${r.label} rejected an authenticated request`).not.toBe(401);
 
             // A 500 means the controller could not be constructed or blew up --
             // exactly what a broken registration looks like from outside.
-            expect(res.status(), `${label} errored server-side`).toBeLessThan(500);
+            expect(res.status(), `${r.label} errored server-side`).toBeLessThan(500);
 
             // Whatever the outcome, it must be OWA's JSON API answering.
             const body = await res.text();
-            expect(body.length, `${label} returned an empty body`).toBeGreaterThan(0);
-        });
-    }
+            expect(body.length, `${r.label} returned an empty body`).toBeGreaterThan(0);
+            expect(() => JSON.parse(body), `${r.label} did not answer JSON`).not.toThrow();
+        }
+    });
 
     test('a legacy API key and signature are refused with what to use instead', async ({ request }) => {
         const root = installRoot(test.info().project.use.baseURL);

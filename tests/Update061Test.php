@@ -103,7 +103,7 @@ final class Update061Test extends TestCase
     {
         \OWA\Core\CoreAPI::dbSingleton()->query(
             'INSERT INTO owa_custom_report (id, name, user_id, report_type, definition) VALUES (?, ?, ?, ?, ?)',
-            [$id, $definition['title'], 'alice', 'report', json_encode($definition)]);
+            [$id, $definition['title'], 'owner', 'report', json_encode($definition)]);
     }
 
     private function row(string $id): array
@@ -131,7 +131,10 @@ final class Update061Test extends TestCase
         $this->assertSame('sessions', $definition['widgets'][0]['query']['metrics']);
         $this->assertSame('sessionSource', $definition['widgets'][0]['query']['dimensions']);
         $this->assertSame($original, $row['v1_definition']);
-        $this->assertSame('', \OWA\Module\Base\Classes\CustomReports::validate($definition), 'it renders');
+        // As it is drawn once Update109 and Update111 have run.
+        $parts = \OWA\Module\Base\Update\Update109::toParts($definition) ?? $definition;
+        $this->assertSame('', \OWA\Module\Base\Classes\CustomReports::validate(\OWA\Module\Base\Update\Update111::toNew(
+            $parts, static fn ($name) => \OWA\Module\Base\Classes\CustomReports::isMetric($name)) ?? $parts), 'it renders');
 
         $this->assertTrue($this->update->up());
         $this->assertSame($row['definition'], $this->row(self::REPORT)['definition'], 'idempotent');

@@ -136,7 +136,7 @@ final class GoalEventDefinitionPredicateTest extends TestCase
      * Dropping it would silently WIDEN the goal event: "purchase over 50 from
      * the pricing page" would become "from the pricing page" and report a
      * bigger number that looks entirely plausible. Silently discarded
-     * constraints have produced exactly that kind of wrong answer here before.
+     * conditions have produced exactly that kind of wrong answer here before.
      *
      * page_type is the case that exists in the field: a v1 document
      * classification with no column on the v2 row, which Update049 leaves in

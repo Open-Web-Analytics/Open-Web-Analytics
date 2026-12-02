@@ -123,14 +123,9 @@ class Error {
             return;
         }
 
-        // Output already began, so the status line is long gone; changing it
-        // now would emit a warning on top of the error being handled.
-        if ( headers_sent() ) {
-
-            return;
-        }
-
-        http_response_code( 500 );
+        // The request ends here: what the response holds is sent now, with a
+        // 500. Once output has begun, nothing is (Response::emit()).
+        \OWA\Core\Response::current()->setStatus( 500 )->emit();
     }
 
     /**

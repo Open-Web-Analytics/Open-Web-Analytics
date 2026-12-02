@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 /**
  * enableEcommerceReporting moves from the Profile to the Property, and down()
@@ -83,8 +84,9 @@ final class Update070Test extends TestCase
             $db->query('DELETE FROM owa_site WHERE site_id = ?', [$site]);
         }
 
-        $db->query(sprintf('DELETE FROM owa_property WHERE id IN (%d, %d, %d)',
-            self::PROPERTY, self::HELD_PROPERTY, self::OFF_PROPERTY));
+        foreach ([self::PROPERTY, self::HELD_PROPERTY, self::OFF_PROPERTY] as $property) {
+            owa_test_remove_property($property);
+        }
     }
 
     private function row(string $scope, string $id, string $value, string $name = 'enableEcommerceReporting'): void
@@ -164,7 +166,11 @@ final class Update070Test extends TestCase
         $this->assertSame($after, $this->rows());
     }
 
-    /** down() is the exact inverse, the Property rows up() wrote or created included. */
+    /**
+     * down() is the exact inverse, the Property rows up() wrote or created included.
+     *
+     * @covers-setting base.ecommerce_reporting_before_070
+     */
     public function testDownIsTheExactInverse(): void
     {
         $before = $this->rows();
@@ -185,6 +191,8 @@ final class Update070Test extends TestCase
      * An installation that ran up() before the record was kept: each Profile
      * answers, after down(), as its Property did after up(), since the code
      * before this reads the Profile's row first.
+     *
+     * @covers-setting base.ecommerce_reporting_before_070
      */
     public function testWithNoRecordDownGivesEachProfileItsPropertysValue(): void
     {

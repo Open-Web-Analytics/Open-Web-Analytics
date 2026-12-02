@@ -47,17 +47,17 @@ function stepRow(index = 0) {
                     data-description="A page was viewed." selected>page_view</option>
             <option value="click" data-label="click" data-group="built_in" data-group-label="Built-in events"
                     data-description="An element was clicked.">click</option>
-            <option value="newsletter_signup" data-label="newsletter_signup" data-group="yours" data-group-label="Your events"
+            <option value="newsletter_signup" data-label="newsletter_signup" data-group="yours" data-group-label="Custom events"
                     data-description="">newsletter_signup</option>
-            <option value="${CUSTOM_TRIGGER}" data-label="Another event of yours" data-group="yours" data-group-label="Your events"
-                    data-description="">Another event of yours</option>
+            <option value="${CUSTOM_TRIGGER}" data-label="Another custom event" data-group="yours" data-group-label="Custom events"
+                    data-description="">Another custom event</option>
         </select>
         <input class="owa_funnelStepCustomEvent" type="text" name="owa_stepCustomEvent[]" value="" hidden>
         <select class="owa_funnelStepMatch" name="owa_stepMatch[]">
             <option value="all" selected>all</option><option value="any">any</option>
         </select>
-        <ul class="constraintList owa_funnelConditions" data-owa-repeatable>
-            <li class="constraintRow owa_funnelCondition" data-saved-property="page_path">
+        <ul class="filterList owa_funnelConditions" data-owa-repeatable>
+            <li class="filterRow owa_funnelCondition" data-saved-property="page_path">
                 <select class="owa_funnelConditionProperty" name="owa_stepConditionProperty[${index}][]">
                     <option value="page_path" selected>Page path</option>
                 </select>
@@ -109,7 +109,7 @@ test('another event with no conditions is a step: it matches every one', () => {
     expect(isBlankStep(readStep(row))).toBe(false);
 });
 
-test('"another event of yours" is named by the field beside it', () => {
+test('"another custom event" is named by the field beside it', () => {
     const row = stepRow();
 
     row.querySelector('.owa_funnelStepEvent').value = CUSTOM_TRIGGER;
@@ -158,7 +158,7 @@ test('the condition rows offer the chosen event\'s properties, and follow it', (
     expect(offered()).toEqual(['page_path', 'element_id', 'cd_plan']);
     expect(property().value).toBe('page_path');
 
-    // The custom name field shows for "another event of yours" only.
+    // The custom name field shows for "another custom event" only.
     expect(row.querySelector('.owa_funnelStepCustomEvent').hidden).toBe(true);
     event.value = CUSTOM_TRIGGER;
     $(event).trigger('change');
@@ -202,7 +202,7 @@ test('a condition\'s property is picked in the field chooser, from the button af
     expect($('.owa_fieldChooser')).toHaveLength(0);
 });
 
-test('the event is picked in the field chooser: built-in events and yours, each described', () => {
+test('the event is picked in the field chooser: built-in events and custom events, each described', () => {
     const row = stepRow();
 
     bindStep(row);
@@ -217,7 +217,7 @@ test('the event is picked in the field chooser: built-in events and yours, each 
 
     $(button).trigger('click');
 
-    expect($('.owa_fieldGroup .owa_fieldLabel').map((i, e) => $(e).text()).get()).toEqual(['Built-in events', 'Your events']);
+    expect($('.owa_fieldGroup .owa_fieldLabel').map((i, e) => $(e).text()).get()).toEqual(['Built-in events', 'Custom events']);
 
     $('.owa_fieldGroup').first().trigger('click');
     $('.owa_fieldChooser .owa_fieldOption[data-name="click"]').trigger('mousemove');
@@ -232,7 +232,7 @@ test('the event is picked in the field chooser: built-in events and yours, each 
     // The conditions follow the event, as they do when the <select> changes.
     expect(Array.from(property(row).options).map((o) => o.value)).toContain('element_id');
 
-    // "Another event of yours" shows the name field.
+    // "Another custom event" shows the name field.
     $(button).trigger('click');
     $('.owa_fieldGroup').eq(1).trigger('click');
     $('.owa_fieldChooser .owa_fieldOption[data-name="' + CUSTOM_TRIGGER + '"]').trigger('click');
@@ -254,10 +254,10 @@ describe('a repeatable list\'s + and X', () => {
 
     function list() {
         document.body.insertAdjacentHTML('beforeend', `
-            <ul class="constraintList" id="repeat" data-owa-repeatable>
-                <li class="constraintRow"><input class="constraintValueField" value="a">
-                    <button type="button" class="constraintAddButton">+</button>
-                    <button type="button" class="constraintRemoveButton">X</button></li>
+            <ul class="filterList" id="repeat" data-owa-repeatable>
+                <li class="filterRow"><input class="filterValueField" value="a">
+                    <button type="button" class="filterAddButton">+</button>
+                    <button type="button" class="filterRemoveButton">X</button></li>
             </ul>`);
         return document.getElementById('repeat');
     }
@@ -273,25 +273,25 @@ describe('a repeatable list\'s + and X', () => {
         await new Promise((ready) => $(ready));
         const ul = list();
 
-        $(ul).find('.constraintAddButton').first().trigger('click');
-        expect(ul.querySelectorAll('.constraintRow')).toHaveLength(2);
-        expect(ul.querySelectorAll('.constraintRow')[1].querySelector('input').value).toBe('');
+        $(ul).find('.filterAddButton').first().trigger('click');
+        expect(ul.querySelectorAll('.filterRow')).toHaveLength(2);
+        expect(ul.querySelectorAll('.filterRow')[1].querySelector('input').value).toBe('');
 
-        $(ul).find('.constraintRemoveButton').last().trigger('click');
-        expect(ul.querySelectorAll('.constraintRow')).toHaveLength(1);
+        $(ul).find('.filterRemoveButton').last().trigger('click');
+        expect(ul.querySelectorAll('.filterRow')).toHaveLength(1);
     });
 
     test('a key that is not a click does nothing', async () => {
         await new Promise((ready) => $(ready));
         const ul = list();
-        const add = ul.querySelector('.constraintAddButton');
+        const add = ul.querySelector('.filterAddButton');
 
         for (const key of ['a', 'Tab', 'ArrowDown', 'Enter', ' ']) {
             $(add).trigger($.Event('keypress', { key, which: key === 'Enter' ? 13 : key.charCodeAt(0) }));
             $(add).trigger($.Event('keydown', { key }));
         }
 
-        expect(ul.querySelectorAll('.constraintRow')).toHaveLength(1);
+        expect(ul.querySelectorAll('.filterRow')).toHaveLength(1);
     });
 
     test.each([
@@ -300,8 +300,8 @@ describe('a repeatable list\'s + and X', () => {
     ])('%s draws them as buttons', (file) => {
         const src = fs.readFileSync(path.join(__dirname, '../..', file), 'utf8');
 
-        expect(src).toMatch(/<button type="button" class="constraintAddButton"/);
-        expect(src).toMatch(/<button type="button" class="constraintRemoveButton"/);
-        expect(src).not.toMatch(/<span class="constraint(Add|Remove)Button"/);
+        expect(src).toMatch(/<button type="button" class="filterAddButton"/);
+        expect(src).toMatch(/<button type="button" class="filterRemoveButton"/);
+        expect(src).not.toMatch(/<span class="filter(Add|Remove)Button"/);
     });
 });

@@ -30,17 +30,19 @@ $owa_errors = (array) $view->validation_errors;
 $owa_steps  = (array) $view->steps ?: [ (array) $view->blankStep ];
 
 // The errors each step row shows; the rest are shown under the steps.
-$owa_shownErrors = [ 'name' => true, 'constraints' => true ];
+$owa_shownErrors = [ 'name' => true, 'dimensionFilters' => true ];
 ?>
 
 <?php
 /*
  * An explicit action URL, not a hidden owa_action field: a report page does
  * not route the admin way, and posting so ran the save then rendered nothing.
+ * It carries the period, the comparison and the Property the reader came with
+ * (Controller::reportState()), which the save's redirect keeps.
  */
 ?>
 <form method="post" name="owa_visualization" class="owa_editor owa_funnelEditor" id="owa_funnelForm"
-      action="<?php echo $view->makeLink( [ 'do' => 'base.visualizationSave' ] );?>"
+      action="<?php echo $view->makeLink( [ 'do' => 'base.visualizationSave' ], \OWA\Core\Controller::reportState() );?>"
       data-not-carried-label="<?php $view->out( \OWA\Core\CoreAPI::t( '%s -- not carried by %s' ) );?>"
       data-not-carried-help="<?php $view->out( \OWA\Core\CoreAPI::t( 'A %s event does not carry this property.' ) );?>">
 
@@ -50,8 +52,8 @@ $owa_shownErrors = [ 'name' => true, 'constraints' => true ];
     <?php // The saved funnel opens on this Property, as a saved report does. ?>
     <input type="hidden" name="propertyId" value="<?php $view->out( $view->get( 'propertyId' ) );?>">
     <?php // The filter, written by the script from its pills. ?>
-    <input type="hidden" name="constraints" id="owa_funnelConstraints"
-           value="<?php $view->out( (string) $view->constraints );?>">
+    <input type="hidden" name="dimensionFilters" id="owa_funnelFilterParts"
+           value="<?php $view->out( (string) $view->dimensionFilters );?>">
 
     <div class="owa_editorHead">
         <div class="owa_editorName">
@@ -138,8 +140,8 @@ $owa_shownErrors = [ 'name' => true, 'constraints' => true ];
                 include( 'filter_pills.php' );
             ?>
             <p class="owa_builderHelp"><?php $view->out( \OWA\Core\CoreAPI::t( 'A filter applies to every step.' ) ); ?></p>
-            <?php if ( ! empty( $owa_errors['constraints'] ) ):?>
-            <p class="validation_error"><?php $view->out( $owa_errors['constraints'] );?></p>
+            <?php if ( ! empty( $owa_errors['dimensionFilters'] ) ):?>
+            <p class="validation_error"><?php $view->out( $owa_errors['dimensionFilters'] );?></p>
             <?php endif;?>
         </section>
 
@@ -165,7 +167,7 @@ $owa_shownErrors = [ 'name' => true, 'constraints' => true ];
 
 <?php if ( $owa_id ):?>
 <div class="owa_editorFoot">
-    <form method="post" action="<?php echo $view->makeLink( [ 'do' => 'base.customReportDelete' ] );?>">
+    <form method="post" action="<?php echo $view->makeLink( [ 'do' => 'base.customReportDelete' ], \OWA\Core\Controller::reportState() );?>">
         <?php echo $view->createNonceFormField( 'base.customReportDelete' );?>
         <input type="hidden" name="customReportId" value="<?php $view->out( $owa_id );?>">
         <?php // A roster with no Property has no navigation, so the Property goes along. ?>

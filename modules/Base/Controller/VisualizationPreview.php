@@ -11,9 +11,11 @@ namespace OWA\Module\Base\Controller;
  * caller's, so the query is too, run for as long as it is allowed
  * (ResultSetManager::QUERY_SECONDS).
  *
- *   steps          JSON: [{name, event, match, conditions: [{property, operator, value}]}],
- *                  the event already the one named, for "another event of yours"
- *   funnelFilter   the funnel's own filter, in the stored constraints format
+ * Posted as JSON:
+ *
+ *   steps             [{name, event, match, conditions: [{property, operator, value}]}],
+ *                     the event already the one named, for "another event of yours"
+ *   dimensionFilters  the funnel's own filter, a list of parts, as the builder saves it
  *
  * Answers {data: {scope, steps: [{name, reached}]}} or {error}.
  */
@@ -27,18 +29,18 @@ class VisualizationPreview extends VisualizationFunnel {
     }
 
     /**
-     * @return array{name: string, definition: array{steps: list<array<string, mixed>>, constraints: string}}
+     * @return array{name: string, definition: array{steps: list<array<string, mixed>>, dimensionFilters: mixed}}
      */
     protected function visualization() {
 
-        $posted = json_decode( (string) $this->getParam( 'steps' ), true );
+        $posted = $this->getParam( 'steps' );
         $posted = is_array( $posted ) ? array_slice( array_values( $posted ), 0, VisualizationSave::MAX_STEPS ) : [];
 
         return [
             'name'       => '',
             'definition' => [
                 'steps'       => VisualizationSave::stepsFromForm( array_values( array_filter( $posted, 'is_array' ) ) ),
-                'constraints' => (string) $this->getParam( 'funnelFilter' ),
+                'dimensionFilters' => $this->getParam( 'dimensionFilters' ) ?: [],
             ],
         ];
     }
@@ -56,9 +58,9 @@ class VisualizationPreview extends VisualizationFunnel {
             }
         }
 
-        $problem = \OWA\Module\Base\Classes\CustomReports::constraintsProblem(
-            (string) $this->getParam( 'funnelFilter' ), \OWA\Core\CoreAPI::t( 'The funnel' ),
-            (string) $this->getParam( 'propertyId' ) );
+        $problem = \OWA\Module\Base\Classes\CustomReports::filtersProblem(
+            [ 'dimensionFilters' => $this->getParam( 'dimensionFilters' ) ?: null ],
+            \OWA\Core\CoreAPI::t( 'The funnel' ), (string) $this->getParam( 'propertyId' ) );
 
         if ( $problem !== '' ) {
 

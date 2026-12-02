@@ -49,13 +49,26 @@ final class AppPasswordReviewTest extends RestControllerTestCase
 
     public function testAChangeAsksForAReviewAndRevokesNothing(): void
     {
-        $made = AppPasswords::create($this->user_id, 'Export script', 'read');
-        AppPasswords::create($this->user_id, 'Dashboard', 'read');
+        $made = AppPasswords::create($this->user_id, 'Export script');
+        AppPasswords::create($this->user_id, 'Dashboard');
 
-        $this->changePassword();
+        // A notice links over https only.
+        $was = \OWA\Core\CoreAPI::getSetting('base', 'public_url');
+        \OWA\Core\CoreAPI::setSetting('base', 'public_url', 'https://owa.example.test/');
+
+        try {
+            $this->changePassword();
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', 'public_url', $was);
+        }
 
         $this->assertNotNull(AppPasswords::verify($made['token']), 'still works');
         $this->assertSame(['Your password was changed. Review your 2 application passwords.'], $this->notices());
+
+        $notice = NotificationManager::undismissedFor($this->user_id)[0];
+        $this->assertStringContainsString('in Application passwords, under My preferences', (string) $notice['body'],
+            'The notice names a screen the menu does not have.');
+        $this->assertStringEndsWith('owa_do=base.myAppPasswords', (string) $notice['url']);
     }
 
     public function testAnAccountWithNoneIsNotAsked(): void

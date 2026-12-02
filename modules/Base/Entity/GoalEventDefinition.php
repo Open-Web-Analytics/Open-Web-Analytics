@@ -36,8 +36,8 @@ class GoalEventDefinition extends \OWA\Core\Entity {
      * this page", "contains", or anything numeric at all.
      *
      * Named rather than symbolic (== and =@ in the report builder's
-     * constraints) because these are stored and read back by a UI, where a name
-     * survives being looked at. The LABELS match the constraint builder's, so
+     * filters) because these are stored and read back by a UI, where a name
+     * survives being looked at. The LABELS match the filter builder's, so
      * the same comparison reads the same wherever it appears.
      */
     const MATCH_EXACT    = 'exact';
@@ -443,7 +443,7 @@ class GoalEventDefinition extends \OWA\Core\Entity {
 
         if ( in_array( strtolower( $name ), array_map( 'strtolower', $owas ), true ) ) {
 
-            return sprintf( \OWA\Core\CoreAPI::t( '%s is an event OWA collects.' ), $name );
+            return sprintf( \OWA\Core\CoreAPI::t( '%s is a built-in event.' ), $name );
         }
 
         return '';
@@ -500,9 +500,17 @@ class GoalEventDefinition extends \OWA\Core\Entity {
             return \OWA\Core\CoreAPI::t( 'An event name starts with a letter and has up to 40 letters, digits and underscores.' );
         }
 
+        // Refused at ingest (CoreAPI::isTrackingEventType()), so a goal on it would never be met.
+        $owas = \OWA\Core\CoreAPI::eventNameDifferingInCase( $trigger );
+
+        if ( $owas !== null ) {
+
+            return sprintf( \OWA\Core\CoreAPI::t( '%1$s differs from the built-in event %2$s only in case, and is not collected.' ), $trigger, $owas );
+        }
+
         if ( stripos( $trigger, 'owa_' ) === 0 ) {
 
-            return \OWA\Core\CoreAPI::t( 'The tracker does not send a site\'s own event under a name starting owa_.' );
+            return \OWA\Core\CoreAPI::t( 'The tracker does not send a custom event under a name starting owa_.' );
         }
 
         return '';
@@ -516,6 +524,26 @@ class GoalEventDefinition extends \OWA\Core\Entity {
     public function isActive() {
 
         return (bool) $this->get( 'is_active' );
+    }
+
+    /**
+     * The Property a stored goal event definition belongs to; null for no id
+     * or no such definition.
+     *
+     * @param  string $id
+     * @return string|null
+     */
+    public static function propertyIdOf( $id ) {
+
+        if ( (string) $id === '' ) {
+
+            return null;
+        }
+
+        $definition = \OWA\Core\CoreAPI::entityFactory( 'base.goal_event_definition' );
+        $definition->load( (string) $id );
+
+        return $definition->wasPersisted() ? (string) $definition->get( 'property_id' ) : null;
     }
 
     /**

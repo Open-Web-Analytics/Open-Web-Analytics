@@ -37,7 +37,7 @@ final class RedirectTargetTest extends TestCase
             'root relative'         => ['/owa/index.php'],
             'query only'            => ['?owa_do=base.reportDashboard'],
             // Login decodes its target once more, so a space can arrive.
-            'a decoded space'       => ['index.php?owa_do=base.report&owa_constraints=pagePath==/a b'],
+            'a decoded space'       => ['index.php?owa_do=base.report&owa_reportId=a b'],
         ];
     }
 
@@ -118,5 +118,14 @@ final class RedirectTargetTest extends TestCase
             $this->cgiHeaders('tests/fixtures/redirect_browser_probe.php',
                 ['PROBE_URL' => 'https://owa.example.test/owa/index.php?owa_do=base.reportDashboard']),
             'a target within the installation is kept');
+    }
+
+    /** A 302, sent once: no second status line. */
+    public function testRedirectBrowserAnswers302()
+    {
+        $headers = $this->cgiHeaders('tests/fixtures/redirect_browser_probe.php', ['PROBE_URL' => 'https://owa.example.test/owa/']);
+
+        $this->assertSame(1, preg_match_all('#^Status: #m', $headers), $headers);
+        $this->assertMatchesRegularExpression('#^Status: 302 Found\r?$#m', $headers);
     }
 }

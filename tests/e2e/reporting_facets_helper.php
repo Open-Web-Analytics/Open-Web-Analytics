@@ -17,7 +17,7 @@
  *   by source:  google 8, bing 2, facebook 1
  *   by medium:  organic 7, cpc 3, referral 1
  *
- * That matters. With equal counts, a query that ignored its constraint, or
+ * That matters. With equal counts, a query that ignored its filter, or
  * grouped by the wrong column, or returned the aggregate for every row, could
  * still produce the expected figure and pass. Here every wrong answer is a
  * number the fixture does not contain.
@@ -56,6 +56,7 @@ const DISTRIBUTION = [
 
 $owa_root = dirname(__DIR__, 2) . '/';
 require_once($owa_root . 'owa.php');
+require_once(dirname(__DIR__) . '/PropertyFixtures.php');
 new owa(['tracking_mode' => true, 'request_type' => 'tracking']);
 
 $connected_db = (string) \OWA\Core\CoreAPI::getSetting('base', 'db_name');
@@ -128,7 +129,7 @@ function provision(): array
     $pairs    = [];
 
     $rc = \OWA\Core\CoreAPI::requestContainerSingleton();
-    $ns = (string) \OWA\Core\CoreAPI::getSetting('base', 'ns');
+    $ns = \OWA\Core\CoreAPI::NS;
 
     foreach (DISTRIBUTION as $source => $mediums) {
 
@@ -226,7 +227,7 @@ function provision(): array
     return [
         'site_id'  => $site_id,
         'user_id'  => $user_id,
-        'token'    => (string) (\OWA\Module\Base\Classes\AppPasswords::create($user_id, 'e2e facets', \OWA\Module\Base\Classes\AppPasswords::SCOPE_READ)['token'] ?? ''),
+        'token'    => (string) (\OWA\Module\Base\Classes\AppPasswords::create($user_id, 'e2e facets')['token'] ?? ''),
         'yyyymmdd' => $yyyymmdd,
         'expected' => [
             'total_visits'      => $n,
@@ -365,10 +366,7 @@ function cleanup(): array
     $db->where('site_id', $site_id);
     $db->executeQuery();
 
-    $db = db();
-    $db->deleteFrom(\OWA\Core\CoreAPI::entityFactory('base.property')->getTableName());
-    $db->where('id', fixturePropertyId());
-    $db->executeQuery();
+    owa_test_remove_property(fixturePropertyId());
 
     $u = \OWA\Core\CoreAPI::entityFactory('base.user');
     \OWA\Module\Base\Classes\AppPasswords::revokeAllForUser(FIXTURE_TAG . '-analyst@owatest.example.com');

@@ -3,21 +3,28 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
+require_once __DIR__ . '/ReportWidgetRunner.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 
 /**
  * The Scroll Depth report answers "how far down do people read".
  *
- * A page view the visitor scrolled sends ONE scroll event, at the deepest
- * threshold reached, so counting scroll events grouped by scrollDepth reads as
- * "where each page view stopped", and the rows add up to the page views that
+ * A page view the visitor scrolled sends a scroll event at the deepest
+ * threshold reached, and another, deeper, when it is hidden, shown again and
+ * scrolled further. The cube marks the deepest of them (is_deepest_scroll), and
+ * the report counts only those, so grouped by scrollDepth it reads as "where
+ * each page view stopped", and the rows add up to the page views that
  * scrolled. This runs the report's OWN widget queries, read from
  * reports/scroll-depth.json, against a fixture cube: a hand-copied query could
  * pass while the report itself asked for something else.
  *
+ * EVERY PAGE VIEW THAT REACHED PAST 25 ALSO SENT AN EARLIER 25, unflagged, as
+ * a resumed page view does. Counted, they would put seven more at 25.
+ *
  * NO TWO LEVELS ALIKE, so a count landing on the wrong threshold, or a
- * constraint that let page views through, cannot pass by coincidence:
+ * filter that let page views through, cannot pass by coincidence:
  *
  *   /a  7 views   one to 90, two to 50, three to 25, one not at all
  *   /b  5 views   four to 75, one not at all
@@ -26,6 +33,9 @@ use OWA\Module\Base\Classes\Cube\Cubes;
  */
 final class ScrollDepthReportTest extends TestCase
 {
+
+    use ReportWidgetRunner;
+
     const SITE     = 'owa-scroll-depth-report-site';
     const PROPERTY = 7775000000000091;
 
@@ -50,7 +60,7 @@ final class ScrollDepthReportTest extends TestCase
         $property->setProperties( [
             'id'            => self::PROPERTY,
             'name'          => 'Scroll depth report fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain( self::PROPERTY ),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ] );
@@ -96,8 +106,8 @@ final class ScrollDepthReportTest extends TestCase
     }
 
     /**
-     * A page view per visitor, and one scroll event at the deepest threshold they
-     * reached -- which is what the tracker sends.
+     * A page view per visitor, and its deepest scroll event, flagged as a build
+     * flags it -- with the earlier, shallower one a resumed page view sends.
      */
     private static function seedRows(): void
     {
@@ -114,10 +124,15 @@ final class ScrollDepthReportTest extends TestCase
                 $session = self::SESSION + $who;
                 $who++;
 
-                $rows = [ [ 'page_view', null ] ];
+                $rows = [ [ 'page_view', null, 0 ] ];
+
+                // The shallower scroll a page view sent before it was hidden.
+                if ( $reached > 25 ) {
+                    $rows[] = [ 'scroll', 25, 0 ];
+                }
 
                 if ( $reached ) {
-                    $rows[] = [ 'scroll', $reached ];
+                    $rows[] = [ 'scroll', $reached, 1 ];
                 }
 
                 foreach ( $rows as $row ) {
@@ -135,6 +150,7 @@ final class ScrollDepthReportTest extends TestCase
                         'yyyymmdd'       => $day,
                         'page_path'      => $page,
                         'scroll_depth'   => $row[1],
+                        'is_deepest_scroll' => $row[2],
                     ] );
 
                     if ( ! $event->create() ) {
@@ -156,72 +172,18 @@ final class ScrollDepthReportTest extends TestCase
         $db->query( sprintf( "DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName(), $db->prepare( self::SITE ) ) );
 
-        $db->query( sprintf( 'DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName(), self::PROPERTY ) );
+        owa_test_remove_property( self::PROPERTY );
 
-        foreach ( [ '', '_rebuild', '_computed' ] as $suffix ) {
+        foreach ( [ '', '_rebuild', '_computed', '_lists' ] as $suffix ) {
             $db->query( sprintf( 'DROP TABLE IF EXISTS %s%s', Cubes::tableFor( self::PROPERTY ), $suffix ) );
         }
-    }
-
-    /** @return array the report definition, as shipped */
-    private function report(): array
-    {
-        $definition = json_decode( (string) file_get_contents(
-            \OWA\Core\Env::root() . '/modules/Base/reports/scroll-depth.json' ), true );
-
-        $this->assertIsArray( $definition, 'reports/scroll-depth.json did not parse' );
-
-        return $definition;
-    }
-
-    /** The named widget's query, run with the report's own constraints. */
-    private function runWidget( string $widgetId ): array
-    {
-        $report = $this->report();
-        $query  = null;
-
-        foreach ( $report['widgets'] as $widget ) {
-            if ( $widget['id'] === $widgetId ) {
-                $query = $widget['query'];
-            }
-        }
-
-        $this->assertNotNull( $query, "the report has no widget '$widgetId'" );
-
-        $constraints = [];
-
-        foreach ( (array) ( $report['settings']['constraints'] ?? [] ) as $c ) {
-            if ( isset( $c['value'] ) ) {
-                $constraints[] = $c['dimension'] . '==' . $c['value'];
-            }
-        }
-
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
-
-        $rsm->metrics = $rsm->metricsStringToArray( $query['metrics'] ?? $report['metrics'] );
-        $rsm->setDimensions( $rsm->dimensionsStringToArray( $query['dimensions'] ) );
-        $rsm->setConstraints( $rsm->parseConstraintsString( implode( ',', $constraints ) ) );
-        $rsm->setTimePeriod( 'date_range', date( 'Ymd' ), date( 'Ymd' ) );
-        $rsm->setSiteId( self::SITE );
-        $rsm->setLimit( 100 );
-
-        if ( ! empty( $query['sort'] ) ) {
-            $rsm->setSorts( $rsm->sortStringToArray( $query['sort'] ) );
-        }
-
-        $rs = $rsm->getResults();
-
-        $this->assertSame( [], (array) $rs->errors, "the '$widgetId' query did not resolve" );
-
-        return (array) $rs->resultsRows;
     }
 
     /**
      * Where page views stopped, site-wide, shallowest first.
      *
      * Twelve page views are in the fixture and none of them may reach this: the
-     * report is constrained to scroll events, and a page view counted here would
+     * report is filtered to scroll events, and a page view counted here would
      * inflate every level.
      */
     public function testDeepestPointReachedInThresholdOrder(): void
@@ -229,7 +191,7 @@ final class ScrollDepthReportTest extends TestCase
         $events = [];
         $users  = [];
 
-        foreach ( $this->runWidget( 'depth' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'depth', self::SITE ) as $row ) {
             $events[ (int) $row['scrollDepth']['value'] ] = (int) $row['eventCount']['value'];
             $users[ (int) $row['scrollDepth']['value'] ]  = (int) $row['scrolledUsers']['value'];
         }
@@ -249,7 +211,7 @@ final class ScrollDepthReportTest extends TestCase
     {
         $got = [];
 
-        foreach ( $this->runWidget( 'pages' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'pages', self::SITE ) as $row ) {
             $got[ $row['pagePath']['value'] ][ (int) $row['scrollDepth']['value'] ]
                 = (int) $row['eventCount']['value'];
         }
@@ -271,11 +233,11 @@ final class ScrollDepthReportTest extends TestCase
     {
         $total = 0;
 
-        foreach ( $this->runWidget( 'trend' ) as $row ) {
+        foreach ( $this->runWidget( 'scroll-depth', 'trend', self::SITE ) as $row ) {
             $total += (int) $row['eventCount']['value'];
         }
 
         $this->assertSame( 10, $total,
-            'ten scroll events in the fixture; twelve page views that must not be counted' );
+            'ten deepest scroll events in the fixture; seven shallower ones and twelve page views that must not be counted' );
     }
 }

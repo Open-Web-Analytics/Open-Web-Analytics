@@ -1,11 +1,9 @@
 name: CI
 on:
-  # v2 as well: a merge into it was tested only as a pull request, never as the
-  # branch it produced. v1, the 1.x maintenance branch, likewise -- a push
-  # reads the workflow of the branch pushed, so v1 needs this line in its own
-  # copy too when it is cut.
+  # A push reads the workflow of the branch pushed, so v1, the 1.x maintenance
+  # branch, names itself in its own copy.
   push:
-    branches: [ master, v2, v1 ]
+    branches: [ master ]
   pull_request:
 
 # CI reads the repository and writes nothing to it, so the token every step can
@@ -19,12 +17,11 @@ permissions:
 # commits that had already been replaced once queued everything else in the
 # repository behind them for over an hour.
 #
-# master and v1 are excluded from cancellation: their runs are the record of
-# what each released branch does, so they finish even if another merge lands
-# behind them.
+# master is excluded from cancellation: its runs are the record of what the
+# default branch does, so they finish even if another merge lands behind them.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/v1' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   test:
@@ -39,7 +36,7 @@ jobs:
         php: ['8.2', '8.3', '8.4', '8.5']
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
@@ -85,7 +82,7 @@ jobs:
           test ! -e owa-config.php
           php cli.php cmd=version-info --file=release.php
           test -z "$(php release.php)"
-          php -r '$s = file_get_contents("release.php"); $d = json_decode(substr($s, strlen("<?php exit; ?>\n")), true); exit(str_starts_with($s, "<?php exit; ?>\n") && isset($d["format"], $d["requirements"], $d["modules"]["base"], $d["updates"]) ? 0 : 1);'
+          php -r '$s = file_get_contents("release.php"); $d = json_decode(substr($s, strlen("<?php exit; ?>\n")), true); exit(str_starts_with($s, "<?php exit; ?>\n") && isset($d["format"], $d["upgrades_from"], $d["requirements"], $d["modules"]["base"], $d["updates"]) ? 0 : 1);'
 
       - name: Unit tests (PHPUnit)
         run: composer run-script test
@@ -113,10 +110,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -205,7 +202,7 @@ jobs:
       OWA_E2E_DB_TYPE: ${{ matrix.db_driver }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
@@ -301,7 +298,9 @@ jobs:
     # same bug: a value that means two things, only distinguishable against a
     # database that already has a history. This job makes one -- it installs,
     # rewinds the schema through the rollbacks, and upgrades it forward again
-    # with the real `cli.php cmd=core-update-schema`.
+    # with the real `cli.php cmd=core-update-schema`. A second pass rewinds
+    # again, creates the missing tables as cmd=core-install does, upgrades,
+    # and compares every table's definition and rows with the first pass.
     #
     # See tests/tools/upgrade_cycle.php for what is asserted and why.
     services:
@@ -328,7 +327,7 @@ jobs:
       OWA_E2E_DB_TYPE: mysql
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
@@ -356,7 +355,8 @@ jobs:
             echo "## Schema upgrade cycle"
             echo
             if [ "${{ steps.cycle.outcome }}" = "success" ]; then
-              echo "The schema rewinds and rebuilds to something identical."
+              echo "The schema rewinds and rebuilds to something identical, with or"
+              echo "without the missing tables created first."
             else
               echo "**The upgrade path is broken.** An install upgrading from an older"
               echo "schema would hit this; a fresh install would not, which is why"
@@ -400,7 +400,7 @@ jobs:
       OWA_E2E_DB_TYPE: mysql
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         # The release tags and their commits, for the run from the last release.
         with:
           fetch-depth: 0
@@ -416,7 +416,7 @@ jobs:
         run: composer install --no-interaction --no-progress --prefer-dist
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -493,7 +493,7 @@ jobs:
       OWA_E2E_DB_NAME: owa_e2e_selfhost
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
@@ -506,7 +506,7 @@ jobs:
         run: composer install --no-interaction --no-progress --prefer-dist
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -537,7 +537,7 @@ jobs:
       # scratch DB on the service, self-served by php -S. This certifies the exact
       # install_manager::installSchema()/createAdminUser()/createDefaultSite() code
       # that the self-hosted step below relies on to provision its own install (the
-      # web wizard's installBase and the CLI installCli both delegate to it), so a
+      # web wizard's installBase and cmd=core-install both delegate to it), so a
       # green install run proves that provisioning is sound.
       - name: Run install-flow e2e suite (php -S)
         env:
@@ -554,7 +554,7 @@ jobs:
 
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-report
           path: playwright-report/

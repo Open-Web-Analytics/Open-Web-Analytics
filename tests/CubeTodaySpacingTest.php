@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Builder;
 use OWA\Module\Base\Classes\Cube\Cubes;
@@ -101,7 +102,7 @@ final class CubeTodaySpacingTest extends TestCase
         $property->setProperties([
             'id'            => self::PROPERTY,
             'name'          => 'Cube spacing fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ]);
@@ -148,12 +149,11 @@ final class CubeTodaySpacingTest extends TestCase
                 \OWA\Core\CoreAPI::entityFactory($entity)->getTableName(), self::SITE));
         }
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
         \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
 
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
     }
@@ -238,7 +238,11 @@ final class CubeTodaySpacingTest extends TestCase
         return $usec;
     }
 
-    /** Needs a scratch-DB run. */
+    /**
+     * Needs a scratch-DB run.
+     *
+     * @covers-setting base.cube_last_build
+     */
     public function testABuildRecordsHowLongItTook(): void
     {
         $this->requireDb();
@@ -268,6 +272,8 @@ final class CubeTodaySpacingTest extends TestCase
     /**
      * Today is rebuilt by a routine run once due, and not before; a named
      * range is built as named. Needs a scratch-DB run.
+     *
+     * @covers-setting base.cube_last_build
      */
     public function testARoutineRunRebuildsTodayOnceItIsDue(): void
     {
@@ -302,6 +308,8 @@ final class CubeTodaySpacingTest extends TestCase
     /**
      * A record of another build leaves the duration unknown: the floor.
      * Needs a scratch-DB run.
+     *
+     * @covers-setting base.cube_last_build
      */
     public function testARecordOfAnotherBuildIsTheFloor(): void
     {

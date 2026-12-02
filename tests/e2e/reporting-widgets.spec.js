@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const { test, expect } = require('@playwright/test');
 const { FIXTURE, login, openConfiguredReport, configuredReportIds } = require('./fixtures');
 
@@ -44,10 +46,10 @@ test.describe('every configured report renders in a browser', () => {
     });
 
     /**
-     * One test, not fifty-three.
+     * One test, not one per report.
      *
      * A test per report would give a nicer failure name, but it would also log
-     * in fifty-three times and pay a fresh browser context for each. Sweeping
+     * in once per report and pay a fresh browser context for each. Sweeping
      * in one context and COLLECTING the failures gets the same information --
      * the assertion names every offending report rather than dying on the
      * first -- for one login.
@@ -57,8 +59,13 @@ test.describe('every configured report renders in a browser', () => {
 
         const ids = configuredReportIds();
 
-        // 33 definitions ship on v2; the floor guards against a sweep of nothing.
-        expect(ids.length, 'no report definitions were found to sweep').toBeGreaterThan(25);
+        // Every definition Base ships is swept, and there is at least one.
+        const shipped = fs.readdirSync(path.join(__dirname, '..', '..', 'modules', 'Base', 'reports'))
+            .filter((f) => f.endsWith('.json'))
+            .map((f) => f.slice(0, -'.json'.length));
+
+        expect(shipped.length, 'no report definitions were found to sweep').toBeGreaterThan(0);
+        expect(ids).toEqual(expect.arrayContaining(shipped));
 
         await login(page);
 
@@ -90,21 +97,22 @@ test.describe('every configured report renders in a browser', () => {
     });
 
     /**
-     * The Forms report constrains on a regular expression,
+     * The Forms report filters on a regular expression,
      * eventName=~^form_(start|submit)$, the only shipped report that does. The
-     * pattern rides the widgets' query strings to the REST endpoint, so this
-     * watches those requests: each must carry the pattern intact and come back
-     * without an error.
+     * pattern rides the widgets' queries to base.reportQueryAjax as a
+     * dimension filter, so this watches those requests: each must carry the
+     * pattern intact and come back without an error.
      */
-    test('the Forms report queries through its pattern constraint', async ({ page }) => {
+    test('the Forms report queries through its pattern filter', async ({ page }) => {
 
         const queries = [];
 
         page.on('response', (r) => {
-            const url = decodeURIComponent(r.url());
+            const request = r.request();
 
-            if (url.includes('form_(start|submit)')) {
-                queries.push({ url, response: r });
+            if (/[?&](owa_)?do=base\.reportQueryAjax(&|$)/.test(r.url())
+                    && (request.postData() || '').includes('form_(start|submit)')) {
+                queries.push({ body: JSON.parse(request.postData()), response: r });
             }
         });
 
@@ -112,22 +120,24 @@ test.describe('every configured report renders in a browser', () => {
         await openConfiguredReport(page, { reportId: 'forms' });
         await page.waitForLoadState('networkidle');
 
-        expect(queries.length, 'no request carried the Forms constraint').toBeGreaterThan(0);
+        expect(queries.length, 'no request carried the Forms filter').toBeGreaterThan(0);
 
         for (const q of queries) {
 
-            expect(q.url, 'the pattern lost its anchors on the way')
-                .toContain('eventName=~^form_(start|submit)$');
-            // The REST endpoint answers a report query with 200.
-            expect(q.response.ok(), q.url).toBe(true);
+            const asked = JSON.stringify(q.body);
+
+            expect(q.body.dimensionFilters, 'the pattern lost its anchors on the way')
+                .toContainEqual({ dimension: 'eventName', operator: '=~', value: '^form_(start|submit)$' });
+            // The action answers a report query with 200.
+            expect(q.response.ok(), asked).toBe(true);
 
             const body = await q.response.json();
 
-            expect(body.error, q.url).toEqual([]);
-            expect(body.data.errors, q.url).toEqual([]);
-            expect(body.data.request_errors || [], q.url).toEqual([]);
+            expect(body.error, asked).toBeNull();
+            expect(body.data.errors, asked).toEqual([]);
+            expect(body.data.request_errors || [], asked).toEqual([]);
             // ...and the server read the same pattern the browser sent.
-            expect(body.data.queryParams.constraints).toBe('eventName=~^form_(start|submit)$');
+            expect(body.data.query.dimensionFilters).toContainEqual({ dimension: 'eventName', operator: '=~', value: '^form_(start|submit)$' });
         }
     });
 
@@ -206,8 +216,8 @@ test.describe('every configured report renders in a browser', () => {
      * The widget types that only Traffic uses.
      *
      * Traffic is the only report
-     * whose widgets each constrain to different rows, so it exercises the
-     * per-widget constraint path end to end.
+     * whose widgets each filter to different rows, so it exercises the
+     * per-widget filter path end to end.
      */
     test.describe('the traffic report draws its widgets', () => {
 
@@ -301,7 +311,7 @@ test.describe('every configured report renders in a browser', () => {
          * The three cards, each showing the fixture's own traffic.
          *
          * Content rather than mere presence: a card that lost its dimension or
-         * its constraint still builds a grid, and these are the four dimensions
+         * its filter still builds a grid, and these are the four dimensions
          * -- entry page, referring site, country -- that separate "the widget
          * rendered" from "the widget rendered the right query".
          */
@@ -361,8 +371,8 @@ test.describe('every configured report renders in a browser', () => {
         });
 
         /*
-         * That a widget's declared constraint reaches its query is measured on
-         * the dashboard, where #top-referers is constrained to medium==referral and
+         * That a widget's declared filter reaches its query is measured on
+         * the dashboard, where #top-referers is filtered to medium==referral and
          * the assertion is its row COUNT -- of the four seeded visits only the
          * referral may arrive. That a links block prints its heading once is
          * measured on the goals report.

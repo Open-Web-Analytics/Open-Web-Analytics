@@ -1,4 +1,9 @@
+/**
+ * @jest-environment jsdom
+ * @jest-environment-options {"url": "https://site.example/p"}
+ */
 import { OWATracker } from '../../modules/Base/src/tracker/Tracker.js';
+import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';
 
 /**
  * Transport-layer tests for the tracker's GET beacon.
@@ -295,6 +300,28 @@ describe('tracker GET transport (1x1 pixel beacon)', () => {
             expect(beacons[0]).toMatch(/[?&]e_t=page_view/);
         });
 
+        test('a body over 64 KiB is not handed to fetch', () => {
+            const beacons = [];
+            navigator.sendBeacon = (url, body) => { beacons.push(body); return false; };
+            global.fetch = (url, init) => { calls.push({ url, init }); return Promise.resolve({}); };
+
+            const t = newTracker();
+            let accepted = 0;
+            t.sendAccepted = () => { accepted++; };
+
+            expect(t.queueWithoutCookies('https://owa.example.test/log.php',
+                new Blob(['x'.repeat(OWATracker.MAX_BEACON_BODY_BYTES + 1)]))).toBe(false);
+            expect(calls).toHaveLength(0);
+
+            expect(t.sendLargeRequest({ e_t: 'domstream', samples: 'y'.repeat(70000) }, 'domstream')).toBe(false);
+            expect(calls).toHaveLength(0);
+            expect(accepted).toBe(0);
+
+            expect(t.queueWithoutCookies('https://owa.example.test/log.php',
+                new Blob(['x'.repeat(OWATracker.MAX_BEACON_BODY_BYTES)]))).toBe(true);
+            expect(calls).toHaveLength(1);
+        });
+
         test('without keepalive support it falls back to sendBeacon', () => {
             delete global.Request.prototype.keepalive;
             const beacons = [];
@@ -380,6 +407,62 @@ describe('tracker GET transport (1x1 pixel beacon)', () => {
             expect(data['seq']).toBe(12);
         } finally {
             spy.restore();
+        }
+    });
+});
+
+/**
+ * setEndpoint names the install whose log.php beacons go to. The page here is
+ * https, as a tracked page is.
+ */
+describe('setEndpoint', () => {
+
+    const configured = OWA.config.baseUrl;
+
+    afterEach(() => {
+        delete window.owa_baseSecUrl;
+        OWA.config.baseUrl = configured;
+    });
+
+    function beaconAfter(endpoint) {
+        const spy = installImageSpy();
+        try {
+            const t = newTracker();
+            t.setEndpoint(endpoint);
+            t.trackPageView('https://site.example/p');
+            return spy.sent[0];
+        } finally {
+            spy.restore();
+        }
+    }
+
+    test('beacons go to the log.php under it', () => {
+        expect(beaconAfter('https://collect.example/owa/')).toContain('https://collect.example/owa/log.php?');
+    });
+
+    test('a / is added when it does not end in one', () => {
+        expect(beaconAfter('https://collect.example/owa')).toContain('https://collect.example/owa/log.php?');
+    });
+
+    test('on an https page an http endpoint is sent to over https', () => {
+        expect(beaconAfter('http://collect.example/owa/')).toContain('https://collect.example/owa/log.php?');
+    });
+
+    test('on an https page, owa_baseSecUrl is used instead of the argument', () => {
+        window.owa_baseSecUrl = 'https://secure.example/owa/';
+
+        expect(beaconAfter('http://collect.example/owa/')).toContain('https://secure.example/owa/log.php?');
+    });
+
+    test.each([undefined, null, 42, {}, ''])('an endpoint that is not a string (%p) is ignored, with a debug line', (endpoint) => {
+        const debug = jest.spyOn(OWA, 'debug');
+        try {
+            let url;
+            expect(() => { url = beaconAfter(endpoint); }).not.toThrow();
+            expect(url).toContain(BASE_URL + 'log.php?');
+            expect(debug).toHaveBeenCalledWith('setEndpoint: ignored an endpoint that is not a string');
+        } finally {
+            debug.mockRestore();
         }
     });
 });

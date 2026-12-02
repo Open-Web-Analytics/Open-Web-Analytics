@@ -25,11 +25,17 @@ class Context {
     /** Alias of the page views subquery: each page view's previous and next. */
     const PAGES = 'pg';
 
+    /** Alias of the scrolls subquery: each scroll's rank on its page view, deepest first. */
+    const SCROLLS = 'sc';
+
     /** Alias of the visitor store. */
     const VISITOR = 'v';
 
     /** Alias of the side table the compute steps write. */
     const COMPUTED = 'c';
+
+    /** The same side table, joined on the session's first row (ComputeStep::SCOPE_SESSION). */
+    const COMPUTED_SESSION = 'cs';
 
     /** Alias of the Profile each raw row was collected for (owa_site). */
     const PROFILE = 'p';
@@ -45,6 +51,18 @@ class Context {
 
     /** @var list<Row> rows the candidate pass returned */
     public $candidates = [];
+
+    /** @var string the build's lists table, which SiteLists::lookup() reads */
+    public $lists = '';
+
+    /**
+     * The SQL expressions SiteLists::lookup() was given, as keys: the values
+     * the builder has to collect into the lists table before the statement
+     * that reads them runs.
+     *
+     * @var array<string, true>
+     */
+    public $listed = [];
 
     /**
      * How far back a direct session may take the visitor's last non-direct

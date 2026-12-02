@@ -61,7 +61,7 @@ class CustomReport extends \OWA\Core\Entity {
          * The definition, as JSON.
          *
          * BLOB rather than VARCHAR: ten widgets, each with its own metrics,
-         * dimensions, constraints and sort, runs past 64KB less often than it
+         * dimensions, filters and sort, runs past 64KB less often than it
          * runs past 255 bytes, and a definition silently truncated at a column
          * boundary is invalid JSON that reports as a broken report.
          */

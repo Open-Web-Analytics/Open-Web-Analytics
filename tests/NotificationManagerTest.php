@@ -327,9 +327,9 @@ final class NotificationManagerTest extends TestCase
 
         $source = $this->source() . '_aud';
 
-        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'alice' ) );
-        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'bob' ) );
-        $this->assertSame( 0, NM::record( $this->item( 'a' ), $source, 'alice' ) );
+        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'owner' ) );
+        $this->assertSame( 1, NM::record( $this->item( 'a' ), $source, 'colleague' ) );
+        $this->assertSame( 0, NM::record( $this->item( 'a' ), $source, 'owner' ) );
     }
 
     public function testAUserSeesGlobalsAndTheirOwnButNotOtherPeoples(): void
@@ -339,14 +339,14 @@ final class NotificationManagerTest extends TestCase
         $source = $this->source() . '_see';
 
         NM::record( $this->item( 'g', 'global' ), $source );
-        NM::record( $this->item( 'a', 'for alice' ), $source, 'nm-alice' );
-        NM::record( $this->item( 'b', 'for bob' ), $source, 'nm-bob' );
+        NM::record( $this->item( 'a', 'for owner' ), $source, 'nm-owner' );
+        NM::record( $this->item( 'b', 'for colleague' ), $source, 'nm-colleague' );
 
-        $titles = array_column( NM::undismissedFor( 'nm-alice', 1000 ), 'title' );
+        $titles = array_column( NM::undismissedFor( 'nm-owner', 1000 ), 'title' );
 
         $this->assertContains( 'global',    $titles );
-        $this->assertContains( 'for alice', $titles );
-        $this->assertNotContains( 'for bob', $titles,
+        $this->assertContains( 'for owner', $titles );
+        $this->assertNotContains( 'for colleague', $titles,
             'a notification addressed to one user must not be readable by another' );
     }
 
@@ -362,21 +362,21 @@ final class NotificationManagerTest extends TestCase
 
         NM::record( $this->item( 'shared', 'shared thing' ), $source );
 
-        $before = NM::unreadCountFor( 'nm-carol' );
+        $before = NM::unreadCountFor( 'nm-reader' );
         $mine   = null;
 
-        foreach ( NM::undismissedFor( 'nm-carol', 1000 ) as $row ) {
+        foreach ( NM::undismissedFor( 'nm-reader', 1000 ) as $row ) {
             if ( $row['title'] === 'shared thing' ) { $mine = $row['id']; }
         }
 
         $this->assertNotNull( $mine, 'the fixture notification must be visible to begin with' );
 
-        $otherBefore = NM::unreadCountFor( 'nm-dave' );
+        $otherBefore = NM::unreadCountFor( 'nm-bystander' );
 
-        NM::dismiss( $mine, 'nm-carol' );
+        NM::dismiss( $mine, 'nm-reader' );
 
-        $this->assertSame( $before - 1, NM::unreadCountFor( 'nm-carol' ) );
-        $this->assertSame( $otherBefore, NM::unreadCountFor( 'nm-dave' ),
+        $this->assertSame( $before - 1, NM::unreadCountFor( 'nm-reader' ) );
+        $this->assertSame( $otherBefore, NM::unreadCountFor( 'nm-bystander' ),
             'one user dismissing a global must not clear it for anyone else' );
     }
 
@@ -536,6 +536,36 @@ final class NotificationManagerTest extends TestCase
     {
         $this->assertFalse( NM::dismiss( '', 'someone' ) );
         $this->assertFalse( NM::dismiss( 'something', '' ) );
+    }
+
+    /** Only a notification addressed to the user, or to everyone, is marked or dismissed by them. */
+    public function testOnlyTheUsersOwnNotificationsAreStamped(): void
+    {
+        $this->requireDb();
+
+        $source = $this->source() . '_own';
+
+        NM::record( $this->item( 'own1', 'for kim' ), $source, 'nm-kim' );
+
+        $id = null;
+
+        foreach ( NM::undismissedFor( 'nm-kim', 1000 ) as $row ) {
+            if ( $row['title'] === 'for kim' ) { $id = $row['id']; }
+        }
+
+        $this->assertNotNull( $id );
+        $this->assertTrue( NM::isAddressedTo( $id, 'nm-kim' ) );
+        $this->assertFalse( NM::isAddressedTo( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::isAddressedTo( '1', 'nm-kim' ), 'no such notification' );
+
+        $this->assertFalse( NM::markRead( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::dismiss( $id, 'nm-lee' ) );
+        $this->assertFalse( NM::markRead( '1', 'nm-kim' ) );
+
+        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf( 'SELECT COUNT(*) AS n FROM %s WHERE notification_id IN (?, ?)',
+            \OWA\Core\CoreAPI::entityFactory( 'base.notification_state' )->getTableName() ), [ $id, '1' ] );
+
+        $this->assertSame( 0, (int) ( $row['n'] ?? 0 ), 'no state row was written' );
     }
 
     /** A release past the columns' sizes is stored, cut, and a link that is not https: is dropped. */

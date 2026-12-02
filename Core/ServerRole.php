@@ -11,19 +11,20 @@ namespace OWA\Core;
  *   collector  tracking, and the CLI commands marked for it. No database:
  *              stored settings are not read, every beacon is queued, and a
  *              queue backend other than the file queue is required.
- *   worker     cli, every command; scheduler.
- *   console    ui, and the CLI commands marked for it.
  *   api        rest, and the CLI commands marked for it.
  *
- * A comma list combines roles ('console,api'); full is all of them. Every
- * role but collector needs the database.
+ * A comma list combines roles ('collector,api'); full is all of them. Every
+ * role but collector needs the database. worker and console are no longer
+ * roles (REMOVED).
  *
  * Boot checks the role against the request (bootProblem()): a request type the
- * role does not serve, an unknown role, or a configuration the role cannot run
- * on is refused with one log line (refuse()).
+ * role does not serve, an unknown or removed role, or a configuration the role
+ * cannot run on is refused with one log line (refuse()). On a role with a
+ * database, a missing OWA_SECRET is refused once the stored settings are read
+ * (settingsProblem()), as only they say whether Update106 has run.
  *
  * A CLI command names the roles it runs under (Controller\Cli::serverRoles(),
- * by default full and worker); cli.php refuses one this role is not among.
+ * by default full); cli.php refuses one this role is not among.
  *
  * @phpstan-type BootProblem array{status: int, message: string, php_log?: bool}
  */
@@ -31,29 +32,35 @@ final class ServerRole {
 
     const FULL      = 'full';
     const COLLECTOR = 'collector';
-    const WORKER    = 'worker';
-    const CONSOLE   = 'console';
     const API       = 'api';
 
-    const ALL = [ self::FULL, self::COLLECTOR, self::WORKER, self::CONSOLE, self::API ];
+    const ALL = [ self::FULL, self::COLLECTOR, self::API ];
+
+    /** Roles OWA_SERVER_ROLE no longer takes; naming one is refused at boot. */
+    const REMOVED = [ 'worker', 'console' ];
 
     /**
-     * The request types each role serves. cli on collector, console and api
-     * is limited to the commands marked for that role.
+     * The request types each role serves. cli on collector and api is
+     * limited to the commands marked for that role.
      */
     const SERVES = [
         self::FULL      => RequestType::ALL,
         self::COLLECTOR => [ RequestType::TRACKING, RequestType::CLI ],
-        self::WORKER    => [ RequestType::CLI ],
-        self::CONSOLE   => [ RequestType::UI, RequestType::CLI ],
         self::API       => [ RequestType::REST, RequestType::CLI ],
     ];
 
     /** The roles that run the scheduler. */
-    const SCHEDULER = [ self::FULL, self::WORKER ];
+    const SCHEDULER = [ self::FULL ];
 
     /** The roles without a database. */
     const WITHOUT_DATABASE = [ self::COLLECTOR ];
+
+    /**
+     * Base's schema version from which a role with a database needs
+     * OWA_SECRET: Update106 writes one where owa-config.php has none. Before
+     * it, the pending update stops everything but the update commands.
+     */
+    const SECRET_SCHEMA_VERSION = 106;
 
     /*
      * What owa-config.php is held to -- the constants a role with a database
@@ -67,6 +74,9 @@ final class ServerRole {
 
     /** @var string[] names that are not roles */
     private $unknown = [];
+
+    /** @var string[] names of removed roles (REMOVED) */
+    private $removed = [];
 
     /**
      * @param string|null $value a role, or a comma list of them; empty is full
@@ -86,6 +96,10 @@ final class ServerRole {
 
                 $this->roles[ $name ] = $name;
 
+            } elseif ( in_array( $name, self::REMOVED, true ) ) {
+
+                $this->removed[ $name ] = $name;
+
             } else {
 
                 $this->unknown[ $name ] = $name;
@@ -99,6 +113,7 @@ final class ServerRole {
 
         $this->roles   = array_values( $this->roles );
         $this->unknown = array_values( $this->unknown );
+        $this->removed = array_values( $this->removed );
     }
 
     /**
@@ -121,6 +136,12 @@ final class ServerRole {
     public function unknown() {
 
         return $this->unknown;
+    }
+
+    /** @return string[] what OWA_SERVER_ROLE named that is a removed role (REMOVED) */
+    public function removed() {
+
+        return $this->removed;
     }
 
     /** @return string the roles, as OWA_SERVER_ROLE would name them */
@@ -196,15 +217,15 @@ final class ServerRole {
     }
 
     /**
-     * Whether stored settings are read at boot: not on a server without a
-     * database, nor under the 1.x OWA_USE_STATIC_CONFIG_ONLY.
+     * Whether stored settings are read at boot: on every role with a
+     * database. The 1.x OWA_USE_STATIC_CONFIG_ONLY is not read; a collector,
+     * the role it described, reads none.
      *
      * @return bool
      */
     public static function readsStoredSettings() {
 
-        return self::current()->hasDatabase()
-            && ! CoreAPI::getSetting( 'base', 'skip_stored_settings' );
+        return self::current()->hasDatabase();
     }
 
     // ---------------------------------------------------------------------
@@ -275,7 +296,62 @@ final class ServerRole {
             }
         }
 
+        // A role with a database is asked once its schema version is read (settingsProblem()).
+        $secret = $this->hasDatabase() ? null : self::missingSecretProblem( $defined );
+
+        if ( $secret !== null ) {
+
+            $problems[] = $secret;
+        }
+
         return $problems;
+    }
+
+    /**
+     * Why OWA_SECRET stops this server: not defined. On a role with a
+     * database only from SECRET_SCHEMA_VERSION; a role without one has no
+     * schema version to read, and needs it always.
+     *
+     * @param array<string, mixed> $defined        the OWA_ constants
+     * @param mixed                $schema_version Base's stored schema_version; null on a role without a database
+     * @return string|null
+     */
+    public static function missingSecretProblem( array $defined, $schema_version = null ) {
+
+        if ( array_key_exists( Requirements::INSTANCE_SECRET, $defined ) ) {
+
+            return null;
+        }
+
+        if ( $schema_version !== null && (int) $schema_version < self::SECRET_SCHEMA_VERSION ) {
+
+            return null;
+        }
+
+        return sprintf( CoreAPI::t( 'OWA_SECRET is not defined in owa-config.php. Add define(\'OWA_SECRET\', \'RANDOM\'); with a random string of at least %1$d characters in place of RANDOM. This prints one: %2$s' ),
+            Requirements::SECRET_MIN_LENGTH, Requirements::INSTANCE_SECRET_COMMAND );
+    }
+
+    /**
+     * Why this request must be refused once the stored settings are read, or
+     * null: on a role with a database, OWA_SECRET missing once Base's schema
+     * is at SECRET_SCHEMA_VERSION (missingSecretProblem()). Every request
+     * type, the command line too.
+     *
+     * @param mixed                     $schema_version Base's stored schema_version
+     * @param array<string, mixed>|null $defined        the OWA_ constants; this process's when null
+     * @return BootProblem|null
+     */
+    public static function settingsProblem( $schema_version, $defined = null ) {
+
+        if ( ! self::current()->hasDatabase() || ! $schema_version ) {
+
+            return null;
+        }
+
+        $message = self::missingSecretProblem( $defined ?? self::definedConstants(), $schema_version );
+
+        return $message !== null ? [ 'status' => 503, 'message' => $message ] : null;
     }
 
     /**
@@ -310,6 +386,13 @@ final class ServerRole {
         }
 
         $role = self::current();
+
+        if ( $role->removed() ) {
+
+            return [ 'status' => 503, 'message' => sprintf(
+                CoreAPI::t( 'OWA_SERVER_ROLE names %1$s, which OWA no longer has. The roles are %2$s; the scheduler and the admin and report screens run on the full server.' ),
+                implode( ', ', $role->removed() ), implode( ', ', self::ALL ) ) ];
+        }
 
         if ( $role->unknown() ) {
 
@@ -359,23 +442,32 @@ final class ServerRole {
 
     /**
      * Why this role's secrets are unusable (weakSecrets()), or null. A role
-     * without a database signs nothing, so its are never asked about.
+     * without a database signs nothing, so its keys are never asked about;
+     * OWA_SECRET, which every role has, is asked about on every role.
      *
      * @param array<string, mixed> $defined the OWA_ constants
      * @return string|null
      */
     public function secretsProblem( array $defined ) {
 
-        $weak = $this->hasDatabase() ? self::weakSecrets( $defined ) : [];
+        $weak     = $this->hasDatabase() ? self::weakSecrets( $defined ) : [];
+        $problems = [];
 
-        if ( ! $weak ) {
+        if ( $weak ) {
 
-            return null;
+            $problems[] = sprintf(
+                CoreAPI::t( '%s in owa-config.php must be a random string of at least %d characters, not empty and not the example value. php cli.php cmd=reset-secrets writes new ones.' ),
+                implode( ', ', $weak ), Requirements::SECRET_MIN_LENGTH );
         }
 
-        return sprintf(
-            CoreAPI::t( '%s in owa-config.php must be a random string of at least %d characters, not empty and not the example value. php cli.php cmd=reset-secrets writes new ones.' ),
-            implode( ', ', $weak ), Requirements::SECRET_MIN_LENGTH );
+        if ( array_key_exists( Requirements::INSTANCE_SECRET, $defined ) && self::isWeakSecret( $defined[ Requirements::INSTANCE_SECRET ] ) ) {
+
+            $problems[] = sprintf(
+                CoreAPI::t( 'OWA_SECRET in owa-config.php must be a random string of at least %1$d characters, not empty and not the example value. This prints one: %2$s' ),
+                Requirements::SECRET_MIN_LENGTH, Requirements::INSTANCE_SECRET_COMMAND );
+        }
+
+        return $problems ? implode( ' ', $problems ) : null;
     }
 
     /**
@@ -413,20 +505,27 @@ final class ServerRole {
 
         foreach ( Requirements::SECRET_CONSTANTS as $constant ) {
 
-            if ( ! array_key_exists( $constant, $defined ) ) {
-
-                continue;
-            }
-
-            $value = is_scalar( $defined[ $constant ] ) ? (string) $defined[ $constant ] : '';
-
-            if ( strlen( $value ) < Requirements::SECRET_MIN_LENGTH || in_array( $value, Requirements::SECRET_PLACEHOLDERS, true ) ) {
+            if ( array_key_exists( $constant, $defined ) && self::isWeakSecret( $defined[ $constant ] ) ) {
 
                 $weak[] = $constant;
             }
         }
 
         return $weak;
+    }
+
+    /**
+     * Whether a secret's value is empty, shorter than SECRET_MIN_LENGTH, an
+     * example value or not a string at all.
+     *
+     * @param  mixed $value
+     * @return bool
+     */
+    public static function isWeakSecret( $value ) {
+
+        $value = is_scalar( $value ) ? (string) $value : '';
+
+        return strlen( $value ) < Requirements::SECRET_MIN_LENGTH || in_array( $value, Requirements::SECRET_PLACEHOLDERS, true );
     }
 
     /**
@@ -454,11 +553,8 @@ final class ServerRole {
             exit( 1 );
         }
 
-        if ( $request_type !== RequestType::TRACKING && ! headers_sent() ) {
-
-            http_response_code( (int) $problem['status'] );
-            header( 'Content-Type: text/plain; charset=utf-8' );
-            header( 'Cache-Control: no-store' );
+        if ( $request_type !== RequestType::TRACKING
+             && Response::current()->setKind( Response::PLAIN )->setStatus( (int) $problem['status'] )->emit() ) {
 
             echo (int) $problem['status'] === 404
                 ? CoreAPI::t( 'This server does not serve this page.' )
@@ -500,8 +596,8 @@ final class ServerRole {
             return null;
         }
 
-        // A command whose controller is not a Controller\Cli (sitesAddCli
-        // extends its screen) declares its roles the same way, or has the default.
+        // A command's controller is a Controller\Cli (CliCommandsTest); one
+        // without serverRoles() has the default.
         return method_exists( $class, 'serverRoles' )
             ? (array) $class::serverRoles()
             : Controller\Cli::serverRoles();

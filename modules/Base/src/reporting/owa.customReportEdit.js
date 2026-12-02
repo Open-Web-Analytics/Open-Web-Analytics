@@ -7,7 +7,7 @@ import { OWA } from './owa.format.js';
  * The layout shows the report as CARDS on its twelve columns, in the order
  * they will be drawn, each as wide as it will be. Add a widget asks what kind;
  * a card's pencil opens a panel at the right holding everything about that
- * one widget, and its handle moves it.
+ * one widget, and its handle or its Move left and Move right buttons move it.
  *
  * The template hands its data over as JSON in
  *
@@ -56,13 +56,17 @@ export function say( pattern ) {
 /** A comma string from the definition, as an array of names. */
 export function names( value ) {
 
-    if ( ! value ) {
-        return [];
-    }
-
-    return ( Array.isArray( value ) ? value : String( value ).split( ',' ) )
+    return ( Array.isArray( value ) ? value : [] )
         .map( function ( n ) { return String( n ).trim(); } )
         .filter( Boolean );
+}
+
+/** A query's sort ({name, descending} items) as the first item's name and direction. */
+export function firstSort( sort ) {
+
+    var first = Array.isArray( sort ) && sort.length ? sort[0] : null;
+
+    return first ? { name: String( first.name || '' ), descending: !! first.descending } : { name: '', descending: false };
 }
 
 /** The metric names one widget asks for. */
@@ -236,8 +240,8 @@ export function newWidget( rules, index, type ) {
     var fixed = rules.fixedDimension( type );
 
     if ( fixed !== null ) {
-        widget.query.dimensions = fixed;
-        widget.query.sort       = fixed;
+        widget.query.dimensions = [ fixed ];
+        widget.query.sort       = [ { name: fixed } ];
     }
 
     return widget;
@@ -257,7 +261,7 @@ export function newWidget( rules, index, type ) {
  *
  * @param  {Object[]} widgets
  * @param  {string}   name           the report name as typed
- * @param  {string}   reportMetrics  the stored report-level metric set
+ * @param  {string[]|string} reportMetrics  the stored report-level metric set; '' for none
  * @return {string}
  */
 export function reportProblem( widgets, name, reportMetrics ) {
@@ -297,7 +301,7 @@ export function reportProblem( widgets, name, reportMetrics ) {
  * @param  {string}   type
  * @param  {string[]} metrics        chosen in the panel
  * @param  {string[]} dimensions     chosen in the panel
- * @param  {string}   reportMetrics
+ * @param  {string[]|string} reportMetrics  '' for none
  * @return {string}
  */
 export function panelProblem( rules, type, metrics, dimensions, reportMetrics ) {
@@ -325,8 +329,8 @@ export function panelProblem( rules, type, metrics, dimensions, reportMetrics ) 
  * @param {Object} config  the template's data (linkTargets, moreLabel)
  * @param {Object} widget  changed in place
  * @param {Object} panel   { index, title, colspan, rowspan, metrics, dimensions
- *                         (as picked), sort, sortDesc, constraints, linkTo,
- *                         moreTo, moreLabel }
+ *                         (as picked), sort, sortDesc, filters (the pills' parts),
+ *                         linkTo, moreTo, moreLabel }
  * @return {Object} the widget
  */
 export function applyPanel( rules, config, widget, panel ) {
@@ -362,30 +366,38 @@ export function applyPanel( rules, config, widget, panel ) {
 
     // A fixed-dimension type orders by that dimension; an ungrouped one has no rows to order.
     var sort = fixed !== null
-        ? fixed
+        ? [ { name: fixed } ]
         : ( rules.picksDimensions( widget.type ) && panel.sort
-            ? panel.sort + ( panel.sortDesc ? '-' : '' )
-            : '' );
+            ? [ panel.sortDesc ? { name: panel.sort, descending: true } : { name: panel.sort } ]
+            : [] );
 
     if ( metrics.length ) {
-        query.metrics = metrics.join( ',' );
+        query.metrics = metrics.slice();
     }
 
     if ( dimensions.length ) {
-        query.dimensions = dimensions.join( ',' );
+        query.dimensions = dimensions;
     }
 
-    if ( sort ) {
+    if ( sort.length ) {
         query.sort = sort;
     }
 
     widget.query = query;
 
-    if ( panel.constraints ) {
-        widget.constraints = panel.constraints;
-    } else {
-        delete widget.constraints;
-    }
+    // Stored as REST takes them: dimensionFilters and metricFilters.
+    var kinds = OWA.filterPills.byKind( panel.filters || [] );
+
+    // "constraints" is the old stored key; it is not written back.
+    delete widget.constraints;
+
+    [ 'dimensionFilters', 'metricFilters' ].forEach( function ( key ) {
+        if ( kinds[ key ].length ) {
+            widget[ key ] = kinds[ key ];
+        } else {
+            delete widget[ key ];
+        }
+    } );
 
     // A chart draws ONE metric, and the renderer reads which from chartMetric.
     if ( rules.isChart( widget.type ) && metrics.length ) {
@@ -439,7 +451,7 @@ export function applyPanel( rules, config, widget, panel ) {
 /**
  * The report-level keys the builder has no control for, passed through from
  * the definition it opened on. A shipped report carries them: its
- * description, and the filter its every widget applies (settings.constraints:
+ * description, and the filter its every widget applies (settings.dimensionFilters:
  * Clicks counts only clicks). Saving the reader's version without them would
  * quietly change what it counts.
  */
@@ -453,7 +465,7 @@ export const PASSED_THROUGH = [ 'description', 'settings' ];
  *
  * @param  {string}   name
  * @param  {Object[]} widgets
- * @param  {string}   reportMetrics
+ * @param  {string[]|string} reportMetrics  '' for none
  * @param  {Object}   [opened]  the definition the builder opened on
  * @return {Object}
  */
@@ -553,7 +565,8 @@ export function start( config ) {
      * silently strip it. Read once, written back on submit, never looked at in
      * between.
      */
-    var reportMetrics = ( definition && definition.metrics ) ? definition.metrics : '';
+    // The stored report-level metric set, a list; '' for none.
+    var reportMetrics = ( definition && names( definition.metrics ).length ) ? names( definition.metrics ) : '';
 
     var editing = null;   // index of the widget the panel is open on
 
@@ -857,6 +870,8 @@ export function start( config ) {
                     ( widthWord( colspan ) || say( OWA.l( '%1$s of %2$s' ), colspan, COLUMNS ) )
                     + ' · ' + ( heightWord( rowspan ) || say( OWA.ln( '%d row tall', '%d rows tall', rowspan ), rowspan ) ) ) )
                 .append( jQuery( '<span class="owa_builderBlockTools">' )
+                    .append( stepButton( 'left', title, i === 0 ) )
+                    .append( stepButton( 'right', title, i === widgets.length - 1 ) )
                     .append( jQuery( '<button type="button" class="owa_iconButton owa_builderEdit">' )
                         .attr( { 'aria-label': say( OWA.l( 'Edit %s' ), title ), title: OWA.l( 'Edit' ) } )
                         .append( '<i class="fas fa-pencil-alt" aria-hidden="true"></i>' ) )
@@ -880,9 +895,34 @@ export function start( config ) {
         jQuery( '#customReportEmpty' ).toggle( ! widgets.length );
 
         jQuery( '#widgetBudget' ).text( say( OWA.ln( '%1$s of %2$s widget', '%1$s of %2$s widgets', MAX ), widgets.length, MAX )
-            + ( widgets.length > 1 ? ' · ' + OWA.l( 'drag to reorder' ) : '' ) );
+            + ( widgets.length > 1 ? ' · ' + OWA.l( 'drag or use the arrows to reorder' ) : '' ) );
 
         refreshSaveState();
+    }
+
+    /**
+     * A card's Move left or Move right: one place earlier or later in the
+     * order. At the first card's left and the last card's right it is
+     * disabled rather than left out, so every card has the same controls.
+     *
+     * @param {string}  way       'left' or 'right'
+     * @param {string}  title     the card's name
+     * @param {boolean} disabled  whether the card is already at that end
+     */
+    function stepButton( way, title, disabled ) {
+
+        var left = way === 'left';
+
+        return jQuery( '<button type="button" class="owa_iconButton owa_builderStep">' )
+            .addClass( left ? 'owa_builderStepLeft' : 'owa_builderStepRight' )
+            .attr( {
+                'data-ui': left ? 'builder:move-left' : 'builder:move-right',
+                'aria-label': say( left ? OWA.l( 'Move %s left' ) : OWA.l( 'Move %s right' ), title ),
+                'aria-disabled': disabled ? 'true' : null,
+                title: left ? OWA.l( 'Move left' ) : OWA.l( 'Move right' )
+            } )
+            .prop( 'disabled', disabled )
+            .append( jQuery( '<i aria-hidden="true">' ).attr( 'class', left ? 'fas fa-arrow-left' : 'fas fa-arrow-right' ) );
     }
 
     /** A name's label, from the registry's choices. */
@@ -915,7 +955,7 @@ export function start( config ) {
 
         var parts = [ dims.length ? say( OWA.l( '%1$s by %2$s' ), metrics.join( ', ' ), dims.join( ', ' ) ) : metrics.join( ', ' ) ];
 
-        var filters = OWA.filterPills.parse( widget.constraints || '' ).map( filterWords );
+        var filters = OWA.filterPills.fromParts( OWA.filterPills.partsOf( widget ) ).map( filterWords );
 
         if ( filters.length ) {
             parts.push( say( OWA.l( 'filtered: %s' ), filters.join( ', ' ) ) );
@@ -1017,13 +1057,13 @@ export function start( config ) {
         dialogRowspan = Number( widget.rowspan ) || 1;
         renderSpanChoices();
 
-        var sort = String( query.sort || '' );
+        var sort = firstSort( query.sort );
 
-        dialogSortDesc = /-$/.test( sort );
-        dialogSort     = sort.replace( /-$/, '' );
+        dialogSortDesc = sort.descending;
+        dialogSort     = sort.name;
         sortTouched    = false;
 
-        filters.set( widget.constraints || '' );
+        filters.setParts( OWA.filterPills.partsOf( widget ) );
 
         fillChoices( jQuery( '#dlgMetrics' ), METRICS, names( query.metrics ) );
         /*
@@ -1410,7 +1450,7 @@ export function start( config ) {
 
     /*
      * Filters, as pills: OWA.filterPills, over the markup in filter_pills.php.
-     * The stored format is the constraints string; see owa.filterpills.js.
+     * A widget stores them as parts; see owa.filterpills.js.
      */
     var filters = null;   // made once the script below has the dimensions
 
@@ -1514,7 +1554,7 @@ export function start( config ) {
             dimensions:  jQuery( '#dlgDimensions' ).val() || [],
             sort:        dialogSort,
             sortDesc:    dialogSortDesc,
-            constraints: filters.get(),
+            filters: filters.getParts(),
             linkTo:      jQuery( '#dlgLinkReport' ).val() || '',
             moreTo:      jQuery( '#dlgMoreReport' ).val() || '',
             moreLabel:   jQuery.trim( jQuery( '#dlgMoreLabel' ).val() || '' )
@@ -1715,6 +1755,30 @@ export function start( config ) {
                 jQuery( '#customReportCanvas .owa_builderBlock' ).eq( from + step )
                     .find( '.owa_builderMove' ).trigger( 'focus' );
             }
+        } )
+
+        /*
+         * ...and with the card's Move left and Move right. Focus goes to the
+         * same button on the redrawn card, so pressing it again keeps moving
+         * it; at an end, where that button is disabled, to the other one.
+         */
+        .on( 'click', '.owa_builderStep', function ( e ) {
+
+            e.preventDefault();
+
+            var left = jQuery( this ).hasClass( 'owa_builderStepLeft' );
+            var from = Number( jQuery( this ).closest( '.owa_builderBlock' ).attr( 'data-index' ) );
+            var to   = from + ( left ? -1 : 1 );
+
+            if ( ! moveWidget( from, to ) ) {
+                return;
+            }
+
+            var $moved = jQuery( '#customReportCanvas .owa_builderBlock' ).eq( to );
+            var $same  = $moved.find( left ? '.owa_builderStepLeft' : '.owa_builderStepRight' );
+
+            ( $same.prop( 'disabled' ) ? $moved.find( left ? '.owa_builderStepRight' : '.owa_builderStepLeft' ) : $same )
+                .trigger( 'focus' );
         } )
 
         // ...and by dragging a card onto another: it takes that card's place.

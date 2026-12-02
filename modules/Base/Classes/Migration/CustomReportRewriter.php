@@ -339,9 +339,29 @@ class CustomReportRewriter {
 
                 if ( $translated !== null && in_array( $operator, [ '==', '!=' ], true ) ) {
 
-                    $out[] = 'newVsReturning' . $operator . $translated;
-                    $this->changes[] = sprintf( '%s constraint: %s -> newVsReturning%s%s',
-                        $where, $clause, $operator, $translated );
+                    $to = V1Names::DIMENSIONS[ $name ];
+
+                    $out[] = $to . $operator . $translated;
+                    $this->changes[] = sprintf( '%s constraint: %s -> %s%s%s',
+                        $where, $clause, $to, $operator, $translated );
+
+                    continue;
+                }
+            }
+
+            if ( isset( V1Names::OFFSETS[ $name ] ) ) {
+
+                $number = trim( $value );
+
+                if ( preg_match( '/^-?[0-9]+$/', $number )
+                     && in_array( $operator, [ '==', '!=', '<', '>', '<=', '>=' ], true ) ) {
+
+                    $to      = V1Names::DIMENSIONS[ $name ];
+                    $shifted = (string) ( (int) $number + V1Names::OFFSETS[ $name ] );
+
+                    $out[] = $to . $operator . $shifted;
+                    $this->changes[] = sprintf( '%s constraint: %s -> %s%s%s',
+                        $where, $clause, $to, $operator, $shifted );
 
                     continue;
                 }
@@ -370,7 +390,7 @@ class CustomReportRewriter {
                 continue;
             }
 
-            if ( $mapped['to'] === null || isset( V1Names::VALUES[ $name ] ) ) {
+            if ( $mapped['to'] === null || isset( V1Names::VALUES[ $name ] ) || isset( V1Names::OFFSETS[ $name ] ) ) {
 
                 $this->changes[] = sprintf( '%s constraint dropped: %s (v2 has no equivalent), so the'
                     . ' widget now counts more than it did', $where, $clause );

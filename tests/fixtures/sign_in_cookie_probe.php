@@ -11,3 +11,6 @@ require dirname( __DIR__ ) . '/bootstrap_owa.php';
 \OWA\Core\CoreAPI::setSetting( 'base', 'cookie_domain', (string) getenv( 'PROBE_COOKIE_DOMAIN' ) );
 
 \OWA\Core\CoreAPI::createSignInCookie( 'probe', 'v', 0 );
+
+// The response is sent where an entry point sends it, at the end.
+\OWA\Core\Response::current()->emit();

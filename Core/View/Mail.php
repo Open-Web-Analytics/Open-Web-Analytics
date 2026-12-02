@@ -4,6 +4,16 @@ namespace OWA\Core\View;
 class Mail extends \OWA\Core\View {
 
     /**
+     * Renders no HTTP response.
+     *
+     * @return null
+     */
+    public function responseKind() {
+
+        return null;
+    }
+
+    /**
      * The post office.
      *
      * @var \OWA\Module\Base\Classes\Mailer
@@ -45,7 +55,7 @@ class Mail extends \OWA\Core\View {
 
     /**
      * Add the recipients: one address, or a comma-separated list of them, as
-     * notice_email may hold. An address the mailer refuses is logged and
+     * admin_notice_email may hold. An address the mailer refuses is logged and
      * skipped (Mailer::addAddress()).
      *
      * @param  string $email one address or a comma-separated list

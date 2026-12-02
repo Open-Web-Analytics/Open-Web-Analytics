@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Cubes;
 use OWA\Module\Base\Classes\Retention;
@@ -38,7 +39,7 @@ final class RetentionCubeTest extends TestCase
 
         $property = \OWA\Core\CoreAPI::entityFactory('base.property');
         $property->setProperties([
-            'id' => self::PROPERTY, 'name' => 'Retention fixture', 'domain' => 'example.test',
+            'id' => self::PROPERTY, 'name' => 'Retention fixture', 'domain' => owa_test_property_domain(self::PROPERTY),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB, 'creation_date' => time(),
         ]);
         $property->create();
@@ -81,8 +82,7 @@ final class RetentionCubeTest extends TestCase
                 \OWA\Core\CoreAPI::entityFactory($entity)->getTableName(), self::SITE));
         }
 
-        $db->query(sprintf('DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory('base.property')->getTableName(), self::PROPERTY));
+        owa_test_remove_property(self::PROPERTY);
 
         \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', Retention::CUBE);
         self::dropCube();
@@ -91,7 +91,7 @@ final class RetentionCubeTest extends TestCase
 
     private static function dropCube(): void
     {
-        foreach (['', '_rebuild', '_computed'] as $suffix) {
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
             \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s%s', Cubes::tableFor(self::PROPERTY), $suffix));
         }
 
@@ -144,7 +144,11 @@ final class RetentionCubeTest extends TestCase
         \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', Retention::CUBE, $months);
     }
 
-    /** A new cube is built back to its window, not to raw's first day. */
+    /**
+     * A new cube is built back to its window, not to raw's first day.
+     *
+     * @covers-setting base.cube_retention_months
+     */
     public function testAFirstBuildStopsAtTheCubesWindow(): void
     {
         $this->windowOf(2);
@@ -158,6 +162,8 @@ final class RetentionCubeTest extends TestCase
     /**
      * Lengthening the window owes the cube the months between; the rebuild it
      * queues fills them from raw, and then nothing more is owed.
+     *
+     * @covers-setting base.cube_retention_months
      */
     public function testALongerWindowQueuesTheRebuildThatFillsIt(): void
     {
@@ -187,6 +193,58 @@ final class RetentionCubeTest extends TestCase
 
         $this->assertSame(1, $this->rowsOn(self::$old), 'the older month is rebuilt from raw');
         $this->assertNull(Retention::backfillFor((string) self::PROPERTY, Cubes::tableFor(self::PROPERTY), 0));
+    }
+
+    /** The Property's Data Retention screen saved as the dispatcher runs it, signed in as an administrator. */
+    private function saveRetention(string $months): array
+    {
+
+        $user = \OWA\Core\CoreAPI::getCurrentUser();
+        $user->setRole('admin');
+        $user->setAuthStatus(true);
+
+        $action = 'base.propertyRetentionUpdate';
+        $save   = new \OWA\Module\Base\Controller\PropertyRetentionUpdate(['do' => $action,
+            'nonce' => \OWA\Core\CoreAPI::createNonce($action), 'propertyId' => (string) self::PROPERTY,
+            'config' => ['base.' . Retention::CUBE => $months], 'override' => ['base.' . Retention::CUBE => '1']]);
+
+        return (array) $save->doAction();
+    }
+
+    /**
+     * Saving a longer window on the Property's screen stores it and queues the
+     * rebuild that fills the months between; saving a shorter one queues none.
+     */
+    public function testSavingALongerWindowQueuesItsBackfillAndAShorterOneNone(): void
+    {
+
+        $rawWas = \OWA\Core\CoreAPI::getSetting('base', Retention::RAW);
+        \OWA\Core\CoreAPI::setSetting('base', Retention::RAW, null);
+
+        try {
+            $this->windowOf(2);
+            $this->cli(['property' => (string) self::PROPERTY])->action();
+
+            $data = $this->saveRetention('24');
+
+            $this->assertSame('base.propertyRetention', $data['do'] ?? null);
+            $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
+            $this->assertSame(24, (int) \OWA\Core\CoreAPI::getSetting('base', Retention::CUBE, 'property', (string) self::PROPERTY, false));
+            $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', 'cube-backfill:' . self::PROPERTY),
+                'the months between are owed');
+
+            self::forgetJobs();
+
+            $data = $this->saveRetention('1');
+
+            $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
+            $this->assertSame(1, (int) \OWA\Core\CoreAPI::getSetting('base', Retention::CUBE, 'property', (string) self::PROPERTY, false));
+            $this->assertFalse(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', 'cube-backfill:' . self::PROPERTY),
+                'a shorter window is owed nothing');
+        } finally {
+            \OWA\Core\CoreAPI::setSetting('base', Retention::RAW, $rawWas);
+            self::forgetJobs();
+        }
     }
 
     /** The Property screen's confirmation names the rebuild and its estimate. */

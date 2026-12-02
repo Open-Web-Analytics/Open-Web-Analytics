@@ -5,8 +5,8 @@ features.
 
 ## Branches
 
-`v2` is where 2.0 development happens, and new work is based on it. `master` is
-the 1.x line, which takes fixes only.
+`master` is the 2.x line, and new work is based on it. `v1` is the 1.x
+maintenance branch, which takes fixes only.
 
 ## Setting up
 
@@ -30,7 +30,7 @@ page has the details.
 
 ## Submitting changes
 
-Open a pull request against `v2` with a clear description of what changed and
+Open a pull request against `master` with a clear description of what changed and
 why. Keep each pull request to one change, and each commit to one step of it.
 
 Write commit messages as a short summary line, a blank line, then a paragraph

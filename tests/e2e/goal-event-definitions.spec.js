@@ -74,24 +74,24 @@ test.describe('goal event definitions', () => {
         // --- CREATE ------------------------------------------------------------
         await gotoAction(page, 'base.goalEventDefinitionEdit', `&owa_siteId=${FIXTURE.siteId}`);
 
-        // The condition is a constraint row -- the same markup and class names
+        // The condition is a filter row -- the same markup and class names
         // the report builder uses. That is what makes naming a condition look
         // the same wherever it is done.
         //
-        // Scoped to the condition list: the FUNNEL rows are constraint rows too,
+        // Scoped to the condition list: the FUNNEL rows are filter rows too,
         // which is the point, so an unscoped locator matches both and resolves
         // to two elements.
-        const condition = page.locator('.owa_goalEventCondition li.constraintRow');
+        const condition = page.locator('.owa_goalEventCondition li.filterRow');
 
-        await expect(condition.locator('.constraintDimensionPicker')).toBeVisible();
-        await expect(condition.locator('.constraintOperatorPicker')).toBeVisible();
+        await expect(condition.locator('.filterDimensionPicker')).toBeVisible();
+        await expect(condition.locator('.filterOperatorPicker')).toBeVisible();
 
         // Conditions are a LIST: "a purchase over 50 from the pricing page" is
         // two conditions, and one triple could not express it.
-        await page.locator('.owa_goalEventCondition .constraintAddButton').first().click();
+        await page.locator('.owa_goalEventCondition .filterAddButton').first().click();
         await expect(condition).toHaveCount(2);
 
-        await page.locator('.owa_goalEventCondition .constraintRemoveButton').first().click();
+        await page.locator('.owa_goalEventCondition .filterRemoveButton').first().click();
         await expect(condition).toHaveCount(1);
 
         // How several combine is asked once, about the set.
@@ -221,11 +221,11 @@ test.describe('goal event definitions', () => {
     });
 
     /**
-     * A SITE'S OWN EVENT is a trigger too: one its Profiles sent lately, or any
+     * A CUSTOM EVENT is a trigger too: one its Profiles sent lately, or any
      * other typed beside the picker. It needs no condition, because its name
      * already says what happened.
      */
-    test('a goal on an event of the site\'s own needs no condition', async ({ page }) => {
+    test('a goal on a custom event needs no condition', async ({ page }) => {
         const stamp = Date.now();
         const name  = 'E2E_Custom_' + stamp;
         const event = 'e2e_signup_' + stamp;
@@ -235,7 +235,7 @@ test.describe('goal event definitions', () => {
         const custom = page.locator('input.owa_goalCustomTrigger');
         await expect(custom).toBeHidden();
 
-        await choose(page, 'select.owa_goalTrigger', 'Another event');
+        await choose(page, 'select.owa_goalTrigger', 'Another custom event');
         await expect(custom).toBeVisible();
         await custom.fill(event);
         await page.fill('input[name="name"]', name);
@@ -252,7 +252,7 @@ test.describe('goal event definitions', () => {
         const params = new URL(editHref, page.url()).searchParams;
         const id = params.get('owa_goalEventDefinitionId') || params.get('goalEventDefinitionId');
 
-        // It comes back as a choice of its own, not as "another event".
+        // It comes back as a choice of its own, not as "another custom event".
         await gotoAction(page, 'base.goalEventDefinitionEdit', `&owa_siteId=${FIXTURE.siteId}&owa_goalEventDefinitionId=${id}`);
         await expect(page.locator('select.owa_goalTrigger')).toHaveValue(event);
         await expect(custom).toBeHidden();
@@ -295,7 +295,7 @@ test.describe('goal event definitions', () => {
 
         const fresh = page.locator('.owa_goalCondition').first();
         await chooseProperty(fresh, 'Source (from the URL)');
-        await fresh.locator('input.constraintValueField').fill('newsletter');
+        await fresh.locator('input.filterValueField').fill('newsletter');
 
         await Promise.all([
             page.waitForNavigation({ waitUntil: 'networkidle' }),
@@ -406,7 +406,7 @@ test.describe('goal event definitions', () => {
         const rows = page.locator('.owa_goalCondition');
         await chooseProperty(rows.first(), 'Outbound click');
 
-        await rows.first().locator('.constraintAddButton').click();
+        await rows.first().locator('.filterAddButton').click();
         await expect(rows).toHaveCount(2);
         await expect(rows.nth(1).locator('.owa_goalPropertyButton')).toHaveCount(1);
 

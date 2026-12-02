@@ -27,12 +27,14 @@ final class WebAppAuthMethodsTest extends RestControllerTestCase
         'base.login', 'base.loginForm', 'base.logout',
         'base.passwordResetForm', 'base.passwordResetRequest', 'base.usersChangePassword',
         'base.usersNewAccount', 'base.usersPasswordEntry', 'base.usersResetPassword', 'base.usersSetPassword',
+        // a mail its event handler runs in-process
+        'base.usersEmailChanged',
         // signed out: the e-mailed key is the credential; its mail is in-process only
         'base.appPasswordRevokeLink', 'base.appPasswordCreatedMail',
         // must run while updates are pending, which AdminController blocks
         'base.updates', 'base.updatesApply',
         // tracking, from log.php and its event queue
-        'base.processEvent', 'base.processRequest', 'base.notifyNewSession', 'domstream.processEvent',
+        'base.processEvent', 'base.processRequest', 'domstream.processEvent',
         // the REST API's CORS preflight
         'base.corsPreflight',
         // opens on the tracked site and hands over to an overlay token
@@ -269,10 +271,9 @@ final class WebAppAuthMethodsTest extends RestControllerTestCase
 
         $this->assertNull($this->screen()->acceptedAuthMethods());
 
-        // The reports route names its credentials: the API's, and the overlay
-        // token an overlay reads it with (no other route takes one).
-        $this->assertSame(['overlay_token', 'app_password', 'cookies'],
-            (new \OWA\Module\Base\Controller\ReportsRest([]))->acceptedAuthMethods());
+        // The heatmap's clicks route names its one credential: the overlay's token.
+        $this->assertSame(['overlay_token'],
+            (new \OWA\Module\Base\Controller\OverlayClicks([]))->acceptedAuthMethods());
     }
 
     /** A CLI command is an AdminController too, and runs as the user the CLI signs in. */

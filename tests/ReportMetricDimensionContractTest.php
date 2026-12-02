@@ -45,7 +45,7 @@ final class ReportMetricDimensionContractTest extends TestCase
     }
 
     /**
-     * A report definition: one controller, or one makeApiLink(array(...)) block
+     * A report definition: one controller, or one reportQuery(array(...)) block
      * in a template. Returns [label, metrics|null, dimensions|null, sort|null,
      * trendChartMetric|null] with null meaning "not a literal here".
      *
@@ -70,9 +70,27 @@ final class ReportMetricDimensionContractTest extends TestCase
             $src   = file_get_contents($file);
             $label = str_replace($root . '/', '', $file);
 
+            // A JSON definition's query is lists: a scope per widget, as text.
+            if (substr($file, -5) === '.json') {
+                $definition = json_decode($src, true);
+                $text = static fn ($field, $list) => is_array($list) ? implode(',', array_map(
+                    static fn ($item) => is_array($item) ? $item['name'] . (empty($item['descending']) ? '' : '-') : $item,
+                    $list)) : null;
+
+                $out[] = [$label, $text('metrics', $definition['metrics'] ?? null), null, null, null];
+
+                foreach ((array) ($definition['widgets'] ?? []) as $widget) {
+                    $query = (array) ($widget['query'] ?? []);
+                    $out[] = [$label, $text('metrics', $query['metrics'] ?? null), $text('dimensions', $query['dimensions'] ?? null),
+                        $text('sort', $query['sort'] ?? null), null];
+                }
+
+                continue;
+            }
+
             $blocks = [$src];
             if (strpos($label, '/templates/') !== false) {
-                $blocks = preg_match_all('/makeApiLink\(\s*\[(.*?)\]\s*,/s', $src, $m)
+                $blocks = preg_match_all('/reportQuery\(\s*\[(.*?)\]\s*,/s', $src, $m)
                     ? $m[1]
                     : [];
             }
@@ -259,16 +277,16 @@ final class ReportMetricDimensionContractTest extends TestCase
     }
 
     /**
-     * Every constraint in a JSON definition names a registered dimension or
+     * Every filter in a JSON definition names a registered dimension or
      * metric, at the report level and inside every widget.
      *
-     * The query refuses an unknown constraint name, so a stale one does not
+     * The query refuses an unknown filter name, so a stale one does not
      * narrow the report: it empties it. `campaign!=null`, `ad!=null` and
      * `medium==organic-search` survived the v2 rename this way on the
      * campaigns, ads and keywords reports. The scope reader above takes only
      * the first match of each key per file, so it never saw them.
      */
-    public function testEveryConstraintNamesSomethingRegistered(): void
+    public function testEveryFilterNamesSomethingRegistered(): void
     {
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
         $bad = [];
@@ -278,23 +296,23 @@ final class ReportMetricDimensionContractTest extends TestCase
 
             $label = str_replace(\OWA\Core\Env::root() . '/', '', $file);
 
-            foreach ($this->constraintNames(json_decode(file_get_contents($file), true), $rsm) as $name) {
+            foreach ($this->filterNames(json_decode(file_get_contents($file), true), $rsm) as $name) {
                 $seen++;
                 if (!in_array($name, self::$dimensions, true) && !in_array($name, self::$metrics, true)) {
-                    $bad[] = "$label: constraint '$name'";
+                    $bad[] = "$label: filter '$name'";
                 }
             }
         }
 
-        $this->assertGreaterThan(10, $seen, 'no constraints were read, so this would pass vacuously');
+        $this->assertGreaterThan(10, $seen, 'no filters were read, so this would pass vacuously');
 
         $this->assertSame([], $bad,
-            "Reports constrained on a name that is not a registered dimension or metric:\n"
+            "Reports filtered on a name that is not a registered dimension or metric:\n"
             . implode("\n", $bad));
     }
 
-    /** @return string[] every constraint name anywhere in a decoded definition */
-    private function constraintNames($node, $rsm): array
+    /** @return string[] every filter name anywhere in a decoded definition */
+    private function filterNames($node, $rsm): array
     {
         if (!is_array($node)) {
             return [];
@@ -304,16 +322,12 @@ final class ReportMetricDimensionContractTest extends TestCase
 
         foreach ($node as $key => $value) {
 
-            if ($key === 'constraints' && is_string($value)) {
-                foreach ($rsm->parseConstraintsString($value) as $c) {
-                    $out[] = $c['name'];
-                }
-            } elseif ($key === 'constraints' && is_array($value)) {
+            if (($key === 'dimensionFilters' || $key === 'metricFilters') && is_array($value)) {
                 foreach ($value as $c) {
-                    $out[] = (string) ($c['dimension'] ?? $c['name'] ?? '');
+                    $out[] = \OWA\Module\Base\Classes\FilterParts::nameOf((array) $c);
                 }
             } else {
-                $out = array_merge($out, $this->constraintNames($value, $rsm));
+                $out = array_merge($out, $this->filterNames($value, $rsm));
             }
         }
 
@@ -329,7 +343,7 @@ final class ReportMetricDimensionContractTest extends TestCase
      * largest row that way. "Has a value" is `!=(not set)`, or `notEmpty` in
      * the array form.
      */
-    public function testNoConstraintUsesNotEqualsNullForIsSet(): void
+    public function testNoFilterUsesNotEqualsNullForIsSet(): void
     {
         $bad = [];
 
@@ -337,18 +351,12 @@ final class ReportMetricDimensionContractTest extends TestCase
 
             $json = json_decode(file_get_contents($file), true);
 
-            array_walk_recursive($json, function ($value, $key) use (&$bad, $file) {
-                if ($key === 'constraints' && is_string($value) && preg_match('/!=null(,|$)/i', $value)) {
-                    $bad[] = str_replace(\OWA\Core\Env::root() . '/', '', $file) . ": $value";
-                }
-            });
-
             $walk = function ($node) use (&$walk, &$bad, $file) {
                 if (!is_array($node)) {
                     return;
                 }
                 foreach ($node as $key => $value) {
-                    if ($key === 'constraints' && is_array($value)) {
+                    if ($key === 'dimensionFilters' && is_array($value)) {
                         foreach ($value as $c) {
                             if (($c['operator'] ?? '') === '!=' && strtolower((string) ($c['value'] ?? '')) === 'null') {
                                 $bad[] = str_replace(\OWA\Core\Env::root() . '/', '', $file) . ': ' . $c['dimension'] . '!=null';

@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Currency;
 use OWA\Module\Base\Classes\TrackingEventHelpers as Helpers;
@@ -28,8 +29,7 @@ final class CurrencyTest extends TestCase
             $db = \OWA\Core\CoreAPI::dbSingleton();
             $db->query( sprintf( "DELETE FROM %s WHERE site_id = '%s'",
                 \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName(), self::SITE ) );
-            $db->query( sprintf( 'DELETE FROM %s WHERE id = %d',
-                \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName(), self::PROPERTY ) );
+            owa_test_remove_property( self::PROPERTY );
         }
     }
 
@@ -86,6 +86,8 @@ final class CurrencyTest extends TestCase
     /**
      * A purchase that names no currency takes its Property's -- so revenue never
      * sits beside a NULL currency -- and one that names its own keeps it.
+     *
+     * @covers-setting base.currencyISO3
      */
     public function testAPurchaseWithNoCurrencyTakesItsPropertys(): void
     {
@@ -146,7 +148,7 @@ final class CurrencyTest extends TestCase
         $property->setProperties( [
             'id'            => self::PROPERTY,
             'name'          => 'Currency fixture',
-            'domain'        => 'example.test',
+            'domain'        => owa_test_property_domain( self::PROPERTY ),
             'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
             'creation_date' => time(),
         ] );
@@ -172,7 +174,58 @@ final class CurrencyTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->query( sprintf( "DELETE FROM %s WHERE site_id = '%s'",
             \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName(), self::SITE ) );
-        $db->query( sprintf( 'DELETE FROM %s WHERE id = %d',
-            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName(), self::PROPERTY ) );
+        owa_test_remove_property( self::PROPERTY );
+    }
+
+    /**
+     * Report money is written in currencyLocal's conventions: the same amount
+     * reads 1.234,56 under de_DE and 1,234.56 under en_US.
+     *
+     * @covers-setting base.currencyLocal
+     */
+    public function testReportMoneyIsWrittenInTheConfiguredLocale(): void
+    {
+
+        if ( ! function_exists( 'numfmt_create' ) ) {
+
+            $this->markTestSkipped( 'intl is not loaded: money is written without a locale' );
+        }
+
+        $was = [];
+
+        foreach ( [ 'currencyLocal', 'currencyISO3' ] as $key ) {
+
+            $was[ $key ] = \OWA\Core\CoreAPI::getSetting( 'base', $key );
+        }
+
+        // No Property: the install's currency.
+        $rsm = new class extends \OWA\Module\Base\Classes\ResultSetManager {
+
+            protected function propertyIdForRequest() { return ''; }
+        };
+
+        try {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'currencyISO3', 'EUR' );
+
+            $written = [];
+
+            foreach ( [ 'de_DE', 'en_US' ] as $locale ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', 'currencyLocal', $locale );
+
+                $written[ $locale ] = $rsm->formatCurrency( 123456 );
+
+                $this->assertSame( ( new \NumberFormatter( $locale, \NumberFormatter::CURRENCY ) )->formatCurrency( 1234.56, 'EUR' ),
+                    $written[ $locale ], $locale );
+            }
+
+            $this->assertStringContainsString( '1.234,56', $written['de_DE'] );
+            $this->assertStringContainsString( '1,234.56', $written['en_US'] );
+        } finally {
+            foreach ( $was as $key => $value ) {
+
+                \OWA\Core\CoreAPI::setSetting( 'base', $key, $value );
+            }
+        }
     }
 }
