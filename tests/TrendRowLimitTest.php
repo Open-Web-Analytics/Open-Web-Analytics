@@ -126,6 +126,7 @@ final class TrendRowLimitTest extends TestCase
                 'session_id' => self::SESSION,
                 'ts'         => $instant * 1000000,
                 'yyyymmdd'   => (int) date('Ymd', $instant),
+                'hhmm'       => \OWA\Module\Base\Classes\TrackingEventHelpers::hhmm($instant),
                 'page_path'  => '/p' . $i,
             ]);
 

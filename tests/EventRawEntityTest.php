@@ -33,9 +33,9 @@ final class EventRawEntityTest extends TestCase
          * an element class or a form name. This number moving is how promoting one
          * gets noticed. Columns that are raw only (created_at, prior_touch_*,
          * spam_score, spam_rules, goal_trigger_event_name) are dropped by the cube
-         * entity and cost the ceiling nothing.
+         * entity and cost the ceiling nothing. hhmm is two bytes (Update112).
          */
-        $this->assertCount(78, $columns);
+        $this->assertCount(79, $columns);
 
         // browser_type, and NOT `browser`. Both columns existed and both were
         // written from the one property -- config/dimensions.php declares
@@ -49,7 +49,7 @@ final class EventRawEntityTest extends TestCase
         // Spot the ones that carry a decision rather than listing all 54.
         foreach ([
             'id', 'event_type', 'site_id', 'visitor_id', 'session_id', 'ts',
-            'yyyymmdd', 'page_location', 'page_path', 'page_query',
+            'yyyymmdd', 'hhmm', 'page_location', 'page_path', 'page_query',
             'tagged_source', 'tagged_medium', 'tagged_campaign',
             'engagement_msec', 'scroll_depth', 'is_outbound', 'consent_state',
             // Promoted out of params; the element and form params were not.

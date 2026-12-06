@@ -72,9 +72,6 @@ final class CoreInstallCliTest extends TestCase
         $this->setUpInstaller();
         Cli::$exit_code = 0;
 
-        // Nothing here reaches the database, the time zone check included.
-        \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(true);
-
         $error          = new ReflectionProperty(\OWA\Core\CoreAPI::class, 'error');
         $this->savedLog = $error->getValue();
         $this->log      = new CoreInstallRecordingError();
@@ -89,7 +86,6 @@ final class CoreInstallCliTest extends TestCase
     {
         (new ReflectionProperty(\OWA\Core\CoreAPI::class, 'error'))->setValue(null, $this->savedLog);
         Cli::$exit_code = 0;
-        \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(null);
         $this->restoreSettings();
     }
 
@@ -144,25 +140,6 @@ final class CoreInstallCliTest extends TestCase
         $this->assertSame('owa-config.php could not be written.', $cli->getCliOutcome()['message']);
         $this->assertSame(['writeInstanceSecret'], InstallerRecording::$calls);
         $this->assertSame([], $cli->written, 'no password printed');
-    }
-
-    /** Missing time zone tables are said, and the install goes on. */
-    public function testANewInstallationWarnsOfMissingTimeZoneTables(): void
-    {
-        \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(false);
-
-        $cli = $this->runCommand(self::SETUP);
-
-        $this->assertSame('ok', $cli->getCliOutcome()['outcome'], $cli->getCliOutcome()['message']);
-        $this->assertContains(\OWA\Module\Base\Classes\DatabaseRequirement::timeZoneWarningText(), $this->log->logged);
-        $this->assertContains('Install Completed.', $this->log->logged);
-
-        \OWA\Module\Base\Classes\DatabaseRequirement::assumeTimeZones(true);
-        $this->log->logged = [];
-
-        $this->runCommand(self::SETUP);
-
-        $this->assertNotContains(\OWA\Module\Base\Classes\DatabaseRequirement::timeZoneWarningText(), $this->log->logged);
     }
 
     /** Each run generates its own. */

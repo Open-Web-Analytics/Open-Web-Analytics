@@ -903,6 +903,7 @@ abstract class FactMigrator {
             'session_id' => (string) $r['session_id'],
             'ts'         => self::microseconds( $r ),
             'yyyymmdd'   => (int) $r['yyyymmdd'],
+            'hhmm'       => \OWA\Module\Base\Classes\TrackingEventHelpers::hhmm( (int) $r['timestamp'] ),
             'user_id'    => $r['user_name'] ?? null,
 
             'page_location'   => $doc['url'] ?? null,

@@ -20,10 +20,11 @@ use OWA\Module\Base\Classes\DimensionExpression;
  * part read from `ts` would disagree with the `date` dimension and, near
  * midnight, with the partition the row is stored in.
  *
- * So the day-level parts read yyyymmdd and the clock parts convert `ts` with
- * the configured zone NAME. The cases below are built to fail if either of
- * those changes: the fixture puts events either side of a daylight-saving
- * transition and at hours whose UTC and local values differ.
+ * So the day-level parts read yyyymmdd and the clock parts read hhmm, the
+ * time of day written beside it by PHP in the same zone. The cases below are
+ * built to fail if either of those changes: the fixture puts events either
+ * side of a daylight-saving transition and at hours whose UTC and local
+ * values differ.
  */
 final class DatePartDimensionTest extends TestCase
 {
@@ -109,8 +110,9 @@ final class DatePartDimensionTest extends TestCase
                 'visitor_id' => self::VISITOR,
                 'session_id' => self::SESSION,
                 'ts'         => $instant * 1000000,
-                // Written the way ingest writes it: PHP, configured zone.
+                // Written the way ingest writes them: PHP, configured zone.
                 'yyyymmdd'   => (int) date('Ymd', $instant),
+                'hhmm'       => \OWA\Module\Base\Classes\TrackingEventHelpers::hhmm($instant),
                 'page_path'  => '/p' . $i,
             ]);
 
@@ -194,60 +196,38 @@ final class DatePartDimensionTest extends TestCase
 
             $this->assertStringNotContainsString('FROM_UNIXTIME', $sql, $part);
         }
-
-        // Nor do the clock parts: FROM_UNIXTIME answers in the connection's zone.
-        foreach (['hour', 'minute', 'dateHour'] as $part) {
-
-            $this->assertStringNotContainsString('FROM_UNIXTIME', DimensionExpression::datePart('ts', $part), $part);
-        }
     }
 
     /**
-     * The clock parts carry the zone as a PLACEHOLDER, filled at query time.
-     *
-     * Not baked in at registration, for two reasons: the emitted
-     * SQL would carry the generating machine's zone, which made the catalog
-     * recording unmatchable anywhere else; and an installation that changed
-     * its timezone would go on querying with the old one until something
-     * re-registered.
+     * The clock parts read hhmm, and nothing in them converts a timezone: the
+     * zone was applied by PHP when the row was written, as it was for
+     * yyyymmdd. So the database needs no time zone tables.
      */
-    public function testTheClockPartsCarryTheZoneAsAPlaceholder(): void
+    public function testTheClockPartsReadHhmmAndConvertNothing(): void
     {
-        foreach (['hour', 'minute', 'dateHour'] as $part) {
+        foreach (array_keys(DimensionExpression::CLOCK_PARTS) as $part) {
 
-            $sql = DimensionExpression::datePart('ts', $part);
+            $sql = DimensionExpression::datePart('hhmm', $part);
 
-            $this->assertStringContainsString("'%2\$s'", $sql,
-                $part . ' has no slot for the timezone');
+            $this->assertStringContainsString('%1$s.hhmm', $sql, $part);
 
-            $this->assertStringNotContainsString(date_default_timezone_get(), $sql,
-                $part . ' baked this machine\'s zone into the template');
-
-            $filled = sprintf($sql, 'evt', 'America/Los_Angeles');
-
-            $this->assertStringContainsString("'America/Los_Angeles'", $filled, $part);
-
-            /*
-             * A fixed offset is the tempting shortcut and it is wrong: one
-             * computed in summer answers every winter timestamp an hour out.
-             * The zone name makes the SERVER resolve it per row.
-             */
-            $this->assertStringNotContainsString('-07:00', $filled, $part);
-            $this->assertStringNotContainsString('-08:00', $filled, $part);
+            foreach (['CONVERT_TZ', 'FROM_UNIXTIME', 'DATE_FORMAT', '.ts', date_default_timezone_get()] as $needle) {
+                $this->assertStringNotContainsString($needle, $sql, $part);
+            }
         }
+
+        // The day comes from the column the rest of the date parts read.
+        $this->assertStringContainsString('%1$s.yyyymmdd', DimensionExpression::datePart('hhmm', 'dateHour'));
     }
 
-    /** And the zone it is filled with is validated, not taken on trust. */
-    public function testTheZoneIsAValidatedIanaName(): void
+    /** The registered dimensions are the ones that read hhmm. */
+    public function testTheClockDimensionsAreRegisteredOnHhmm(): void
     {
-        $zone = DimensionExpression::timezone();
+        $dimensions = \OWA\Core\CoreAPI::getAllDimensions();
 
-        $this->assertSame(date_default_timezone_get(), $zone);
-        $this->assertMatchesRegularExpression('#^[A-Za-z][A-Za-z0-9_+/-]*$#', $zone);
-
-        // An empty default would quietly mean UTC, which is hours of silent
-        // error rather than a failure anybody would notice.
-        $this->assertNotSame('', $zone);
+        foreach (array_keys(DimensionExpression::CLOCK_PARTS) as $part) {
+            $this->assertSame(DimensionExpression::datePart('hhmm', $part), $dimensions[$part]['column'] ?? null, $part);
+        }
     }
 
     public function testAnUnknownPartIsRefused(): void
@@ -261,15 +241,15 @@ final class DatePartDimensionTest extends TestCase
     public function testEveryPartSurvivesTheAliasSubstitution(): void
     {
         $parts = array_merge(
-            array_keys(DimensionExpression::PARTS), DimensionExpression::CLOCK_PARTS);
+            array_keys(DimensionExpression::PARTS), array_keys(DimensionExpression::CLOCK_PARTS));
 
         foreach ($parts as $part) {
 
-            $sql = in_array($part, DimensionExpression::CLOCK_PARTS, true)
-                ? DimensionExpression::datePart('ts', $part)
+            $sql = array_key_exists($part, DimensionExpression::CLOCK_PARTS)
+                ? DimensionExpression::datePart('hhmm', $part)
                 : DimensionExpression::datePart('yyyymmdd', $part);
 
-            $substituted = sprintf($sql, 'evt', self::zone());
+            $substituted = sprintf($sql, 'evt');
 
             $this->assertStringContainsString('evt.', $substituted, $part);
             $this->assertStringNotContainsString('%1$s', $substituted, $part);
@@ -347,17 +327,13 @@ final class DatePartDimensionTest extends TestCase
 
     /**
      * The clock parts do not depend on the connection's time_zone: under a
-     * session at +05:30 they are still the UTC instant in the configured
-     * zone. FROM_UNIXTIME answered in the session zone, which shifted every
-     * hour (and, at a half-hour offset, every minute) by it.
+     * session at +05:30 they are still the instant in the configured zone.
      */
     public function testTheClockPartsIgnoreTheSessionTimeZone(): void
     {
         $db  = \OWA\Core\CoreAPI::dbSingleton();
         $row = $db->get_row('SELECT @@SESSION.time_zone AS tz');
         $was = is_array($row) ? (string) $row['tz'] : 'SYSTEM';
-
-        $this->assertTrue($db->namedTimeZonesConvert(), 'the CI servers have the time zone tables loaded');
 
         $expected = [ 'hour' => [], 'minute' => [], 'dateHour' => [] ];
 
@@ -389,7 +365,7 @@ final class DatePartDimensionTest extends TestCase
         }
     }
 
-    /** Daylight saving is resolved per row, not once for the query. */
+    /** Daylight saving is applied per row, on the side of the change each one is on. */
     public function testBothSidesOfADaylightSavingTransitionAreCorrect(): void
     {
         $hours = $this->group('hour');

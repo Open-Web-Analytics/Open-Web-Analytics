@@ -1400,6 +1400,22 @@
             "OWA\\Module\\Base\\Classes\\TrackingEventHelpers::deriveYyyymmdd"
         ]
     },
+    "hhmm": {
+        "description": "The time of day the event was received, as HHMM (2330) in the install's timezone.",
+        "set_by": "event",
+        "from": [
+            "ts"
+        ],
+        "column": "hhmm",
+        "events": [
+            "*"
+        ],
+        "data_type": "integer",
+        "required": true,
+        "callbacks": [
+            "OWA\\Module\\Base\\Classes\\TrackingEventHelpers::deriveHhmm"
+        ]
+    },
     "host": {
         "description": "The host name of the page, taken from its URL.",
         "set_by": "event",

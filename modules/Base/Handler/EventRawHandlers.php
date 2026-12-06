@@ -287,6 +287,7 @@ class EventRawHandlers extends \OWA\Core\Observer {
 
             'ts'                => $ts,
             'yyyymmdd'          => $event->get( 'yyyymmdd' ),
+            'hhmm'              => $this->number( $event->get( 'hhmm' ) ),
 
             'visitor_fsts'   => $this->number( $event->get( 'fsts' ) ),
             'prior_sessions' => $this->number( $event->get( 'num_prior_sessions' ) ),

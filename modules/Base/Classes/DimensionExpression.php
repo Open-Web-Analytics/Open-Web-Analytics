@@ -157,17 +157,12 @@ class DimensionExpression {
      * decision baked in, so a part read from it cannot disagree with the
      * `date` dimension or with the partition the row lives in.
      *
-     * NOT `ts`: nothing that follows from `ts` can answer the timezone
-     * question without either the server's timezone tables or a stored offset.
-     *
      * Four of the seven are integer arithmetic on the INT itself, so no date
      * value is built and nothing dialect-specific is used. Only the three that
      * need a calendar -- which day of the week a date fell on, and the two
      * counts within a year -- go through the dialect.
      *
-     * `hour` is the exception and is handled separately below: there is no
-     * hour in yyyymmdd, so it has to come from `ts` and therefore has to be
-     * converted.
+     * The time of day is not in yyyymmdd: CLOCK_PARTS read `hhmm`.
      */
     const PARTS = [
         'year'       => 'FLOOR(%1$s.%2$s / 10000)',
@@ -179,14 +174,26 @@ class DimensionExpression {
         'weekOfYear' => null,
     ];
 
-    /** Parts that read a timestamp and therefore need the timezone. */
-    const CLOCK_PARTS = [ 'hour', 'minute', 'dateHour' ];
+    /**
+     * The parts of the time of day, read out of the `hhmm` SMALLINT (2330).
+     *
+     * hhmm is written beside yyyymmdd, from the same ts in the same zone
+     * (TrackingEventHelpers::deriveHhmm()), so dateHour joins two columns
+     * that cannot disagree. Integer arithmetic, like the day parts. A row
+     * without hhmm reads NULL, which is (not set).
+     */
+    const CLOCK_PARTS = [
+        'hour'     => 'FLOOR(%1$s.%2$s / 100)',
+        'minute'   => 'MOD(%1$s.%2$s, 100)',
+        // The day and the hour together: 2026092518.
+        'dateHour' => '(%1$s.yyyymmdd * 100 + FLOOR(%1$s.%2$s / 100))',
+    ];
 
     /**
      * SQL for one component of a date.
      *
-     * @param string $column  the yyyymmdd column
-     * @param string $part    a key of PARTS
+     * @param string $column  the yyyymmdd column; hhmm for CLOCK_PARTS
+     * @param string $part    a key of PARTS or CLOCK_PARTS
      * @return string  SQL with %1$s where the table alias belongs
      */
     public static function datePart( $column, $part ) {
@@ -197,9 +204,9 @@ class DimensionExpression {
                 '"%s" is not a column name.', $column ) );
         }
 
-        if ( in_array( (string) $part, self::CLOCK_PARTS, true ) ) {
+        if ( array_key_exists( (string) $part, self::CLOCK_PARTS ) ) {
 
-            return self::clockPart( $column, $part );
+            return sprintf( self::CLOCK_PARTS[ $part ], '%1$s', $column );
         }
 
         if ( ! array_key_exists( (string) $part, self::PARTS ) ) {
@@ -207,7 +214,7 @@ class DimensionExpression {
             throw new \InvalidArgumentException( sprintf(
                 '"%s" is not a date part. Known: %s.',
                 $part, implode( ', ', array_merge(
-                    array_keys( self::PARTS ), self::CLOCK_PARTS ) ) ) );
+                    array_keys( self::PARTS ), array_keys( self::CLOCK_PARTS ) ) ) ) );
         }
 
         $template = self::PARTS[ $part ];
@@ -240,90 +247,6 @@ class DimensionExpression {
             sprintf( OWA_SQL_DATE_FROM_YYYYMMDD, $marker . '.' . $column ) );
 
         return str_replace( $marker, '%1$s', str_replace( '%', '%%', $sql ) );
-    }
-
-    /**
-     * A part of the CLOCK, which only a timestamp carries.
-     *
-     * THE ZONE NAME IS PASSED, NOT AN OFFSET, and the difference is not
-     * cosmetic. An offset computed in PHP is a single number, correct only for
-     * the moment it was computed, so a summer offset answers every winter
-     * timestamp wrong. With the zone name the SERVER does the lookup per row.
-     *
-     * THE ZONE IS A SECOND PLACEHOLDER, filled where the alias is, rather than
-     * written in at registration, so the emitted SQL does not depend on the
-     * machine that generated it and an installation that changes its timezone
-     * queries with the new one.
-     *
-     * KNOWN DEPENDENCY, and it is the reason the other seven parts do not come
-     * through here: CONVERT_TZ resolves a zone NAME out of MySQL's timezone
-     * tables, which are populated by a separate step at server setup. Where
-     * they are missing it returns NULL for every row, which renders as
-     * `(not set)` rather than as an error -- indistinguishable, from SQL, from
-     * a zone name that does not exist. An installation without those tables
-     * loses these dimensions and keeps the seven day-level ones; System Health
-     * and the installer warn (DatabaseRequirement::timeZoneWarning()).
-     *
-     * @param string $column    a timestamp column, in MICROseconds
-     * @param string $part
-     * @return string  SQL with %1$s where the table alias belongs
-     */
-    private static function clockPart( $column, $part ) {
-
-        /*
-         * Built against markers, not against '%1$s' directly, because the last
-         * step doubles every literal percent -- dateHour's DATE_FORMAT carries
-         * '%Y%m%d%H' and the seam sprintf's this string again to insert the
-         * alias. Doubling the placeholder too would leave it in the SQL.
-         */
-        $alias = "\x00alias\x00";
-        $local = "\x00local\x00";
-
-        $zone = "\x00zone\x00";
-
-        $converted = sprintf( OWA_SQL_LOCAL_DATETIME, $alias . '.' . $column, $zone );
-
-        $readers = [
-            'hour'   => OWA_SQL_HOUR,
-            'minute' => OWA_SQL_MINUTE,
-            // The day and the hour together: 2026092518.
-            'dateHour' => OWA_SQL_DATE_HOUR,
-        ];
-
-        $sql = sprintf( $readers[ $part ], $local );
-
-        $sql = str_replace( $local, $converted, $sql );
-        $sql = str_replace( '%', '%%', $sql );
-
-        return str_replace( [ $alias, $zone ],
-            [ '%1$s', '%2$s' ], $sql );
-    }
-
-    /**
-     * The timezone the clock parts are read in, validated.
-     *
-     * PHP's default, which Settings sets from `base.timezone` during boot --
-     * so this is the same zone `yyyymmdd` was written in at ingest, and the
-     * two bases cannot drift apart.
-     *
-     * Validated because it is interpolated into SQL as a string literal. It
-     * cannot come from a request, but an empty value would quietly become
-     * UTC and put every clock reading hours out with nothing to show for it.
-     *
-     * @return string
-     * @throws \RuntimeException
-     */
-    public static function timezone() {
-
-        $zone = trim( (string) date_default_timezone_get() );
-
-        if ( ! preg_match( '#^[A-Za-z][A-Za-z0-9_+/-]*$#', $zone ) ) {
-
-            throw new \RuntimeException( sprintf(
-                '"%s" is not usable as a timezone name.', $zone ) );
-        }
-
-        return $zone;
     }
 
 }

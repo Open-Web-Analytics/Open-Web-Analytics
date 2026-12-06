@@ -1640,6 +1640,33 @@ class TrackingEventHelpers {
 
     }
 
+    /**
+     * The time of day of `ts` as HHMM, read exactly as deriveYyyymmdd() reads
+     * the day, so the two agree.
+     *
+     * @param  mixed $hhmm
+     * @param  Event $event
+     * @return int
+     */
+    public static function deriveHhmm( $hhmm, $event ) {
+
+        $ts = (int) $event->get( 'ts' );
+
+        return self::hhmm( $ts > 0 ? intdiv( $ts, 1000000 ) : time() );
+    }
+
+    /**
+     * A Unix timestamp's time of day as HHMM (2330, 5 for 00:05), in PHP's
+     * default timezone: the install's, set from base.timezone at boot.
+     *
+     * @param  int $seconds
+     * @return int
+     */
+    public static function hhmm( $seconds ) {
+
+        return (int) date( 'Hi', (int) $seconds );
+    }
+
 
 
 

@@ -633,6 +633,21 @@ final class EventRawIngestionTest extends IngestionTestCase
     }
 
     /**
+     * The row carries its time of day beside its day: both are ts read in the
+     * install's zone, so hhmm and yyyymmdd name the same local moment. The
+     * hour, minute and date-hour dimensions read hhmm.
+     */
+    public function testTheRowStoresItsTimeOfDayBesideItsDay(): void
+    {
+        $row = $this->firePageView()['page_view'];
+
+        $seconds = intdiv((int) $row['ts'], 1000000);
+
+        $this->assertSame((int) date('Hi', $seconds), (int) $row['hhmm']);
+        $this->assertSame((int) date('Ymd', $seconds), (int) $row['yyyymmdd']);
+    }
+
+    /**
      * A row for a day the routine cube build does not cover queues a rebuild
      * of that day, once per Property and day; a row for yesterday or today
      * queues nothing, since the routine build covers those.

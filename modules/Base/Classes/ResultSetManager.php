@@ -1711,15 +1711,8 @@ class ResultSetManager extends \OWA\Core\Base {
          * CONCAT(...) into event.CONCAT(...), and MySQL reads that as a call
          * to a function named CONCAT in a schema named event.
          */
-        /*
-         * Two arguments, because a date part reading the clock needs the
-         * timezone as well as the alias. An expression that does not use
-         * the second simply ignores it, which is how one substitution
-         * serves both kinds.
-         */
         $dim['column'] = ! empty( $dim['expression'] )
-            ? sprintf( $dim['column'], $entity->getTableAlias(),
-                \OWA\Module\Base\Classes\DimensionExpression::timezone() )
+            ? sprintf( $dim['column'], $entity->getTableAlias() )
             : $entity->getTableAlias().'.'.$dim['column'];
 
         return $dim;

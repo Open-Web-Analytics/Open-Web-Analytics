@@ -111,6 +111,8 @@ class GoalVocabulary {
         'ts'       => 'a goal on an instant marks that instant, which is a report '
                       . 'filter rather than a behaviour worth counting',
         'yyyymmdd' => 'as ts: a date is what a report is bounded BY',
+        'hhmm'     => 'as yyyymmdd: the time of day is what a report is broken out BY '
+                      . '(hour, minute)',
 
         'visitor_fsts'           => 'an epoch value. prior_sessions is the '
                                     . 'readable form of the same question',
