@@ -686,14 +686,14 @@ final class CubeReportingTest extends TestCase
             } elseif (isset($d['datePart'])) {
 
                 // A date part MAY name a column -- that is how the clock parts
-                // read `ts` rather than the yyyymmdd default -- so unlike the
+                // read `hhmm` rather than the yyyymmdd default -- so unlike the
                 // joined form the two are not in conflict.
                 $this->assertArrayNotHasKey('separator', $d,
                     $name . ' declares a separator but nothing to separate.');
 
                 $this->assertContains($d['datePart'], array_merge(
                     array_keys(\OWA\Module\Base\Classes\DimensionExpression::PARTS),
-                    \OWA\Module\Base\Classes\DimensionExpression::CLOCK_PARTS),
+                    array_keys(\OWA\Module\Base\Classes\DimensionExpression::CLOCK_PARTS)),
                     $name . ' names a date part nothing can render.');
 
             } else {

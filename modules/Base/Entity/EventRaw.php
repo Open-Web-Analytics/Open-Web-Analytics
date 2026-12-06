@@ -441,6 +441,15 @@ class EventRaw extends \OWA\Core\Entity {
           . 'Empty on every other event. Not carried into the cube.' );
 
         /*
+         * The time of day beside yyyymmdd: ts as HHMM (2330), in the same zone
+         * and written by the same code, so the two always agree. The hour,
+         * minute and date-hour dimensions read it. LAST: Update112 adds it.
+         */
+        $this->setProperty( $this->column( 'hhmm', OWA_DTD_SMALLINT ) );
+        $this->properties['hhmm']->setDescription(
+            'The time of day the event was received, as HHMM (2330) in the install\'s timezone.' );
+
+        /*
          * Indexes. The two composites are the report shapes: every query bounds site_id and a date range, and the
          * event-type one serves a breakdown of a single event over a period.
          * Two single-column indexes are not a substitute -- MySQL picks one and

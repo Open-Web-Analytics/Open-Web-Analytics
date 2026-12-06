@@ -258,33 +258,6 @@ if ( ! defined( 'OWA_SQL_DAY_OF_WEEK' ) ) { define('OWA_SQL_DAY_OF_WEEK', 'DAYOF
 if ( ! defined( 'OWA_SQL_DAY_OF_YEAR' ) ) { define('OWA_SQL_DAY_OF_YEAR', 'DAYOFYEAR(%s)'); }
 // ISO-8601 week: weeks start Monday and week 1 holds the first Thursday.
 if ( ! defined( 'OWA_SQL_WEEK_OF_YEAR' ) ) { define('OWA_SQL_WEEK_OF_YEAR', 'WEEKOFYEAR(%s)'); }
-/*
- * Epoch MICROseconds as a local datetime, in a named timezone.
- *
- * The whole expression is the dialect's to give, like OWA_SQL_CONTAINS above:
- * PostgreSQL spells this `to_timestamp(x / 1000000) AT TIME ZONE 'zone'` and
- * SQLite has neither function, so nothing about it survives translation --
- * not the conversion, not the division, not the argument order.
- *
- * Arguments, in order: the microsecond column, then an IANA zone NAME. The
- * name rather than an offset is load-bearing, because the server resolves it
- * per row and so daylight saving is applied at the instant it changed rather
- * than at the instant the query was built.
- *
- * The UTC datetime is the epoch plus the microseconds (TIMESTAMPADD), not
- * FROM_UNIXTIME, which answers in the connection's time_zone: on a session
- * that is not UTC every hour came out shifted by its offset.
- *
- * MySQL resolves the name out of its timezone tables, which are populated by a
- * separate step at server setup. Where they are missing this returns NULL for
- * every row rather than raising anything; namedTimeZonesConvert() says which,
- * and System Health warns.
- */
-if ( ! defined( 'OWA_SQL_LOCAL_DATETIME' ) ) { define('OWA_SQL_LOCAL_DATETIME', "CONVERT_TZ(TIMESTAMPADD(MICROSECOND, %s, '1970-01-01 00:00:00'), '+00:00', '%s')"); }
-if ( ! defined( 'OWA_SQL_HOUR' ) ) { define('OWA_SQL_HOUR', 'HOUR(%s)'); }
-if ( ! defined( 'OWA_SQL_MINUTE' ) ) { define('OWA_SQL_MINUTE', 'MINUTE(%s)'); }
-// Day and hour as one sortable number, e.g. 2026092518.
-if ( ! defined( 'OWA_SQL_DATE_HOUR' ) ) { define('OWA_SQL_DATE_HOUR', "DATE_FORMAT(%s, '%%Y%%m%%d%%H')"); }
 if ( ! defined( 'OWA_SQL_JOIN_LEFT_OUTER' ) ) { define('OWA_SQL_JOIN_LEFT_OUTER', 'LEFT OUTER JOIN'); }
 if ( ! defined( 'OWA_SQL_JOIN_RIGHT_OUTER' ) ) { define('OWA_SQL_JOIN_RIGHT_OUTER', 'RIGHT OUTER JOIN'); }
 if ( ! defined( 'OWA_SQL_JOIN' ) ) { define('OWA_SQL_JOIN', 'JOIN'); }
@@ -399,21 +372,6 @@ trait MysqlDialect
         $row = $this->get_row( 'SELECT VERSION() AS v' );
 
         return is_array( $row ) ? (string) ( $row['v'] ?? '' ) : '';
-    }
-
-    /**
-     * Whether the server converts a named time zone: CONVERT_TZ to
-     * Europe/Berlin is not NULL. It is NULL where the server's time zone
-     * tables are not loaded, and then the clock dimensions (hour, minute,
-     * dateHour) are NULL on every row.
-     *
-     * @return bool  false also when the server does not answer
-     */
-    public function namedTimeZonesConvert() {
-
-        $row = $this->get_row( "SELECT CONVERT_TZ('2026-01-01 00:00:00', '+00:00', 'Europe/Berlin') AS v" );
-
-        return is_array( $row ) && $row['v'] !== null && $row['v'] !== '';
     }
 
     /**

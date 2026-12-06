@@ -91,23 +91,18 @@ return [
             'description' => 'The ISO-8601 week of the year: weeks start on Monday and week 1 holds the first Thursday.' ],
 
         /*
-         * And the CLOCK parts, which yyyymmdd cannot answer.
-         *
-         * These read `ts` and convert it with the configured zone NAME, so the
-         * server resolves the offset per row and daylight saving is handled
-         * where it changes rather than where the query was built. They need
-         * MySQL's timezone tables; an installation without them loses these
-         * three and keeps the seven above.
+         * And the CLOCK parts, which yyyymmdd cannot answer. They read hhmm,
+         * the time of day written beside yyyymmdd in the same zone.
          */
-        'hour' => [ 'datePart' => 'hour', 'column' => 'ts', 'label' => 'Hour',
+        'hour' => [ 'datePart' => 'hour', 'column' => 'hhmm', 'label' => 'Hour',
             'family' => 'time', 'data_type' => 'integer',
             'description' => 'The hour of the day, 0 to 23, in the configured timezone.' ],
-        'minute' => [ 'datePart' => 'minute', 'column' => 'ts', 'label' => 'Minute',
+        'minute' => [ 'datePart' => 'minute', 'column' => 'hhmm', 'label' => 'Minute',
             'family' => 'time', 'data_type' => 'integer',
             'description' => 'The minute of the hour, 0 to 59, in the configured timezone.' ],
         // Its own type, as yearMonth has, so a chart reads it as a time and a
         // grid does not print it as 2,026,092,518.
-        'dateHour' => [ 'datePart' => 'dateHour', 'column' => 'ts', 'label' => 'Date + Hour',
+        'dateHour' => [ 'datePart' => 'dateHour', 'column' => 'hhmm', 'label' => 'Date + Hour',
             'family' => 'time', 'data_type' => 'yyyymmddhh',
             'description' => 'The day and hour together, as 2026092518: one value that sorts chronologically.' ],
         'siteId' => [ 'column' => 'site_id', 'label' => 'Profile ID',

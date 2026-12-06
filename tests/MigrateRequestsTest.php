@@ -164,6 +164,7 @@ final class MigrateRequestsTest extends TestCase
         $this->assertSame(self::SESSION, (string) $entry['session_id']);
         $this->assertSame(self::DAY, (int) $entry['yyyymmdd']);
         $this->assertSame(self::T, intdiv((int) $entry['ts'], 1000000));
+        $this->assertSame((int) date('Hi', self::T), (int) $entry['hhmm'], 'the time of day, in the install\'s zone');
 
         $this->assertSame('https://shop.example/pricing/?plan=pro', $entry['page_location']);
         $this->assertSame('/pricing', $entry['page_path'], 'canonicalised as ingest does');

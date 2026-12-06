@@ -72,13 +72,17 @@ final class Update105Test extends TestCase
         $this->assertSame(['goal_trigger_event_name'], \OWA\Module\Base\Update\Update105::RAW_COLUMNS);
     }
 
-    /** Raw's column is raw only, and appended: ADD COLUMN puts it last, so the entity declares it last. */
+    /**
+     * Raw's column is raw only, and appended: ADD COLUMN puts it last, so the
+     * entity declares it after every column before it. Only columns later
+     * updates appended follow it (Update112's hhmm).
+     */
     public function testTheTriggerColumnIsRawOnlyAndLast(): void
     {
         $raw  = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getColumns();
         $cube = \OWA\Core\CoreAPI::entityFactory('base.event')->getColumns();
 
-        $this->assertSame('goal_trigger_event_name', end($raw));
+        $this->assertSame(['goal_trigger_event_name', 'hhmm'], array_slice($raw, -2));
         $this->assertNotContains('goal_trigger_event_name', $cube);
     }
 

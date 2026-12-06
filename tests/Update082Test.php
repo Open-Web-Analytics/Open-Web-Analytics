@@ -60,9 +60,9 @@ final class Update082Test extends TestCase
         $this->assertContains(\OWA\Module\Base\Update\CubeColumn::class,
             class_uses(\OWA\Module\Base\Update\Update073::class), 'the check can see the trait where it is used');
 
-        // Appended by Update082; Update105's goal_trigger_event_name comes after them.
+        // Appended by Update082; Update105's goal_trigger_event_name and Update112's hhmm come after them.
         $at = array_search('spam_score', $raw, true);
-        $this->assertSame(['spam_score', 'spam_rules', 'goal_trigger_event_name'], array_slice($raw, (int) $at),
+        $this->assertSame(['spam_score', 'spam_rules', 'goal_trigger_event_name', 'hhmm'], array_slice($raw, (int) $at),
             'appended, in the order ADD COLUMN appends them');
     }
 
