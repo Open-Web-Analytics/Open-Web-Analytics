@@ -28,7 +28,8 @@ final class DatabaseRequirementTest extends TestCase
 
         $this->assertStringStartsWith('The database server\'s time zone tables are not loaded, so hour, minute and '
           . 'date-hour report as (not set).', $warning);
-        $this->assertStringContainsString('mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root mysql', $warning);
+        $this->assertStringContainsString('mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root mysql (MariaDB)', $warning);
+        $this->assertStringContainsString('mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root mysql (MySQL)', $warning);
         $this->assertStringContainsString('hosting provider', $warning);
 
         DatabaseRequirement::assumeTimeZones(true);

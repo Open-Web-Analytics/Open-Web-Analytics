@@ -137,7 +137,8 @@ class DatabaseRequirement {
 
         return \OWA\Core\CoreAPI::t( 'The database server\'s time zone tables are not loaded, so hour, minute and '
           . 'date-hour report as (not set). Load them on the database server with: '
-          . 'mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root mysql. On a managed database, ask your hosting '
+          . 'mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root mysql (MariaDB) or '
+          . 'mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root mysql (MySQL). On a managed database, ask your hosting '
           . 'provider to load them.' );
     }
 
