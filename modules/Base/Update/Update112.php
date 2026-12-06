@@ -16,17 +16,17 @@ namespace OWA\Module\Base\Update;
  *
  * CUBES: the column, in one rebuild per cube (CubeColumn::addCubeColumns()).
  * Existing cube rows hold NULL, and hour, minute and date-hour report them as
- * (not set), until their partitions are rebuilt:
- *
- *   php cli.php cmd=cube-rebuild from=<first day>
- *
- * which the notice names.
+ * (not set), until their partitions are rebuilt. up() queues that rebuild: one
+ * cube-rebuild job per cube, from the first day raw holds for its Property's
+ * Profiles, keyed so a second run of up() does not queue it twice. Where a job
+ * cannot be queued, the notice names the command that does it by hand.
  *
  * down() drops the column from every cube and from raw. up() computes the
  * values again.
  *
  * NOT CLI-ONLY. Raw takes the column instantly; the values are written by one
- * UPDATE per day, on the day's own key range.
+ * UPDATE per day, on the day's own key range. The cube rebuilds run later, from
+ * the job queue.
  */
 class Update112 extends \OWA\Core\Update {
 
@@ -39,6 +39,9 @@ class Update112 extends \OWA\Core\Update {
 
     /** Days either side of a day whose offsets are read, for rows filed under it in another zone. */
     const MARGIN_SECONDS = 172800;
+
+    /** The queued rebuild's dedupe key, per Property. */
+    const JOB_KEY = 'cube-hhmm:';
 
     /**
      * @param  bool $force
@@ -62,13 +65,53 @@ class Update112 extends \OWA\Core\Update {
             return false;
         }
 
-        if ( $first !== null && \OWA\Module\Base\Classes\Cube\Cubes::allTables() ) {
+        if ( $first !== null ) {
 
-            $this->e->notice( sprintf( 'Hour, minute and date-hour report (not set) until the cubes are rebuilt: '
-              . 'php cli.php cmd=cube-rebuild from=%d', $first ) );
+            $this->queueRebuilds();
         }
 
         return true;
+    }
+
+    /**
+     * Queue a rebuild of every cube whose Property has raw rows, from its first day.
+     *
+     * @return int jobs queued
+     */
+    protected function queueRebuilds() {
+
+        $queued = 0;
+
+        foreach ( \OWA\Module\Base\Classes\Cube\Cubes::existing() as $property => $table ) {
+
+            $from = \OWA\Module\Base\Classes\Cube\Cubes::earliestDay( $property );
+
+            if ( $from === null ) {
+
+                continue;
+            }
+
+            $job = \OWA\Core\CoreAPI::enqueueJob( 'cube-rebuild',
+                [ 'property' => (string) $property, 'from' => (string) $from ], self::JOB_KEY . $property );
+
+            if ( $job === false ) {
+
+                $this->e->notice( sprintf( 'Hour, minute and date-hour report (not set) in %s until it is rebuilt: '
+                  . 'php cli.php cmd=cube-rebuild property=%s from=%d', $table, $property, $from ) );
+
+                continue;
+            }
+
+            $queued++;
+        }
+
+        if ( $queued ) {
+
+            $this->e->notice( sprintf( 'Queued %d cube rebuild(s). Hour, minute and date-hour report (not set) '
+              . 'for earlier days until they finish.', $queued ) );
+        }
+
+        return $queued;
     }
 
     /** The exact inverse: the column goes from every cube, then from raw. */

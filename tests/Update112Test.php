@@ -19,8 +19,6 @@ final class Update112Test extends TestCase
     const SITE             = 'owa-update-112-site';
     const FIXTURE_PROPERTY = 7775000000000112;
 
-    private bool $createdCube = false;
-
     protected function tearDown(): void
     {
         if (!owa_test_db_available()) {
@@ -31,13 +29,17 @@ final class Update112Test extends TestCase
         $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
 
         $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'", $raw, $db->prepare(self::SITE)));
+        $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
+            \OWA\Core\CoreAPI::entityFactory('base.site')->getTableName(), $db->prepare(self::SITE)));
+        $db->query(sprintf("DELETE FROM %s WHERE dedupe_key LIKE '%s%%'",
+            \OWA\Module\Base\Classes\JobQueue::table(), Update112::JOB_KEY));
 
-        if ($this->createdCube) {
-            foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
-                $db->query(sprintf('DROP TABLE IF EXISTS %s%s',
-                    \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::FIXTURE_PROPERTY), $suffix));
-            }
+        foreach (['', '_rebuild', '_computed', '_lists'] as $suffix) {
+            $db->query(sprintf('DROP TABLE IF EXISTS %s%s',
+                \OWA\Module\Base\Classes\Cube\Cubes::tableFor(self::FIXTURE_PROPERTY), $suffix));
         }
+
+        \OWA\Module\Base\Classes\Cube\Cubes::forgetExistence();
     }
 
     /**
@@ -167,21 +169,25 @@ final class Update112Test extends TestCase
 
     /**
      * Every raw row without a value gets the one ingest would have written
-     * (TrackingEventHelpers::hhmm()); a row that has one keeps it; and the
-     * cubes get the column.
+     * (TrackingEventHelpers::hhmm()); a row that has one keeps it; the cubes
+     * get the column; and each cube's rebuild is queued, once, from its
+     * Property's first day.
      */
-    public function testUpFillsRawAndAddsTheColumnToEveryCube(): void
+    public function testUpFillsRawAddsTheColumnToEveryCubeAndQueuesTheRebuild(): void
     {
         if (!owa_test_db_available()) {
-            $this->markTestSkipped('writes owa_event_raw and alters the cubes');
+            $this->markTestSkipped('writes owa_event_raw, alters the cubes and queues jobs');
         }
 
-        // CI's database has no cube until a build makes one.
-        if (!\OWA\Module\Base\Classes\Cube\Cubes::allTables()) {
-            $this->assertTrue((bool) \OWA\Module\Base\Classes\Cube\Cubes::create(self::FIXTURE_PROPERTY),
-                'creating a fixture cube');
-            $this->createdCube = true;
-        }
+        $site = \OWA\Core\CoreAPI::entityFactory('base.site');
+        $site->setProperties([
+            'id' => self::FIXTURE_PROPERTY * 10, 'site_id' => self::SITE, 'property_id' => self::FIXTURE_PROPERTY,
+            'name' => 'Update112 fixture profile', 'domain' => 'example.test',
+        ]);
+        $this->assertTrue((bool) $site->create(), 'creating the fixture Profile');
+
+        $this->assertTrue((bool) \OWA\Module\Base\Classes\Cube\Cubes::create(self::FIXTURE_PROPERTY),
+            'creating the fixture cube');
 
         $db  = \OWA\Core\CoreAPI::dbSingleton();
         $raw = \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName();
@@ -217,6 +223,38 @@ final class Update112Test extends TestCase
             $this->assertNotTrue($db->hasInstantColumns($table),
                 "$table: a cube with instant columns refuses the build's partition swap");
         }
+
+        $jobs = $this->queued();
+
+        $this->assertCount(1, $jobs, 'one rebuild for the fixture cube, after two runs of up()');
+        $this->assertSame('cube-rebuild', $jobs[0]['command']);
+        $this->assertSame(
+            ['property' => (string) self::FIXTURE_PROPERTY, 'from' => (string) min(array_map(
+                fn($seconds) => (int) date('Ymd', $seconds), $instants))],
+            json_decode($jobs[0]['params'], true));
+    }
+
+    /** A cube whose Property has no raw rows has nothing to gain from a rebuild. */
+    public function testACubeWithNoRawRowsIsNotQueued(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('alters the cubes and queues jobs');
+        }
+
+        $this->assertTrue((bool) \OWA\Module\Base\Classes\Cube\Cubes::create(self::FIXTURE_PROPERTY));
+        $this->insertRaw(9130000, gmmktime(12, 0, 0, 6, 1, 2026), null);
+
+        $this->assertTrue((new Update112())->up());
+
+        $this->assertSame([], $this->queued());
+    }
+
+    /** @return list<array<string, mixed>> the fixture cube's queued rebuilds */
+    private function queued(): array
+    {
+        return array_values((array) \OWA\Core\CoreAPI::dbSingleton()->get_results(sprintf(
+            "SELECT command, params FROM %s WHERE dedupe_key = '%s' AND status = 'pending'",
+            \OWA\Module\Base\Classes\JobQueue::table(), Update112::JOB_KEY . self::FIXTURE_PROPERTY)));
     }
 
     private function insertRaw(int $id, int $seconds, ?int $hhmm): void
