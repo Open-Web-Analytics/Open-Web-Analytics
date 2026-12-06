@@ -107,7 +107,7 @@ class Update112 extends \OWA\Core\Update {
 
         if ( $queued ) {
 
-            $this->e->notice( sprintf( 'Queued %d cube rebuild(s). Hour, minute and date-hour report (not set) '
+            $this->e->notice( sprintf( 'Cube rebuilds queued: %d. Hour, minute and date-hour report (not set) '
               . 'for earlier days until they finish.', $queued ) );
         }
 
