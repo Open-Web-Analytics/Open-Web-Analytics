@@ -2078,7 +2078,7 @@
                 "column": "previous_page_path",
                 "family": "content",
                 "label": "Previous Page Path",
-                "description": "On a page view, the path of the page viewed before it in the session, or (entrance) on the first.",
+                "description": "The path of the page viewed before the page the event happened on, in the session, or (entrance) on the first page.",
                 "foreign_key_name": "",
                 "data_type": "string",
                 "denormalized": true
@@ -3256,7 +3256,7 @@
             "column": "previous_page_path",
             "family": "content",
             "label": "Previous Page Path",
-            "description": "On a page view, the path of the page viewed before it in the session, or (entrance) on the first.",
+            "description": "The path of the page viewed before the page the event happened on, in the session, or (entrance) on the first page.",
             "foreign_key_name": "",
             "data_type": "string",
             "denormalized": true

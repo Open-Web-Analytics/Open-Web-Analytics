@@ -123,6 +123,9 @@ class CoreUpdateSchemaCli extends \OWA\Core\Controller\Cli {
 
             $lock->release();
             $this->update_lease = null;
+
+            // What the applied updates left to do, once, however the run ended.
+            \OWA\Core\UpdateFollowUps::run();
         }
     }
 

@@ -191,6 +191,15 @@ abstract class Module {
     public $after_each_update = null;
 
     /**
+     * What this module carries out for an update that names it in
+     * Update::$follow_ups: name => callable, given the reasons the updates
+     * gave (registerUpdateFollowUp()).
+     *
+     * @var array<string, callable>
+     */
+    public $update_follow_ups = [];
+
+    /**
      * Event Processors Map, event type => processor action
      *
      * @var array<string, string>
@@ -290,6 +299,11 @@ abstract class Module {
          * Register Scheduled Jobs -- after the commands they name
          */
         $this->registerJobs();
+
+        /**
+         * Register what this module does after an update run (Update::$follow_ups)
+         */
+        $this->registerUpdateFollowUps();
 
         /**
          * Register API Methods
@@ -2519,6 +2533,32 @@ abstract class Module {
     public function registerCliCommands() {
 
         return false;
+    }
+
+    /**
+     * Abstract method for registering update follow-ups
+     * (registerUpdateFollowUp()).
+     *
+     * Called by a module's constructor; redefine in a concrete module class.
+     *
+     * @return void
+     */
+    public function registerUpdateFollowUps() {
+
+    }
+
+    /**
+     * Carry out the follow-up $name for any update that names it in
+     * Update::$follow_ups, once at the end of the run that applied it
+     * (UpdateFollowUps::run()).
+     *
+     * @param  string   $name
+     * @param  callable $run  given the reasons the updates gave, list<string>
+     * @return void
+     */
+    public function registerUpdateFollowUp( $name, callable $run ) {
+
+        $this->update_follow_ups[ (string) $name ] = $run;
     }
 
     /**

@@ -26,6 +26,11 @@ final class UpdatesApplyGateProbe extends \OWA\Module\Base\Controller\UpdatesApp
     }
 }
 
+/** A module carrying out a follow-up, built without the module constructor. */
+final class UpdatesWebFollowUpModule extends \OWA\Core\Module
+{
+}
+
 /**
  * Probe for the lock: the real action(), which takes the lease, with the
  * updates themselves replaced.
@@ -34,9 +39,16 @@ final class UpdatesApplyLockProbe extends \OWA\Module\Base\Controller\UpdatesApp
 {
     public static int $applied = 0;
 
+    /** @var callable|null run in place of the updates */
+    public static $on_apply = null;
+
     protected function applyUpdates()
     {
         self::$applied++;
+
+        if ( self::$on_apply ) {
+            ( self::$on_apply )();
+        }
     }
 
     public function data(): array
@@ -156,6 +168,47 @@ final class UpdatesWebAccessTest extends RestControllerTestCase
         );
     }
 
+
+    /**
+     * The update screen carries out the follow-ups the updates it applied
+     * named, once, when it is done (Core\UpdateFollowUps).
+     */
+    public function testTheScreenCarriesOutTheFollowUpsAtTheEnd(): void
+    {
+        if ( ! owa_test_db_available() ) {
+            $this->markTestSkipped( 'OWA database not reachable; the lease is a row.' );
+        }
+
+        $this->resetCurrentUser();
+
+        $seen    = [];
+        $s       = \OWA\Core\CoreAPI::serviceSingleton();
+        $handler = ( new ReflectionClass( UpdatesWebFollowUpModule::class ) )->newInstanceWithoutConstructor();
+        $handler->registerUpdateFollowUp( 'owatest-follow-up', static function ( array $reasons ) use ( &$seen ) {
+            $seen[] = $reasons;
+        } );
+        $s->modules['owatestfollowup'] = $handler;
+
+        UpdatesApplyLockProbe::$on_apply = static function () {
+            $update = new \OWA\Core\Update();
+            $update->follow_ups = [ 'owatest-follow-up' => 'Probe rows are stale' ];
+            \OWA\Core\UpdateFollowUps::add( $update );
+            \OWA\Core\UpdateFollowUps::add( $update );
+        };
+
+        try {
+
+            ( new UpdatesApplyLockProbe( [ 'do' => 'base.updatesApply' ] ) )->action();
+
+        } finally {
+
+            UpdatesApplyLockProbe::$on_apply = null;
+            unset( $s->modules['owatestfollowup'] );
+            ( new ReflectionProperty( \OWA\Core\UpdateFollowUps::class, 'pending' ) )->setValue( null, [] );
+        }
+
+        $this->assertSame( [ [ 'Probe rows are stale' ] ], $seen );
+    }
 
     /**
      * One request at a time applies updates. Anyone can request this, and two
