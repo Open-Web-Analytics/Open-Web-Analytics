@@ -104,6 +104,82 @@ final class UpdatesCliTest extends CliControllerTestCase
     {
         parent::setUp();
         UpdateGuardProbe::reset();
+        self::forgetFollowUps();
+    }
+
+    protected function tearDown(): void
+    {
+        unset(\OWA\Core\CoreAPI::serviceSingleton()->modules['owatestfollowup']);
+        self::forgetFollowUps();
+        parent::tearDown();
+    }
+
+    /** Drop pending follow-ups without carrying them out: a run would queue rebuilds of the suite database's cubes. */
+    private static function forgetFollowUps(): void
+    {
+        (new ReflectionProperty(\OWA\Core\UpdateFollowUps::class, 'pending'))->setValue(null, []);
+    }
+
+    /**
+     * A module that records each follow-up it carries out in $seen, and an
+     * update step that names one, as Update::apply() adds it.
+     *
+     * @return callable the step
+     */
+    private function followUpFixture(array &$seen): callable
+    {
+        $handler = UpdatesCliProbeModule::with('owatestfollowup', []);
+        $handler->registerUpdateFollowUp('owatest-follow-up', static function (array $reasons) use (&$seen) {
+            $seen[] = 'follow-up: ' . implode('; ', $reasons);
+        });
+        \OWA\Core\CoreAPI::serviceSingleton()->modules['owatestfollowup'] = $handler;
+
+        return static function () use (&$seen) {
+            $update = new \OWA\Core\Update();
+            $update->follow_ups = ['owatest-follow-up' => 'Probe rows are stale'];
+            \OWA\Core\UpdateFollowUps::add($update);
+            $seen[] = 'update';
+        };
+    }
+
+    /** The follow-up the updates of a run name runs once, after the last update. */
+    public function testARunCarriesOutItsFollowUpsOnceAtTheEnd(): void
+    {
+        $seen = [];
+        $step = $this->followUpFixture($seen);
+
+        list($cli) = $this->runPending([
+            'owatestupdates_a' => UpdatesCliProbeModule::with('owatestupdates_a', [$step, $step]),
+            'owatestupdates_b' => UpdatesCliProbeModule::with('owatestupdates_b', [$step]),
+        ]);
+
+        $this->assertSame('ok', $cli->getCliOutcome()['outcome'], $cli->getCliOutcome()['message']);
+        $this->assertSame(['update', 'update', 'update', 'follow-up: Probe rows are stale'], $seen);
+        $this->assertSame([], \OWA\Core\UpdateFollowUps::pending());
+    }
+
+    /** A run that stops still carries out what the updates it applied named. */
+    public function testARunThatFailsStillCarriesOutTheFollowUpsOfWhatItApplied(): void
+    {
+        $seen = [];
+        $step = $this->followUpFixture($seen);
+
+        $failing = new class {
+            public $update_awaiting = '';
+
+            public function update()
+            {
+                return false;
+            }
+        };
+
+        list($cli) = $this->runPending([
+            'owatestupdates_a' => UpdatesCliProbeModule::with('owatestupdates_a', [$step]),
+            'owatestupdates_b' => $failing,
+        ]);
+
+        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
+        $this->assertSame(['update', 'follow-up: Probe rows are stale'], $seen);
     }
 
     private function currentSchemaVersion(): int

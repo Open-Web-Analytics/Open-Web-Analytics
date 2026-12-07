@@ -61,6 +61,9 @@ class UpdatesApply extends \OWA\Core\Controller {
         } finally {
 
             $lock->release();
+
+            // What the applied updates left to do, once, however the run ended.
+            \OWA\Core\UpdateFollowUps::run();
         }
     }
 

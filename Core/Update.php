@@ -153,6 +153,7 @@ class Update extends \OWA\Core\Base {
                     $this->e->notice("Post Update Proceadure Suceeded");
                     $this->c->persistSetting($this->module_name, 'schema_version', $this->schema_version);
                     $this->c->save();
+                    \OWA\Core\UpdateFollowUps::add( $this );
                     return true;
                 else:
                     $this->e->notice("Post Update Proceadure Failed");
@@ -198,6 +199,24 @@ class Update extends \OWA\Core\Base {
      * @var string
      */
     public $manual_install = '';
+
+    /**
+     * What this update leaves to be done once the run that applies it is
+     * over: a follow-up's name => what is wrong until it is done, as a
+     * sentence's subject and verb. The run carries out each follow-up once,
+     * after its last update, however many of its updates name it
+     * (UpdateFollowUps), with the module that registered the name
+     * (Module::registerUpdateFollowUp()).
+     *
+     * For example, an update after which cube rows built before it are
+     * stale: [ 'cube-rebuild' => 'Previous Page Path is empty on events
+     * other than page views' ].
+     *
+     * Declared as a default, as $manual_install is.
+     *
+     * @var array<string, string>
+     */
+    public $follow_ups = [];
 
     /**
      * Rollsback an update

@@ -1207,8 +1207,8 @@ final class CubeBuildTest extends TestCase
      *
      * /landing then /two, then a click on /two, in a session that has closed:
      * the landing page came from (entrance), the last page went to (exit), and
-     * the click is on page 2 with no neighbours of its own -- previous and next
-     * are about page views.
+     * the click is on page 2, whose previous page it carries. Next page is
+     * about page views only.
      */
     public function testAPageViewKnowsItsDepthAndItsNeighbours(): void
     {
@@ -1222,7 +1222,7 @@ final class CubeBuildTest extends TestCase
             [(int) $landing['page_depth'], $landing['previous_page_path'], $landing['next_page_path']]);
         $this->assertSame([2, '/landing', '(exit)'],
             [(int) $two['page_depth'], $two['previous_page_path'], $two['next_page_path']]);
-        $this->assertSame([2, null, null],
+        $this->assertSame([2, '/landing', null],
             [(int) $click['page_depth'], $click['previous_page_path'], $click['next_page_path']]);
 
         // A one-page session is its own entrance and exit.
@@ -1247,6 +1247,48 @@ final class CubeBuildTest extends TestCase
             [(int) $first['page_depth'], $first['previous_page_path'], $first['next_page_path']]);
         $this->assertSame([2, '/first', '(exit)'],
             [(int) $second['page_depth'], $second['previous_page_path'], $second['next_page_path']]);
+    }
+
+    /**
+     * EVERY EVENT OF A PAGE carries the page's previous page, so the terms
+     * searched from /pricing are a filter on it: the term is sent from /search,
+     * which /pricing came before. A session_start materialized beside the
+     * landing page view sorts ahead of it here (its id is lower), so it is on
+     * no page yet and has none, as it has no page_depth.
+     */
+    public function testEveryEventOfAPageCarriesThePagesPreviousPage(): void
+    {
+        $t = $this->t0;
+        $v = 7771000000000113;
+        $s = 8881000000000113;
+
+        $this->seed('page_view', $v, $s, $t, ['page_path' => '/pricing', 'event_seq' => 1]);
+        $this->seed('click', $v, $s, $t + 5000000, ['page_path' => '/pricing', 'event_seq' => 2]);
+        $this->seed('page_view', $v, $s, $t + 30000000, ['page_path' => '/search', 'event_seq' => 3]);
+        $this->seed('view_search_results', $v, $s, $t + 30100000,
+            ['page_path' => '/search', 'search_term' => 'shoes', 'event_seq' => 4]);
+
+        $before = \OWA\Module\Base\Classes\V2Event::id(self::SITE, $v, $s, $t - 1, 'session_start');
+        $this->seed('session_start', $v, $s, $t - 1, ['page_path' => '/pricing', 'event_seq' => 0]);
+
+        $this->rebuild();
+
+        $row = fn (string $type, int $ts): array => $this->built($type, $v, $s, $ts);
+
+        $this->assertSame('(entrance)', $row('page_view', $t)['previous_page_path']);
+        $this->assertSame('(entrance)', $row('click', $t + 5000000)['previous_page_path'],
+            'a click on the landing page has its page\'s (entrance)');
+        $this->assertSame('/pricing', $row('page_view', $t + 30000000)['previous_page_path']);
+        $this->assertSame(['/pricing', 'shoes', null], [
+            $row('view_search_results', $t + 30100000)['previous_page_path'],
+            $row('view_search_results', $t + 30100000)['search_term'],
+            $row('view_search_results', $t + 30100000)['next_page_path'],
+        ], 'the search term carries the page searched from; next page stays on page views');
+
+        $start = $row('session_start', $t - 1);
+        $this->assertSame((string) $before, (string) $start['id']);
+        $this->assertSame([null, null], [$start['page_depth'], $start['previous_page_path']],
+            'before the first page view: no page, so no depth and no previous page');
     }
 
     /**

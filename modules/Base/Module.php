@@ -69,7 +69,7 @@ class Module extends \OWA\Core\Module {
      * Declared, not set in the constructor, so cmd=version-info reads it
      * without constructing the module (Core\VersionInfo).
      */
-    public $required_schema_version = 112;
+    public $required_schema_version = 113;
 
     /**
      * Constructor
@@ -413,6 +413,16 @@ class Module extends \OWA\Core\Module {
     public function registerCliCommands() {
 
         $this->registerCliCommandsFromConfig();
+    }
+
+    /**
+     * What an update run does once at its end for an update that names it
+     * (Update::$follow_ups).
+     */
+    public function registerUpdateFollowUps() {
+
+        $this->registerUpdateFollowUp( \OWA\Module\Base\Classes\Cube\RebuildAfterUpdate::FOLLOW_UP,
+            [ \OWA\Module\Base\Classes\Cube\RebuildAfterUpdate::class, 'queue' ] );
     }
 
     /**

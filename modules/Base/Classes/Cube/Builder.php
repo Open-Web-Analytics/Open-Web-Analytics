@@ -1618,6 +1618,12 @@ class Builder {
             }
         }
 
+        // The page views are joined through the session window (statement()).
+        if ( isset( $required[ Context::PAGES ] ) ) {
+
+            $required[ Context::SESSION ] = true;
+        }
+
         return $required;
     }
 
@@ -1669,9 +1675,10 @@ class Builder {
 
         if ( isset( $required[ Context::PAGES ] ) ) {
 
-            $joins .= sprintf( ' %s (%s) %s ON %s.pg_id = %s.id AND %s.pg_yyyymmdd = %s.yyyymmdd',
+            // On the page view each row happened on (windowedRaw()'s session_row_pv_key), not on the row.
+            $joins .= sprintf( ' %s (%s) %s ON %s.pg_key = %s.session_row_pv_key',
                 OWA_SQL_JOIN_LEFT_OUTER, $this->pagesRaw( $lookback, $ahead, $start, $end ), Context::PAGES,
-                Context::PAGES, Context::RAW, Context::PAGES, Context::RAW );
+                Context::PAGES, Context::SESSION );
         }
 
         if ( isset( $required[ Context::SCROLLS ] ) ) {
@@ -1826,6 +1833,18 @@ class Builder {
                    . ' AS session_page_depth';
 
         /*
+         * The page view this row happened on, named by its position: the row
+         * itself for a page view, and for any other event the latest page view
+         * at or before it -- the page page_depth counts. The Context::PAGES join
+         * reads that page view's neighbours through it, so every event of a
+         * page carries the page's previous_page_path. The same frame as
+         * session_page_depth, so no second sort; NULL before the session's
+         * first page view, where page_depth has none either.
+         */
+        $columns[] = sprintf( "MAX(CASE WHEN w.event_type = 'page_view' THEN %s END) OVER session_to_row"
+                   . ' AS session_row_pv_key', $pv_key );
+
+        /*
          * DEVICE ORDER FIRST, arrival order second.
          *
          * `ts` is stamped at edge receipt, so sorting a session on it orders
@@ -1879,7 +1898,10 @@ class Builder {
 
     /**
      * Each page view's neighbours: the page viewed before it and after it in
-     * its session, keyed back to the row like windowedRaw().
+     * its session, keyed by the page view's position (Context::pageViewKey).
+     * Every row of the page joins on that key through windowedRaw()'s
+     * session_row_pv_key, so the page view and the events on its page read
+     * the same neighbours.
      *
      * LAG and LEAD over the page views alone, in the session window's order: a
      * MIN or MAX over a frame running to either end of the session is
@@ -1902,12 +1924,13 @@ class Builder {
     protected function pagesRaw( $from, $to, $start, $end ) {
 
         return sprintf(
-            'SELECT p.id AS pg_id, p.yyyymmdd AS pg_yyyymmdd, '
+            'SELECT %s AS pg_key, '
           . 'LAG(p.page_path) OVER pages_w AS prev_path, LAG(1) OVER pages_w AS has_prev, '
           . 'LEAD(p.page_path) OVER pages_w AS next_path, LEAD(1) OVER pages_w AS has_next '
           . "FROM %s p WHERE p.event_type = 'page_view' AND p.yyyymmdd >= %d AND p.yyyymmdd < %d%s%s "
           . 'WINDOW pages_w AS (PARTITION BY p.site_id, p.visitor_id, p.session_id '
           . 'ORDER BY COALESCE(p.event_seq, 0), p.ts, p.id)',
+            Context::pageViewKey( 'p' ),
             $this->tables['raw'],
             (int) $from,
             (int) $to,
