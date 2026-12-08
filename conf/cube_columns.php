@@ -233,7 +233,7 @@ return [
     'previous_page_path' => [ 'kind' => 'previous_page',
         'description' => 'The path of the page viewed before the page the event happened on, in the session, or (entrance) on the first page.' ],
     'next_page_path' => [ 'kind' => 'next_page',
-        'description' => 'On a page view, the path of the page viewed after it in the session, or (exit) on the last once the session has closed.' ],
+        'description' => 'The path of the page viewed after the page the event happened on, in the session, or (exit) on the last page once the session has closed.' ],
 
     // The session's tags as collected, from its first event, on every row of it.
     'session_tagged_source'   => [ 'kind' => 'copy', 'from' => 'session.tagged_source', 'text' => true,

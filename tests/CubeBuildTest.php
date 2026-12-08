@@ -1207,8 +1207,8 @@ final class CubeBuildTest extends TestCase
      *
      * /landing then /two, then a click on /two, in a session that has closed:
      * the landing page came from (entrance), the last page went to (exit), and
-     * the click is on page 2, whose previous page it carries. Next page is
-     * about page views only.
+     * the click is on page 2, whose neighbours it carries: it happened on the
+     * last page, so its next page is (exit).
      */
     public function testAPageViewKnowsItsDepthAndItsNeighbours(): void
     {
@@ -1222,7 +1222,7 @@ final class CubeBuildTest extends TestCase
             [(int) $landing['page_depth'], $landing['previous_page_path'], $landing['next_page_path']]);
         $this->assertSame([2, '/landing', '(exit)'],
             [(int) $two['page_depth'], $two['previous_page_path'], $two['next_page_path']]);
-        $this->assertSame([2, '/landing', null],
+        $this->assertSame([2, '/landing', '(exit)'],
             [(int) $click['page_depth'], $click['previous_page_path'], $click['next_page_path']]);
 
         // A one-page session is its own entrance and exit.
@@ -1250,13 +1250,14 @@ final class CubeBuildTest extends TestCase
     }
 
     /**
-     * EVERY EVENT OF A PAGE carries the page's previous page, so the terms
+     * EVERY EVENT OF A PAGE carries the page's neighbours, so the terms
      * searched from /pricing are a filter on it: the term is sent from /search,
-     * which /pricing came before. A session_start materialized beside the
-     * landing page view sorts ahead of it here (its id is lower), so it is on
-     * no page yet and has none, as it has no page_depth.
+     * which /pricing came before. The click on /pricing has /search after it,
+     * and the search on the last page has (exit). A session_start materialized
+     * beside the landing page view sorts ahead of it here (its id is lower), so
+     * it is on no page yet and has neither, as it has no page_depth.
      */
-    public function testEveryEventOfAPageCarriesThePagesPreviousPage(): void
+    public function testEveryEventOfAPageCarriesThePagesNeighbours(): void
     {
         $t = $this->t0;
         $v = 7771000000000113;
@@ -1276,19 +1277,22 @@ final class CubeBuildTest extends TestCase
         $row = fn (string $type, int $ts): array => $this->built($type, $v, $s, $ts);
 
         $this->assertSame('(entrance)', $row('page_view', $t)['previous_page_path']);
-        $this->assertSame('(entrance)', $row('click', $t + 5000000)['previous_page_path'],
-            'a click on the landing page has its page\'s (entrance)');
+        $this->assertSame(['(entrance)', '/search'], [
+            $row('click', $t + 5000000)['previous_page_path'],
+            $row('click', $t + 5000000)['next_page_path'],
+        ], 'a click on the landing page has its page\'s (entrance) and the page after it');
         $this->assertSame('/pricing', $row('page_view', $t + 30000000)['previous_page_path']);
-        $this->assertSame(['/pricing', 'shoes', null], [
+        $this->assertSame(['/pricing', 'shoes', '(exit)'], [
             $row('view_search_results', $t + 30100000)['previous_page_path'],
             $row('view_search_results', $t + 30100000)['search_term'],
             $row('view_search_results', $t + 30100000)['next_page_path'],
-        ], 'the search term carries the page searched from; next page stays on page views');
+        ], 'the search term carries the page searched from, and the session ended on it');
 
         $start = $row('session_start', $t - 1);
         $this->assertSame((string) $before, (string) $start['id']);
-        $this->assertSame([null, null], [$start['page_depth'], $start['previous_page_path']],
-            'before the first page view: no page, so no depth and no previous page');
+        $this->assertSame([null, null, null],
+            [$start['page_depth'], $start['previous_page_path'], $start['next_page_path']],
+            'before the first page view: no page, so no depth and no neighbours');
     }
 
     /**
@@ -1303,6 +1307,28 @@ final class CubeBuildTest extends TestCase
         $this->assertNull($end['next_page_path']);
         $this->assertSame('/open-late-end', $start['next_page_path']);
         $this->assertSame('/open-late-start', $end['previous_page_path']);
+    }
+
+    /**
+     * An event on an open session's newest page has no next page either; one
+     * on an earlier page has the page after it.
+     */
+    public function testAnEventOnTheLastPageOfAnOpenSessionHasNoNextPageYet(): void
+    {
+        $t = $this->t_open;
+        $v = 7771000000000114;
+        $s = 8881000000000114;
+
+        $this->seed('page_view', $v, $s, $t - 20000000, ['page_path' => '/open-a', 'event_seq' => 1]);
+        $this->seed('click', $v, $s, $t - 15000000, ['page_path' => '/open-a', 'event_seq' => 2]);
+        $this->seed('page_view', $v, $s, $t - 10000000, ['page_path' => '/open-b', 'event_seq' => 3]);
+        $this->seed('click', $v, $s, $t, ['page_path' => '/open-b', 'event_seq' => 4]);
+
+        $this->rebuild();
+
+        $this->assertSame('/open-b', $this->built('click', $v, $s, $t - 15000000)['next_page_path']);
+        $this->assertNull($this->built('click', $v, $s, $t)['next_page_path'],
+            'the session may still go on to another page');
     }
 
     /**
