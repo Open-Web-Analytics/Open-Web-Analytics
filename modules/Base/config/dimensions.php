@@ -177,7 +177,7 @@ return [
                 'description' => 'The path of the page viewed before the page the event happened on, in the session, or (entrance) on the first page.' ],
             'nextPagePath' => [ 'column' => 'next_page_path', 'label' => 'Next Page Path',
                 'family' => 'content',
-                'description' => 'On a page view, the path of the page viewed after it in the session, or (exit) on the last. Empty on the newest page of a session that is still open.' ],
+                'description' => 'The path of the page viewed after the page the event happened on, in the session, or (exit) on the last page. Empty on the newest page of a session that is still open.' ],
 
             // ---- traffic source, at session scope -------------------------
             'sessionSource' => [ 'column' => 'source', 'label' => 'Source',
