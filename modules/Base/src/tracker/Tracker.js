@@ -204,11 +204,17 @@ class OWATracker  {
 	    this.engagementSince = null;
 	    this.engagementAccrued = 0;
 	    this.engagementReported = 0;
+	    /**
+	     * The next of ENGAGEMENT_PROGRESS_MSEC this page has not reached, and the
+	     * timer set for it while the clock runs. See reportEngagementProgress().
+	     */
+	    this.engagementMark = 0;
+	    this.engagementTimer = null;
 	    /** Whether bindPageLifecycleEvents() has run; binding twice sends twice. */
 	    this.pageLifecycleBound = false;
 	    /**
-	     * Whether the window has focus. Read from document.hasFocus() when the
-	     * lifecycle is bound, then kept by the focus and blur events.
+	     * Whether the window has focus. Read when the lifecycle is bound
+	     * (hasFocusAtBind()), then kept by the focus and blur events.
 	     */
 	    this.pageFocused = true;
 	    /** Whether a page view has been sent; the first carries no engagement. */
@@ -2562,7 +2568,8 @@ class OWATracker  {
     /**
      * Send the deepest threshold reached, if it is deeper than what was sent.
      *
-     * Called when the page is hidden or left, on a route change, and by
+     * Called when the page is hidden or left, on a route change, at each
+     * engagement mark (reportEngagementProgress()), and by
      * checkScrollDepth() at the last threshold. A visitor who comes back to a
      * hidden page and scrolls further sends again, deeper: losing the depth was
      * judged worse than a second event for the page view.
@@ -2662,6 +2669,8 @@ class OWATracker  {
 
             this.engagementSince = this.getTime();
         }
+
+        this.scheduleEngagementProgress();
     }
 
     /**
@@ -2692,6 +2701,8 @@ class OWATracker  {
      * @internal
      */
     pauseEngagement() {
+
+        this.cancelEngagementProgress();
 
         if ( this.engagementSince === null ) {
 
@@ -2743,10 +2754,101 @@ class OWATracker  {
      */
     resetEngagement() {
 
+        this.cancelEngagementProgress();
         this.engagementAccrued  = 0;
         this.engagementReported = 0;
         this.engagementSince    = null;
+        this.engagementMark     = 0;
         this.startEngagement();
+    }
+
+    /**
+     * Send the time accrued so far, at each of ENGAGEMENT_PROGRESS_MSEC of
+     * this page's engaged time, while the page stays open.
+     *
+     * FOR THE BROWSER THAT CLOSES WITHOUT NOTICE. An app's in-app browser can
+     * be torn down with neither visibilitychange nor pagehide, and then the
+     * hide-time residue is never sent: every second on the page is lost, and a
+     * visitor who read for a minute looks like one who left at once. Sent as it
+     * accrues, the loss is bounded by the time since the last mark, and a page
+     * read past the first mark is known to have been read.
+     *
+     * A DELTA LIKE ANY OTHER. What it sends is consumed, so the hide sends only
+     * what accrued after it and no millisecond arrives twice.
+     *
+     * THE HELD SCROLL DEPTH GOES TOO, for the same reason: below the last
+     * threshold it waits for the hide. Sent first, so the scroll event carries
+     * the engagement delta and a user_engagement follows only for what is left.
+     *
+     * THE MARKS STOP. A page left open in front of its reader would otherwise
+     * send for as long as it stayed there, and each beacon keeps the session
+     * alive. Past the last mark the hide sends the rest, as before.
+     *
+     * @internal
+     */
+    reportEngagementProgress() {
+
+        this.engagementTimer = null;
+
+        if ( this.engagementSince === null || ! this.pageViewSent ) {
+
+            return;
+        }
+
+        this.engagementMark++;
+
+        this.flushScrollDepth();
+
+        var unreported = this.engagementAccrued - this.engagementReported
+                       + ( this.getTime() - this.engagementSince );
+
+        // Another event may have carried most of it; under a second rides the next.
+        if ( unreported >= OWATracker.MIN_ENGAGEMENT_EVENT_MSEC ) {
+
+            var event = this.makeEvent();
+            event.setEventType( 'user_engagement' );
+            event.set( 'engagement_msec', this.consumeEngagementDelta() );
+
+            this.trackEvent( event );
+        }
+
+        this.scheduleEngagementProgress();
+    }
+
+    /**
+     * Set the timer for the next mark, while the clock runs and one is left.
+     * Idempotent: the clock starts from several events that can fire together.
+     *
+     * @internal
+     */
+    scheduleEngagementProgress() {
+
+        var marks = OWATracker.ENGAGEMENT_PROGRESS_MSEC;
+
+        if ( this.engagementTimer !== null || this.engagementSince === null
+             || this.engagementMark >= marks.length || typeof setTimeout !== 'function' ) {
+
+            return;
+        }
+
+        var total = this.engagementAccrued + ( this.getTime() - this.engagementSince );
+        var that  = this;
+
+        this.engagementTimer = setTimeout( function () {
+
+            that.reportEngagementProgress();
+
+        }, Math.max( 0, marks[ this.engagementMark ] - total ) );
+    }
+
+    /** Clear the timer for the next mark; the clock has stopped. @internal */
+    cancelEngagementProgress() {
+
+        if ( this.engagementTimer !== null ) {
+
+            clearTimeout( this.engagementTimer );
+            this.engagementTimer = null;
+        }
     }
 
     /**
@@ -2760,14 +2862,17 @@ class OWATracker  {
      * DELIVERED ONCE. An earlier design also piggybacked the residue onto the
      * next request, which meant one stretch of time arriving twice and needing
      * a derived id and a counter to collapse. Sending it here and nowhere else
-     * removes the second arrival and everything it would have needed.
+     * removes the second arrival and everything it would have needed. The
+     * marks of reportEngagementProgress() send earlier stretches, consumed, so
+     * they are not a second arrival either.
      *
      * Two tabs of one session each send their own residue and BOTH are real --
      * not a duplicate to collapse, because they differ in the instant they
      * arrive, which is what the event id is derived from.
      *
-     * Final-page dwell is the one irreducible lossy attempt: a browser torn
-     * down without firing pagehide reports nothing, and no transport fixes it.
+     * A browser torn down without firing pagehide reports nothing from here,
+     * and no transport fixes it; what it loses is the time since the last
+     * event or mark (reportEngagementProgress()).
      *
      * @internal
      */
@@ -2803,6 +2908,30 @@ class OWATracker  {
      */
 
     /**
+     * Whether the window counts as focused when the lifecycle is bound.
+     *
+     * document.hasFocus(), except on a touch screen, where a page loaded
+     * visible counts as focused. An app's in-app browser can report no focus
+     * for the page on screen and never fire focus, so the clock never started
+     * and its visitors' time was not counted. On a touch screen the visible
+     * page is the app in front; a desktop window can be visible behind another
+     * application, so there hasFocus() decides. A blur still pauses the clock
+     * on either.
+     *
+     * @return {boolean}
+     */
+    hasFocusAtBind() {
+
+        if ( typeof document.hasFocus !== 'function' || document.hasFocus() ) {
+
+            return true;
+        }
+
+        return typeof window.matchMedia === 'function'
+            && window.matchMedia( '(hover: none), (pointer: coarse)' ).matches;
+    }
+
+    /**
      * Bind the events that tell us the page is being read, left, or replaced.
      *
      * OWA bound NONE of these. visibilitychange, pagehide, pageshow, popstate
@@ -2829,7 +2958,7 @@ class OWATracker  {
 
         this.pageLifecycleBound = true;
 
-        this.pageFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+        this.pageFocused = this.hasFocusAtBind();
 
         var that = this;
 
@@ -4859,6 +4988,16 @@ class OWATracker  {
     static get MIN_ENGAGEMENT_EVENT_MSEC() {
 
         return 1000;
+    }
+
+    /**
+     * A page's engaged time, in milliseconds, at which what has accrued is sent
+     * while the page stays open (reportEngagementProgress()). The first is the
+     * engaged-session threshold; after the last, only the hide sends.
+     */
+    static get ENGAGEMENT_PROGRESS_MSEC() {
+
+        return [ 10000, 30000, 60000, 120000, 300000 ];
     }
 
     /**
