@@ -30,10 +30,11 @@ $shop_campaign = [ 'campaign', 'regex', '^(.*(([^a-df-z]|^)shop|shopping).*)$' ]
 $email = [ 'email', 'e-mail', 'e_mail', 'e mail' ];
 
 // A social source: a site on the social list, or a tag a network adds to its
-// own links -- Instagram's utm_source=ig, and Threads' ig_text_<where>.
+// own links -- Instagram's utm_source=ig, and Threads' ig_text_<where> -- or
+// writes into an ad's URL: Meta's {{site_source_name}} is fb or ig.
 $social = [ 'any' => [
     [ 'source', 'in_list', 'social' ],
-    [ 'source', 'equals', 'ig' ],
+    [ 'source', 'one_of', [ 'ig', 'fb' ] ],
     [ 'source', 'starts_with', 'ig_text_' ],
 ] ];
 

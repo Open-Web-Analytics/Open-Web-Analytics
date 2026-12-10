@@ -202,7 +202,7 @@ final class UpdateFollowUpsTest extends TestCase
         $this->assertSame(['owatest-d' => ['Applied update']], UpdateFollowUps::pending());
     }
 
-    /** Base carries out cube-rebuild, the follow-up Update112, Update113 and Update114 name. */
+    /** Base carries out cube-rebuild, the follow-up Update112 to Update115 name. */
     public function testBaseCarriesOutTheCubeRebuild(): void
     {
         $base = \OWA\Core\CoreAPI::serviceSingleton()->getModule('base');
@@ -212,7 +212,8 @@ final class UpdateFollowUpsTest extends TestCase
             $base->update_follow_ups[\OWA\Module\Base\Classes\Cube\RebuildAfterUpdate::FOLLOW_UP] ?? null);
 
         foreach ([new \OWA\Module\Base\Update\Update112(), new \OWA\Module\Base\Update\Update113(),
-                  new \OWA\Module\Base\Update\Update114()] as $update) {
+                  new \OWA\Module\Base\Update\Update114(),
+                  new \OWA\Module\Base\Update\Update115()] as $update) {
             $this->assertArrayHasKey(\OWA\Module\Base\Classes\Cube\RebuildAfterUpdate::FOLLOW_UP,
                 $update->follow_ups, get_class($update));
         }
