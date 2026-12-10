@@ -21,7 +21,27 @@ if ( typeof window !== 'undefined' && ( window.owa_assetsUrl || window.owa_baseU
 }
 
 
-(function() {
+/*
+ * A PRERENDERED PAGE RUNS NOTHING UNTIL IT IS SHOWN. A browser can load a page
+ * in the background before anyone asks for it (document.prerendering), and
+ * one it never shows is no visit. The queue runs on prerenderingchange, the
+ * moment it is shown, so its page view, its cookies and its engagement clock
+ * all start then; commands pushed meanwhile are run with the rest. The older
+ * visibilityState 'prerender' is read the same way.
+ */
+function owaIsPrerendering() {
+
+    if ( typeof document === 'undefined' ) {
+
+        return false;
+    }
+
+    return 'prerendering' in document
+        ? document.prerendering === true
+        : document.visibilityState === 'prerender';
+}
+
+function owaBoot() {
 
     // The tracker is already running on this page: a second copy of the bundle
     // (two tags, or a tag and a plugin) finds the live queue in owa_cmds, and
@@ -130,4 +150,27 @@ if ( typeof window !== 'undefined' && ( window.owa_assetsUrl || window.owa_baseU
 
         window.OWATracker = OWATracker.untrackedStub();
     }
-})();
+}
+
+if ( owaIsPrerendering() ) {
+
+    var owaShown = function () {
+
+        if ( owaIsPrerendering() ) {
+
+            return;
+        }
+
+        document.removeEventListener( 'prerenderingchange', owaShown );
+        document.removeEventListener( 'visibilitychange', owaShown );
+
+        owaBoot();
+    };
+
+    document.addEventListener( 'prerenderingchange', owaShown );
+    document.addEventListener( 'visibilitychange', owaShown );
+
+} else {
+
+    owaBoot();
+}
