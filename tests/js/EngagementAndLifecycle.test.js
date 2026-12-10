@@ -934,3 +934,230 @@ describe('SPA route changes', () => {
             'and the timer does not send it a second time');
     });
 });
+
+/*
+ * An app's in-app browser can report no focus for the page on screen, never
+ * fire focus, and close with neither visibilitychange nor pagehide. Its
+ * visitors' time was not counted, and what was counted was not sent.
+ */
+describe('in-app browsers', () => {
+
+    /** A device whose primary input is touch, or not. */
+    const touchScreen = (touch) => {
+        window.matchMedia = (q) => ({ matches: touch && q === '(hover: none), (pointer: coarse)' });
+    };
+
+    afterEach(() => { delete window.matchMedia; });
+
+    test('on a touch screen, a page loaded visible without focus counts from the load', () => {
+        document.hasFocus = () => false;
+        touchScreen(true);
+
+        let now = 0;
+        const clock = jest.spyOn(OWATracker.prototype, 'getTime').mockImplementation(() => now);
+
+        try {
+            const t = newTracker();
+            const sent = captureSends(t);
+
+            now = 12000;
+            hidden = 'hidden';
+            document.dispatchEvent(new Event('visibilitychange'));
+
+            expect(sent[0].engagement_msec).toBe(12000);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
+    test('on a touch screen, a blur still pauses the clock', () => {
+        document.hasFocus = () => false;
+        touchScreen(true);
+
+        let now = 0;
+        const clock = jest.spyOn(OWATracker.prototype, 'getTime').mockImplementation(() => now);
+
+        try {
+            const t = newTracker();
+            const sent = captureSends(t);
+
+            now = 3000;
+            window.dispatchEvent(new Event('blur'));
+
+            now = 20000;
+            hidden = 'hidden';
+            document.dispatchEvent(new Event('visibilitychange'));
+
+            expect(sent[0].engagement_msec).toBe(3000);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
+    test('on a desktop, a window loaded without focus still waits for focus', () => {
+        document.hasFocus = () => false;
+        touchScreen(false);
+
+        let now = 0;
+        const clock = jest.spyOn(OWATracker.prototype, 'getTime').mockImplementation(() => now);
+
+        try {
+            const t = newTracker();
+            const sent = captureSends(t);
+
+            now = 10000;
+            window.dispatchEvent(new Event('focus'));
+
+            now = 12000;
+            hidden = 'hidden';
+            document.dispatchEvent(new Event('visibilitychange'));
+
+            expect(sent[0].engagement_msec).toBe(2000, 'counted from the focus, not from the load');
+        } finally {
+            clock.mockRestore();
+        }
+    });
+});
+
+/*
+ * Engaged time is sent at marks while the page stays open, so a browser that
+ * closes without notice loses only the time since the last one.
+ */
+describe('engagement sent while the page is open', () => {
+
+    beforeEach(() => { jest.useFakeTimers(); OWA.clearState('d'); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    const engagement = (sent) => sent.filter(e => e.event_type === 'user_engagement').map(e => e.engagement_msec);
+
+    /** A tracker whose page view has been sent, with nothing captured yet. */
+    function readPage() {
+        const t = newTracker();
+        const sent = captureSends(t);
+        t.trackPageView('https://eng.example/a');
+        sent.length = 0;
+        return { t, sent };
+    }
+
+    test('what has accrued is sent at each mark, and the marks stop', () => {
+        const { sent } = readPage();
+
+        jest.advanceTimersByTime(9999);
+        expect(engagement(sent)).toEqual([], 'nothing before the first mark');
+
+        jest.advanceTimersByTime(1);
+        expect(engagement(sent)).toEqual([10000]);
+
+        jest.advanceTimersByTime(3600000 - 10000);
+        expect(engagement(sent)).toEqual([10000, 20000, 30000, 60000, 180000],
+            'one send per mark, each the time since the last, and none after five minutes');
+    });
+
+    test('the hide sends only what accrued after the last mark', () => {
+        const { sent } = readPage();
+
+        jest.advanceTimersByTime(14000);
+
+        hidden = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+
+        expect(engagement(sent)).toEqual([10000, 4000]);
+    });
+
+    test('time another event carried is not sent again at the mark', () => {
+        const { t, sent } = readPage();
+
+        jest.advanceTimersByTime(9500);
+        t.trackCustomEvent('signup');
+        expect(sent[0].engagement_msec).toBe(9500);
+
+        jest.advanceTimersByTime(500);
+        expect(engagement(sent)).toEqual([], 'half a second left at the mark rides the next event');
+
+        jest.advanceTimersByTime(20000);
+        expect(engagement(sent)).toEqual([20500]);
+    });
+
+    test('time the clock was stopped does not move the marks', () => {
+        const { sent } = readPage();
+
+        jest.advanceTimersByTime(6000);
+        window.dispatchEvent(new Event('blur'));
+
+        jest.advanceTimersByTime(60000);
+        expect(engagement(sent)).toEqual([], 'a blurred window reaches no mark');
+
+        window.dispatchEvent(new Event('focus'));
+        jest.advanceTimersByTime(3999);
+        expect(engagement(sent)).toEqual([]);
+
+        jest.advanceTimersByTime(1);
+        expect(engagement(sent)).toEqual([10000]);
+    });
+
+    test('a hidden page sends nothing at the marks', () => {
+        const { sent } = readPage();
+
+        jest.advanceTimersByTime(2000);
+        hidden = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+        sent.length = 0;
+
+        jest.advanceTimersByTime(600000);
+        expect(sent).toEqual([]);
+    });
+
+    test('nothing is sent before the first page view', () => {
+        const t = newTracker();
+        const sent = captureSends(t);
+
+        jest.advanceTimersByTime(600000);
+        expect(sent).toEqual([]);
+    });
+
+    test('the held scroll depth is sent at the mark, carrying the engagement', () => {
+        const { t, sent } = readPage();
+
+        t.getScrollingPosition = () => ({ x: 0, y: 0 });
+        t.resetScrollDepth();
+        t.getScrollingPosition = () => ({ x: 0, y: 600 });
+        t.getScrollDepth = () => 55;
+        t.checkScrollDepth();
+        expect(sent).toEqual([], 'below the last threshold the depth is held');
+
+        jest.advanceTimersByTime(10000);
+
+        expect(sent.map(e => [e.event_type, e.scroll_depth, e.engagement_msec]))
+            .toEqual([['scroll', 50, 10000]], 'one beacon: the scroll carries the time, so no user_engagement');
+
+        jest.advanceTimersByTime(20000);
+        expect(sent.filter(e => e.event_type === 'scroll')).toHaveLength(1, 'a depth already sent is not sent again');
+        expect(engagement(sent)).toEqual([20000]);
+
+        t.getScrollDepth = () => 80;
+        t.checkScrollDepth();
+        jest.advanceTimersByTime(30000);
+        expect(sent.filter(e => e.event_type === 'scroll').map(e => e.scroll_depth)).toEqual([50, 75],
+            'scrolling further sends the deeper depth at the next mark');
+    });
+
+    test('a route change starts the marks again', () => {
+        const { t, sent } = readPage();
+        t.trackRouteChanges();
+
+        jest.advanceTimersByTime(35000);
+        expect(engagement(sent)).toEqual([10000, 20000]);
+
+        history.pushState({}, '', '/b');
+        jest.advanceTimersByTime(OWATracker.ROUTE_SETTLE_MSEC);
+        sent.length = 0;
+
+        // Its clock started when the last route was left; its page view carried the settling.
+        jest.advanceTimersByTime(10000 - OWATracker.ROUTE_SETTLE_MSEC - 1);
+        expect(engagement(sent)).toEqual([]);
+
+        jest.advanceTimersByTime(1);
+        expect(engagement(sent)).toEqual([10000 - OWATracker.ROUTE_SETTLE_MSEC],
+            'the new route reaches its own first mark, not the last route\'s next one');
+    });
+});
