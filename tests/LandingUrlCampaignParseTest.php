@@ -592,6 +592,7 @@ final class LandingUrlCampaignParseTest extends IngestionTestCase
             'gbraid'  => ['gbraid', 'google'],
             'wbraid'  => ['wbraid', 'google'],
             'msclkid' => ['msclkid', 'bing'],
+            'ttclid'  => ['ttclid', 'tiktok'],
         ];
     }
 

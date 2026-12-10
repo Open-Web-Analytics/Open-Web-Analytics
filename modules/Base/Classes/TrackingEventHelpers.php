@@ -2200,12 +2200,16 @@ class TrackingEventHelpers {
      * Click ids an ad network appends to the landing URL, and the source and
      * medium each one stands for. Read only when the URL carries no source,
      * medium or campaign of its own, so a tagged link keeps its tags.
+     *
+     * Only ids a network adds to its ads' clicks alone. fbclid is not one:
+     * Facebook and Instagram add it to every outbound link, paid or not.
      */
     const CLICK_IDS = [
         'gclid'   => [ 'google', 'cpc' ],
         'gbraid'  => [ 'google', 'cpc' ],
         'wbraid'  => [ 'google', 'cpc' ],
         'msclkid' => [ 'bing', 'cpc' ],
+        'ttclid'  => [ 'tiktok', 'cpc' ],
     ];
 
     /** @var array<string, array<string, mixed>> Parsed landing URLs, keyed by site and URL. */
