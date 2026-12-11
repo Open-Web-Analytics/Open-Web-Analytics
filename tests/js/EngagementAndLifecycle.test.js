@@ -1161,3 +1161,122 @@ describe('engagement sent while the page is open', () => {
             'the new route reaches its own first mark, not the last route\'s next one');
     });
 });
+
+describe('a click that leaves the page', () => {
+
+    beforeEach(() => { jest.useFakeTimers(); OWA.clearState('d'); });
+    afterEach(() => { jest.useRealTimers(); document.body.innerHTML = ''; });
+
+    /** A page scrolled to 30% (25% held), click logging on, 4s read. */
+    function scrolledPage() {
+        const t = newTracker();
+        const sent = captureSends(t);
+        t.setOption('logClicksAsTheyHappen', true);
+        t.trackPageView();
+        t.getScrollingPosition = () => ({ x: 0, y: 0 });
+        t.resetScrollDepth();
+        t.getScrollingPosition = () => ({ x: 0, y: 600 });
+        t.getScrollDepth = () => 30;
+        t.checkScrollDepth();
+        jest.advanceTimersByTime(4000);
+        sent.length = 0;
+        return { t, sent };
+    }
+
+    function link(href, attrs = {}) {
+        const a = document.createElement('a');
+        a.setAttribute('href', href);
+        Object.keys(attrs).forEach(k => a.setAttribute(k, attrs[k]));
+        a.textContent = 'Go';
+        document.body.appendChild(a);
+        return a;
+    }
+
+    function click(t, target, init = {}, linksOnly = false) {
+        t.clickEventHandler(Object.assign(
+            { target, pageX: 1, pageY: 2, clientX: 1, clientY: 2, detail: 0, defaultPrevented: false }, init), linksOnly);
+    }
+
+    const types = (sent) => sent.map(e => e.event_type);
+
+    test('a link to another site sends the held depth before the click, with the engaged time', () => {
+        const { t, sent } = scrolledPage();
+
+        click(t, link('https://shop.elsewhere.example/book', { target: '_blank' }));
+
+        expect(types(sent)).toEqual(['scroll', 'click']);
+        expect(sent[0].scroll_depth).toBe(25);
+        expect(sent[0].engagement_msec).toBe(4000);
+        expect(sent[1].engagement_msec || 0).toBe(0, 'the scroll took the time up to the click');
+    });
+
+    test('a link to another page of this site does the same', () => {
+        const { t, sent } = scrolledPage();
+
+        click(t, link('/another-page'));
+
+        expect(types(sent)).toEqual(['scroll', 'click']);
+    });
+
+    test('a click inside a link counts as the link', () => {
+        const { t, sent } = scrolledPage();
+        const a = link('https://shop.elsewhere.example/book');
+        const span = document.createElement('span');
+        a.appendChild(span);
+
+        click(t, span);
+
+        expect(types(sent)).toEqual(['scroll', 'click']);
+    });
+
+    test('clicks that stay on the page send only the click', () => {
+        const { t, sent } = scrolledPage();
+        const here = window.location.pathname + window.location.search;
+        const div = document.createElement('div');
+        document.body.appendChild(div);
+
+        click(t, link('#order'));
+        click(t, link(here + '#order'));
+        click(t, div);
+        click(t, link('mailto:someone@example.com'));
+        click(t, link('tel:+15550100'));
+        click(t, link('/files/report.pdf'));
+        click(t, link('/files/notes', { download: '' }));
+        click(t, link('/another-page'), { metaKey: true });
+        click(t, link('/another-page'), { ctrlKey: true });
+        click(t, link('/another-page'), { defaultPrevented: true });
+        click(t, link('/another-page'), { button: 1 }, true);
+
+        expect(types(sent).filter(type => type !== 'click' && type !== 'file_download')).toEqual([]);
+    });
+
+    test('with no depth held, only the click is sent', () => {
+        const t = newTracker();
+        const sent = captureSends(t);
+        t.setOption('logClicksAsTheyHappen', true);
+        t.trackPageView();
+        sent.length = 0;
+
+        click(t, link('https://shop.elsewhere.example/book'));
+
+        expect(types(sent)).toEqual(['click']);
+    });
+
+    test('the hide after it sends only a deeper depth', () => {
+        const { t, sent } = scrolledPage();
+
+        click(t, link('https://shop.elsewhere.example/book'));
+        hidden = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(sent.filter(e => e.event_type === 'scroll').map(e => e.scroll_depth)).toEqual([25],
+            'the depth sent with the click is not sent again');
+
+        hidden = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+        t.getScrollDepth = () => 55;
+        t.checkScrollDepth();
+        hidden = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(sent.filter(e => e.event_type === 'scroll').map(e => e.scroll_depth)).toEqual([25, 50]);
+    });
+});

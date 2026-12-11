@@ -2390,6 +2390,51 @@ class OWATracker  {
     }
 
     /**
+     * Whether a click on this link takes the visitor off the page: a link to
+     * another site or to another page of this one, in this tab or a new one.
+     *
+     * Not a link to a section of this page, a download, a mailto:, tel: or
+     * javascript: link, a click with a modifier key (a tab opened behind this
+     * one), or a click a script has already cancelled.
+     *
+     * @param {Event}        e
+     * @param {Element|null} link  from getClickedLink()
+     * @return {boolean}
+     */
+    clickLeavesPage( e, link ) {
+
+        if ( ! link || typeof window === 'undefined' || e.defaultPrevented
+            || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+            || ( link.hasAttribute && link.hasAttribute( 'download' ) ) ) {
+
+            return false;
+        }
+
+        // An SVG link's href is an object, not a string.
+        var href = typeof link.href === 'string' ? link.href : link.getAttribute( 'href' );
+        var url;
+
+        try {
+
+            url = new URL( href, window.location.href );
+
+        } catch ( err ) {
+
+            return false;
+        }
+
+        if ( ( url.protocol !== 'http:' && url.protocol !== 'https:' )
+            || this.getDownloadExtension( url.href ) ) {
+
+            return false;
+        }
+
+        url.hash = '';
+
+        return url.href !== this.getCurrentUrl();
+    }
+
+    /**
      * @param {Event}   e
      * @param {boolean} linksOnly true for a middle-click, which counts only on a link
      */
@@ -2494,6 +2539,19 @@ class OWATracker  {
         // (trackClicks()): a click handler bound for something else, a
         // recording say, sends neither.
         if (this.getOption('logClicksAsTheyHappen')) {
+
+            /*
+             * A CLICK THAT LEAVES THE PAGE SENDS THE HELD SCROLL DEPTH FIRST. The
+             * depth is otherwise sent when the page is hidden, which is after the
+             * click, and the session then reads click, scroll. Sent here it
+             * carries the engaged time up to the click, and the click none.
+             * Depth reached after the click is sent on the next hide as before.
+             */
+            if ( ! linksOnly && this.clickLeavesPage( e, link ) ) {
+
+                this.flushScrollDepth();
+            }
+
             this.trackEvent(click);
             this.classifyClickTarget( click.get( 'target_url' ), click );
         }
@@ -2569,8 +2627,9 @@ class OWATracker  {
      * Send the deepest threshold reached, if it is deeper than what was sent.
      *
      * Called when the page is hidden or left, on a route change, at each
-     * engagement mark (reportEngagementProgress()), and by
-     * checkScrollDepth() at the last threshold. A visitor who comes back to a
+     * engagement mark (reportEngagementProgress()), by checkScrollDepth() at
+     * the last threshold, and before a click that leaves the page
+     * (clickLeavesPage()). A visitor who comes back to a
      * hidden page and scrolls further sends again, deeper: losing the depth was
      * judged worse than a second event for the page view.
      */
