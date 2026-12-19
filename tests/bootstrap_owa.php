@@ -336,7 +336,6 @@ function owa_test_page_fieldsets( string $do, string $class ): array
  *
  * @param class-string $class
  * @param array<string, mixed> $params
- * @return object
  */
 function owa_test_controller( string $class, array $params ): object {
 

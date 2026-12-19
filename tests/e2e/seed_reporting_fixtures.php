@@ -1858,8 +1858,6 @@ function clickTotals(string $key): array
  *
  * A track.action, v1's one type for every action, is reshaped into the same
  * custom event at the edge (conf/beacon_compat.php, event_reshapes).
- *
- * @return array
  */
 function seedActions(): array
 {
@@ -1963,7 +1961,6 @@ function rawTable(): string
  * runs: an unordered LIMIT 1 lets the optimiser decide what the fixture promises.
  *
  * @param string   $and      extra SQL predicate, already escaped, or ''
- * @return array|null
  */
 function sessionFromRaw(string $site_id, string $and = ''): ?array
 {
