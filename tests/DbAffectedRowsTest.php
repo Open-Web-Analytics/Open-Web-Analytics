@@ -87,9 +87,9 @@ final class DbAffectedRowsTest extends TestCase
         $db = $this->driver($class);
 
         foreach ([
-            'bound, a value the column cannot take' => ['DELETE FROM affected_probe WHERE id = ?', ['abc']],
-            'bound, no such table'                  => ['DELETE FROM affected_probe_missing WHERE id = ?', [1]],
-            'unbound, no such table'                => ['DELETE FROM affected_probe_missing', []],
+            // Not a value the column cannot take: MySQL refuses id = 'abc', MariaDB only warns.
+            'bound, no such table'   => ['DELETE FROM affected_probe_missing WHERE id = ?', [1]],
+            'unbound, no such table' => ['DELETE FROM affected_probe_missing', []],
         ] as $case => [$sql, $params]) {
 
             $db->query('DELETE FROM affected_probe');
