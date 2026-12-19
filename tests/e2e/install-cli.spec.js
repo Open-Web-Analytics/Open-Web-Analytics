@@ -60,8 +60,8 @@ test.describe('install: CLI installer (cli.php cmd=core-install into a scratch D
             return { code: r.status, out: `${r.stdout}${r.stderr}` };
         };
         const setup = [
-            `user_id=${INFO.installcli_admin_id}`,
-            `email_address=${INFO.installcli_admin_id}`,
+            `user-id=${INFO.installcli_admin_id}`,
+            `email-address=${INFO.installcli_admin_id}`,
             `domain=${INFO.installcli_domain}`,
         ];
 
@@ -117,7 +117,7 @@ test.describe('install: CLI installer (cli.php cmd=core-install into a scratch D
         expect(again.out).toMatch(/Tracking bundles: \d+ published, \d+ current, 0 failed, \d+ removed/);
         expect(again.out).toContain(`Admin "${INFO.installcli_admin_id}": already exists, not changed`);
         expect(again.out).toMatch(/Site: already exists, not changed/);
-        expect(again.out).toMatch(/so these arguments are ignored: user_id, email_address, domain/);
+        expect(again.out).toMatch(/so these arguments are ignored: user-id, email-address, domain/);
         expect(again.out).not.toMatch(/Admin password for/);
 
         // cmd=install is gone, and says what it is now.

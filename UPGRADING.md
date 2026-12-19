@@ -680,7 +680,7 @@ that runs the scheduler.
 | Role | Serves | Scheduler | Database |
 |---|---|---|---|
 | `full` (default) | log.php, index.php, api/, the CLI, install.php | yes | yes |
-| `collector` | log.php, and `cmd=drain-tracker-ingest forward_only=1` | no | none: every beacon is queued, and a queue other than the file queue is required (`OWA_SQS_QUEUE_URL`) |
+| `collector` | log.php, and `cmd=drain-tracker-ingest --forward-only` | no | none: every beacon is queued, and a queue other than the file queue is required (`OWA_SQS_QUEUE_URL`) |
 | `api` | api/ | no | yes |
 
 A comma list combines roles (`collector,api`). `cmd=server-check` and

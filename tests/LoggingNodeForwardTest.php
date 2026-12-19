@@ -7,7 +7,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
 /**
  * A collector has no database: no schema version to gate commands on, no
  * scoped settings, no site table. drain-tracker-ingest runs there with
- * forward_only=1 only, moving beacons from the file queue to the intake.
+ * --forward-only only, moving beacons from the file queue to the intake.
  */
 final class LoggingNodeForwardTest extends TestCase
 {
@@ -39,7 +39,7 @@ final class LoggingNodeForwardTest extends TestCase
     {
         \OWA\Core\CoreAPI::setSetting('base', 'server_role', 'collector');
 
-        $this->assertFalse($this->drain(['forward_only' => 1])->needsCurrentSchema());
+        $this->assertFalse($this->drain(['forward-only' => 1])->needsCurrentSchema());
         $this->assertFalse((new \OWA\Module\Base\Controller\InstanceInfoCli([]))->needsCurrentSchema());
     }
 
@@ -51,7 +51,7 @@ final class LoggingNodeForwardTest extends TestCase
         $drain->action();
 
         $this->assertSame('refused', $drain->getCliOutcome()['outcome']);
-        $this->assertStringContainsString('forward_only=1', $drain->getCliOutcome()['message']);
+        $this->assertStringContainsString('--forward-only', $drain->getCliOutcome()['message']);
     }
 
     public function testEveryRoleWithADatabaseIsGated(): void
@@ -59,7 +59,7 @@ final class LoggingNodeForwardTest extends TestCase
         foreach (['full', 'api', 'collector,api'] as $role) {
             \OWA\Core\CoreAPI::setSetting('base', 'server_role', $role);
 
-            $this->assertTrue($this->drain(['forward_only' => 1])->needsCurrentSchema(), $role);
+            $this->assertTrue($this->drain(['forward-only' => 1])->needsCurrentSchema(), $role);
         }
     }
 

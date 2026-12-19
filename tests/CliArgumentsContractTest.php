@@ -123,20 +123,50 @@ final class CliArgumentsContractTest extends TestCase
 
             $accepted = array_keys(Params::declarations($class::params()));
 
-            preg_match_all('/->(?:param|getParam|isParam|profileInput)\(\s*[\'"]([^\'"]+)[\'"]/', $this->sourceOf($class), $m);
+            preg_match_all('/->(param|getParam|isParam|profileInput)\(\s*[\'"]([^\'"]+)[\'"]/', $this->sourceOf($class), $m, PREG_SET_ORDER);
 
-            $this->assertSame([], array_values(array_diff(array_unique($m[1]), $accepted, self::UNREACHED[$command] ?? [])),
+            // profileInput() takes the Add Profile screen's field names (SitesAddCli::FORM_FIELDS).
+            $fields = defined($class . '::FORM_FIELDS') ? constant($class . '::FORM_FIELDS') : [];
+            $read   = array_map(static fn ($r) => $r[1] === 'profileInput' ? ($fields[$r[2]] ?? $r[2]) : $r[2], $m);
+
+            $this->assertSame([], array_values(array_diff(array_unique($read), $accepted, self::UNREACHED[$command] ?? [])),
                 "cmd=$command reads arguments its usage() does not declare");
         }
     }
 
-    /** What cli.php and the scheduler accept is what usage() declares. */
+    /** What cli.php and the scheduler accept is what usage() declares, under each name and any earlier one. */
     public function testTheAcceptedArgumentsAreTheDeclaredOnes(): void
     {
         foreach ($this->commands() as $command => $class) {
 
-            $this->assertSame(array_merge(Cli::GLOBAL_ARGUMENTS, array_keys(Params::declarations($class::params()))),
-                Cli::acceptedArgumentsFor($class), "cmd=$command");
+            $names = Cli::GLOBAL_ARGUMENTS;
+
+            foreach (Params::declarations($class::params()) as $name => $d) {
+                $names = array_merge($names, [$name], (array) ($d['was'] ?? []));
+            }
+
+            $this->assertSame($names, Cli::acceptedArgumentsFor($class), "cmd=$command");
+        }
+    }
+
+    /**
+     * Arguments are written in lower case, words joined by dashes. An
+     * earlier name is taken by no other argument of the command.
+     */
+    public function testArgumentNamesAreKebabCase(): void
+    {
+        foreach ($this->commands() as $command => $class) {
+
+            $declared = Params::declarations($class::params());
+
+            foreach ($declared as $name => $d) {
+
+                $this->assertMatchesRegularExpression('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $name, "cmd=$command $name");
+
+                foreach ((array) ($d['was'] ?? []) as $old) {
+                    $this->assertArrayNotHasKey($old, $declared, "cmd=$command: $old is $name's earlier name and an argument too");
+                }
+            }
         }
     }
 

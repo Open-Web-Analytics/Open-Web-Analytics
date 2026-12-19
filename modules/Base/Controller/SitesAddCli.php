@@ -31,20 +31,23 @@ class SitesAddCli extends \OWA\Core\Controller\Cli {
                 'name' => [
                     'type'        => 'string',
                     'value'       => '<text>',
-                    'description' => 'Required unless propertyId= is given. Names the new Property.',
+                    'description' => 'Required unless property-id= is given. Names the new Property.',
                 ],
-                'propertyId' => [
+                'property-id' => [
                     'type'        => 'property',
+                    'was'         => [ 'propertyId' ],
                     'description' => 'Add the Profile to this existing Property instead of creating one.',
                 ],
-                'streamType' => [
+                'stream-type' => [
                     'type'        => 'select',
+                    'was'         => [ 'streamType' ],
                     'options'     => [ \OWA\Module\Base\Entity\Site::STREAM_WEB, \OWA\Module\Base\Entity\Site::STREAM_APP ],
                     'default'     => \OWA\Module\Base\Entity\Site::STREAM_WEB,
                     'description' => 'What the Profile observes.',
                 ],
-                'appId' => [
+                'app-id' => [
                     'type'        => 'string',
+                    'was'         => [ 'appId' ],
                     'value'       => '<id>',
                     'description' => 'Required for an app. Its bundle ID or package name.',
                 ],
@@ -53,8 +56,9 @@ class SitesAddCli extends \OWA\Core\Controller\Cli {
                     'value'       => '<text>',
                     'description' => 'A description.',
                 ],
-                'site_family' => [
+                'site-family' => [
                     'type'        => 'string',
+                    'was'         => [ 'site_family' ],
                     'value'       => '<text>',
                     'description' => 'A family name to group it under.',
                 ],
@@ -69,6 +73,14 @@ class SitesAddCli extends \OWA\Core\Controller\Cli {
         parent::__construct( $params );
     }
 
+    /** The Add Profile screen's field names (Classes\AddsProfile) that are this command's arguments under another name. */
+    const FORM_FIELDS = [
+        'propertyId'  => 'property-id',
+        'streamType'  => 'stream-type',
+        'appId'       => 'app-id',
+        'site_family' => 'site-family',
+    ];
+
     /**
      * See Classes\AddsProfile::profileInput(): the declared arguments, as their types.
      *
@@ -77,7 +89,18 @@ class SitesAddCli extends \OWA\Core\Controller\Cli {
      */
     protected function profileInput( $name ) {
 
-        return $this->param( $name );
+        return $this->param( self::FORM_FIELDS[ $name ] ?? $name );
+    }
+
+    /**
+     * See \OWA\Core\PropertyScopedAccess::requestNamedPropertyId(): this
+     * command takes it as property-id=.
+     *
+     * @return string
+     */
+    protected function requestNamedPropertyId() {
+
+        return (string) $this->param( 'property-id' );
     }
 
     public function action() {
@@ -93,7 +116,14 @@ class SitesAddCli extends \OWA\Core\Controller\Cli {
 
     public function errorAction() {
 
-        \OWA\Core\Controller\Cli::reportInvalidArguments( $this->data['validation_errors'] ?? [] );
+        $errors = [];
+
+        foreach ( (array) ( $this->data['validation_errors'] ?? [] ) as $name => $msg ) {
+
+            $errors[ self::FORM_FIELDS[ $name ] ?? $name ] = $msg;
+        }
+
+        \OWA\Core\Controller\Cli::reportInvalidArguments( $errors );
     }
 
     public function success() {

@@ -326,7 +326,7 @@ final class TrackerIngestFallbackTest extends TestCase
         $kept = $this->kept(1);
         $this->use($main, $kept);
 
-        $outcome = $this->drain(['forward_only' => 1])->getCliOutcome();
+        $outcome = $this->drain(['forward-only' => 1])->getCliOutcome();
 
         $this->assertSame('ok', $outcome['outcome']);
         $this->assertCount(1, $main->sent, 'forwarded');
@@ -339,7 +339,7 @@ final class TrackerIngestFallbackTest extends TestCase
         $main->readable = false;
         $this->use($main, $this->kept(1));
 
-        $this->assertSame('failed', $this->drain(['forward_only' => 1])->getCliOutcome()['outcome']);
+        $this->assertSame('failed', $this->drain(['forward-only' => 1])->getCliOutcome()['outcome']);
     }
 
     // ---------------------------------------------------------------------

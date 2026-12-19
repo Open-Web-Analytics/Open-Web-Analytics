@@ -55,8 +55,8 @@ final class CoreInstallCliTest extends TestCase
 
     private const SETUP = [
         'cmd'           => 'core-install',
-        'user_id'       => 'owatest-admin',
-        'email_address' => 'owatest-admin@example.test',
+        'user-id'       => 'owatest-admin',
+        'email-address' => 'owatest-admin@example.test',
         'domain'        => 'https://example.test',
     ];
 
@@ -231,10 +231,10 @@ final class CoreInstallCliTest extends TestCase
     {
         $without = static fn (string $name): array => array_diff_key(self::SETUP, [$name => 1]);
 
-        yield 'no user_id'          => [$without('user_id'), 'user_id: A user name for the admin account is required.'];
-        yield 'user_id not allowed' => [['user_id' => 'owatest admin'] + self::SETUP, 'user_id: The user name contains characters that are not allowed.'];
-        yield 'no email_address'    => [$without('email_address'), 'email_address: An email address for the admin account is required.'];
-        yield 'not an email'        => [['email_address' => 'owatest-admin'] + self::SETUP, 'email_address: Enter a valid email address.'];
+        yield 'no user-id'          => [$without('user-id'), 'user-id: A user name for the admin account is required.'];
+        yield 'user-id not allowed' => [['user-id' => 'owatest admin'] + self::SETUP, 'user-id: The user name contains characters that are not allowed.'];
+        yield 'no email-address'    => [$without('email-address'), 'email-address: An email address for the admin account is required.'];
+        yield 'not an email'        => [['email-address' => 'owatest-admin'] + self::SETUP, 'email-address: Enter a valid email address.'];
         yield 'no domain'           => [$without('domain'), 'domain: Site domain is required.'];
         yield 'a domain of nothing' => [['domain' => 'https://'] + self::SETUP, 'domain: Site domain is required.'];
     }
@@ -354,7 +354,7 @@ final class CoreInstallCliTest extends TestCase
         $this->assertSame('ok', $cli->getCliOutcome()['outcome'], $cli->getCliOutcome()['message']);
         $this->assertSame(['secureDataDir:', 'createMissingTables', 'run:CoreUpdateSchemaCli', 'run:TrackerPublishCli'], InstallerRecording::$calls);
         $this->assertSame([], $this->im->passwords);
-        $this->assertContains('OWA is already installed, so these arguments are ignored: user_id, email_address, domain, password-stdin.', $this->log->logged);
+        $this->assertContains('OWA is already installed, so these arguments are ignored: user-id, email-address, domain, password-stdin.', $this->log->logged);
         $this->assertSame([
             'Admin: there is none, and none was created',
             'Site: there is none, and none was created; add one with cmd=add-site',
@@ -416,7 +416,7 @@ final class CoreInstallCliTest extends TestCase
         $cli = $this->runCommand(['cmd' => 'core-install', 'force' => true]);
 
         $this->assertSame(Cli::EXIT_USAGE, Cli::$exit_code);
-        $this->assertStringContainsString('user_id: A user name for the admin account is required.', $cli->getCliOutcome()['message']);
+        $this->assertStringContainsString('user-id: A user name for the admin account is required.', $cli->getCliOutcome()['message']);
         $this->assertSame([], InstallerRecording::$calls);
     }
 

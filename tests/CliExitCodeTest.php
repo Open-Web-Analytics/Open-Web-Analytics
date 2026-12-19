@@ -106,7 +106,7 @@ final class CliExitCodeTest extends CliControllerTestCase
         yield 'rotate, keep='               => [$C . 'PartitionRotateCli', ['keep' => '24']];
         yield 'cube-rebuild, no Property'   => [$C . 'CubeRebuildCli', ['property' => '999999999']];
         yield 'publish-trackers, no Profile'=> [$C . 'TrackerPublishCli', ['site' => 'owa-no-such-site']];
-        yield 'add-site, streamType=App'    => [$C . 'SitesAddCli', ['streamType' => 'App', 'name' => 'x', 'domain' => 'https://owa-no-site.example.com']];
+        yield 'add-site, stream-type=App'    => [$C . 'SitesAddCli', ['stream-type' => 'App', 'name' => 'x', 'domain' => 'https://owa-no-site.example.com']];
         yield 'revoke, --all=maybe'         => [$C . 'AppPasswordRevokeCli', ['user' => 'owa-no-such-user', 'all' => 'maybe']];
         yield 'jobs, limit=abc'             => [$C . 'JobsCli', ['limit' => 'abc']];
         yield 'reorganize, from after to'   => [$C . 'PartitionReorganizeCli', ['granularity' => 'monthly', 'from' => '20260301', 'to' => '20260201']];

@@ -38,7 +38,7 @@
                 '<code>AWS_ACCOUNT_ID</code>',
                 '<code>aws_account_id</code>' ); ?>
             <?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'A beacon the queue does not take is kept in the node\'s file queue; run %s from its cron to forward those.' ),
-                '<code>php cli.php cmd=drain-tracker-ingest forward_only=1</code>' ); ?>
+                '<code>php cli.php cmd=drain-tracker-ingest --forward-only</code>' ); ?>
         <?php else: ?>
             <strong><?php $view->out( \OWA\Core\CoreAPI::t( 'Failed' ) ); ?></strong> <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( '%s UTC:' ), gmdate( 'j M Y H:i', (int) $p['at'] ) ) ); ?>
             <?php $view->out( (string) $p['error'] ); ?>
