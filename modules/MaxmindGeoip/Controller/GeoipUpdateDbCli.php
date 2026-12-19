@@ -296,7 +296,7 @@ class GeoipUpdateDbCli extends \OWA\Core\Controller\Cli {
             'Done. %s is %s, and lookups use it from the next request onward.',
             $extracted,
             $this->readableSize( (int) filesize( $extracted ) )
-        ) );
+        ), 'notice' );
 
         if ( file_exists( $extracted . '.previous' ) ) {
 
@@ -322,7 +322,7 @@ class GeoipUpdateDbCli extends \OWA\Core\Controller\Cli {
 
         $this->cli_message = $this->cli_message ?: $msg;
 
-        \OWA\Core\CoreAPI::notice( $msg );
+        $this->write( $msg, 'info' );
 
         return null;
     }

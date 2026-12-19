@@ -117,19 +117,21 @@ class CustomDimensionRegisterCli extends CustomDimensionsCli {
 
         foreach ( $result['registered'] as $row ) {
 
-            \OWA\Core\CoreAPI::notice( $this->describe( $row ) );
+            $this->write( $this->describe( $row ), 'notice' );
         }
 
         $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property_id );
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Recorded %d dimension%s for %s.',
-            count( $result['registered'] ), \OWA\Core\Lib::plural( count( $result['registered'] ), '', 's' ), $table ) );
+        $this->write( sprintf( 'Recorded %d dimension%s for %s.',
+            count( $result['registered'] ), \OWA\Core\Lib::plural( count( $result['registered'] ), '', 's' ), $table ), 'notice' );
 
         if ( $this->param( 'defer' ) ) {
 
-            return \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 'Deferred: the column goes on at the next build of %s, or sooner with '
               . 'cmd=custom-dimension-apply property=%s.', $table, $property_id ) );
+
+            return null;
         }
 
         /*
@@ -140,7 +142,7 @@ class CustomDimensionRegisterCli extends CustomDimensionsCli {
          */
         $this->apply( $property_id );
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        $this->write( sprintf(
             'Nothing is backfilled -- run cmd=cube-rebuild property=%s from=<date> to fill '
           . 'it over history.', $property_id ) );
     }
@@ -183,7 +185,7 @@ class CustomDimensionRegisterCli extends CustomDimensionsCli {
                 ?: ( $request['key'] . ' (not a usable name)' );
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        $this->write( sprintf(
             'Would record %s against %s, and add them in one ALTER ... ALGORITHM=INPLACE, '
           . 'which rebuilds the table once. Dry run; nothing was changed.',
             implode( ', ', $names ), $table ) );

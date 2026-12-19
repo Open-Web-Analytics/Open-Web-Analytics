@@ -2196,7 +2196,7 @@ class Builder {
             return sprintf( 'built %d rows from %d raw rows', $built, $expected );
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        \OWA\Core\CoreAPI::info( sprintf(
             'Cube build: %s: %d %s raw during the build; the next run builds %s in.',
             $span['name'], $missing, \OWA\Core\Lib::plural( $missing, 'row reached', 'rows reached' ), \OWA\Core\Lib::plural( $missing, 'it', 'them' ) ) );
 

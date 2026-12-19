@@ -134,7 +134,7 @@ final class JobQueueTest extends TestCase
         try {
             $cli = new class(['status' => 'failed', 'limit' => 1]) extends \OWA\Module\Base\Controller\JobsCli {
                 public array $lines = [];
-                protected function write($lines) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
+                protected function write($lines, $log = null) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
             };
             $cli->action();
         } finally {

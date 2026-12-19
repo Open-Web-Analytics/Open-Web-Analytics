@@ -246,7 +246,7 @@ class PartitionRotateCli extends PartitionsCli {
         $raw_months = array_key_exists( 'raw', $whatif ) ? $whatif['raw'] : \OWA\Module\Base\Classes\Retention::rawMonths();
         $raw_cutoff = \OWA\Module\Base\Classes\Retention::cutoff( $raw_months );
 
-        \OWA\Core\CoreAPI::notice( $raw_cutoff
+        $this->write( $raw_cutoff
             ? sprintf(
                 'Rotating: keeping %d month%s of event data (nothing before %s)%s, each reporting cube '
               . 'to its own window, and %d month%s of partitions ahead (through %s).',
@@ -256,7 +256,8 @@ class PartitionRotateCli extends PartitionsCli {
                 'Rotating: RETAINING ALL EVENT DATA (raw_retention_months is not set)%s, each reporting cube to its '
               . 'own window, and %d month%s of partitions ahead (through %s). Old periods are merged, not '
               . 'deleted, to stay within the partition ceiling.',
-                array_key_exists( 'raw', $whatif ) ? ' [what-if]' : '', $months_ahead, $months_ahead === 1 ? '' : 's', $through )
+                array_key_exists( 'raw', $whatif ) ? ' [what-if]' : '', $months_ahead, $months_ahead === 1 ? '' : 's', $through ),
+            'info'
         );
 
         $rotated = 0;
@@ -266,9 +267,9 @@ class PartitionRotateCli extends PartitionsCli {
             // Rotation maintains a partitioned table; it does not partition one.
             if ( ! $db->isPartitioned( $table ) ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s is not partitioned. Skipping.', $table
-                ) );
+                ), 'info' );
 
                 continue;
             }
@@ -308,7 +309,7 @@ class PartitionRotateCli extends PartitionsCli {
             // could never come down, so the lead could never fit.
             if ( ! $extended && $dropped && ! $dry_run ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::info( sprintf(
                     '%s: retrying the lead now that %d partition%s gone.', $table, $dropped,
                     $dropped === 1 ? ' has' : 's have'
                 ) );
@@ -395,7 +396,7 @@ class PartitionRotateCli extends PartitionsCli {
 
         if ( $out ) {
 
-            \OWA\Core\CoreAPI::notice( 'What-if: nothing is changed, and the stored settings are not.' );
+            $this->write( 'What-if: nothing is changed, and the stored settings are not.' );
         }
 
         return $out;
@@ -454,11 +455,11 @@ class PartitionRotateCli extends PartitionsCli {
 
         foreach ( $owed as $b ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: %s rebuilt from %d to %d (about %d event%s, roughly %d-%d minutes), so it covers its window.',
                 $b['table'], $dry_run ? 'would be' : 'queued to be', $b['from'], $b['to'], $b['events'],
                 \OWA\Core\Lib::plural( (int) $b['events'], '', 's' ),
-                $b['minutes'][0], $b['minutes'][1] ) );
+                $b['minutes'][0], $b['minutes'][1] ), $dry_run ? null : 'notice' );
         }
 
         if ( $owed && ! $dry_run ) {
@@ -498,8 +499,8 @@ class PartitionRotateCli extends PartitionsCli {
 
         if ( $month === null ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
-                '%s is empty, so the visitor store is left alone.', $raw ) );
+            $this->write( sprintf(
+                '%s is empty, so the visitor store is left alone.', $raw ), 'info' );
 
             return;
         }
@@ -514,7 +515,7 @@ class PartitionRotateCli extends PartitionsCli {
 
         if ( $dry_run ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: would delete %s.',
                 $store, $what( \OWA\Module\Base\Classes\VisitorExpiry::countExpired( $month ) ) ) );
 
@@ -532,7 +533,7 @@ class PartitionRotateCli extends PartitionsCli {
             return;
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf(
-            '%s: deleted %s.', $store, $what( $deleted ) ) );
+        $this->write( sprintf(
+            '%s: deleted %s.', $store, $what( $deleted ) ), $deleted ? 'notice' : 'info' );
     }
 }

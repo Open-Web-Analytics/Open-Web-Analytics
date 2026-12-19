@@ -59,9 +59,8 @@ final class StringsExtractCliTest extends TestCase
     {
 
         $cli = new StringsExtractCli($params);
-        $log = $this->logDuring(fn () => $cli->action());
 
-        return [$cli, $log];
+        return [$cli, $this->saidDuring(fn () => $cli->action())];
     }
 
     public function testACheckOfTheCommittedCataloguePassesAndWritesNothing(): void

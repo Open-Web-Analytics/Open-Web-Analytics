@@ -2711,6 +2711,8 @@ class CoreAPI {
     }
 
     /**
+     * Something worth keeping a record of: a change made, a setting acted on.
+     *
      * @param  mixed $msg a string, or a value Lib::forLog() formats
      * @return null
      */
@@ -2718,6 +2720,37 @@ class CoreAPI {
 
         $e = \OWA\Core\CoreAPI::errorSingleton();
         $e->notice($msg);
+
+        return null;
+    }
+
+    /**
+     * Routine progress: a job ran, nothing was waiting. Below the default
+     * threshold, so written only with log_level info, and on the CLI's STDERR
+     * with --verbose.
+     *
+     * @param  mixed $msg a string, or a value Lib::forLog() formats
+     * @return null
+     */
+    public static function info($msg) {
+
+        $e = \OWA\Core\CoreAPI::errorSingleton();
+        $e->info($msg);
+
+        return null;
+    }
+
+    /**
+     * Something went wrong that someone should look at: a job failed, a
+     * configuration cannot be used. Printed on the CLI's STDERR by default.
+     *
+     * @param  mixed $msg a string, or a value Lib::forLog() formats
+     * @return null
+     */
+    public static function warning($msg) {
+
+        $e = \OWA\Core\CoreAPI::errorSingleton();
+        $e->warning($msg);
 
         return null;
     }

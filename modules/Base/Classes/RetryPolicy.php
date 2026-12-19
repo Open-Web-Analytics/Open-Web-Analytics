@@ -139,7 +139,7 @@ final class RetryPolicy {
 
             if ( $problem !== null ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( 'The retry policy for %s is not used: %s.', $command, $problem ) );
+                \OWA\Core\CoreAPI::warning( sprintf( 'The retry policy for %s is not used: %s.', $command, $problem ) );
 
                 continue;
             }

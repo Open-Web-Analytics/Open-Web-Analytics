@@ -313,7 +313,7 @@ final class InstanceInfoCliTest extends TestCase
                 $this->params = [];
             }
 
-            protected function write($lines)
+            protected function write($lines, $log = null)
             {
                 $this->lines = (array) $lines;
             }

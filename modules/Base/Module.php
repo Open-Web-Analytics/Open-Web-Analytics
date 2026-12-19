@@ -107,7 +107,7 @@ class Module extends \OWA\Core\Module {
 
         if ( $this->update_problem !== '' ) {
 
-            \OWA\Core\CoreAPI::notice( $this->update_problem );
+            \OWA\Core\CoreAPI::warning( $this->update_problem );
 
             return false;
         }
@@ -120,7 +120,7 @@ class Module extends \OWA\Core\Module {
 
         if ( $problem !== null ) {
 
-            \OWA\Core\CoreAPI::notice( $problem );
+            \OWA\Core\CoreAPI::warning( $problem );
 
             return false;
         }
@@ -129,7 +129,7 @@ class Module extends \OWA\Core\Module {
 
         if ( $recorded < self::OLDEST_UPGRADABLE_SCHEMA ) {
 
-            \OWA\Core\CoreAPI::notice( $recorded
+            \OWA\Core\CoreAPI::warning( $recorded
                 ? sprintf( 'This installation is at schema %d. Upgrade to OWA 1.14.0 (schema %d) first,'
                     . ' then to this release.', $recorded, self::OLDEST_UPGRADABLE_SCHEMA )
                 : sprintf( 'This installation has no recorded schema version. Upgrade to OWA 1.14.0'
@@ -166,7 +166,7 @@ class Module extends \OWA\Core\Module {
 
             if ( $failed ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( 'Tracker bundles not published for %s; see the log, then run'
+                \OWA\Core\CoreAPI::warning( sprintf( 'Tracker bundles not published for %s; see the log, then run'
                     . ' php cli.php cmd=publish-trackers.', implode( ', ', $failed ) ) );
             }
 

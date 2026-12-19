@@ -1825,7 +1825,7 @@ namespace OWA\Module\Base\Classes;
                      implode( ', ', (array) $this->scopesFor( $module, $key ) ) );
              }
 
-             \OWA\Core\CoreAPI::notice( sprintf(
+             \OWA\Core\CoreAPI::warning( sprintf(
                  'Refusing to persist %s.%s: %s.', $module, $key, $why ) );
 
              return false;
@@ -1835,7 +1835,7 @@ namespace OWA\Module\Base\Classes;
 
          if ( $problem !== null ) {
 
-             \OWA\Core\CoreAPI::notice( sprintf( 'Refusing to persist %s.%s: %s', $module, $key, $problem ) );
+             \OWA\Core\CoreAPI::warning( sprintf( 'Refusing to persist %s.%s: %s', $module, $key, $problem ) );
 
              return false;
          }

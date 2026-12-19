@@ -43,7 +43,7 @@ class TrackerIngestProvisionCli extends \OWA\Core\Controller\Cli {
             return $this->fail( 'Tracker ingest: the queues could not be provisioned; see the log.' );
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Tracker ingest: %s queue and its dead-letter queue are in place.',
-            get_class( $queue ) ) );
+        $this->write( sprintf( 'Tracker ingest: %s queue and its dead-letter queue are in place.',
+            get_class( $queue ) ), 'notice' );
     }
 }

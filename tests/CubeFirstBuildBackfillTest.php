@@ -228,8 +228,8 @@ final class CubeFirstBuildBackfillTest extends TestCase
 
         $method = new ReflectionMethod(CubeRebuildCli::class, 'resolveProperties');
 
-        $routine = $this->logDuring(fn () => $method->invoke($this->cli([]), $range));
-        $dated   = $this->logDuring(fn () => $method->invoke($this->cli(['days' => '2']), $range));
+        $routine = $this->outputDuring(fn () => $method->invoke($this->cli([]), $range));
+        $dated   = $this->outputDuring(fn () => $method->invoke($this->cli(['days' => '2']), $range));
 
         $this->assertStringNotContainsString('no Property claims', $routine);
         $this->assertStringContainsString('no Property claims', $dated);

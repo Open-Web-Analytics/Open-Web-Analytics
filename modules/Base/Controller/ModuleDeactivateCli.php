@@ -36,5 +36,7 @@ class ModuleDeactivateCli extends \OWA\Core\Controller\Cli {
 
             return $this->fail( sprintf( 'Module %s was not deactivated. See the messages above.', $module ) );
         }
+
+        $this->write( sprintf( 'Module %s is deactivated.', $module ) );
     }
 }

@@ -502,7 +502,7 @@ final class PartitionCliTest extends CliControllerTestCase
             $before = $this->partitionNames($t);
             $cutoff = \OWA\Module\Base\Controller\PartitionsCli::resolveCutoff('1d');
 
-            $out = $this->logDuring(fn () => $this->assertSame(0,
+            $out = $this->saidDuring(fn () => $this->assertSame(0,
                 $this->callProtected($this->drop(['older-than' => '1d']), 'dropOlderThan', [$t, $cutoff, false])));
 
             $this->assertSame($before, $this->partitionNames($t), 'refused: nothing dropped');
@@ -655,7 +655,7 @@ final class PartitionCliTest extends CliControllerTestCase
 
                 $lines = [];
 
-                foreach (explode("\n", $this->logDuring(fn () => $c->action())) as $line) {
+                foreach (explode("\n", $this->outputDuring(fn () => $c->action())) as $line) {
                     if (($at = strpos($line, $t . ':')) !== false) {
                         $lines[] = substr($line, $at);
                     }

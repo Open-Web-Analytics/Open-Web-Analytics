@@ -126,7 +126,7 @@ class ScheduleRunCli extends SchedulerCli {
                 ) );
             }
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Schema updates are pending: running only %s. Apply them with cmd=core-update-schema.',
+            \OWA\Core\CoreAPI::info( sprintf( 'Schema updates are pending: running only %s. Apply them with cmd=core-update-schema.',
                 implode( ', ', array_keys( $jobs ) ) ) );
         }
 
@@ -219,7 +219,7 @@ class ScheduleRunCli extends SchedulerCli {
                 $controller->setJobLease(
                     new \OWA\Module\Base\Classes\JobQueueLease( $row['id'], $row['lease_seconds'], $row['attempts'] ) );
 
-                \OWA\Core\CoreAPI::notice( sprintf( 'Running queued job %s (%s), attempt %d of %d.',
+                \OWA\Core\CoreAPI::info( sprintf( 'Running queued job %s (%s), attempt %d of %d.',
                     $row['id'], $command, $row['attempts'], $row['max_attempts'] ) );
 
                 return $this->readOutcome( $controller, $this->doJobAction( $controller ) );
@@ -227,7 +227,7 @@ class ScheduleRunCli extends SchedulerCli {
 
         if ( array_sum( $counts ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Queued jobs: %d done, %d to retry, %d failed, %d gave up after dying.',
+            \OWA\Core\CoreAPI::info( sprintf( 'Queued jobs: %d done, %d to retry, %d failed, %d gave up after dying.',
                 $counts['done'], $counts['retried'], $counts['failed'], $counts['exhausted'] ) );
         }
     }
@@ -249,7 +249,7 @@ class ScheduleRunCli extends SchedulerCli {
         // unknown command would otherwise look like a silent success.
         if ( ! \OWA\Core\CoreAPI::serviceSingleton()->getCliCommandClass( $job['command'] ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            \OWA\Core\CoreAPI::warning( sprintf(
                 'Job "%s" names command "%s", which is not registered. Skipping it.', $name, $job['command']
             ) );
 
@@ -269,7 +269,7 @@ class ScheduleRunCli extends SchedulerCli {
             // is silent. Without refusing here, a job whose state cannot be
             // recorded would look due at every tick and hammer the database
             // once a minute forever.
-            \OWA\Core\CoreAPI::notice( sprintf(
+            \OWA\Core\CoreAPI::warning( sprintf(
                 'Could not record state for "%s", so it will not be run.', $name
             ) );
 
@@ -291,7 +291,7 @@ class ScheduleRunCli extends SchedulerCli {
 
             if ( $parsed === null ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::warning( sprintf(
                     'Job "%s" has an unreadable schedule "%s", so it will not run. '
                   . 'It is deliberately not given a default -- running something on a cadence '
                   . 'nobody chose is worse than not running it.',
@@ -347,7 +347,7 @@ class ScheduleRunCli extends SchedulerCli {
 
         if ( $dry_run ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 'Would run "%s" (%s%s).',
                 $name,
                 $job['command'],
@@ -468,7 +468,7 @@ class ScheduleRunCli extends SchedulerCli {
             $state->update();
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Running "%s".', $name ) );
+        \OWA\Core\CoreAPI::info( sprintf( 'Running "%s".', $name ) );
 
         try {
 
@@ -478,7 +478,7 @@ class ScheduleRunCli extends SchedulerCli {
         } catch ( \OWA\Core\Controller\JobLeaseLost $lost ) {
 
             // Another run holds the job now and records its outcome.
-            \OWA\Core\CoreAPI::notice( sprintf( 'Job "%s" stopped: %s', $name, $lost->getMessage() ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Job "%s" stopped: %s', $name, $lost->getMessage() ) );
 
             return;
 
@@ -494,7 +494,7 @@ class ScheduleRunCli extends SchedulerCli {
                 'message' => sprintf( '%s: %s', get_class( $t ), $t->getMessage() ),
             ];
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            \OWA\Core\CoreAPI::error( sprintf(
                 'Job "%s" threw %s: %s', $name, get_class( $t ), $t->getMessage()
             ) );
 
@@ -562,11 +562,19 @@ class ScheduleRunCli extends SchedulerCli {
 
         try {
 
-            return \OWA\Core\Lib::simpleFactory( $map['class_name'], '', (array) $job['params'] );
+            $controller = \OWA\Core\Lib::simpleFactory( $map['class_name'], '', (array) $job['params'] );
+
+            // The job's outcome is recorded with its run; its output is for a person at a terminal.
+            if ( is_object( $controller ) && method_exists( $controller, 'discardOutput' ) ) {
+
+                $controller->discardOutput();
+            }
+
+            return $controller;
 
         } catch ( \Throwable $t ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            \OWA\Core\CoreAPI::error( sprintf(
                 'Could not construct %s: %s', $job['command'], $t->getMessage()
             ) );
 
@@ -688,13 +696,23 @@ class ScheduleRunCli extends SchedulerCli {
 
         $state->update();
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        $line = sprintf(
             'Job "%s" finished: %s%s (%ds).',
             $state->get( 'job_name' ),
             $outcome,
             $message ? ' -- ' . $message : '',
             max( 1, $ended - $began )
-        ) );
+        );
+
+        // A run that went as planned is routine; one that failed is for someone to look at.
+        if ( $outcome === 'failed' ) {
+
+            \OWA\Core\CoreAPI::warning( $line );
+
+        } else {
+
+            \OWA\Core\CoreAPI::info( $line );
+        }
     }
 
     /**
@@ -726,7 +744,7 @@ class ScheduleRunCli extends SchedulerCli {
 
             if ( $dry_run ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( \OWA\Core\CoreAPI::t( 'Would prune orphaned job "%s".' ), $name ) );
+                $this->write( sprintf( \OWA\Core\CoreAPI::t( 'Would prune orphaned job "%s".' ), $name ) );
 
                 continue;
             }
@@ -735,10 +753,10 @@ class ScheduleRunCli extends SchedulerCli {
             $db->releaseJobLock( $name, $row['owner'] ?? '' );
             $db->deleteJobLock( $name, time() + 86400 * 3650 );
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Pruned orphaned job "%s".', $name ) );
+            $this->write( sprintf( 'Pruned orphaned job "%s".', $name ), 'notice' );
         }
 
-        \OWA\Core\CoreAPI::notice( $dry_run
+        $this->write( $dry_run
             ? sprintf( \OWA\Core\CoreAPI::tn( '%d orphaned job would be pruned. Nothing was changed.', '%d orphaned jobs would be pruned. Nothing was changed.', $pruned ), $pruned )
             : sprintf( '%d orphaned job%s pruned.', $pruned, $pruned === 1 ? '' : 's' ) );
     }
@@ -769,14 +787,14 @@ class ScheduleRunCli extends SchedulerCli {
 
         if ( ! $lock ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'No lock held for "%s".', $name ) );
+            $this->write( sprintf( 'No lock held for "%s".', $name ) );
 
             return;
         }
 
         if ( $dry_run ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 \OWA\Core\CoreAPI::t( 'Would release the lock on "%1$s", held since %2$s by %3$s. Nothing was changed.' ),
                 $name, $this->readable( $lock['acquired_at'] ), $lock['owner'] ) );
 
@@ -785,10 +803,10 @@ class ScheduleRunCli extends SchedulerCli {
 
         $db->releaseJobLock( $name, $lock['owner'] );
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        $this->write( sprintf(
             'Released the lock on "%s", held since %s. If that job is in fact still running, '
           . 'it may now run twice.',
             $name, $this->readable( $lock['acquired_at'] )
-        ) );
+        ), 'notice' );
     }
 }

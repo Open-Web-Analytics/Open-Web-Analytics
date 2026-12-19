@@ -15,7 +15,7 @@ use OWA\Module\CurrencyConversion\Classes\Rates;
  *
  * Scheduled daily by the module's fetch-exchange-rates job, so it runs only
  * while the module is active, on the servers that run the scheduler. A failed
- * fetch is logged at notice and retried as the job's retry policy says.
+ * fetch is logged as a warning and retried as the job's retry policy says.
  */
 class FetchExchangeRatesCli extends \OWA\Core\Controller\Cli {
 
@@ -76,7 +76,7 @@ class FetchExchangeRatesCli extends \OWA\Core\Controller\Cli {
 
         $this->cli_message = $done;
 
-        \OWA\Core\CoreAPI::notice( $done );
+        $this->write( $done, 'info' );
 
         return null;
     }

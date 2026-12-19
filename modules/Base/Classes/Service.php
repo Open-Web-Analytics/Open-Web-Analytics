@@ -358,7 +358,7 @@ class Service extends \OWA\Core\Base {
 
             if ( $name === '' || ! is_array( $spec ) ) {
 
-                \OWA\Core\CoreAPI::notice(
+                \OWA\Core\CoreAPI::warning(
                     'OWA_SCHEDULED_JOBS: entries must be keyed by job name with an array value. Skipping one.'
                 );
 
@@ -371,7 +371,7 @@ class Service extends \OWA\Core\Base {
 
             if ( $unknown ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::warning( sprintf(
                     'OWA_SCHEDULED_JOBS: "%s" has %s, which %s not one of: %s. Skipping the entry.',
                     $name, implode( ', ', $unknown ), count( $unknown ) === 1 ? 'is' : 'are',
                     implode( ', ', array_keys( self::SCHEDULED_JOB_KEYS ) )
@@ -391,7 +391,7 @@ class Service extends \OWA\Core\Base {
 
                     if ( empty( $spec[ $required ] ) ) {
 
-                        \OWA\Core\CoreAPI::notice( sprintf(
+                        \OWA\Core\CoreAPI::warning( sprintf(
                             'OWA_SCHEDULED_JOBS: "%s" is not a registered job, so it needs a "%s". Skipping it.',
                             $name, $required
                         ) );
@@ -420,7 +420,7 @@ class Service extends \OWA\Core\Base {
             // An unusable policy disables the entry, as any other bad value does.
             if ( isset( $spec['retry'] ) && ( $problem = RetryPolicy::problem( $spec['retry'] ) ) !== null ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( 'OWA_SCHEDULED_JOBS: "%s": %s. Skipping it.', $name, $problem ) );
+                \OWA\Core\CoreAPI::warning( sprintf( 'OWA_SCHEDULED_JOBS: "%s": %s. Skipping it.', $name, $problem ) );
 
                 continue;
             }
@@ -437,7 +437,7 @@ class Service extends \OWA\Core\Base {
             // dispatch. Refusing it here keeps the registry honest.
             if ( ! $this->getCliCommandClass( $job['command'] ) ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::warning( sprintf(
                     'OWA_SCHEDULED_JOBS: "%s" names command "%s", which is not registered. Skipping it.',
                     $name, $job['command']
                 ) );
@@ -447,7 +447,7 @@ class Service extends \OWA\Core\Base {
 
             if ( isset( self::NEVER_SCHEDULE[ $job['command'] ] ) ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::warning( sprintf(
                     'OWA_SCHEDULED_JOBS: "%s" runs %s, which must never be scheduled. Skipping it.',
                     $name, $job['command']
                 ) );

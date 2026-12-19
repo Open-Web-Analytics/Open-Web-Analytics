@@ -28,7 +28,7 @@ class Cli extends \OWA\Core\AdminController {
 
         } else {
 
-            \OWA\Core\CoreAPI::notice("Controller not called from CLI");
+            \OWA\Core\CoreAPI::warning("Controller not called from CLI");
             \OWA\Core\Response::current()->emit();
             exit;
         }
@@ -46,6 +46,20 @@ class Cli extends \OWA\Core\AdminController {
     public static function serverRoles() {
 
         return [ \OWA\Core\ServerRole::FULL ];
+    }
+
+    /**
+     * The lowest log level printed on STDERR when neither --quiet nor
+     * --verbose is given: warning, so a run that goes as planned prints only
+     * its own output. A command whose progress is reported by the code it
+     * calls, such as the schema updates, answers notice. Static: cli.php
+     * asks before running it.
+     *
+     * @return string a key of Classes\Error::LEVELS
+     */
+    public static function defaultConsoleLevel() {
+
+        return 'warning';
     }
 
     /**
@@ -193,7 +207,7 @@ class Cli extends \OWA\Core\AdminController {
      * record why.
      *
      * Defaults to 'ok': a command that never says otherwise ran to completion.
-     * Commands call refuse() or fail() where they call notice().
+     * Commands call refuse() or fail() to say otherwise.
      *
      * @var string
      */
@@ -240,6 +254,12 @@ class Cli extends \OWA\Core\AdminController {
      */
     protected $job_lease = null;
 
+    /** @var bool whether write() prints nothing: discardOutput() */
+    protected $output_discarded = false;
+
+    /** @var resource|null where write() prints, for a harness that keeps it: STDOUT when null */
+    public static $output_stream = null;
+
     /**
      * Declined to act, on purpose. Not an error.
      *
@@ -250,6 +270,9 @@ class Cli extends \OWA\Core\AdminController {
      * Returns null so a caller can write `return $this->refuse( ... );` -- which
      * reads as the "say why, and stop" that it is, and keeps
      * Controller::finishActionCall() on its existing falsy path.
+     *
+     * The reason is the command's output, and logged at info: a scheduled
+     * job's refusal is recorded with its run (getCliOutcome()).
      *
      * @param string $msg
      * @return null
@@ -264,7 +287,7 @@ class Cli extends \OWA\Core\AdminController {
 
         $this->cli_message = $this->cli_message ?: $msg;
 
-        \OWA\Core\CoreAPI::notice( $msg );
+        $this->write( $msg, 'info' );
 
         return null;
     }
@@ -285,6 +308,8 @@ class Cli extends \OWA\Core\AdminController {
      * transient failure called final loses the run, while a permanent one
      * called transient costs only the policy's attempts.
      *
+     * Logged as a warning, which the CLI prints on STDERR.
+     *
      * @param string $msg
      * @param bool   $final
      * @return null
@@ -293,7 +318,7 @@ class Cli extends \OWA\Core\AdminController {
 
         $this->markFailed( $msg, self::EXIT_FAILED, $final );
 
-        \OWA\Core\CoreAPI::notice( $msg );
+        \OWA\Core\CoreAPI::warning( $msg );
 
         return null;
     }
@@ -301,7 +326,8 @@ class Cli extends \OWA\Core\AdminController {
     /**
      * Given an argument or value it cannot act on. A failure, exiting 2.
      *
-     * Final: a job's arguments are the same on every attempt.
+     * Final: a job's arguments are the same on every attempt. Logged as a
+     * warning, as fail().
      *
      * @param string $msg
      * @return null
@@ -310,7 +336,7 @@ class Cli extends \OWA\Core\AdminController {
 
         $this->markFailed( $msg, self::EXIT_USAGE, true );
 
-        \OWA\Core\CoreAPI::notice( $msg );
+        \OWA\Core\CoreAPI::warning( $msg );
 
         return null;
     }
@@ -559,28 +585,37 @@ class Cli extends \OWA\Core\AdminController {
     }
 
     /**
-     * Put report lines on standard output.
+     * Put the command's output on standard output: what it was asked for, or
+     * what it did.
      *
-     * Commands that CHANGE something report through CoreAPI::notice(), and
-     * should: what they did is a record worth keeping, and the console handler
-     * puts it on stdout as well as in the log. A report is not that. Routed
-     * through the logger it would be stamped with a timestamp, a pid and a level
-     * on every line, interleaved with debug output on an installation running
-     * the development handler, and written into the error log on each run --
-     * which, for a command sitting beside a job that runs from cron, would make
-     * the report the noisiest thing in it.
+     * Output is not logged unless $log names a level: 'notice' for a change
+     * worth a record, 'info' for routine progress. A failure is fail(). The
+     * log goes to STDERR by its own threshold (Classes\Error::consoleLevel()).
      *
-     * Refusals still go through notice(), because those are events.
+     * Prints nothing under --quiet, or once the caller has called
+     * discardOutput(): the scheduler does, as a job's outcome is recorded
+     * with its run. The log line is written either way.
      *
      * @param string|string[] $lines
+     * @param string|null     $log   a key of Classes\Error::LEVELS, to log the lines too
      * @return void
      */
-    protected function write( $lines ) {
+    protected function write( $lines, $log = null ) {
+
+        if ( $log !== null ) {
+
+            \OWA\Core\CoreAPI::errorSingleton()->log( implode( "\n", (array) $lines ), $log );
+        }
+
+        if ( $this->output_discarded || ( defined( 'OWA_CLI_VERBOSITY' ) && OWA_CLI_VERBOSITY === 'quiet' ) ) {
+
+            return;
+        }
 
         // The constructor exits unless this is a CLI request, so STDOUT is the
         // CLI SAPI's own constant. The fallback is for a test harness that has
         // not defined it.
-        $out = defined( 'STDOUT' ) ? STDOUT : fopen( 'php://output', 'w' );
+        $out = self::$output_stream ?? ( defined( 'STDOUT' ) ? STDOUT : fopen( 'php://output', 'w' ) );
 
         foreach ( (array) $lines as $line ) {
 
@@ -589,15 +624,26 @@ class Cli extends \OWA\Core\AdminController {
     }
 
     /**
-     * A command's invalid arguments, reported through notice(). doAction()
-     * sets the exit code (2).
+     * Print nothing from write() for the rest of this run. For a caller that
+     * records the outcome itself (getCliOutcome()), as the scheduler does.
+     *
+     * @return void
+     */
+    public function discardOutput() {
+
+        $this->output_discarded = true;
+    }
+
+    /**
+     * A command's invalid arguments, logged as a warning. doAction() sets the
+     * exit code (2).
      *
      * @param mixed $errors the controller's validation_errors
      * @return void
      */
     public static function reportInvalidArguments( $errors ) {
 
-        \OWA\Core\CoreAPI::notice( "Command failed. There were some errors:\n"
+        \OWA\Core\CoreAPI::warning( "Command failed. There were some errors:\n"
             . json_encode( [ $errors ], JSON_PRETTY_PRINT ) );
     }
 }

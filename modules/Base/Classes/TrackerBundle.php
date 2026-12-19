@@ -382,7 +382,7 @@ class TrackerBundle {
 
         if ( ! $manifest ) {
 
-            \OWA\Core\CoreAPI::notice( 'Tracker bundle: the tracker has not been built (no ' . self::MANIFEST . ').' );
+            \OWA\Core\CoreAPI::warning( 'Tracker bundle: the tracker has not been built (no ' . self::MANIFEST . ').' );
 
             return null;
         }
@@ -394,7 +394,7 @@ class TrackerBundle {
 
             if ( empty( $manifest['plugins'][ $plugin ]['file'] ) ) {
 
-                \OWA\Core\CoreAPI::notice( "Tracker bundle: the build has no '$plugin' plugin." );
+                \OWA\Core\CoreAPI::warning( "Tracker bundle: the build has no '$plugin' plugin." );
 
                 return null;
             }
@@ -442,7 +442,7 @@ class TrackerBundle {
 
         if ( $source === false || hash( 'sha256', $source ) !== ( $part['sha256'] ?? '' ) ) {
 
-            \OWA\Core\CoreAPI::notice( "Tracker bundle: $name does not match the build manifest." );
+            \OWA\Core\CoreAPI::warning( "Tracker bundle: $name does not match the build manifest." );
 
             return null;
         }
@@ -547,7 +547,7 @@ class TrackerBundle {
 
         if ( ! $path ) {
 
-            \OWA\Core\CoreAPI::notice( "Tracker bundle: '$site_id' cannot be a file name; not published." );
+            \OWA\Core\CoreAPI::warning( "Tracker bundle: '$site_id' cannot be a file name; not published." );
 
             return false;
         }
@@ -564,7 +564,7 @@ class TrackerBundle {
         // Only the cron user writes here (publish-trackers), so the directory is its own: 0755.
         if ( ! \OWA\Core\SafeFile::makeDirs( $dir, 0755 ) ) {
 
-            \OWA\Core\CoreAPI::notice( "Tracker bundle: cannot create $dir." );
+            \OWA\Core\CoreAPI::warning( "Tracker bundle: cannot create $dir." );
 
             return false;
         }
@@ -580,7 +580,7 @@ class TrackerBundle {
 
         } catch ( \RuntimeException $e ) {
 
-            \OWA\Core\CoreAPI::notice( "Tracker bundle: cannot write $path: " . $e->getMessage() );
+            \OWA\Core\CoreAPI::warning( "Tracker bundle: cannot write $path: " . $e->getMessage() );
 
             return false;
         }

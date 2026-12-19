@@ -271,7 +271,7 @@ final class MaxmindUpdateCliTest extends TestCase {
 
             protected function download( $url, $destination ) { return 'no transfer in a test'; }
 
-            protected function write( $lines ) {}
+            protected function write($lines, $log = null) {}
 
             protected function refuse( $msg ) { return $this->outcome( 'refused', $msg ); }
 

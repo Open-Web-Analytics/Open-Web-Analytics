@@ -91,8 +91,8 @@ class DrainTrackerIngestCli extends \OWA\Core\Controller\Cli {
 
         if ( array_sum( $forwarded ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Tracker ingest: %d forwarded from the file queue, %d still waiting there, '
-                . '%d dead-lettered there.', $forwarded['forwarded'], $forwarded['waiting'], $forwarded['dead'] ) );
+            $this->write( sprintf( 'Tracker ingest: %d forwarded from the file queue, %d still waiting there, '
+                . '%d dead-lettered there.', $forwarded['forwarded'], $forwarded['waiting'], $forwarded['dead'] ), 'info' );
         }
 
         if ( $this->param( 'forward_only' ) ) {
@@ -114,15 +114,15 @@ class DrainTrackerIngestCli extends \OWA\Core\Controller\Cli {
 
         if ( array_sum( $counts ) || ! $this->param( 'scheduled' ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Tracker ingest: %d ingested, %d to retry, %d dead-lettered.',
-                $counts['ingested'], $counts['released'], $counts['dead'] ) );
+            $this->write( sprintf( 'Tracker ingest: %d ingested, %d to retry, %d dead-lettered.',
+                $counts['ingested'], $counts['released'], $counts['dead'] ), 'info' );
         }
 
         if ( $counts['discarded'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( \OWA\Core\CoreAPI::tn(
+            $this->write( sprintf( \OWA\Core\CoreAPI::tn(
                 'Tracker ingest: %d server-check test message deleted.',
-                'Tracker ingest: %d server-check test messages deleted.', $counts['discarded'] ), $counts['discarded'] ) );
+                'Tracker ingest: %d server-check test messages deleted.', $counts['discarded'] ), $counts['discarded'] ), 'info' );
         }
 
         if ( $error ) {

@@ -105,7 +105,7 @@ final class AppPasswordCliTest extends CliControllerTestCase
             ['cmd' => 'app-password-create', 'user' => 'alice@example.com', 'name' => 'Deploy hook', 'scope' => 'full']));
     }
 
-    /** notice() appends to the log file; the token goes to standard output only. */
+    /** The creation is logged at notice; the token goes to standard output only. */
     public function testTheTokenIsNotWrittenToTheLog(): void
     {
         $log = (string) \OWA\Core\CoreAPI::getSetting('base', 'error_log_file');
@@ -238,13 +238,17 @@ final class AppPasswordCliTest extends CliControllerTestCase
     }
 }
 
-/** What a command wrote to standard output, kept instead of printed. */
+/** What a command wrote to standard output, kept instead of printed; logged as the command asks. */
 trait CapturesCliOutput
 {
     public $written = [];
 
-    protected function write($lines)
+    protected function write($lines, $log = null)
     {
+        if ($log !== null) {
+            \OWA\Core\CoreAPI::errorSingleton()->log(implode("\n", (array) $lines), $log);
+        }
+
         foreach ((array) $lines as $line) {
             $this->written[] = $line;
         }

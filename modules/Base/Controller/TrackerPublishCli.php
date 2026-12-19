@@ -61,7 +61,9 @@ class TrackerPublishCli extends \OWA\Core\Controller\Cli {
         $summary = sprintf( '%d published, %d current, %d failed, %d removed',
             $counts['published'] ?? 0, $counts['current'] ?? 0, $counts['failed'] ?? 0, $counts['removed'] ?? 0 );
 
-        $this->e->notice( 'Tracker bundles: ' . $summary . '.' );
+        // Publishing or removing a bundle is a change worth a record; finding them current is not.
+        $this->write( 'Tracker bundles: ' . $summary . '.',
+            ( $counts['published'] ?? 0 ) || ( $counts['removed'] ?? 0 ) ? 'notice' : 'info' );
 
         foreach ( $results as $id => $state ) {
 
@@ -89,11 +91,12 @@ class TrackerPublishCli extends \OWA\Core\Controller\Cli {
 
             $check = $B::checkCacheHeaders( (string) $sample );
 
-            $this->e->notice( $check['ok'] === null
+            $this->write( $check['ok'] === null
                 ? sprintf( 'Tracker bundle cache check: %s answered %s, so the header visitors get is unknown.',
                     $check['url'], $check['status'] ? 'HTTP ' . $check['status'] : 'nothing' )
                 : sprintf( 'Tracker bundle cache check: Cache-Control "%s" (%s).',
-                    $check['cache_control'], $check['ok'] ? 'revalidated on every page view' : 'not set to revalidate' ) );
+                    $check['cache_control'], $check['ok'] ? 'revalidated on every page view' : 'not set to revalidate' ),
+                $check['ok'] === false ? 'warning' : 'info' );
         }
     }
 }

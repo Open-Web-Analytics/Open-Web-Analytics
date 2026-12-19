@@ -217,21 +217,21 @@ class JobQueue {
 
         if ( $retry !== null && ( $problem = RetryPolicy::problem( $retry ) ) !== null ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Not queueing "%s": %s.', $command, $problem ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Not queueing "%s": %s.', $command, $problem ) );
 
             return false;
         }
 
         if ( ! self::commandAction( $command ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Not queueing "%s": no such command.', $command ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Not queueing "%s": no such command.', $command ) );
 
             return false;
         }
 
         if ( ! self::isQueueable( $command ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Not queueing "%s": it cannot be queued.', $command ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Not queueing "%s": it cannot be queued.', $command ) );
 
             return false;
         }
@@ -240,7 +240,7 @@ class JobQueue {
 
         if ( $json === false ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Not queueing "%s": its arguments are not JSON-encodable.', $command ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Not queueing "%s": its arguments are not JSON-encodable.', $command ) );
 
             return false;
         }
@@ -367,7 +367,7 @@ class JobQueue {
 
             if ( ! self::isRetryable( $error ) ) {
 
-                \OWA\Core\CoreAPI::notice( 'Job queue: the claim failed: ' . $error );
+                \OWA\Core\CoreAPI::warning( 'Job queue: the claim failed: ' . $error );
 
                 return null;
             }
@@ -428,7 +428,7 @@ class JobQueue {
 
                 if ( self::$connection_lost ) {
 
-                    \OWA\Core\CoreAPI::notice( 'Job queue: the database connection was lost; stopping until the next tick.' );
+                    \OWA\Core\CoreAPI::warning( 'Job queue: the database connection was lost; stopping until the next tick.' );
                 }
 
                 break;
@@ -480,7 +480,7 @@ class JobQueue {
             } catch ( \OWA\Core\Controller\JobLeaseLost $lost ) {
 
                 // The row is the claim of the run that took the job over, which records its outcome.
-                \OWA\Core\CoreAPI::notice( sprintf( 'Job queue: job %s stopped: %s', $job['id'], $lost->getMessage() ) );
+                \OWA\Core\CoreAPI::warning( sprintf( 'Job queue: job %s stopped: %s', $job['id'], $lost->getMessage() ) );
 
                 continue;
 

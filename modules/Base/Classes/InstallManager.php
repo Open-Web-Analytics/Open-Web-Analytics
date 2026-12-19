@@ -448,7 +448,7 @@ class InstallManager extends \OWA\Core\Base {
             $name = $domain;
         }
 
-        \OWA\Core\CoreAPI::notice('Checking for existence of default site.');
+        \OWA\Core\CoreAPI::info('Checking for existence of default site.');
 
         if ($site_id) {
             $existing = \OWA\Module\Base\Entity\Site::forSiteId( $site_id );
@@ -459,7 +459,7 @@ class InstallManager extends \OWA\Core\Base {
 
         if ($existing->wasPersisted()) {
 
-            \OWA\Core\CoreAPI::notice(sprintf(
+            \OWA\Core\CoreAPI::info(sprintf(
                 "Default site already exists (id = %s). nothing to do here.", $existing->get('id')));
 
             return $existing->get('site_id');
@@ -493,7 +493,7 @@ class InstallManager extends \OWA\Core\Base {
         if ( ! $site->create() ) {
 
             // false, so the install step can roll back (finishInstall()).
-            \OWA\Core\CoreAPI::notice('Creation of default site failed.');
+            \OWA\Core\CoreAPI::warning('Creation of default site failed.');
 
             return false;
         }
@@ -555,7 +555,7 @@ class InstallManager extends \OWA\Core\Base {
         } catch ( \Throwable $e ) {
 
             $db->rollbackTransaction();
-            \OWA\Core\CoreAPI::notice( 'Install not completed, nothing saved: ' . $e->getMessage() . '.' );
+            \OWA\Core\CoreAPI::warning( 'Install not completed, nothing saved: ' . $e->getMessage() . '.' );
 
             return false;
         }
@@ -571,7 +571,7 @@ class InstallManager extends \OWA\Core\Base {
 
         } catch ( \Throwable $e ) {
 
-            \OWA\Core\CoreAPI::notice( 'The first Profile\'s tracking bundle was not queued: ' . $e->getMessage() . '. Run cmd=publish-trackers.' );
+            \OWA\Core\CoreAPI::warning( 'The first Profile\'s tracking bundle was not queued: ' . $e->getMessage() . '. Run cmd=publish-trackers.' );
         }
 
         return $site_id;

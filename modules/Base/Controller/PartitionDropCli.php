@@ -83,7 +83,7 @@ class PartitionDropCli extends PartitionsCli {
         $dry_run = $this->param( 'dry-run' );
         $cutoff  = (string) $this->param( 'older-than' );
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Retention cutoff: %s.', $cutoff ) );
+        $this->write( sprintf( 'Retention cutoff: %s.', $cutoff ) );
 
         $touched = 0;
 
@@ -112,7 +112,7 @@ class PartitionDropCli extends PartitionsCli {
 
             if ( ! $partitioned ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( '%s is not partitioned; skipping.', $table ) );
+                $this->write( sprintf( '%s is not partitioned; skipping.', $table ) );
 
                 continue;
             }

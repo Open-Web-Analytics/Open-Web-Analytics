@@ -78,7 +78,7 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
         ]);
 
         if ($status !== false) {
-            \OWA\Core\CoreAPI::notice( "Updated user password successfully." );
+            $this->write( "Updated user password successfully.", 'notice' );
             return;
         }
 

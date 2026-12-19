@@ -69,6 +69,7 @@ return [
     'hello_settings_before_091' => [],
     'is_active' => true,
     'link_template' => '%s?%s',
+    'log_level' => 'notice',
     'log_robots_before_084' => [],
     'login_throttle_max_failures' => 5,
     'login_throttle_window' => 900,

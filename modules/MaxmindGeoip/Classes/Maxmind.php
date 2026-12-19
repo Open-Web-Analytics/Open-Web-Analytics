@@ -209,7 +209,7 @@ class Maxmind extends \OWA\Core\Location {
      *
      * @param  string   $message the client's
      * @param  int|null $now     unix time
-     * @return bool whether it was logged at notice and kept
+     * @return bool whether it was logged as a warning and kept
      */
     public static function recordWebServiceFailure( $message, $now = null ) {
 
@@ -223,8 +223,8 @@ class Maxmind extends \OWA\Core\Location {
             return false;
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Maxmind web service lookup failed: %s. No location is recorded while lookups fail; '
-            . 'the next failure is logged at notice in an hour.', $message ) );
+        \OWA\Core\CoreAPI::warning( sprintf( 'Maxmind web service lookup failed: %s. No location is recorded while lookups fail; '
+            . 'the next failure is logged in an hour.', $message ) );
 
         $failure = [ 'at' => (int) $now, 'message' => (string) $message ];
 

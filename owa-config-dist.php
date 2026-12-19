@@ -390,6 +390,14 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
 
 //define('OWA_ERROR_LOG_FILE', '/var/log/owa/owa.log');
 
+/**
+ * The lowest level written to the error log: info, notice, warning or error.
+ * Unset, it is notice. info adds routine progress, such as each scheduled job
+ * run. Debug lines need OWA_DEBUG.
+ */
+
+//define('OWA_LOG_LEVEL', 'warning');
+
 
 /**
  * ROLES

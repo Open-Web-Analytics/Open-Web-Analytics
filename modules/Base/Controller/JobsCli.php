@@ -54,7 +54,7 @@ class JobsCli extends \OWA\Core\Controller\Cli {
 
                 $retried = $Q::retry( $id );
 
-                \OWA\Core\CoreAPI::notice( sprintf( '%d failed job%s made due again.', $retried, $retried === 1 ? '' : 's' ) );
+                $this->write( sprintf( '%d failed job%s made due again.', $retried, $retried === 1 ? '' : 's' ), 'notice' );
 
                 return;
 
@@ -67,7 +67,7 @@ class JobsCli extends \OWA\Core\Controller\Cli {
                     return $this->fail( "No job $id." );
                 }
 
-                \OWA\Core\CoreAPI::notice( "Job $id deleted." );
+                $this->write( "Job $id deleted.", 'notice' );
 
                 return;
 
@@ -75,7 +75,7 @@ class JobsCli extends \OWA\Core\Controller\Cli {
 
                 $pruned = $Q::prune();
 
-                \OWA\Core\CoreAPI::notice( sprintf( '%d finished job%s pruned.', $pruned, $pruned === 1 ? '' : 's' ) );
+                $this->write( sprintf( '%d finished job%s pruned.', $pruned, $pruned === 1 ? '' : 's' ), 'info' );
 
                 return;
         }

@@ -89,19 +89,21 @@ class CustomDimensionApplyCli extends CustomDimensionsCli {
         if ( $busy ) {
 
             // A busy cube's build reconciles before it builds, so it is not a failure.
-            \OWA\Core\CoreAPI::notice( sprintf( \OWA\Core\CoreAPI::tn(
+            $this->write( sprintf( \OWA\Core\CoreAPI::tn(
                 '%1$d cube busy: its build will apply the columns. %2$d changed.',
-                '%1$d cubes busy: their builds will apply the columns. %2$d changed.', $busy ), $busy, $changed ) );
+                '%1$d cubes busy: their builds will apply the columns. %2$d changed.', $busy ), $busy, $changed ), 'info' );
 
         } elseif ( ! $changed && ! $failed ) {
 
-            return \OWA\Core\CoreAPI::notice( $cubes
+            $this->write( $cubes
                 ? sprintf( 'Every cube already matches its registry (%d checked).', count( $cubes ) )
-                : 'Nothing is waiting for a column.' );
+                : 'Nothing is waiting for a column.', 'info' );
+
+            return null;
 
         } else {
 
-            \OWA\Core\CoreAPI::notice( sprintf( '%d cube%s altered.', $changed, $changed === 1 ? '' : 's' ) );
+            $this->write( sprintf( '%d cube%s altered.', $changed, $changed === 1 ? '' : 's' ), 'notice' );
         }
 
         if ( $failed ) {
@@ -168,8 +170,8 @@ class CustomDimensionApplyCli extends CustomDimensionsCli {
              * work happens anyway -- skipping is not deferring it, it is
              * noticing somebody else is already doing it.
              */
-            \OWA\Core\CoreAPI::notice( sprintf(
-                '%s is busy; its build will apply these.', $table ) );
+            $this->write( sprintf(
+                '%s is busy; its build will apply these.', $table ), 'info' );
 
             return [ 'changed' => 0, 'failed' => 0, 'busy' => 1 ];
         }
@@ -191,11 +193,11 @@ class CustomDimensionApplyCli extends CustomDimensionsCli {
 
         if ( $result['added'] || $result['dropped'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( '%s: %s%s%s.',
+            $this->write( sprintf( '%s: %s%s%s.',
                 $table,
                 $result['added'] ? 'added ' . implode( ', ', $result['added'] ) : '',
                 $result['added'] && $result['dropped'] ? '; ' : '',
-                $result['dropped'] ? 'dropped ' . implode( ', ', $result['dropped'] ) : '' ) );
+                $result['dropped'] ? 'dropped ' . implode( ', ', $result['dropped'] ) : '' ), 'notice' );
         }
 
         return [

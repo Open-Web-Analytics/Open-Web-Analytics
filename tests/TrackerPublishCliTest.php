@@ -112,9 +112,8 @@ final class TrackerPublishCliTest extends CliControllerTestCase
         Cli::$exit_code = 0;
 
         $cli = new TrackerPublishCli($params);
-        $log = $this->logDuring(fn () => $cli->doAction());
 
-        return [$cli, $log];
+        return [$cli, $this->saidDuring(fn () => $cli->doAction())];
     }
 
     public function testItPublishesTheProfilesBundleAndSaysSo(): void

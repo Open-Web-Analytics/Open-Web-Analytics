@@ -121,8 +121,13 @@ class Module extends \OWA\Core\Module {
      */
     private function noteProvisioning( array $result ) {
 
-        \OWA\Core\CoreAPI::notice( $result['ok']
-            ? sprintf( 'SQS: tracker-ingest queues in place: %s and %s.', $result['main'], $result['dlq'] )
-            : 'SQS: the tracker-ingest queues could not be provisioned: ' . $result['error'] );
+        if ( $result['ok'] ) {
+
+            \OWA\Core\CoreAPI::notice( sprintf( 'SQS: tracker-ingest queues in place: %s and %s.', $result['main'], $result['dlq'] ) );
+
+        } else {
+
+            \OWA\Core\CoreAPI::warning( 'SQS: the tracker-ingest queues could not be provisioned: ' . $result['error'] );
+        }
     }
 }

@@ -1092,7 +1092,7 @@ abstract class Module {
 
         if ( $problem !== '' ) {
 
-            \OWA\Core\CoreAPI::notice( $problem );
+            \OWA\Core\CoreAPI::warning( $problem );
             $this->install_problem = $problem;
 
             return false;
@@ -1105,7 +1105,7 @@ abstract class Module {
 
         if ( $tables['failed'] ) {
 
-            \OWA\Core\CoreAPI::notice("Entity Installation Failed.");
+            \OWA\Core\CoreAPI::warning("Entity Installation Failed.");
             $errors = true;
             $this->install_problem = sprintf( \OWA\Core\CoreAPI::t( 'Its table %s could not be created. The error log says why.' ),
                 end( $tables['failed'] ) );
@@ -1123,7 +1123,7 @@ abstract class Module {
                 
             } else {
                 
-                \OWA\Core\CoreAPI::notice("Post install procedure failed.");
+                \OWA\Core\CoreAPI::warning("Post install procedure failed.");
             }
 
             /*
@@ -1167,7 +1167,7 @@ abstract class Module {
 
                 } else {
 
-                    \OWA\Core\CoreAPI::notice( self::unknownStateMessage( $this->name ) );
+                    \OWA\Core\CoreAPI::warning( self::unknownStateMessage( $this->name ) );
                 }
             }
             //activate the module and save the configuration
@@ -1176,7 +1176,7 @@ abstract class Module {
             return true;
 
         } else {
-            \OWA\Core\CoreAPI::notice("Installation failed.");
+            \OWA\Core\CoreAPI::warning("Installation failed.");
             return false;
         }
 
@@ -1251,7 +1251,7 @@ abstract class Module {
 
         if ( $this->update_problem !== '' ) {
 
-            \OWA\Core\CoreAPI::notice( $this->update_problem );
+            \OWA\Core\CoreAPI::warning( $this->update_problem );
 
             return false;
         }
@@ -1271,7 +1271,7 @@ abstract class Module {
                     if ($this->updates[$seq]->isCliModeRequired() === true && !defined('OWA_CLI')) {
                         //set flag in module
                         $this->update_from_cli_required = true;
-                        \OWA\Core\CoreAPI::notice("Aborting update $seq. This update must be applied using the command line interface.");
+                        \OWA\Core\CoreAPI::warning("Aborting update $seq. This update must be applied using the command line interface.");
                         return false;
                     }
                     // set schema version from sequence number in file name. This ensures that only one update
@@ -1303,7 +1303,7 @@ abstract class Module {
                 $this->update_awaiting = $obj->awaiting;
                 return false;
             } else {
-                \OWA\Core\CoreAPI::notice("Update Failed");
+                \OWA\Core\CoreAPI::warning("Update Failed");
                 return false;
             }
         }
@@ -1335,7 +1335,7 @@ abstract class Module {
         // OWA runs on base: it is never deactivated.
         if ( $this->name === 'base' ) {
 
-            \OWA\Core\CoreAPI::notice( 'Module base cannot be deactivated: OWA needs it to run.' );
+            \OWA\Core\CoreAPI::warning( 'Module base cannot be deactivated: OWA needs it to run.' );
 
             return false;
         }
@@ -1345,7 +1345,7 @@ abstract class Module {
 
         if ( $constant !== '' ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Module %s stays active while %s is set in owa-config.php.', $this->name, $constant ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Module %s stays active while %s is set in owa-config.php.', $this->name, $constant ) );
 
             return false;
         }
@@ -2119,7 +2119,7 @@ abstract class Module {
 
         if ( $retry !== null && ( $problem = \OWA\Module\Base\Classes\RetryPolicy::problem( $retry ) ) !== null ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Job %s: %s; not registering it.', $name, $problem ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Job %s: %s; not registering it.', $name, $problem ) );
 
             return;
         }
@@ -2186,7 +2186,7 @@ abstract class Module {
 
         if ( ! is_file( $file ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( '%s does not exist; registering nothing from it.', $file ) );
+            \OWA\Core\CoreAPI::warning( sprintf( '%s does not exist; registering nothing from it.', $file ) );
 
             return [];
         }
@@ -2199,7 +2199,7 @@ abstract class Module {
 
         if ( ! is_array( $config ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( '%s must return an array; registering nothing from it.', $file ) );
+            \OWA\Core\CoreAPI::warning( sprintf( '%s must return an array; registering nothing from it.', $file ) );
 
             return [];
         }
@@ -2310,7 +2310,7 @@ abstract class Module {
 
             if ( empty( $job['command'] ) || ! is_string( $schedule ) || $schedule === '' ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::warning( sprintf(
                     'Job %s in %s needs a command and a schedule; not registering it.', $name, $file ) );
 
                 continue;

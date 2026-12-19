@@ -472,7 +472,7 @@ class NotificationManager {
 
         if ( ! $recipients ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( "Admin notice '%s' not e-mailed: no admin has an e-mail address and admin_notice_email is empty.", $title ) );
+            \OWA\Core\CoreAPI::warning( sprintf( "Admin notice '%s' not e-mailed: no admin has an e-mail address and admin_notice_email is empty.", $title ) );
 
             return self::EMAIL_NO_RECIPIENTS;
         }

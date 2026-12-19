@@ -72,6 +72,16 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
         return [ \OWA\Core\ServerRole::FULL ];
     }
 
+    /**
+     * Notice: the installer reports its progress at notice.
+     *
+     * @return string
+     */
+    public static function defaultConsoleLevel() {
+
+        return 'notice';
+    }
+
     /** See \OWA\Core\Controller\Cli::usage(). */
     public static function usage() {
 
@@ -446,13 +456,13 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
 
             if ( $dirs ) {
 
-                CoreAPI::notice( sprintf( CoreAPI::t( 'Automatic updates run as the cron user and write OWA\'s code. This user cannot write %1$d of its directories, such as %2$s. Give them to the user the cron entry runs as.' ),
+                CoreAPI::warning( sprintf( CoreAPI::t( 'Automatic updates run as the cron user and write OWA\'s code. This user cannot write %1$d of its directories, such as %2$s. Give them to the user the cron entry runs as.' ),
                     count( $dirs ), $dirs[0] === '' ? CoreAPI::t( 'the OWA directory' ) : $dirs[0] . '/' ) );
             }
 
             foreach ( \OWA\Module\Base\Classes\AutoUpdate\Preflight::temp( 0 ) as $problem ) {
 
-                CoreAPI::notice( $problem );
+                CoreAPI::warning( $problem );
             }
         }
 
