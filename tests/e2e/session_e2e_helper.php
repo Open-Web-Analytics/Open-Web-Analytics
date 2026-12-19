@@ -113,8 +113,6 @@ function esc(string $v): string
 /**
  * Rows of one site, as arrays, for an arbitrary predicate.
  *
- * @param string $site_id
- * @param string $columns
  * @param string $and      extra SQL, already escaped, or ''
  */
 function rawRows(string $site_id, string $columns, string $and = ''): array

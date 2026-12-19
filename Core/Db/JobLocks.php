@@ -15,9 +15,6 @@ class JobLocks {
     /** @var \OWA\Core\Db */
     private $db;
 
-    /**
-     * @param \OWA\Core\Db $db
-     */
     public function __construct( \OWA\Core\Db $db ) {
 
         $this->db = $db;

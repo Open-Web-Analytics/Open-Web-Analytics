@@ -134,7 +134,6 @@ class Finish {
     /**
      * The install is complete: its notice, and the clean-up.
      *
-     * @param  Downloads $downloads
      * @param  string    $v
      * @return void
      */
@@ -157,7 +156,6 @@ class Finish {
      * A step failed: recorded with the step $m names, its notice raised, and
      * cli.php exits 1.
      *
-     * @param  Downloads            $downloads
      * @param  array<string, mixed> $m     the marker, or one made for a hand run: to, from, step
      * @param  string               $error
      * @return void
@@ -218,7 +216,6 @@ class Finish {
      * release's, and any other but a pending one newer than it (Downloads),
      * which stays until it installs or a higher one replaces it.
      *
-     * @param  Downloads $downloads
      * @param  string    $v
      * @return void
      */

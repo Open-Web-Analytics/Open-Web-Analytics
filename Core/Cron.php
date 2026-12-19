@@ -512,7 +512,6 @@ class Cron {
      * means "the 1st, and every Monday", not "Mondays that fall on the 1st".
      *
      * @param CronFields         $parsed
-     * @param \DateTimeImmutable $day
      * @return bool
      */
     protected static function dayMatches( array $parsed, \DateTimeImmutable $day ) {

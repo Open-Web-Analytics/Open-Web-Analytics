@@ -1067,7 +1067,6 @@ class Builder {
      * sometimes fills a column is not convergent, and the swap's whole
      * guarantee is that running it twice produces the same partition.
      *
-     * @param Context $context
      * @return array<string, string> column => SQL expression
      * @throws \RuntimeException
      */
@@ -1304,7 +1303,6 @@ class Builder {
      * One table, one column per step, bulk-inserted. A step never writes rows
      * of its own.
      *
-     * @param Context $context
      * @return bool
      */
     protected function writeComputed( Context $context ) {

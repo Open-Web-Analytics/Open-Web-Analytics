@@ -52,7 +52,6 @@ class Install {
      * for the backup. On any other outcome the lock is let go, the caller's
      * hold too. The caller has judged the release.
      *
-     * @param  Downloads $downloads
      * @param  string    $v         the release to install, downloaded
      * @param  string    $installed the installed release, downloaded
      * @param  string    $root      the OWA directory
@@ -322,7 +321,6 @@ class Install {
      *
      * @param  string                                               $v
      * @param  bool                                                 $force
-     * @param  Downloads                                            $downloads
      * @param  array<string, mixed>                                 $context
      * @param  callable(Downloads, array<string, mixed>): ?string   $fetch    why it failed, or null
      * @param  string                                               $how      the install log's first line

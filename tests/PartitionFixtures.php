@@ -11,9 +11,7 @@
  *
  * The table's primary key has to carry the column already.
  *
- * @param string $table
  * @param array<string, string> $ranges partition name => exclusive upper bound
- * @param string $column
  */
 function owa_test_partition_table(string $table, array $ranges, string $column = 'yyyymmdd'): void
 {

@@ -19,7 +19,6 @@ class ResetSecretsCli extends \OWA\Core\Controller\Cli {
     }
     /**
      *  constructor.
-     * @param $params
      */
     public function __construct( $params ) {
         parent::__construct( $params );

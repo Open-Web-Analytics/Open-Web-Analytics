@@ -385,7 +385,6 @@ trait MysqlDialect
      * max_statement_time (seconds). A server with neither runs $fn unlimited.
      *
      * @param int      $seconds
-     * @param callable $fn
      * @return mixed   $fn's result
      */
     public function withSelectTimeLimit( $seconds, callable $fn ) {
@@ -694,7 +693,6 @@ trait MysqlDialect
      * Run $fn with the session in UTC, so TIMESTAMP columns read as UTC, and
      * put the session's own time zone back after.
      *
-     * @param callable $fn
      * @return mixed $fn's result
      */
     public function withDumpSession( callable $fn ) {
@@ -720,7 +718,6 @@ trait MysqlDialect
      * Run $fn inside one read-only, repeatable-read snapshot, so every table
      * it reads agrees with the others.
      *
-     * @param callable $fn
      * @return mixed $fn's result
      */
     public function withConsistentSnapshot( callable $fn ) {

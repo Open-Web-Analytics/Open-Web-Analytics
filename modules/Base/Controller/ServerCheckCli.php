@@ -76,7 +76,6 @@ class ServerCheckCli extends \OWA\Core\Controller\Cli {
     /**
      * The report: the role, the configuration, then each check's line.
      *
-     * @param \OWA\Core\ServerRole $role
      * @param array<string, mixed>  $defined  the OWA_ constants
      * @param array<string, string> $backends the queue backends configured, type => constant
      * @return array{0: list<string>, 1: bool} the lines, and whether anything failed
@@ -122,7 +121,6 @@ class ServerCheckCli extends \OWA\Core\Controller\Cli {
      * The checks this role uses, label => fn() => {ok, message}, in the order
      * they run. A combined role ('collector,api') runs each of its roles'.
      *
-     * @param \OWA\Core\ServerRole $role
      * @param array<string, mixed>  $defined
      * @param array<string, string> $backends
      * @return array<string, callable(): array{ok: bool, message: string}>
@@ -242,7 +240,6 @@ class ServerCheckCli extends \OWA\Core\Controller\Cli {
      * GetQueueAttributes call (SqsQueue::describe()). A backend without
      * describe() is not asked.
      *
-     * @param \OWA\Core\IntakeQueue $queue
      * @return array{ok: bool, message: string}
      */
     public function queueCheck( \OWA\Core\IntakeQueue $queue ) {
@@ -274,7 +271,6 @@ class ServerCheckCli extends \OWA\Core\Controller\Cli {
     /**
      * Send one test message. The drain deletes it (TrackerIngest::ingestMessage()).
      *
-     * @param \OWA\Core\IntakeQueue $queue
      * @return array{ok: bool, message: string}
      */
     public function sendCheck( \OWA\Core\IntakeQueue $queue ) {

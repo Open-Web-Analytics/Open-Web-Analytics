@@ -1658,7 +1658,6 @@ class Db extends \OWA\Core\Base {
     /**
      * Run $fn in the session a dump is read in. As it is, without a dialect.
      *
-     * @param callable $fn
      * @return mixed $fn's result
      */
     public function withDumpSession( callable $fn ) {
@@ -1669,7 +1668,6 @@ class Db extends \OWA\Core\Base {
     /**
      * Run $fn in one consistent snapshot. Unguarded, without a dialect.
      *
-     * @param callable $fn
      * @return mixed $fn's result
      */
     public function withConsistentSnapshot( callable $fn ) {
@@ -2261,7 +2259,6 @@ class Db extends \OWA\Core\Base {
      * unlimited.
      *
      * @param int      $seconds
-     * @param callable $fn
      * @return mixed   $fn's result
      */
     public function withSelectTimeLimit( $seconds, callable $fn ) {

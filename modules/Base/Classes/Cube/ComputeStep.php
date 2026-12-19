@@ -75,7 +75,6 @@ abstract class ComputeStep extends Step {
      * The expression filled where this step computed nothing -- usually the
      * SQL-only answer it is falling back from.
      *
-     * @param Context $context
      * @return string
      */
     abstract public function fallback( Context $context );
@@ -144,7 +143,6 @@ abstract class ComputeStep extends Step {
     /**
      * Run compute() over the candidates the shared query returned.
      *
-     * @param Context $context
      * @return string
      */
     public function execute( Context $context ) {

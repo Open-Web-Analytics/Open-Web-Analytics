@@ -560,7 +560,6 @@ class Controller extends \OWA\Core\Base {
      * An action run in process (CoreAPI::performAction() from a handler, a
      * mail) does not answer the request and drops nothing.
      *
-     * @param  Controller $target
      * @return mixed the target's doAction() answer
      */
     public static function forwardTo( Controller $target ) {

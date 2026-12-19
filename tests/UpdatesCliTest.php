@@ -320,7 +320,6 @@ final class UpdatesCliTest extends CliControllerTestCase
      *
      * @dataProvider changingRuns
      * @param array<string, mixed> $params
-     * @param int                  $ahead
      */
     public function testARunThatChangesTheSchemaRefusesWhileTheLeaseIsHeld(array $params, int $ahead): void
     {
@@ -347,7 +346,6 @@ final class UpdatesCliTest extends CliControllerTestCase
      *
      * @dataProvider changingRuns
      * @param array<string, mixed> $params
-     * @param int                  $ahead
      */
     public function testARunThatChangesTheSchemaReleasesTheLease(array $params, int $ahead): void
     {

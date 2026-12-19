@@ -198,7 +198,6 @@ class SiteLists {
      * not collect (Builder::collectedLists()).
      *
      * @param  string  $value
-     * @param  Context $context
      * @return string  SQL
      */
     public static function lookup( $value, Context $context ) {
@@ -219,7 +218,6 @@ class SiteLists {
      *
      * @param  string  $value
      * @param  string  $list
-     * @param  Context $context
      * @return string  a parenthesised boolean
      */
     public static function matches( $value, $list, Context $context ) {

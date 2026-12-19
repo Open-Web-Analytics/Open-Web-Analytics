@@ -551,7 +551,6 @@ class SqsQueue implements \OWA\Core\IntakeQueue {
      * One SDK call, its failure recorded rather than thrown: a beacon that
      * cannot be queued must not take log.php down with it.
      *
-     * @param  callable $fn
      * @param  bool     $needs_url  false for provision()'s own calls, which make the queue
      * @return (\Aws\Result&iterable<string, mixed>)|array<string, mixed>|null what $fn returned: the SDK's result,
      *         or provision()'s own array; null on failure

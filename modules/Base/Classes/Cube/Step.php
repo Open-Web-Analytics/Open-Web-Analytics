@@ -78,7 +78,6 @@ abstract class Step {
      * Called once per run, after the candidate pass and before the build. A
      * pure-SQL step does nothing here but return its expression.
      *
-     * @param Context $context
      * @return string
      * @throws \RuntimeException where the step cannot produce its column
      */
@@ -92,7 +91,6 @@ abstract class Step {
      * would multiply the statement. The build runs it before the row count
      * and the swap, so a failure publishes nothing.
      *
-     * @param Context $context
      * @param string  $staging the staging table
      * @return string|null
      */

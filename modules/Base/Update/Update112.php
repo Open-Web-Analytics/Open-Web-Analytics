@@ -133,7 +133,6 @@ class Update112 extends \OWA\Core\Update {
      * the same reading TrackingEventHelpers::hhmm() makes at ingest.
      *
      * @param  string        $column a column or expression, in microseconds
-     * @param  \DateTimeZone $zone
      * @param  int           $from
      * @param  int           $to
      * @return string

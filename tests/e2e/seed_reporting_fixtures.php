@@ -1962,7 +1962,6 @@ function rawTable(): string
  * is no separate primary key to look up. Ordered so the answer is stable across
  * runs: an unordered LIMIT 1 lets the optimiser decide what the fixture promises.
  *
- * @param string   $site_id
  * @param string   $and      extra SQL predicate, already escaped, or ''
  * @return array|null
  */

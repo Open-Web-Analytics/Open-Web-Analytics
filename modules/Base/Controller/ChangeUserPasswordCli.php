@@ -34,7 +34,6 @@ class ChangeUserPasswordCli extends \OWA\Core\Controller\Cli
 
     /**
      * owa_changeUserPasswordCliController constructor.
-     * @param $params
      */
     public function __construct($params)
     {

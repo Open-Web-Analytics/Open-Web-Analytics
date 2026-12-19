@@ -44,8 +44,6 @@ class AttributedStep extends Step {
 
     /**
      * @param string   $column
-     * @param Step     $own
-     * @param Step     $prior
      * @param string[] $own_evidence
      * @param string[] $prior_evidence
      * @param string   $prior_ts   when the prior touch was, microseconds

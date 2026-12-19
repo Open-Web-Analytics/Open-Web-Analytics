@@ -88,7 +88,6 @@ final class Extensions {
      * What the extension $ext, built, declares that a module of $loaded
      * registers already, one sentence each: [] when nothing clashes.
      *
-     * @param  Module                $ext
      * @param  array<string, Module> $loaded name => module, in the order they were loaded
      * @return list<string>
      */
