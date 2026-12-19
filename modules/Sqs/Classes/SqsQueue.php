@@ -562,7 +562,7 @@ class SqsQueue implements \OWA\Core\IntakeQueue {
 
             if ( $needs_url && $this->url === null && ! $this->url() ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( 'SQS %s: %s', $this->name, $this->last_error ?: 'no queue URL' ) );
+                \OWA\Core\CoreAPI::warning( sprintf( 'SQS %s: %s', $this->name, $this->last_error ?: 'no queue URL' ) );
 
                 return null;
             }
@@ -578,7 +578,7 @@ class SqsQueue implements \OWA\Core\IntakeQueue {
             $this->last_error = $t->getMessage();
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'SQS %s: %s', $this->name, $this->last_error ) );
+        \OWA\Core\CoreAPI::warning( sprintf( 'SQS %s: %s', $this->name, $this->last_error ) );
 
         return null;
     }

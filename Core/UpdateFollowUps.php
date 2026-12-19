@@ -63,7 +63,7 @@ class UpdateFollowUps {
 
             if ( $handler === null ) {
 
-                CoreAPI::notice( sprintf( 'No module carries out the update follow-up %s: %s.',
+                CoreAPI::warning( sprintf( 'No module carries out the update follow-up %s: %s.',
                     $name, implode( '; ', $reasons ) ) );
 
                 $out[ $name ] = false;
@@ -79,7 +79,7 @@ class UpdateFollowUps {
 
             } catch ( \Throwable $e ) {
 
-                CoreAPI::notice( sprintf( 'The update follow-up %s failed: %s. Still to do: %s.',
+                CoreAPI::warning( sprintf( 'The update follow-up %s failed: %s. Still to do: %s.',
                     $name, $e->getMessage(), implode( '; ', $reasons ) ) );
 
                 $out[ $name ] = false;

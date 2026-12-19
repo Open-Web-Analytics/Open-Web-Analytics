@@ -61,10 +61,12 @@ class TrackerIngestReplayCli extends \OWA\Core\Controller\Cli {
 
         if ( array_sum( $counts ) || ! $this->param( 'scheduled' ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            // Replaying or deleting a dead letter is a change worth a record; finding none is not.
+            $this->write( sprintf(
                 'Tracker ingest dead letters: %d replayed, %d replayed before and kept, %d unreadable and kept, '
               . '%d older than raw_retention_months and deleted.',
-                $counts['replayed'], $counts['kept'], $counts['unreadable'], $counts['expired'] ) );
+                $counts['replayed'], $counts['kept'], $counts['unreadable'], $counts['expired'] ),
+                $counts['replayed'] || $counts['expired'] ? 'notice' : 'info' );
         }
     }
 }

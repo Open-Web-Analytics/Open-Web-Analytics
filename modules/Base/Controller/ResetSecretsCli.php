@@ -45,11 +45,11 @@ class ResetSecretsCli extends \OWA\Core\Controller\Cli {
 
         foreach ( $result['warnings'] as $warning ) {
 
-            \OWA\Core\CoreAPI::notice( $warning );
+            \OWA\Core\CoreAPI::warning( $warning );
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Rotated %s in %s. %s',
-            implode( ', ', \OWA\Module\Base\Classes\ConfigSecrets::NAMES ), $result['path'], self::ENDS ) );
+        $this->write( sprintf( 'Rotated %s in %s. %s',
+            implode( ', ', \OWA\Module\Base\Classes\ConfigSecrets::NAMES ), $result['path'], self::ENDS ), 'notice' );
     }
 
     public function errorAction() {

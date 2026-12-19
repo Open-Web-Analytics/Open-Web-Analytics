@@ -88,11 +88,11 @@ final class CustomDimensionListCliTest extends CliControllerTestCase
         Cli::$exit_code = 0;
 
         $cli = new CustomDimensionListCli(['property' => $property]);
-        $log = $this->logDuring(fn () => $cli->doAction());
+        $out = $this->outputDuring(fn () => $cli->doAction());
 
         $this->assertSame(0, Cli::$exit_code, $cli->getCliOutcome()['message']);
 
-        return $log;
+        return $out;
     }
 
     public function testAPropertysRegistrationsAndRoomAreListed(): void

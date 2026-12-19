@@ -61,16 +61,18 @@ class CustomDimensionDeregisterCli extends CustomDimensionsCli {
 
         $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property_id );
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        $this->write( sprintf(
             '%s de-registered. %s will be dropped from %s; the values go with the column, '
           . 'and a later registration plus cmd=cube-rebuild reproduces them from '
           . 'owa_event_raw.',
-            $key, implode( ', ', $result['columns'] ), $table ) );
+            $key, implode( ', ', $result['columns'] ), $table ), 'notice' );
 
         if ( $this->param( 'defer' ) ) {
 
-            return \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 'Deferred: the column goes at the next build of %s.', $table ) );
+
+            return null;
         }
 
         $class = new \ReflectionClass( CustomDimensionApplyCli::class );

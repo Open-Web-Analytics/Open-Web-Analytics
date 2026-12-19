@@ -183,7 +183,7 @@ class FileEventQueue implements \OWA\Core\IntakeQueue {
 
             if ( is_link( rtrim( $d, '/' ) ) || ! $made ) {
 
-                \OWA\Core\CoreAPI::notice( "Tracker ingest: cannot make queue directory $d, or it is a link." );
+                \OWA\Core\CoreAPI::warning( "Tracker ingest: cannot make queue directory $d, or it is a link." );
 
                 return false;
             }
@@ -208,7 +208,7 @@ class FileEventQueue implements \OWA\Core\IntakeQueue {
 
         if ( is_link( rtrim( (string) $this->inbox_dir, '/' ) ) || ! \OWA\Core\Lib::makeSharedDir( (string) $this->inbox_dir ) ) {
 
-            \OWA\Core\CoreAPI::notice( "Tracker ingest: cannot make the inbox {$this->inbox_dir}, or it is a link." );
+            \OWA\Core\CoreAPI::warning( "Tracker ingest: cannot make the inbox {$this->inbox_dir}, or it is a link." );
 
             return false;
         }
@@ -653,7 +653,7 @@ class FileEventQueue implements \OWA\Core\IntakeQueue {
             return true;
         }
 
-        \OWA\Core\CoreAPI::notice( "Tracker ingest: cannot write $path." );
+        \OWA\Core\CoreAPI::warning( "Tracker ingest: cannot write $path." );
 
         return false;
     }
@@ -1215,7 +1215,7 @@ class FileEventQueue implements \OWA\Core\IntakeQueue {
 
             } catch ( \RuntimeException $e ) {
 
-                \OWA\Core\CoreAPI::notice( 'Tracker ingest: ' . $e->getMessage() );
+                \OWA\Core\CoreAPI::warning( 'Tracker ingest: ' . $e->getMessage() );
             }
         }
     }

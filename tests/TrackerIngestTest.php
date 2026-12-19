@@ -495,11 +495,16 @@ final class TrackerIngestTest extends TestCase
         $log   = fopen('php://memory', 'w+');
         $sinks->setValue($e, [['path' => null, 'stream' => $log]]);
 
+        // The command's output too: what a person running it sees.
+        $out = \OWA\Core\Controller\Cli::$output_stream;
+        \OWA\Core\Controller\Cli::$output_stream = $log;
+
         try {
             $cli = new $class($params);
             $cli->action();
         } finally {
             $sinks->setValue($e, $held);
+            \OWA\Core\Controller\Cli::$output_stream = $out;
             \OWA\Core\CoreAPI::setSetting('base', 'request_type', $was);
         }
 

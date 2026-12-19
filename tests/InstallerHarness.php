@@ -301,7 +301,7 @@ trait InstallerHarness
                 return $this->stdin;
             }
 
-            protected function write($lines)
+            protected function write($lines, $log = null)
             {
                 array_push($this->written, ...(array) $lines);
             }

@@ -345,6 +345,7 @@ return [
         // Set by Update084 when it turned log_robots into a blank spam_threshold, so its
         // down() can put the log_robots rows and the spam_threshold row back as they were.
         'log_robots_before_084' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        'log_level' => [ 'config_constant' => 'OWA_LOG_LEVEL', 'default' => 'notice', 'description' => 'The lowest level written to OWA\'s error log: info, notice, warning or error. Default notice. info adds routine progress, such as each scheduled job run. Debug lines are written only when OWA_DEBUG is true.' ],
         'logo_image_path' => [ 'config_constant' => 'OWA_LOGO_IMAGE_PATH', 'default' => 'base/i/owa-logo.svg', 'description' => 'The logo shown in the header of OWA\'s screens, as a path under public/.' ],
         'mailer-from' => [ 'config_constant' => 'OWA_MAILER_FROM', 'default' => '', 'description' => 'The address OWA\'s e-mail is sent from. Empty uses owa@ and the host of public_url, or the web server\'s host name when public_url is not set.' ],
         'mailer-fromName' => [ 'config_constant' => 'OWA_MAILER_FROM_NAME', 'default' => 'OWA Server', 'description' => 'The sender name on OWA\'s e-mail. Default OWA Server.' ],

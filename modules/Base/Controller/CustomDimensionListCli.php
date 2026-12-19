@@ -41,9 +41,11 @@ class CustomDimensionListCli extends CustomDimensionsCli {
 
         if ( ! $cubes ) {
 
-            return \OWA\Core\CoreAPI::notice(
+            $this->write(
                 'No Property has a cube yet. One is created when a Property first collects '
               . 'something, and there is nothing to register a dimension against until then.' );
+
+            return null;
         }
 
         $total = 0;
@@ -54,19 +56,19 @@ class CustomDimensionListCli extends CustomDimensionsCli {
 
             $total += count( $rows );
 
-            \OWA\Core\CoreAPI::notice( sprintf( '%s: %d registered.%s',
+            $this->write( sprintf( '%s: %d registered.%s',
                 $table, count( $rows ),
                 $db->tableExists( $table ) ? '' : ' The cube does not exist.' ) );
 
             foreach ( $rows as $row ) {
 
-                \OWA\Core\CoreAPI::notice( $this->describe( $row ) );
+                $this->write( $this->describe( $row ) );
             }
 
             $this->reportRoom( $property_id, count( $rows ) );
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( '%d dimension%s across %d cube%s.',
+        $this->write( sprintf( '%d dimension%s across %d cube%s.',
             $total, $total === 1 ? '' : 's', count( $cubes ), \OWA\Core\Lib::plural( count( $cubes ), '', 's' ) ) );
     }
 
@@ -89,7 +91,7 @@ class CustomDimensionListCli extends CustomDimensionsCli {
         $capacity = \OWA\Module\Base\Classes\Cube\Dimensions::capacityFor( $property_id );
         $cap      = \OWA\Module\Base\Classes\Cube\Dimensions::MAX_PER_PROPERTY;
 
-        \OWA\Core\CoreAPI::notice( sprintf( '  %d of %d used, %d left.%s',
+        $this->write( sprintf( '  %d of %d used, %d left.%s',
             $used, $capacity, max( 0, $capacity - $used ),
             $capacity < $cap
                 ? sprintf( ' (%d rather than the usual %d: this server will not take more '

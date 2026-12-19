@@ -83,7 +83,7 @@ class PartitionReorganizeCli extends PartitionsCli {
 
             if ( ! $db->isPartitioned( $table ) ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s is not partitioned. Skipping.', $table
                 ) );
 
@@ -131,7 +131,7 @@ class PartitionReorganizeCli extends PartitionsCli {
 
                 $protect = [ 'start' => $protect['start'], 'less_than' => $protect['end'] ];
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s: leaving %s to %s daily -- that is the front of its lead, which '
                   . 'cmd=partition-rotate maintains.', $table, $protect['start'], $protect['less_than'] ) );
             }
@@ -146,7 +146,7 @@ class PartitionReorganizeCli extends PartitionsCli {
             // simply be refused, with nothing the operator could do about it.
             if ( $plan['planned'] > $budget['limit'] && ! $this->param( 'force' ) ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s: %s needs %d partitions, over the ceiling of %d. Merging old periods to '
                   . 'make room.', $table, $granularity, $plan['planned'], $budget['limit']
                 ) );
@@ -186,7 +186,7 @@ class PartitionReorganizeCli extends PartitionsCli {
 
             if ( ! $result['changed'] && ! $result['failed'] ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s: already %s (%d period%s checked).', $table, $granularity, $result['skipped'],
                     $result['skipped'] === 1 ? '' : 's'
                 ) );
@@ -196,14 +196,14 @@ class PartitionReorganizeCli extends PartitionsCli {
 
             foreach ( $result['changed'] as $change ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( '%s: %s%s', $table, $dry_run ? 'would rewrite ' : 'rewrote ', $change ) );
+                $this->write( sprintf( '%s: %s%s', $table, $dry_run ? 'would rewrite ' : 'rewrote ', $change ), $dry_run ? null : 'notice' );
             }
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: %s %d period%s, %d already correct.',
                 $table, $dry_run ? 'would rewrite' : 'rewrote', count( $result['changed'] ),
                 \OWA\Core\Lib::plural( count( $result['changed'] ), '', 's' ), $result['skipped']
-            ) );
+            ), $dry_run ? null : 'notice' );
 
             if ( $result['failed'] ) {
 

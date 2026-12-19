@@ -115,7 +115,7 @@ class RuleSets {
                 if ( ! is_string( $class ) || ! class_exists( $class ) || ! is_subclass_of( $class, Rule::class )
                     || ( new \ReflectionClass( $class ) )->isAbstract() ) {
 
-                    \OWA\Core\CoreAPI::notice( sprintf( 'Spam rule set %s names %s, which is not a spam rule.',
+                    \OWA\Core\CoreAPI::warning( sprintf( 'Spam rule set %s names %s, which is not a spam rule.',
                         (string) $set, is_string( $class ) ? $class : gettype( $class ) ) );
 
                     continue;
@@ -126,14 +126,14 @@ class RuleSets {
 
                 if ( ! preg_match( Rule::NAME_PATTERN, $name ) ) {
 
-                    \OWA\Core\CoreAPI::notice( sprintf( 'Spam rule %s has the name "%s", which is not a rule name.', $class, $name ) );
+                    \OWA\Core\CoreAPI::warning( sprintf( 'Spam rule %s has the name "%s", which is not a rule name.', $class, $name ) );
 
                     continue;
                 }
 
                 if ( isset( $rules[ $name ] ) ) {
 
-                    \OWA\Core\CoreAPI::notice( sprintf( 'Spam rule %s has the name %s, which %s already has.',
+                    \OWA\Core\CoreAPI::warning( sprintf( 'Spam rule %s has the name %s, which %s already has.',
                         $class, $name, get_class( $rules[ $name ] ) ) );
 
                     continue;

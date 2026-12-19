@@ -39,6 +39,18 @@ if ($owa_root_refusal !== null) {
 
 unset($owa_root_refusal);
 
+// --quiet and --verbose: how much goes to STDERR, and whether the command's own
+// output is printed (CliInvocation::verbosity()).
+$owa_verbosity = \OWA\Core\CliInvocation::verbosity((array) ($_SERVER['argv'] ?? []));
+
+if ($owa_verbosity === null) {
+    fwrite(STDERR, "--quiet and --verbose cannot be given together. Nothing was done.\n");
+    exit(2);
+}
+
+define('OWA_CLI_VERBOSITY', $owa_verbosity);
+unset($owa_verbosity);
+
 // Automatic updates (updater.php `preboot`), before any OWA file loads: an
 // install the marker says is under way is waited for, put back, or finished.
 // Finishing boots the new release and runs Finish before the command.
@@ -77,6 +89,8 @@ if (!is_array($params)) {
 unset($params['action']);
 unset($params['do']);
 unset($params['allow-root']);
+unset($params['quiet']);
+unset($params['verbose']);
 if (empty($params['cmd'])) {
     fwrite(STDERR, "Missing a command argument: cmd=<command>\n");
     exit(2);
@@ -159,6 +173,9 @@ if ( $owa->isEndpointEnabled( basename( __FILE__ ) ) ) {
         $warning = \OWA\Core\ServerRole::secretsWarning($params['cmd']);
         if ($warning !== null) {
             fwrite(STDERR, 'OWA: ' . $warning . "\n");
+        }
+        if (is_array($map) && !empty($map['class_name']) && method_exists($map['class_name'], 'defaultConsoleLevel')) {
+            \OWA\Core\CoreAPI::errorSingleton()->setConsoleDefault($map['class_name']::defaultConsoleLevel());
         }
         $params['do'] = $cmd;
         echo $owa->handleRequest($params);

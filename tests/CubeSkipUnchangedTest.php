@@ -257,7 +257,7 @@ final class CubeSkipUnchangedTest extends TestCase
         $settled = $arrived + $this->session();
         $this->setBuiltAt($settled);
 
-        $log = $this->logDuring(fn () => $this->build([]));
+        $log = $this->outputDuring(fn () => $this->build([]));
 
         $this->assertSame($settled, $this->builtAt(), 'the routine run skipped it');
         $this->assertStringContainsString('1 unchanged since their last build', $log);
@@ -277,7 +277,7 @@ final class CubeSkipUnchangedTest extends TestCase
     public function testAnEmptyPartitionIsSkippedAsHavingNoData(): void
     {
         $yesterday = date('Ymd', strtotime('-1 day'));
-        $log       = $this->logDuring(fn () => $this->build(['from' => $yesterday, 'to' => $yesterday]));
+        $log       = $this->outputDuring(fn () => $this->build(['from' => $yesterday, 'to' => $yesterday]));
 
         $this->assertStringContainsString('0 partitions across 1 cube rebuilt. Skipped: 1 with no data.', $log);
         $this->assertStringNotContainsString('unchanged since their last build', $log);

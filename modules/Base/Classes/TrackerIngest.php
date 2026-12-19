@@ -328,7 +328,7 @@ class TrackerIngest {
      */
     public static function retryLater( $event, array $envelope ) {
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Tracker ingest: %s %s was not ingested; queued to retry.',
+        \OWA\Core\CoreAPI::warning( sprintf( 'Tracker ingest: %s %s was not ingested; queued to retry.',
             $event->getEventType(), $event->getGuid() ) );
 
         return self::put( $envelope, self::BACKOFF[0], 'a retry' );
@@ -533,7 +533,7 @@ class TrackerIngest {
 
         } catch ( \Throwable $t ) {
 
-            \OWA\Core\CoreAPI::notice( 'Tracker ingest: ingest threw: ' . get_class( $t ) . ': ' . $t->getMessage() );
+            \OWA\Core\CoreAPI::warning( 'Tracker ingest: ingest threw: ' . get_class( $t ) . ': ' . $t->getMessage() );
 
             $ok = false;
         }

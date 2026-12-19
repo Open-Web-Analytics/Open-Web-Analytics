@@ -209,8 +209,10 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $properties ) {
 
-            return \OWA\Core\CoreAPI::notice(
-                'No Property has a cube or has collected anything in that range. Nothing to do.' );
+            $this->write(
+                'No Property has a cube or has collected anything in that range. Nothing to do.', 'info' );
+
+            return null;
         }
 
         $dry_run = $this->param( 'dry-run' );
@@ -274,7 +276,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         $cubes = count( $properties ) - $locked;
 
-        \OWA\Core\CoreAPI::notice( self::summary( $built, $cubes, (bool) $dry_run, $skipped ) );
+        $this->write( self::summary( $built, $cubes, (bool) $dry_run, $skipped ), 'info' );
 
         if ( $failed ) {
 
@@ -345,11 +347,11 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              * beacon quoted a site id nothing issued. Neither is this
              * command's to fix, and neither should be silent.
              */
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s raw row%s in that range belong%s to a site id no Property claims, '
               . 'so %s in no cube.', number_format( $collecting['orphan_rows'] ),
                 \OWA\Core\Lib::plural( (int) $collecting['orphan_rows'], '', 's' ), (int) $collecting['orphan_rows'] === 1 ? 's' : '',
-                (int) $collecting['orphan_rows'] === 1 ? 'it is' : 'they are' ) );
+                (int) $collecting['orphan_rows'] === 1 ? 'it is' : 'they are' ), 'info' );
         }
 
         /*
@@ -411,9 +413,9 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $lock->acquire( self::BUILD_LEASE ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 'Another build of %s is already running; skipped. A build is convergent, '
-              . 'so the run in progress produces what this one would.', $table ) );
+              . 'so the run in progress produces what this one would.', $table ), 'info' );
 
             return [ 'built' => 0, 'failed' => 0, 'locked' => 1, 'stopped' => '' ] + self::noneSkipped();
         }
@@ -463,7 +465,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
             if ( $dry_run ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s does not exist yet and would be created%s.', $table,
                     $earliest && $earliest < $range['from']
                         ? sprintf( ', then built from %d, its first day in raw', $earliest ) : '' ) );
@@ -490,8 +492,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 return $bad;
             }
 
-            \OWA\Core\CoreAPI::notice( sprintf(
-                '%s created: Property %s has collected its first data.', $table, $property_id ) );
+            $this->write( sprintf(
+                '%s created: Property %s has collected its first data.', $table, $property_id ), 'notice' );
 
             $created = true;
 
@@ -585,9 +587,9 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
             if ( $catch_up !== null ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s is behind: partitions from %d were not settled, so this run starts there.',
-                    $table, $catch_up ) );
+                    $table, $catch_up ), 'notice' );
 
                 $range['from'] = $catch_up;
             }
@@ -616,9 +618,9 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
          * date=20260915 against monthly partitioning rebuilds all of September,
          * and reporting the requested day back would hide that entirely.
          */
-        \OWA\Core\CoreAPI::notice( sprintf( '%s: %d to %d covers %d partition%s.%s',
+        $this->write( sprintf( '%s: %d to %d covers %d partition%s.%s',
             $table, $range['from'], $range['to'], count( $partitions ), \OWA\Core\Lib::plural( count( $partitions ), '', 's' ),
-            $dry_run ? ' Dry run.' : '' ) );
+            $dry_run ? ' Dry run.' : '' ), 'info' );
 
         $outcome = $none;
 
@@ -648,9 +650,9 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             if ( $raw_from && (int) $span['start'] < $raw_from
                  && $this->holdsDaysBefore( $table, $span, $raw_from ) ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '%s %s: kept as built. It holds days before %d, which raw no longer has, so a rebuild would lose them.',
-                    $table, $span['name'], $raw_from ) );
+                    $table, $span['name'], $raw_from ), 'info' );
 
                 $outcome['skipped_kept']++;
 
@@ -682,8 +684,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
                 if ( ! \OWA\Module\Base\Classes\Cube\Builder::isDue( $due, (int) round( microtime( true ) * 1000000 ) ) ) {
 
-                    \OWA\Core\CoreAPI::notice( sprintf( '%s %s: next build due at %s.', $table, $span['name'],
-                        \OWA\Module\Base\Classes\JobStatus::readable( intdiv( (int) $due, 1000000 ) ) ) );
+                    $this->write( sprintf( '%s %s: next build due at %s.', $table, $span['name'],
+                        \OWA\Module\Base\Classes\JobStatus::readable( intdiv( (int) $due, 1000000 ) ) ), 'info' );
 
                     $outcome['skipped_not_due']++;
 
@@ -717,7 +719,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
             if ( $dry_run ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( "%s %s:\n%s",
+                $this->write( sprintf( "%s %s:\n%s",
                     $table, $span['name'], $result['sql'] ) );
 
                 $outcome['built']++;
@@ -738,10 +740,10 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
             $outcome['built']++;
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '  %s rebuilt: %s rows, %d steps, %d values computed.',
                 $span['name'], number_format( $result['rows'] ),
-                $result['steps'], $result['computed'] ) );
+                $result['steps'], $result['computed'] ), 'info' );
 
             $this->reportSteps( $builder );
 
@@ -841,8 +843,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             return $range;
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf(
-            '%s: first build, so it reads back to %d, the first day in raw.', $table, $earliest ) );
+        $this->write( sprintf(
+            '%s: first build, so it reads back to %d, the first day in raw.', $table, $earliest ), 'notice' );
 
         $range['from'] = (int) $earliest;
 
@@ -867,11 +869,11 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         if ( $result['added'] || $result['dropped'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( '%s: custom dimensions applied -- %s%s%s.',
+            $this->write( sprintf( '%s: custom dimensions applied -- %s%s%s.',
                 $table,
                 $result['added'] ? 'added ' . implode( ', ', $result['added'] ) : '',
                 $result['added'] && $result['dropped'] ? '; ' : '',
-                $result['dropped'] ? 'dropped ' . implode( ', ', $result['dropped'] ) : '' ) );
+                $result['dropped'] ? 'dropped ' . implode( ', ', $result['dropped'] ) : '' ), 'notice' );
         }
 
         foreach ( $result['skipped'] as $column => $why ) {
@@ -900,7 +902,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         foreach ( $builder->accounting() as $entry ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( '  %-34s %-7s %8s %9s  %s',
+            $this->write( sprintf( '  %-34s %-7s %8s %9s  %s',
                 $entry['step'], $entry['kind'],
                 $entry['kind'] === 'compute' ? number_format( $entry['computed'] ) : '-',
                 $entry['msec'] . 'ms',

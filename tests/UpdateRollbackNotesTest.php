@@ -37,7 +37,7 @@ final class UpdateRollbackNotesTest extends TestCase
     {
         $update = new class extends \OWA\Core\Update {
 
-            /** @var list<string>|null the notices logged before down() ran */
+            /** @var list<string>|null the warnings logged before down() ran */
             public $before_down = null;
 
             public $module_name = 'base';
@@ -48,7 +48,7 @@ final class UpdateRollbackNotesTest extends TestCase
 
             public function down() {
 
-                $this->before_down = $this->e->notices;
+                $this->before_down = $this->e->warnings;
 
                 return false;
             }
@@ -59,8 +59,8 @@ final class UpdateRollbackNotesTest extends TestCase
         };
 
         $update->e = new class {
-            public $notices = [];
-            public function notice( $message ) { $this->notices[] = (string) $message; }
+            public $warnings = [];
+            public function warning( $message ) { $this->warnings[] = (string) $message; }
             public function __call( $name, $args ) { return null; }
         };
 

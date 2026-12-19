@@ -2,14 +2,17 @@
 namespace OWA\Module\Base\Classes;
 
 /**
- * OWA's log: one file (base.error_log_file), and STDOUT as well under the CLI.
+ * OWA's log: one file (base.error_log_file), and STDERR as well under the CLI.
  *
  * Written directly rather than through a logging library. All OWA ever used
  * one for was a single file stream with a level threshold and a line format,
  * and a library on the boot path meant a checkout without vendor/ could log
  * nothing at all.
  *
- * The threshold is notice, or debug when OWA_DEBUG is true (Lib::inDebug()).
+ * Each has its own threshold. The file's is base.log_level (OWA_LOG_LEVEL),
+ * notice unless set, or debug when OWA_DEBUG is true (Lib::inDebug()).
+ * STDERR's is warning, error with cli.php --quiet, and info with --verbose (debug
+ * under OWA_DEBUG). A command's own output is not logged: Controller\Cli::write().
  */
 class Error {
 
@@ -25,11 +28,15 @@ class Error {
         'emergency' => 600,
     ];
 
+    /** The levels base.log_level takes. Debug lines are written only under OWA_DEBUG. */
+    const SETTABLE_LEVELS = [ 'info', 'notice', 'warning', 'error' ];
+
     /**
-     * Where messages go once the handler is set: file paths and, under the
-     * CLI, the STDOUT stream. Opened on the first message that is written.
+     * Where messages go once the handler is set, each with the lowest
+     * priority it takes: the file and, under the CLI, the STDERR stream.
+     * Opened on the first message that is written.
      *
-     * @var list<array{path: string|null, stream: resource|false|null}>|null  null until opened; a stream fopen() failed to open is false
+     * @var list<array{path: string|null, stream: resource|false|null, level?: string}>|null  null until opened; a stream fopen() failed to open is false; no level: getLogLevel()
      */
     private $sinks = null;
 
@@ -42,6 +49,9 @@ class Error {
 
     /** @var bool whether setHandler() has run */
     public $init = false;
+
+    /** @var string the CLI's STDERR threshold without --quiet or --verbose: setConsoleDefault() */
+    private $console_default = 'warning';
 
     /**
      * Call once the configuration is loaded: it decides where the log is and
@@ -66,9 +76,9 @@ class Error {
     }
 
     /**
-     * Open the file (and STDOUT under the CLI), once.
+     * Open the file (and STDERR under the CLI), once.
      *
-     * @return list<array{path: string|null, stream: resource|false|null}> the open sinks
+     * @return list<array{path: string|null, stream: resource|false|null, level?: string}> the open sinks
      */
     private function sinks() {
 
@@ -88,15 +98,54 @@ class Error {
 
         } else {
 
-            $this->sinks[] = [ 'path' => (string) $path, 'stream' => null ];
+            $this->sinks[] = [ 'path' => (string) $path, 'stream' => null, 'level' => $this->getLogLevel() ];
         }
 
         if ( defined( 'OWA_CLI' ) ) {
 
-            $this->sinks[] = [ 'path' => null, 'stream' => defined( 'STDOUT' ) ? STDOUT : fopen( 'php://stdout', 'w' ) ];
+            $this->sinks[] = [
+                'path'   => null,
+                'stream' => defined( 'STDERR' ) ? STDERR : fopen( 'php://stderr', 'w' ),
+                'level'  => $this->currentConsoleLevel(),
+            ];
         }
 
         return $this->sinks;
+    }
+
+    /**
+     * The CLI's STDERR threshold when neither --quiet nor --verbose is given:
+     * the command's Controller\Cli::defaultConsoleLevel(), which cli.php sets
+     * before running it.
+     *
+     * @param  string $level a key of LEVELS
+     * @return void
+     */
+    public function setConsoleDefault( $level ) {
+
+        if ( ! isset( self::LEVELS[ $level ] ) ) {
+
+            return;
+        }
+
+        $this->console_default = $level;
+
+        foreach ( (array) $this->sinks as $i => $sink ) {
+
+            if ( $sink['path'] === null ) {
+
+                $this->sinks[ $i ]['level'] = $this->currentConsoleLevel();
+            }
+        }
+    }
+
+    /**
+     * @return string
+     */
+    private function currentConsoleLevel() {
+
+        return self::consoleLevel( defined( 'OWA_CLI_VERBOSITY' ) ? (string) OWA_CLI_VERBOSITY : '',
+            \OWA\Core\Lib::inDebug(), $this->console_default );
     }
 
     /**
@@ -233,7 +282,24 @@ class Error {
      */
     public function logMsg( $msg, $priority ) {
 
-        if ( ! isset( self::LEVELS[ $priority ] ) || self::LEVELS[ $priority ] < self::LEVELS[ $this->getLogLevel() ] ) {
+        if ( ! isset( self::LEVELS[ $priority ] ) ) {
+
+            return;
+        }
+
+        $sinks = [];
+
+        foreach ( $this->sinks() as $sink ) {
+
+            $level = $sink['level'] ?? $this->getLogLevel();
+
+            if ( self::LEVELS[ $priority ] >= ( self::LEVELS[ $level ] ?? self::LEVELS['notice'] ) ) {
+
+                $sinks[] = $sink;
+            }
+        }
+
+        if ( ! $sinks ) {
 
             return;
         }
@@ -248,11 +314,12 @@ class Error {
 
         /*
          * A write that fails is dropped, never thrown: logging must not be the
-         * thing that turns a request into an error. At shutdown STDOUT can be
-         * closed before an object whose destructor still logs (the cache
-         * persisting itself), which once made a successful `cmd=core-update-schema` exit 255.
+         * thing that turns a request into an error. At shutdown the console
+         * stream can be closed before an object whose destructor still logs
+         * (the cache persisting itself), which once made a successful
+         * `cmd=core-update-schema` exit 255.
          */
-        foreach ( $this->sinks() as $sink ) {
+        foreach ( $sinks as $sink ) {
 
             if ( $sink['path'] !== null ) {
 
@@ -294,13 +361,58 @@ class Error {
     }
 
     /**
-     * The lowest priority written: debug under OWA_DEBUG, notice otherwise.
+     * The lowest priority the file takes: debug under OWA_DEBUG, otherwise
+     * base.log_level, and notice when that is not one of SETTABLE_LEVELS.
      *
      * @return string
      */
     public function getLogLevel() {
 
-        return \OWA\Core\Lib::inDebug() ? 'debug' : 'notice';
+        return self::fileLevel( \OWA\Core\CoreAPI::getSetting( 'base', 'log_level' ), \OWA\Core\Lib::inDebug() );
+    }
+
+    /**
+     * The file's threshold: debug when debugging, else $setting when it is one
+     * of SETTABLE_LEVELS, else notice.
+     *
+     * @param  mixed $setting base.log_level
+     * @param  bool  $debug   Lib::inDebug()
+     * @return string
+     */
+    public static function fileLevel( $setting, $debug ) {
+
+        if ( $debug ) {
+
+            return 'debug';
+        }
+
+        return in_array( $setting, self::SETTABLE_LEVELS, true ) ? $setting : 'notice';
+    }
+
+    /**
+     * The lowest priority the CLI's STDERR takes, by cli.php's switch:
+     * 'quiet' (--quiet) error, 'verbose' (--verbose) info, or debug when
+     * debugging, and anything else $default: the command's own, warning
+     * unless it says otherwise.
+     *
+     * @param  string $verbosity OWA_CLI_VERBOSITY: quiet, verbose or normal
+     * @param  bool   $debug     Lib::inDebug()
+     * @param  string $default   Controller\Cli::defaultConsoleLevel()
+     * @return string
+     */
+    public static function consoleLevel( $verbosity, $debug, $default = 'warning' ) {
+
+        if ( $verbosity === 'quiet' ) {
+
+            return 'error';
+        }
+
+        if ( $verbosity === 'verbose' ) {
+
+            return $debug ? 'debug' : 'info';
+        }
+
+        return $default;
     }
 
     /**
@@ -397,6 +509,6 @@ class Error {
 
         $msg = $exception->getMessage() . ' // '.$exception->getTraceAsString();
 
-        $this->log( $msg );
+        $this->log( $msg, 'error' );
     }
 }

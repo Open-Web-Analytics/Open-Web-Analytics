@@ -39,14 +39,14 @@ class StringsExtractCli extends \OWA\Core\Controller\Cli {
 
         foreach ( $problems as $where => $why ) {
 
-            $this->e->notice( sprintf( 'Not catalogued: %s: %s.', $where, $why ) );
+            $this->e->warning( sprintf( 'Not catalogued: %s: %s.', $where, $why ) );
         }
 
         foreach ( $files as $file => list( $source, $count, $what ) ) {
 
             if ( is_readable( $file ) && file_get_contents( $file ) === $source ) {
 
-                $this->e->notice( sprintf( '%s is current: %d %s.', $file, $count, $what ) );
+                $this->write( sprintf( '%s is current: %d %s.', $file, $count, $what ) );
                 continue;
             }
 
@@ -66,7 +66,7 @@ class StringsExtractCli extends \OWA\Core\Controller\Cli {
                 return $this->fail( sprintf( 'Could not write %s.', $file ) );
             }
 
-            $this->e->notice( sprintf( 'Wrote %s: %d %s.', $file, $count, $what ) );
+            $this->write( sprintf( 'Wrote %s: %d %s.', $file, $count, $what ), 'notice' );
         }
     }
 }

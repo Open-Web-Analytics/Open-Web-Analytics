@@ -7,6 +7,16 @@ namespace OWA\Module\Base\Controller;
 
 class CoreUpdateSchemaCli extends \OWA\Core\Controller\Cli {
 
+    /**
+     * Notice: the schema updates report their progress, and what they need from the operator, at notice.
+     *
+     * @return string
+     */
+    public static function defaultConsoleLevel() {
+
+        return 'notice';
+    }
+
     /** See \OWA\Core\Controller\Cli::usage(). */
     public static function usage() {
 

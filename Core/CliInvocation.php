@@ -79,4 +79,28 @@ final class CliInvocation {
         return sprintf( "cli.php is running as root, so any code OWA loads would control the whole server. Run it as the user OWA's files belong to%s, or add --allow-root to run as root anyway.",
             $owner !== '' && $owner !== 'root' ? sprintf( ', for example: sudo -u %s php cli.php ...', $owner ) : '' );
     }
+
+    /**
+     * How much the run puts on STDERR, from cli.php's --quiet and --verbose:
+     * 'quiet', 'verbose' or 'normal' (Classes\Error::consoleLevel()). Null
+     * when both are given. --quiet also drops the command's own output
+     * (Controller\Cli::write()).
+     *
+     * Read before anything loads, so the first line logged already follows it.
+     *
+     * @param  list<string> $argv $_SERVER['argv']
+     * @return string|null
+     */
+    public static function verbosity( array $argv ) {
+
+        $quiet   = in_array( '--quiet', $argv, true );
+        $verbose = in_array( '--verbose', $argv, true );
+
+        if ( $quiet && $verbose ) {
+
+            return null;
+        }
+
+        return $quiet ? 'quiet' : ( $verbose ? 'verbose' : 'normal' );
+    }
 }

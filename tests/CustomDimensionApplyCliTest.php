@@ -104,9 +104,8 @@ final class CustomDimensionApplyCliTest extends CliControllerTestCase
         \OWA\Core\Controller\Cli::$exit_code = 0;
 
         $cli = new $class($params);
-        $log = $this->logDuring(fn () => $cli->doAction());
 
-        return [$cli, $log];
+        return [$cli, $this->saidDuring(fn () => $cli->doAction())];
     }
 
     public function testRegisteringRecordsEachKeyAndAddsItsColumn(): void
@@ -212,7 +211,7 @@ final class CustomDimensionApplyCliTest extends CliControllerTestCase
         $apply::$table = $table;
 
         try {
-            $log = $this->logDuring(fn () => $apply->doAction());
+            $log = $this->saidDuring(fn () => $apply->doAction());
         } finally {
             $build->release();
         }

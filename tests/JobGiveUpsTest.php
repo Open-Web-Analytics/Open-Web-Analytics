@@ -56,7 +56,7 @@ final class JobGiveUpsTest extends TestCase
             private $answer;
             public function __construct($params, $answer) { parent::__construct($params); $this->answer = $answer; }
             protected function installManager() { return JobGiveUpsTest::installed(true); }
-            protected function write($lines) {}
+            protected function write($lines, $log = null) {}
             protected function install($version, $force) {
                 return ['outcome' => $this->answer, 'message' => 'answered ' . $this->answer, 'lines' => []];
             }

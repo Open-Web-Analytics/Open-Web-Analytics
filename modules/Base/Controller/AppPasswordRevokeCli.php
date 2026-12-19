@@ -49,7 +49,9 @@ class AppPasswordRevokeCli extends AppPasswordsCli {
                 return $this->fail( sprintf( 'The application passwords of %s could not be revoked.', $user_id ) );
             }
 
-            return \OWA\Core\CoreAPI::notice( sprintf( '%d application password%s of %s revoked.', $count, $count === 1 ? '' : 's', $user_id ) );
+            $this->write( sprintf( '%d application password%s of %s revoked.', $count, $count === 1 ? '' : 's', $user_id ), 'notice' );
+
+            return null;
         }
 
         $lookup_id = trim( (string) $this->param( 'id' ) );
@@ -64,6 +66,6 @@ class AppPasswordRevokeCli extends AppPasswordsCli {
             return $this->fail( sprintf( '%s has no application password %s.', $user_id, $lookup_id ) );
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Application password %s of %s revoked.', $lookup_id, $user_id ) );
+        $this->write( sprintf( 'Application password %s of %s revoked.', $lookup_id, $user_id ), 'notice' );
     }
 }

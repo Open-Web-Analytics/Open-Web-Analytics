@@ -102,8 +102,8 @@ class SitesAddCli extends \OWA\Core\Controller\Cli {
 
         if ( $site ) {
 
-            \OWA\Core\CoreAPI::notice( 'Site added successfully.' );
-            \OWA\Core\CoreAPI::notice( "\n" . json_encode( $site, JSON_PRETTY_PRINT ) );
+            $this->write( 'Site added successfully.', 'notice' );
+            $this->write( "\n" . json_encode( $site, JSON_PRETTY_PRINT ) );
         }
     }
 }

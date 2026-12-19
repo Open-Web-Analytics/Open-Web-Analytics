@@ -120,7 +120,7 @@ final class TablesCleanupCliTest extends CliControllerTestCase
     {
         $cli = new class($params) extends \OWA\Module\Base\Controller\TablesCleanupCli {
             public array $lines = [];
-            protected function write($lines) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
+            protected function write($lines, $log = null) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
         };
         $cli->prefix = $this->prefix;
         $cli->action();

@@ -55,5 +55,7 @@ class ModuleActivateCli extends \OWA\Core\Controller\Cli {
                 ? (string) $problem
                 : sprintf( 'Module %s was not installed. See the messages above.', $module ) );
         }
+
+        $this->write( sprintf( 'Module %s is installed and active.', $module ) );
     }
 }

@@ -99,8 +99,8 @@ class PruneEventQueueArchivesCli extends \OWA\Core\Controller\Cli {
 
                     $pruned = (int) $each->pruneArchive( $interval );
 
-                    \OWA\Core\CoreAPI::notice( sprintf( 'Pruned %d archived file%s of event queue %s.',
-                        $pruned, $pruned === 1 ? '' : 's', $queue_name ) );
+                    $this->write( sprintf( 'Pruned %d archived file%s of event queue %s.',
+                        $pruned, $pruned === 1 ? '' : 's', $queue_name ), 'info' );
                 }
             }
         }

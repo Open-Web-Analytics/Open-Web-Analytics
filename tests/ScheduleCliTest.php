@@ -237,7 +237,7 @@ final class ScheduleCliTest extends CliControllerTestCase
         $this->assertFalse($s->isSchemaUpdateRequired());
     }
 
-    /** Notices logged while $fn runs. */
+    /** What was printed and logged while $fn runs. */
     private function noticesDuring(callable $fn): string
     {
         $e = \OWA\Core\CoreAPI::errorSingleton();
@@ -245,10 +245,13 @@ final class ScheduleCliTest extends CliControllerTestCase
         $was = $p->getValue($e);
         $stream = fopen('php://memory', 'w+');
         $p->setValue($e, [['path' => null, 'stream' => $stream]]);
+        $out = \OWA\Core\Controller\Cli::$output_stream;
+        \OWA\Core\Controller\Cli::$output_stream = $stream;
         try {
             $fn();
         } finally {
             $p->setValue($e, $was);
+            \OWA\Core\Controller\Cli::$output_stream = $out;
         }
         rewind($stream);
 
@@ -325,7 +328,7 @@ final class ScheduleCliTest extends CliControllerTestCase
 
         $status = new class([]) extends \OWA\Module\Base\Controller\ScheduleStatusCli {
             public array $lines = [];
-            protected function write($lines) { $this->lines = array_merge($this->lines, (array) $lines); }
+            protected function write($lines, $log = null) { $this->lines = array_merge($this->lines, (array) $lines); }
         };
 
         try {

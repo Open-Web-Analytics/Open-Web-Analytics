@@ -167,12 +167,13 @@ final class PropertyCliTest extends CliControllerTestCase
 
         $cli = new class($params) extends PropertyCli {
             public array $lines = [];
-            protected function write($lines) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
+            protected function write($lines, $log = null) { foreach ((array) $lines as $l) { $this->lines[] = (string) $l; } }
         };
 
         $log = $this->logDuring(fn () => $cli->doAction());
 
-        return [$cli, implode("\n", $cli->lines), $log];
+        // The output, and what a person running it sees: the output, then what it logged.
+        return [$cli, implode("\n", $cli->lines), implode("\n", $cli->lines) . "\n" . $log];
     }
 
     public function testItRunsWhileUpdatesArePending(): void

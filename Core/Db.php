@@ -919,7 +919,7 @@ class Db extends \OWA\Core\Base {
             return false;
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Refusing %s on %s with no WHERE clause, from %s.',
+        \OWA\Core\CoreAPI::warning( sprintf( 'Refusing %s on %s with no WHERE clause, from %s.',
             $verb, $this->_sqlParams['table'] ?? '(no table)',
             \OWA\Core\Lib::callSiteOutside( [ 'Db.php', 'Entity.php' ] ) ) );
 
@@ -2477,7 +2477,7 @@ class Db extends \OWA\Core\Base {
 
         if ( ! $cols || ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $table_name ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( 'Refusing to index %s (%s): not a bare identifier.', $table_name, $column_name ) );
+            \OWA\Core\CoreAPI::warning( sprintf( 'Refusing to index %s (%s): not a bare identifier.', $table_name, $column_name ) );
 
             return false;
         }

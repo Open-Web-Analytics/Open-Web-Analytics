@@ -1345,11 +1345,14 @@ final class PartitionOperationsTest extends TestCase
             $held   = $sinks->getValue($e);
             $stream = fopen('php://memory', 'w+');
             $sinks->setValue($e, [['path' => null, 'stream' => $stream]]);
+            $out = \OWA\Core\Controller\Cli::$output_stream;
+            \OWA\Core\Controller\Cli::$output_stream = $stream;
 
             try {
                 $compact->invoke($cli, $t, ['limit' => 40, 'reason' => 'test'], true);
             } finally {
                 $sinks->setValue($e, $held);
+                \OWA\Core\Controller\Cli::$output_stream = $out;
             }
 
             rewind($stream);

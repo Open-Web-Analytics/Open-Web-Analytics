@@ -45,12 +45,12 @@ class AppPasswordCreateCli extends AppPasswordsCli {
             return $this->fail( 'The application password could not be created.' );
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf( 'Application password %s (%s) created for %s.',
-            $made['lookup_id'], $made['name'], $user_id ) );
+        $this->write( sprintf( 'Application password %s (%s) created for %s.',
+            $made['lookup_id'], $made['name'], $user_id ), 'notice' );
 
         if ( ! \OWA\Module\Base\Classes\AppPasswords::announce( $made, $user_id, '' ) ) {
 
-            \OWA\Core\CoreAPI::notice( 'The account was not e-mailed; a notice is in its bell instead.' );
+            $this->write( 'The account was not e-mailed; a notice is in its bell instead.' );
         }
 
         $this->write( [

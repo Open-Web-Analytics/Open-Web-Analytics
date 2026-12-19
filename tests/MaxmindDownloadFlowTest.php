@@ -157,7 +157,7 @@ final class MaxmindDownloadFlowTest extends TestCase {
                 return isset( $this->options['remote_mtime'] ) ? $this->options['remote_mtime'] : 0;
             }
 
-            protected function write( $lines ) {
+            protected function write($lines, $log = null) {
 
                 foreach ( (array) $lines as $line ) { $this->messages[] = $line; }
             }

@@ -222,16 +222,16 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
         if ( $plan['covered'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: already covered through %s; nothing to add.', $table, $plan['top']
-            ) );
+            ), 'info' );
 
             return true;
         }
 
         if ( ! $plan['planned'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            \OWA\Core\CoreAPI::warning( sprintf(
                 '%s: partitioned, but its layout could not be read; skipping.', $table
             ) );
 
@@ -247,7 +247,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
         if ( $dry_run ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: would add %d %s partition%s, extending %s to %s.',
                 $table, $plan['planned'], $granularity, $plan['planned'] === 1 ? '' : 's', $plan['top'], $through
             ) );
@@ -267,10 +267,10 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
             return false;
         }
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        $this->write( sprintf(
             '%s: added %d %s partition%s, now covered through %s.',
             $table, count( $done['added'] ), $granularity, \OWA\Core\Lib::plural( count( $done['added'] ), '', 's' ), $through
-        ) );
+        ), 'notice' );
 
         return true;
     }
@@ -306,7 +306,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $plan['drop'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf( '%s: nothing older than %s.', $table, $cutoff ) );
+            $this->write( sprintf( '%s: nothing older than %s.', $table, $cutoff ), 'info' );
 
             return 0;
         }
@@ -316,7 +316,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
         // rest -- but say so, since the date was not taken literally.
         if ( $plan['requested'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: %s is in the future; treating it as today (%s). Data being collected now '
               . 'is never dropped, so the current period is kept.',
                 $table, $plan['requested'], date( 'Ymd' )
@@ -331,7 +331,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
         if ( $this->guardsAllHistory() && count( $plan['drop'] ) >= $historical && ! $this->param( 'force' ) ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: %s would drop all %d historical partition%s, leaving only what is being '
               . 'collected now. Everything before %s would be gone. If that is intended, '
               . 're-run with --force.',
@@ -345,7 +345,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
         if ( $dry_run ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: would drop %d partition%s [%s]; data before %s would be gone.',
                 $table, $dropped, $dropped === 1 ? '' : 's', implode( ', ', $plan['drop'] ), $plan['effective']
             ) );
@@ -366,15 +366,15 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
                 }
             }
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: dropped %d partition%s. Data before %s no longer exists.',
                 $table, $dropped, $dropped === 1 ? '' : 's', $plan['effective']
-            ) );
+            ), 'notice' );
         }
 
         if ( $plan['straddling'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '%s: kept %s (%s to %s) -- it also holds data on or after %s, so the boundary reached is %s.',
                 $table, $plan['straddling']['name'], $plan['straddling']['start'],
                 $plan['straddling']['less_than'], $cutoff, $plan['effective']
@@ -410,7 +410,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
             // does to this command will help.
             if ( ! $plan['fits'] ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::warning( sprintf(
                     '%s: %d partitions exceeds the ceiling of %d and cannot be merged below %d, '
                   . 'because everything within the last %d months is kept at full granularity. '
                   . 'Lower OWA_PARTITION_DETAIL_MONTHS to reduce it further.',
@@ -424,13 +424,13 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
         $first = $plan['operations'][0];
         $last  = $plan['operations'][ count( $plan['operations'] ) - 1 ];
 
-        \OWA\Core\CoreAPI::notice( sprintf(
+        $this->write( sprintf(
             '%s: %s %d group%s of old periods covering %s to %s into blocks of %d year%s, '
           . 'leaving %d partitions. No data is deleted.',
             $table, $dry_run ? 'would reshape' : 'reshaping', count( $plan['operations'] ),
             \OWA\Core\Lib::plural( count( $plan['operations'] ), '', 's' ), $first['start'], $last['less_than'],
             $plan['block_years'], $plan['block_years'] === 1 ? '' : 's', $plan['projected']
-        ) );
+        ), $dry_run ? null : 'notice' );
 
         if ( $dry_run ) {
 
@@ -456,7 +456,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $plan['fits'] ) {
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            \OWA\Core\CoreAPI::warning( sprintf(
                 '%s: still %d partitions against a ceiling of %d. Lower OWA_PARTITION_DETAIL_MONTHS '
               . 'to reduce it further; no more can be merged while the last %d months are kept '
               . 'at full granularity.',
@@ -623,9 +623,9 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
             $touched = true;
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '  merge %d daily partitions from %s back into one (window passed %s).',
-                count( $group['names'] ), $month, $group['period_end'] ) );
+                count( $group['names'] ), $month, $group['period_end'] ), $dry_run ? null : 'notice' );
 
             if ( $dry_run ) {
 
@@ -746,20 +746,20 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
             if ( $rows > 0 && ! $current && ! $this->param( 'force' ) ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '  %s holds %s rows and is not the one taking writes, so carving it would '
                   . 'rewrite them for nothing. Left alone. Use force=1 to carve it anyway.',
-                    $span['name'], number_format( $rows ) ) );
+                    $span['name'], number_format( $rows ) ), 'info' );
 
                 continue;
             }
 
             if ( $rows > 0 && $current ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf(
+                $this->write( sprintf(
                     '  %s is monthly and taking writes, so every rebuild is rewriting %s rows. '
                   . 'Carving it once to get the daily part of the lead back on track.',
-                    $span['name'], number_format( $rows ) ) );
+                    $span['name'], number_format( $rows ) ), $dry_run ? null : 'notice' );
             }
 
             $projected = $projected - 1 + count( $span['ranges'] );
@@ -776,7 +776,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
                  * was dropped rather than left to infer it from a partition
                  * count.
                  */
-                \OWA\Core\CoreAPI::notice( sprintf(
+                \OWA\Core\CoreAPI::warning( sprintf(
                     '%s: the lead is in place but its front is not daily, so every cube '
                   . 'rebuild rewrites a whole %s. Raise OWA_PARTITION_MAX_PARTITIONS, or accept '
                   . 'month-sized rebuilds.',
@@ -787,7 +787,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
             $touched = true;
 
-            \OWA\Core\CoreAPI::notice( sprintf(
+            $this->write( sprintf(
                 '  carve %s (%s to %s, %s rows) into %d daily partitions%s.',
                 $span['name'], $span['start'], $span['less_than'],
                 number_format( $rows ), $span['days'],
@@ -795,7 +795,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
                     ? sprintf( ', leaving %s to %s as one',
                         date( 'Ymd', strtotime( $span['start'] . ' +' . $span['days'] . ' days' ) ),
                         $span['less_than'] )
-                    : '' ) );
+                    : '' ), $dry_run ? null : 'notice' );
 
             if ( $dry_run ) {
 

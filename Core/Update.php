@@ -100,7 +100,7 @@ class Update extends \OWA\Core\Base {
 
         // check for schema version. abort if not present or else updates will get out of sync.
         if (empty($this->schema_version)) {
-            $this->e->notice(sprintf("Aborting %s Update (%s): Schema Version Number is not set.", static::class, $this->module_name));
+            $this->e->warning(sprintf("Aborting %s Update (%s): Schema Version Number is not set.", static::class, $this->module_name));
             return false;
         }
 
@@ -122,13 +122,13 @@ class Update extends \OWA\Core\Base {
             $seq     = (int) $this->schema_version;
 
             if ( $current >= $seq ) {
-                $this->e->notice(sprintf("Aborting %s Update (%s): the schema is at %d, so update %d has been applied. Use --force to apply it again.",
+                $this->e->warning(sprintf("Aborting %s Update (%s): the schema is at %d, so update %d has been applied. Use --force to apply it again.",
                     static::class, $this->module_name, $current, $seq));
                 return false;
             }
 
             if ( $current !== $seq - 1 ) {
-                $this->e->notice(sprintf("Aborting %s Update (%s): the schema is at %d, so update %d is next, not %d. Use --force to apply it out of sequence.",
+                $this->e->warning(sprintf("Aborting %s Update (%s): the schema is at %d, so update %d is next, not %d. Use --force to apply it out of sequence.",
                     static::class, $this->module_name, $current, $current + 1, $seq));
                 return false;
             }
@@ -156,18 +156,18 @@ class Update extends \OWA\Core\Base {
                     \OWA\Core\UpdateFollowUps::add( $this );
                     return true;
                 else:
-                    $this->e->notice("Post Update Proceadure Failed");
+                    $this->e->warning("Post Update Proceadure Failed");
                     return false;
                 endif;
             elseif ( $this->awaiting !== '' ):
-                $this->e->notice( sprintf( 'Update stopped: it needs %s.', $this->awaiting ) );
+                $this->e->warning( sprintf( 'Update stopped: it needs %s.', $this->awaiting ) );
                 return false;
             else:
-                $this->e->notice("Update Proceadure Failed");
+                $this->e->warning("Update Proceadure Failed");
                 return false;
             endif;
         else:
-            $this->e->notice("Pre Update Proceadure Failed");
+            $this->e->warning("Pre Update Proceadure Failed");
             return false;
         endif;
 
@@ -238,7 +238,7 @@ class Update extends \OWA\Core\Base {
             // Said before it runs, so it reads as a warning rather than a post-mortem.
             if ( $this->down_does_not_restore ) {
 
-                $this->e->notice(sprintf('Rolling back update %s restores the schema but not: %s',
+                $this->e->warning(sprintf('Rolling back update %s restores the schema but not: %s',
                     $this->schema_version, $this->down_does_not_restore));
             }
 
@@ -263,14 +263,14 @@ class Update extends \OWA\Core\Base {
                 // the schema may be partially torn down, and schema_version is
                 // deliberately NOT moved, so the recorded version can now
                 // disagree with the actual schema.
-                $this->e->notice(sprintf('Rollback of update %s FAILED part way through. The schema may be partially rolled back, and the recorded schema version is still %s. Inspect the schema before retrying or re-applying.', $this->schema_version, $current_version));
+                $this->e->err(sprintf('Rollback of update %s FAILED part way through. The schema may be partially rolled back, and the recorded schema version is still %s. Inspect the schema before retrying or re-applying.', $this->schema_version, $current_version));
 
                 return false;
             }
         }
 
         // Refused: nothing ran, the schema is untouched.
-        $this->e->notice(sprintf('Rollback of update %s cannot be applied because it does not appear that it update %s has been applied to your instance. Your current schema version is only %s', $this->schema_version, $this->schema_version, $current_version));
+        $this->e->warning(sprintf('Rollback of update %s cannot be applied because it does not appear that it update %s has been applied to your instance. Your current schema version is only %s', $this->schema_version, $this->schema_version, $current_version));
 
         return false;
     }

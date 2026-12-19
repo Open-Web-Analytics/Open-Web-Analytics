@@ -42,7 +42,7 @@ class RebuildAfterUpdate {
 
             if ( $job === false ) {
 
-                \OWA\Core\CoreAPI::notice( sprintf( 'Queueing a rebuild of %s failed. Until it is rebuilt: %s.'
+                \OWA\Core\CoreAPI::warning( sprintf( 'Queueing a rebuild of %s failed. Until it is rebuilt: %s.'
                   . ' To rebuild it: php cli.php cmd=cube-rebuild property=%s from=%d', $table, $stale, $property, $from ) );
 
                 continue;

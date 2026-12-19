@@ -183,17 +183,17 @@ class PropertyCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $done['property'] && ! $done['profiles'] ) {
 
-            CoreAPI::notice( sprintf( CoreAPI::t( 'Property %1$s was archived already, on %2$s. Nothing changed.' ),
+            $this->write( sprintf( CoreAPI::t( 'Property %1$s was archived already, on %2$s. Nothing changed.' ),
                 $id, self::time( $done['archived_date'] ) ) );
 
             return null;
         }
 
-        CoreAPI::notice( $done['property']
+        $this->write( $done['property']
             ? sprintf( CoreAPI::t( 'Property %s archived.' ), $id )
-            : sprintf( CoreAPI::t( 'Property %s was archived already.' ), $id ) );
+            : sprintf( CoreAPI::t( 'Property %s was archived already.' ), $id ), 'notice' );
 
-        CoreAPI::notice( self::profilesLine( CoreAPI::t( 'Profiles archived, removal of their tracking bundles queued: %s.' ), $done['profiles'] ) );
+        $this->write( self::profilesLine( CoreAPI::t( 'Profiles archived, removal of their tracking bundles queued: %s.' ), $done['profiles'] ), 'notice' );
 
         return null;
     }
@@ -218,13 +218,13 @@ class PropertyCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $done['property'] ) {
 
-            CoreAPI::notice( sprintf( CoreAPI::t( 'Property %s is live. Nothing changed.' ), $id ) );
+            $this->write( sprintf( CoreAPI::t( 'Property %s is live. Nothing changed.' ), $id ) );
 
             return null;
         }
 
-        CoreAPI::notice( sprintf( CoreAPI::t( 'Property %s restored.' ), $id ) );
-        CoreAPI::notice( self::profilesLine( CoreAPI::t( 'Profiles restored, their tracking bundles queued: %s.' ), $done['profiles'] ) );
+        $this->write( sprintf( CoreAPI::t( 'Property %s restored.' ), $id ), 'notice' );
+        $this->write( self::profilesLine( CoreAPI::t( 'Profiles restored, their tracking bundles queued: %s.' ), $done['profiles'] ), 'notice' );
 
         return null;
     }
