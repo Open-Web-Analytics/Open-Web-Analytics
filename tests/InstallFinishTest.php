@@ -114,7 +114,7 @@ final class InstallFinishTest extends CliControllerTestCase
         flock($h, LOCK_EX);
 
         try {
-            $cli = $this->updates(['listpending' => true]);
+            $cli = $this->updates(['list-pending' => true]);
             $this->assertSame('ok', $cli->getCliOutcome()['outcome'], 'listing pending updates needs no lock');
 
             $cli = $this->updates([]);

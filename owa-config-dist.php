@@ -24,7 +24,7 @@
  *              URL. Credentials as in AWS SQS below. Run from its cron, to
  *              forward beacons the queue did not take:
  *
- *                * * * * * cd /path/to/owa && php cli.php cmd=drain-tracker-ingest forward_only=1
+ *                * * * * * cd /path/to/owa && php cli.php cmd=drain-tracker-ingest --forward-only
  *
  *   api        the REST API. The database settings, keys and public URL.
  *

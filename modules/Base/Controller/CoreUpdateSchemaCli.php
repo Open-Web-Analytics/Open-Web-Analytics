@@ -23,8 +23,9 @@ class CoreUpdateSchemaCli extends \OWA\Core\Controller\Cli {
         return [
             'description' => 'Applies pending schema updates for every module, in order. When an update needs a choice from the operator, it stops and says what to run.',
             'arguments'   => [
-                '--listpending' => [
+                '--list-pending' => [
                     'type'        => 'flag',
+                    'was'         => [ 'listpending' ],
                     'description' => 'List the modules with pending updates, and apply nothing.',
                 ],
                 'apply' => [
@@ -75,12 +76,12 @@ class CoreUpdateSchemaCli extends \OWA\Core\Controller\Cli {
     /**
      * apply=, rollback= and the bare command take base.updatesApply's lease, so
      * no two runs, from the web or from here, change the schema at once. The
-     * bare command renews it between updates (renewLease()). listpending
+     * bare command renews it between updates (renewLease()). --list-pending
      * changes nothing and takes none.
      */
     public function action() {
 
-        if ( $this->param( 'listpending' ) ) {
+        if ( $this->param( 'list-pending' ) ) {
 
             return $this->listPendingUpdates();
         }
@@ -236,7 +237,7 @@ class CoreUpdateSchemaCli extends \OWA\Core\Controller\Cli {
         if (!empty($modules)) {
             $error = false;
             $first = true;
-            $lost  = \OWA\Core\CoreAPI::t( 'Stopped before the next update: another run has taken over the updates lock. cmd=core-update-schema --listpending shows what is left.' );
+            $lost  = \OWA\Core\CoreAPI::t( 'Stopped before the next update: another run has taken over the updates lock. cmd=core-update-schema --list-pending shows what is left.' );
 
             foreach ($modules as $k => $v) {
 

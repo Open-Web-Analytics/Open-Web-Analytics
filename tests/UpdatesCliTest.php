@@ -84,7 +84,7 @@ final class UpdatesCliStepProbe
 }
 
 /**
- * The CLI update path: `php cli.php cmd=core-update-schema [listpending|apply=|rollback=]`
+ * The CLI update path: `php cli.php cmd=core-update-schema [--list-pending|apply=|rollback=]`
  *
  * base.updatesApply (web) has no capability check, so a signed-out admin can
  * apply updates from the browser. Updates that cannot run over the web --
@@ -377,13 +377,13 @@ final class UpdatesCliTest extends CliControllerTestCase
         $this->assertTrue($this->leaseIsFree(), 'a failed rollback kept the lease');
     }
 
-    /** listpending changes nothing, so a held lease does not stop it. */
+    /** --list-pending changes nothing, so a held lease does not stop it. */
     public function testListPendingRunsWhileTheLeaseIsHeld(): void
     {
         $held = $this->heldLease();
 
         try {
-            list($cli, $log) = $this->runCli(['listpending' => true], $this->makeProbe($this->currentSchemaVersion() + 1));
+            list($cli, $log) = $this->runCli(['list-pending' => true], $this->makeProbe($this->currentSchemaVersion() + 1));
         } finally {
             $held->release();
         }

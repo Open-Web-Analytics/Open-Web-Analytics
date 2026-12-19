@@ -6,7 +6,7 @@ namespace OWA\Module\Base\Controller;
  *
  *   cli.php cmd=drain-tracker-ingest                 until empty, or 45 seconds
  *   cli.php cmd=drain-tracker-ingest seconds=600     a longer budget, by hand
- *   cli.php cmd=drain-tracker-ingest forward_only=1  a collector: forward the file fallback only
+ *   cli.php cmd=drain-tracker-ingest --forward-only  a collector: forward the file fallback only
  *
  * Each run first forwards what the file fallback holds to the intake
  * (TrackerIngest::forwardFallback()). The scheduler runs it every minute, on
@@ -18,7 +18,7 @@ namespace OWA\Module\Base\Controller;
  */
 class DrainTrackerIngestCli extends \OWA\Core\Controller\Cli {
 
-    /** See \OWA\Core\Controller\Cli::serverRoles(). A collector runs it with forward_only=1, from cron. */
+    /** See \OWA\Core\Controller\Cli::serverRoles(). A collector runs it with --forward-only, from cron. */
     public static function serverRoles() {
 
         return [ \OWA\Core\ServerRole::FULL, \OWA\Core\ServerRole::COLLECTOR ];
@@ -36,8 +36,9 @@ class DrainTrackerIngestCli extends \OWA\Core\Controller\Cli {
                     'default'     => self::BUDGET,
                     'description' => 'Time budget in seconds.',
                 ],
-                '--forward_only' => [
+                '--forward-only' => [
                     'type'        => 'flag',
+                    'was'         => [ 'forward_only' ],
                     'description' => 'Only forward the beacons the file queue kept to the tracker-ingest queue, without ingesting. For a collector, from cron.',
                 ],
                 '--scheduled' => [
@@ -72,10 +73,10 @@ class DrainTrackerIngestCli extends \OWA\Core\Controller\Cli {
 
     public function action() {
 
-        if ( ! $this->param( 'forward_only' ) && ! \OWA\Core\ServerRole::current()->hasDatabase() ) {
+        if ( ! $this->param( 'forward-only' ) && ! \OWA\Core\ServerRole::current()->hasDatabase() ) {
 
             return $this->refuse( 'This server has no database to ingest into (role '
-                . \OWA\Core\ServerRole::current()->name() . '). Run with forward_only=1.' );
+                . \OWA\Core\ServerRole::current()->name() . '). Run with --forward-only.' );
         }
 
         $I       = '\OWA\Module\Base\Classes\TrackerIngest';
@@ -95,7 +96,7 @@ class DrainTrackerIngestCli extends \OWA\Core\Controller\Cli {
                 . '%d dead-lettered there.', $forwarded['forwarded'], $forwarded['waiting'], $forwarded['dead'] ), 'info' );
         }
 
-        if ( $this->param( 'forward_only' ) ) {
+        if ( $this->param( 'forward-only' ) ) {
 
             return $forwarded['waiting']
                 ? $this->fail( 'Tracker ingest: the intake did not answer; beacons wait in the file queue.' )

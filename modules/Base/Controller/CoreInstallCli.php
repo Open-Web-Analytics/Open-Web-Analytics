@@ -8,7 +8,7 @@ use OWA\Module\Base\Classes\InstallManager;
 /**
  * Installs OWA: a new installation's database, or a release's code.
  *
- *   php cli.php cmd=core-install user_id=<name> email_address=<email> domain=<url>
+ *   php cli.php cmd=core-install user-id=<name> email-address=<email> domain=<url>
  *       no installation yet: OWA_SECRET, the schema, the first admin (its
  *       password generated and printed once, or read with --password-stdin)
  *       and the first site, then the data directory's permissions
@@ -45,10 +45,12 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
     const RETRIED = [ Install::BUSY ];
 
     /** The arguments that set up a new installation: ignored, and said, on an installed one. */
-    const SETUP_ARGUMENTS = [ 'user_id', 'email_address', 'domain', 'description', 'site_family', 'password-stdin' ];
+    const SETUP_ARGUMENTS = [ 'user-id', 'email-address', 'domain', 'description', 'site-family', 'password-stdin' ];
 
     /** The validation rules (InstallManager::setupRules()) named for the argument they check, where the two differ. */
     const RULE_ARGUMENTS = [
+        'user_id'             => 'user-id',
+        'email_address'       => 'email-address',
         'password'            => '--password-stdin',
         'password_length'     => '--password-stdin',
         'password_max_length' => '--password-stdin',
@@ -93,13 +95,15 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
                 . 'On an installed system with no release named, in this order: the permissions are checked, missing tables are created, pending schema updates are applied as cmd=core-update-schema applies them, and stale tracking bundles are republished as cmd=publish-trackers does. The admin and the sites are not changed. A module with tables but no recorded schema version stops it, unless --force is given. '
                 . 'With --version or --file, installs that release\'s code, whatever the automatic update settings say: fetched by its version through OWA\'s update host (auto_update_download_url), or read from a tarball, and checked against its signature either way. Any release can be named whose requirements this server meets and which installs over the installed release (its upgrades_from); a newer major version too. Copies its files when the command has finished, and the next run of cli.php runs its schema updates and republishes the tracking bundles. In each directory the release ships, files it does not ship are deleted. A copy that fails puts the installed release back. Clears a failed install of it, which automatic updates skip.',
             'arguments'   => [
-                'user_id' => [
+                'user-id' => [
                     'type'        => 'string',
+                    'was'         => [ 'user_id' ],
                     'value'       => '<name>',
                     'description' => 'A new installation: the admin account\'s user name. Required there.',
                 ],
-                'email_address' => [
+                'email-address' => [
                     'type'        => 'string',
+                    'was'         => [ 'email_address' ],
                     'value'       => '<email>',
                     'description' => 'A new installation: the admin account\'s email address, used for password recovery. Required there.',
                 ],
@@ -113,8 +117,9 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
                     'value'       => '<text>',
                     'description' => 'A new installation: a description of the first website.',
                 ],
-                'site_family' => [
+                'site-family' => [
                     'type'        => 'string',
+                    'was'         => [ 'site_family' ],
                     'value'       => '<text>',
                     'description' => 'A new installation: a family name to group the first website under.',
                 ],
@@ -179,7 +184,7 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
             return;
         }
 
-        foreach ( InstallManager::setupRules( $this->param( 'user_id' ), $this->param( 'email_address' ),
+        foreach ( InstallManager::setupRules( $this->param( 'user-id' ), $this->param( 'email-address' ),
                 $this->param( 'domain' ), $this->adminPassword() ) as [ $name, $value, $validation, $conf ] ) {
 
             $this->addValidation( $name, $value, $validation, $conf );
@@ -385,7 +390,7 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
     private function setUp() {
 
         $im      = $this->installManager();
-        $user_id = (string) $this->param( 'user_id' );
+        $user_id = (string) $this->param( 'user-id' );
 
         CoreAPI::notice( CoreAPI::t( 'Starting OWA Install from command line.' ) );
 
@@ -421,13 +426,13 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
 
         $site_id = $im->finishInstall( function () use ( $im, $user_id, &$created ) {
 
-            $created = $im->createAdminUser( $user_id, $this->param( 'email_address' ), $this->adminPassword() );
+            $created = $im->createAdminUser( $user_id, $this->param( 'email-address' ), $this->adminPassword() );
 
             return $im->createDefaultSite(
                 (string) $this->param( 'domain' ),
                 (string) $this->param( 'domain' ),
                 (string) $this->param( 'description' ),
-                (string) $this->param( 'site_family' )
+                (string) $this->param( 'site-family' )
             );
         } );
 

@@ -60,8 +60,8 @@ test.describe('install: CLI installer (cli.php cmd=core-install into a scratch D
             return { code: r.status, out: `${r.stdout}${r.stderr}` };
         };
         const setup = [
-            `user_id=${INFO.installcli_admin_id}`,
-            `email_address=${INFO.installcli_admin_id}`,
+            `user-id=${INFO.installcli_admin_id}`,
+            `email-address=${INFO.installcli_admin_id}`,
             `domain=${INFO.installcli_domain}`,
         ];
 

@@ -24,6 +24,9 @@ namespace OWA\Core;
  *   live, stream profile: the Profile is not archived; observes this stream
  *   retired      a message: the parameter is gone, and naming it is refused
  *                with this. It is left out of the reference.
+ *   was          a list of earlier names, still taken: a command given one
+ *                reads it as this parameter (Controller\Cli::currentNames()).
+ *                They are left out of the reference.
  *   blank        true: an empty value is taken, and read as ''
  *   keys         objects: the keys an item may have, each a scalar value or null
  *   kind         filters and names: dimension or metric

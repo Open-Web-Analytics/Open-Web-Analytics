@@ -86,8 +86,8 @@ if [ "$VIA" = "cli" ]; then
     printf '%s\n' 'owa-scratch-admin-pass' | php cli.php \
         cmd=core-install \
         --password-stdin \
-        "user_id=$(info installcli_admin_id)" \
-        "email_address=$(info installcli_admin_id)" \
+        "user-id=$(info installcli_admin_id)" \
+        "email-address=$(info installcli_admin_id)" \
         "domain=$(info installcli_domain)" 2>&1 | tail -3
 else
 

@@ -34,8 +34,8 @@ final class CliArgumentParsingTest extends TestCase
         );
 
         $this->assertSame(
-            ['cmd' => 'core-update-schema', 'listpending' => true, 'force' => true],
-            $this->parse(['cmd=core-update-schema', '--listpending', '--force'])
+            ['cmd' => 'core-update-schema', 'list-pending' => true, 'force' => true],
+            $this->parse(['cmd=core-update-schema', '--list-pending', '--force'])
         );
     }
 

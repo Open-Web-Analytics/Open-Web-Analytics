@@ -17,7 +17,7 @@ require_once(__DIR__ . '/fixtures/TestFixtureModule.php');
  *   - install  : re-runs schema install + admin creation; belongs to a
  *                dedicated install-flow test phase.
  *   - update   : applies/rolls back DB schema packages globally; to be
- *                designed separately. (Its read-only 'listpending' arg is
+ *                designed separately. (Its read-only --list-pending switch is
  *                safe and IS covered below.)
  *
  * Everything else is either safe to fully round-trip (add-site, change-password,
@@ -158,11 +158,11 @@ final class CliCommandsTest extends CliControllerTestCase
         $this->runCommand(
             \OWA\Module\Base\Controller\SitesAddCli::class,
             'sitesAddCli.php',
-            ['domain' => 'https://' . $domain, 'name' => 'CLI stream type ' . $this->tok, 'streamType' => 'App']
+            ['domain' => 'https://' . $domain, 'name' => 'CLI stream type ' . $this->tok, 'stream-type' => 'App']
         );
 
         $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code,
-            'add-site takes streamType=web or streamType=app.');
+            'add-site takes stream-type=web or stream-type=app.');
 
         $site = \OWA\Core\CoreAPI::entityFactory('base.site');
         $site->load($domain, 'domain');
@@ -499,7 +499,7 @@ final class CliCommandsTest extends CliControllerTestCase
 
     // =================================================================
     // update  (owa_updatesApplyCliController) -- only the read-only
-    // 'listpending' path is safe to run here; applying/rolling back schema
+    // --list-pending path is safe to run here; applying/rolling back schema
     // is deferred to a separate phase.
     // =================================================================
 
@@ -508,13 +508,13 @@ final class CliCommandsTest extends CliControllerTestCase
         $result = $this->runCommand(
             \OWA\Module\Base\Controller\CoreUpdateSchemaCli::class,
             'updatesApplyCli.php',
-            ['listpending' => true]
+            ['list-pending' => true]
         );
 
-        // listpending returns its own data payload and never mutates schema;
+        // --list-pending returns its own data payload and never mutates schema;
         // the contract is that it runs without routing to an error view.
         $this->assertNotSame('base.error', $result['view'],
-            'update listpending should be a read-only listing, not a capability error.');
+            'update --list-pending should be a read-only listing, not a capability error.');
     }
 
     // ---------------------------------------------------------------------

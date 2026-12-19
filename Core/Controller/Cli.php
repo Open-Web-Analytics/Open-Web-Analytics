@@ -26,6 +26,8 @@ class Cli extends \OWA\Core\AdminController {
 
             parent::__construct($params);
 
+            $this->useCurrentNames();
+
         } else {
 
             \OWA\Core\CoreAPI::warning("Controller not called from CLI");
@@ -129,6 +131,92 @@ class Cli extends \OWA\Core\AdminController {
     public static function params() {
 
         return (array) ( static::usage()['arguments'] ?? [] );
+    }
+
+    /**
+     * $params with each argument given under an earlier name (a declaration's
+     * `was`) moved to its name now, and the problems of those given under
+     * both: name => message.
+     *
+     * @param  string       $class
+     * @param  array<mixed> $params
+     * @return array{0: array<mixed>, 1: array<string, string>}
+     */
+    public static function currentNames( $class, array $params ) {
+
+        $problems = [];
+
+        if ( ! is_subclass_of( $class, self::class ) && $class !== self::class ) {
+
+            return [ $params, $problems ];
+        }
+
+        foreach ( \OWA\Core\Params::declarations( $class::params() ) as $name => $d ) {
+
+            foreach ( (array) ( $d['was'] ?? [] ) as $old ) {
+
+                if ( ! array_key_exists( $old, $params ) ) {
+
+                    continue;
+                }
+
+                if ( array_key_exists( $name, $params ) ) {
+
+                    $problems[ $name ] = sprintf( \OWA\Core\CoreAPI::t( '%1$s and %2$s are the same argument. Give one' ), $name, $old );
+
+                } else {
+
+                    $params[ $name ] = $params[ $old ];
+                }
+
+                unset( $params[ $old ] );
+            }
+        }
+
+        return [ $params, $problems ];
+    }
+
+    /**
+     * Moves the arguments given under an earlier name to their names now
+     * (currentNames()), once: the constructor, param() and paramProblems()
+     * each ask, so a harness that skips the constructor reads them the same.
+     *
+     * @return void
+     */
+    private function useCurrentNames() {
+
+        if ( $this->earlier_name_problems !== null ) {
+
+            return;
+        }
+
+        [ $this->params, $this->earlier_name_problems ] = self::currentNames( static::class, (array) $this->params );
+    }
+
+    /**
+     * See Controller::param(): under the argument's name now.
+     *
+     * @param  string $name
+     * @return mixed
+     */
+    protected function param( $name ) {
+
+        $this->useCurrentNames();
+
+        return parent::param( $name );
+    }
+
+    /**
+     * The declared arguments' problems, and those of an argument given under
+     * both its name and an earlier one (currentNames()).
+     *
+     * @return array<string, string>
+     */
+    protected function paramProblems() {
+
+        $this->useCurrentNames();
+
+        return (array) $this->earlier_name_problems + parent::paramProblems();
     }
 
     /**
@@ -253,6 +341,9 @@ class Cli extends \OWA\Core\AdminController {
      * @var \OWA\Module\Base\Classes\JobLease|null
      */
     protected $job_lease = null;
+
+    /** @var array<string, string>|null arguments given under both their name and an earlier one (currentNames()); null until read */
+    private $earlier_name_problems = null;
 
     /** @var bool whether write() prints nothing: discardOutput() */
     protected $output_discarded = false;
@@ -406,7 +497,7 @@ class Cli extends \OWA\Core\AdminController {
 
     /**
      * The argument names a command reads: those its usage() declares, by
-     * name, and GLOBAL_ARGUMENTS.
+     * name and by any earlier name, and GLOBAL_ARGUMENTS.
      *
      * Null for a command that does not declare its own usage(), whose
      * arguments are therefore unknown.
@@ -431,9 +522,15 @@ class Cli extends \OWA\Core\AdminController {
         $usage = $class::usage();
         $names = self::GLOBAL_ARGUMENTS;
 
-        foreach ( array_keys( (array) ( $usage['arguments'] ?? [] ) ) as $arg ) {
+        foreach ( (array) ( $usage['arguments'] ?? [] ) as $arg => $d ) {
 
             $names[] = \OWA\Core\Params::name( (string) $arg );
+
+            // An earlier name is still taken (currentNames()).
+            foreach ( (array) ( $d['was'] ?? [] ) as $old ) {
+
+                $names[] = (string) $old;
+            }
         }
 
         return $names;

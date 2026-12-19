@@ -504,8 +504,8 @@ function runInstaller(string $repoRoot): array
         escapeshellarg($repoRoot . 'cli.php'),
         'cmd=core-install',
         '--password-stdin',
-        'user_id=' . escapeshellarg(INSTALL_ADMIN_ID),
-        'email_address=' . escapeshellarg(INSTALL_ADMIN_ID),
+        'user-id=' . escapeshellarg(INSTALL_ADMIN_ID),
+        'email-address=' . escapeshellarg(INSTALL_ADMIN_ID),
         'domain=' . escapeshellarg(INSTALL_DOMAIN),
     ];
     $cmd = implode(' ', $args) . ' 2>&1';

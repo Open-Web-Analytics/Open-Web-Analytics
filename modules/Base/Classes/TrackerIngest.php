@@ -19,7 +19,7 @@ namespace OWA\Module\Base\Classes;
  * queue in async_log_dir instead, and logged as an error. forwardFallback()
  * sends those on to the intake once it answers again; drain-tracker-ingest
  * runs it before each drain, and a collector runs
- * `cmd=drain-tracker-ingest forward_only=1` from cron. A beacon sent twice
+ * `cmd=drain-tracker-ingest --forward-only` from cron. A beacon sent twice
  * -- one SQS took after all, then forwarded -- is ingested once: ingest skips
  * an event whose id is already stored (EventRawHandlers::alreadyIngested()).
  */

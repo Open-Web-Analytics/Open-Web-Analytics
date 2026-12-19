@@ -185,7 +185,7 @@ final class ServerRoleBootTest extends TestCase
 
     public function testACollectorRunsTheForwardWithoutTheUpdateGate(): void
     {
-        $r = $this->cli(self::COLLECTOR, 'cmd=drain-tracker-ingest', 'forward_only=1', 'seconds=1');
+        $r = $this->cli(self::COLLECTOR, 'cmd=drain-tracker-ingest', '--forward-only', 'seconds=1');
 
         $this->assertStringNotContainsString('Updates required', $r['stdout'] . $r['stderr']);
         $this->assertSame(0, $r['code'], $r['stderr'] . $r['stdout']);
