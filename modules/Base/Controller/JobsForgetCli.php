@@ -11,7 +11,8 @@ class JobsForgetCli extends JobsCli {
             'description' => 'Deletes one job from the one-off job queue.',
             'arguments'   => [
                 'id' => [
-                    'type'        => 'string',
+                    'type'        => 'integer',
+                    'min'         => 1,
                     'value'       => '<id>',
                     'required'    => true,
                     'description' => 'The job to delete.',

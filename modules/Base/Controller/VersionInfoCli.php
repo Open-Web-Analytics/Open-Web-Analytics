@@ -56,9 +56,15 @@ class VersionInfoCli extends \OWA\Core\Controller\Cli {
      */
     public static function emit( $output, $file ) {
 
+        // --quiet: nothing on STDOUT, as from any command (cli.php, Cli::write()).
+        $quiet = defined( 'OWA_CLI_VERBOSITY' ) && OWA_CLI_VERBOSITY === 'quiet';
+
         if ( $file === null ) {
 
-            fwrite( STDOUT, $output );
+            if ( ! $quiet ) {
+
+                fwrite( STDOUT, $output );
+            }
 
             return 0;
         }
@@ -73,7 +79,10 @@ class VersionInfoCli extends \OWA\Core\Controller\Cli {
             return 1;
         }
 
-        fwrite( STDOUT, sprintf( "Wrote %s.\n", $file ) );
+        if ( ! $quiet ) {
+
+            fwrite( STDOUT, sprintf( "Wrote %s.\n", $file ) );
+        }
 
         return 0;
     }

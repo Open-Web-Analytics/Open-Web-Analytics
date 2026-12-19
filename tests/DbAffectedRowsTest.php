@@ -74,4 +74,29 @@ final class DbAffectedRowsTest extends TestCase
         $this->assertNotFalse($db->query('DELETE FROM affected_probe WHERE id > ?', [1]));
         $this->assertSame(2, (int) $db->getAffectedRows());
     }
+
+    /**
+     * A statement the database refuses affects nothing, whatever the one
+     * before it did: cmd=jobs-forget id=abc said "deleted" on the previous
+     * statement's count.
+     *
+     * @dataProvider drivers
+     */
+    public function testARefusedStatementAffectsNoRows(string $class): void
+    {
+        $db = $this->driver($class);
+
+        foreach ([
+            'bound, a value the column cannot take' => ['DELETE FROM affected_probe WHERE id = ?', ['abc']],
+            'bound, no such table'                  => ['DELETE FROM affected_probe_missing WHERE id = ?', [1]],
+            'unbound, no such table'                => ['DELETE FROM affected_probe_missing', []],
+        ] as $case => [$sql, $params]) {
+
+            $db->query('DELETE FROM affected_probe');
+            $this->assertNotFalse($db->query('INSERT INTO affected_probe (id) VALUES (1), (2), (3)'));
+
+            $this->assertFalse($db->query($sql, $params), "$case was refused");
+            $this->assertSame(0, (int) $db->getAffectedRows(), $case);
+        }
+    }
 }

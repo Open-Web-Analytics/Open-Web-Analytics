@@ -79,6 +79,25 @@ final class CliWithoutBootTest extends TestCase
         $this->assertSame(\OWA\Core\VersionInfo::toArray(), json_decode((string) $out, true));
     }
 
+    /** --quiet prints nothing, as from any command; --file= still writes the file. */
+    public function testQuietPrintsNothing(): void
+    {
+        $root = \OWA\Core\Env::root();
+        $file = sys_get_temp_dir() . '/owa-version-info-' . bin2hex(random_bytes(4)) . '.json';
+
+        foreach ([['cmd=version-info', '--quiet'], ['cmd=version-info', '--quiet', '--file=' . $file]] as $args) {
+            $proc = proc_open(array_merge([PHP_BINARY, $root . '/cli.php'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
+            $out  = stream_get_contents($pipes[1]);
+            $err  = stream_get_contents($pipes[2]);
+
+            $this->assertSame(0, proc_close($proc), $err);
+            $this->assertSame('', $out, implode(' ', $args));
+        }
+
+        $this->assertSame(\OWA\Core\VersionInfo::toArray(), json_decode((string) file_get_contents($file), true));
+        unlink($file);
+    }
+
     /** An argument the command does not declare is refused before anything runs. */
     public function testAnUndeclaredArgumentIsRefused(): void
     {

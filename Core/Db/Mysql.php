@@ -213,6 +213,13 @@ class Mysql extends \OWA\Core\Db {
                     )
                 );
         }
+        // A statement that fails affects no rows: getAffectedRows() must not
+        // answer the connection's count from an earlier statement for it.
+        if ( $result === false ) {
+
+            $this->rows_affected = 0;
+        }
+
         $this->new_result = $result;
 
         return $this->new_result;
