@@ -182,6 +182,10 @@ abstract class Pdo extends \OWA\Core\Db
         $this->result     = [];
         $this->new_result = false;
 
+        // A statement that fails affects no rows: getAffectedRows() must not
+        // answer the previous statement's count for it.
+        $this->last_statement = null;
+
         try {
 
             if ( $params ) {

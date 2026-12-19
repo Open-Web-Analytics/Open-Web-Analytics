@@ -114,6 +114,10 @@ final class CliExitCodeTest extends CliControllerTestCase
         yield 'register, scope=visit'       => [$C . 'CustomDimensionRegisterCli', ['property' => '999999999', 'key' => 'k', 'scope' => 'visit']];
         yield 'jobs-retry, no id'           => [$C . 'JobsRetryCli', []];
         yield 'jobs-forget, no id'          => [$C . 'JobsForgetCli', []];
+        yield 'jobs-forget, id=abc'         => [$C . 'JobsForgetCli', ['id' => 'abc']];
+        yield 'jobs-forget, id=1abc'        => [$C . 'JobsForgetCli', ['id' => '1abc']];
+        yield 'jobs-retry, id=abc'          => [$C . 'JobsRetryCli', ['id' => 'abc']];
+        yield 'jobs-retry, id=0'            => [$C . 'JobsRetryCli', ['id' => '0']];
         yield 'schedule-run, unknown job'   => [$C . 'ScheduleRunCli', ['job' => 'owa-no-such-job']];
         yield 'custom-dimension-list'       => [$C . 'CustomDimensionListCli', ['property' => 'abc']];
         yield 'cube-rebuild, bad range'     => [$C . 'CubeRebuildCli', ['from' => 'garbage']];
