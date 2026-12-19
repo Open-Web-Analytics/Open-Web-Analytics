@@ -110,6 +110,17 @@ trait PropertyScopedAccess {
     }
 
     /**
+     * The Property the request's own Property parameter names: propertyId;
+     * '' for none. A command that takes it under another name says so.
+     *
+     * @return string
+     */
+    protected function requestNamedPropertyId() {
+
+        return (string) $this->getParam( 'propertyId' );
+    }
+
+    /**
      * Every Property the request names, in this order: its siteId's ('' for
      * a Profile with no Property), its propertyId, its object's. Null for a
      * siteId that is no Profile.
@@ -132,7 +143,7 @@ trait PropertyScopedAccess {
             $ids[] = $ofSite;
         }
 
-        $named = (string) $this->getParam( 'propertyId' );
+        $named = $this->requestNamedPropertyId();
 
         if ( $named !== '' ) {
 

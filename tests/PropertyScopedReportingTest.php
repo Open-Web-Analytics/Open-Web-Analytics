@@ -487,6 +487,13 @@ final class PropertyScopedReportingTest extends TestCase
             $this->assertTrue($this->admits($class, ['propertyId' => (string) self::PROPERTY, 'siteId' => self::ONE], $su),
                 "$class refused a propertyId beside a siteId of that Property");
         }
+
+        // add-site takes the Property as property-id= (its earlier name propertyId= too, above).
+        $add = \OWA\Module\Base\Controller\SitesAddCli::class;
+        $this->assertFalse($this->admits($add, ['property-id' => (string) self::PROPERTY, 'siteId' => self::OTHER], $su),
+            'add-site admitted a property-id beside another Property\'s siteId');
+        $this->assertTrue($this->admits($add, ['property-id' => (string) self::PROPERTY, 'siteId' => self::ONE], $su),
+            'add-site refused a property-id beside a siteId of that Property');
     }
 
     /**

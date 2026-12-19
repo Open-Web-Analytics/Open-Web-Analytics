@@ -92,6 +92,17 @@ class SitesAddCli extends \OWA\Core\Controller\Cli {
         return $this->param( self::FORM_FIELDS[ $name ] ?? $name );
     }
 
+    /**
+     * See \OWA\Core\PropertyScopedAccess::requestNamedPropertyId(): this
+     * command takes it as property-id=.
+     *
+     * @return string
+     */
+    protected function requestNamedPropertyId() {
+
+        return (string) $this->param( 'property-id' );
+    }
+
     public function action() {
 
         $this->addProfile();
