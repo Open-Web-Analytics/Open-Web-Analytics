@@ -2005,7 +2005,7 @@ OWA.dataGrid.prototype = {
                 sizes.sort( function ( a, b ) { return a - b; } );
             }
 
-            var $size = jQuery( '<select class="owa_gridPageSize"></select>' );
+            var $size = jQuery( '<select class="owa_gridPageSize" name="pageSize"></select>' );
 
             sizes.forEach( function ( n ) {
                 $size.append( jQuery( '<option>' ).val( n ).text( n ).prop( 'selected', n === per ) );
@@ -2021,7 +2021,7 @@ OWA.dataGrid.prototype = {
 
         if ( explore && pages > 1 ) {
 
-            var $goto = jQuery( '<input type="number" class="owa_gridGoTo" min="1" inputmode="numeric">' )
+            var $goto = jQuery( '<input type="number" class="owa_gridGoTo" name="page" min="1" inputmode="numeric">' )
                 .attr( 'max', pages ).val( page );
 
             var go = function () {

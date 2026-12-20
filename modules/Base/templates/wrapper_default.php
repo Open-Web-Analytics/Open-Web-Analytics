@@ -1,7 +1,7 @@
 <?php /** @var \OWA\Core\ViewScope $view */ ?>
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<!DOCTYPE html>
 <?php $cu = $view->getCurrentUser(); ?>
-<html xmlns="http://www.w3.org/1999/xhtml" lang="<?php $view->out( \OWA\Core\Strings::htmlLang() ); ?>" xml:lang="<?php $view->out( \OWA\Core\Strings::htmlLang() ); ?>">
+<html lang="<?php $view->out( \OWA\Core\Strings::htmlLang() ); ?>">
 
     <head>
         <title>Open Web Analytics - <?php $view->out( $view->page_title ?? '' );?></title>

@@ -1941,7 +1941,7 @@ OWA.areaChart.prototype = {
 
         var days = this.periodDays( this.explorer.resultSet );
 
-        var $select = jQuery( '<select class="owa_chartGranularity">' )
+        var $select = jQuery( '<select class="owa_chartGranularity" name="granularity">' )
             .attr( 'title', OWA.l( 'Show this trend by hour, day or month' ) );
 
         this.options.granularities.forEach( function ( g ) {
