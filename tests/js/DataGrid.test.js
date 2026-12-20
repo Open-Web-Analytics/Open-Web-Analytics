@@ -1289,6 +1289,8 @@ describe('in a translated locale', () => {
         expect($labels.eq(0).children('select.owa_gridPageSize')).toHaveLength(1);
         expect($labels.eq(1).contents().first().text()).toBe('Go to ');
         expect($labels.eq(1).children('input.owa_gridGoTo')).toHaveLength(1);
+        expect($labels.eq(0).children('select').attr('name')).toBe('pageSize');
+        expect($labels.eq(1).children('input').attr('name')).toBe('page');
 
         OWA.config.strings = {
             'grid label: %s is the page size menu\x04Rows per page %s': '%s lignes par page',

@@ -218,6 +218,12 @@ describe('the granularity control', () => {
             .toEqual(['date', 'yearMonth']);
     });
 
+    test('is named, as a form control should be', () => {
+        drawn({ startDate: '20261030', endDate: '20261030' }, 'dateHour');
+
+        expect(document.querySelector('#w select.owa_chartGranularity').getAttribute('name')).toBe('granularity');
+    });
+
     test('does not offer hours over a longer period', () => {
         expect(drawn({ startDate: '20261022', endDate: '20261030' }, 'date')).toEqual(['date', 'yearMonth']);
         expect(drawn({ startDate: '20261001', endDate: '20261030' }, 'date')).toEqual(['date', 'yearMonth']);

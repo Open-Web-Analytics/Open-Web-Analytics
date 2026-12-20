@@ -45,6 +45,9 @@ div {margin:0;}
 .post-nav {clear: both; margin:0px; padding:0px 0px 5px 0px;}
 #owa_header {border-bottom: 1px solid #9f9f9f; background-color:#FFFFFF; padding:10px; font-size:1rem; line-height:55px;}
 .owa_logo {float:left;padding-right:12px;  vertical-align: middle;line-height:normal;}
+/* Top, not the baseline: an image alone on the line would otherwise leave the
+ * gap below the baseline under it and make the bar taller than its line. */
+.owa_logo img {vertical-align: top;}
 /* The top bar's links.
  *
  * Each link used to be a 9em box, floated, whatever its text: "Donate" sat in
