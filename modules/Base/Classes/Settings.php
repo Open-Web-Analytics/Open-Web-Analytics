@@ -25,6 +25,16 @@ namespace OWA\Module\Base\Classes;
      /** @var array<mixed> module => key => the value stored install-wide */
      public $db_settings = [];
 
+     /**
+      * Install rows the next save() deletes, as "module|key" => true: keys set
+      * back to their default or removed. Named rather than left to the prune,
+      * which sees only the rows boot reads: a setting read on demand is never
+      * in db_settings, and its row would outlive the change.
+      *
+      * @var array<string, true>
+      */
+     private $removed = [];
+
      /** @var bool|null whether a setting changed since the last save */
      public $is_dirty;
 
@@ -1049,6 +1059,7 @@ namespace OWA\Module\Base\Classes;
      public function forgetStored() {
 
         $this->db_settings    = [];
+        $this->removed        = [];
         $this->config_from_db = false;
         $this->is_dirty       = false;
         $this->loaded         = [];
@@ -1219,13 +1230,13 @@ namespace OWA\Module\Base\Classes;
      /**
       * Write the install-wide settings back, one row per key.
       *
-      * The stored set is made to MATCH db_settings. persistSetting() drops a
-      * key that restates its default by unsetting it from db_settings, and
-      * relies on the deletes here.
+      * The stored set is made to MATCH db_settings, for the rows boot reads.
+      * A key set back to its default or removed is deleted by name
+      * ($removed), whichever rows boot reads.
       *
       * When load() never ran, the stored rows are merged UNDER db_settings and
-      * nothing is deleted: a process that never read the settings does not know
-      * what it would be throwing away.
+      * nothing is pruned: a process that never read the settings does not know
+      * what it would be throwing away. Keys removed by name are still deleted.
       *
       * While owa_configuration still exists this writes the blob instead, by
       * the rule in legacyBlobIsAuthoritative(). It matters in both directions:
@@ -1244,6 +1255,21 @@ namespace OWA\Module\Base\Classes;
 
         $target = $this->db_settings;
 
+        /*
+         * A key held again since it was removed is written, not deleted:
+         * db_settings decides, and not every writer goes through
+         * persistSetting() (an update's SettingRows::hold() sets it directly).
+         */
+        foreach ( array_keys( $this->removed ) as $id ) {
+
+            list( $module, $key ) = explode( '|', $id, 2 );
+
+            if ( isset( $target[ $module ] ) && is_array( $target[ $module ] ) && array_key_exists( $key, $target[ $module ] ) ) {
+
+                unset( $this->removed[ $id ] );
+            }
+        }
+
         if ( $this->config_from_db != true ) {
 
             $stored = $this->readInstallSettings();
@@ -1256,6 +1282,13 @@ namespace OWA\Module\Base\Classes;
                     (array) $values );
             }
 
+            foreach ( array_keys( $this->removed ) as $id ) {
+
+                list( $module, $key ) = explode( '|', $id, 2 );
+
+                unset( $stored[ $module ][ $key ] );
+            }
+
             $target = $stored;
 
             $status = $this->writeInstallSettings( $target, false );
@@ -1263,6 +1296,20 @@ namespace OWA\Module\Base\Classes;
         } else {
 
             $status = $this->writeInstallSettings( $target, true );
+        }
+
+        foreach ( array_keys( $this->removed ) as $id ) {
+
+            list( $module, $key ) = explode( '|', $id, 2 );
+
+            if ( $this->deleteInstallSetting( $module, $key ) === false ) {
+
+                $status = false;
+
+                continue;
+            }
+
+            unset( $this->removed[ $id ] );
         }
 
         $this->is_dirty = false;
@@ -1861,13 +1908,12 @@ namespace OWA\Module\Base\Classes;
 
              // Also drop any previously stored copy, so an install heals itself
              // the next time the setting is written.
-             if ( isset( $this->db_settings[ $module ][ $key ] ) ) {
-                 unset( $this->db_settings[ $module ][ $key ] );
-                 $this->markDirty();
-             }
+             $this->dropStoredRow( $module, $key );
 
              return true;
          }
+
+         unset( $this->removed[ $module . '|' . $key ] );
 
          $this->db_settings[$module][$key] = $value;
          $this->markDirty();
@@ -2732,8 +2778,7 @@ namespace OWA\Module\Base\Classes;
       * the caller who meant "unset this" gets a setting that overrides the
       * default with emptiness forever.
       *
-      * The row goes on the next save(), through the pruning that already
-      * removes stored keys db_settings no longer holds.
+      * The row goes on the next save().
       *
       * @param  string $module
       * @param  string $key
@@ -2741,7 +2786,7 @@ namespace OWA\Module\Base\Classes;
       */
      public function removeSetting( $module, $key ) {
 
-         unset( $this->db_settings[ $module ][ $key ] );
+         $this->dropStoredRow( $module, $key );
 
          /*
           * And out of the live array, or this request keeps answering with the
@@ -2764,6 +2809,27 @@ namespace OWA\Module\Base\Classes;
                  $this->default_config = $values;
              }
          }
+
+         $this->markDirty();
+     }
+
+     /**
+      * Drop the stored copy of a key, so the next save() deletes its row.
+      *
+      * Whether there is a row is not known here: a setting read on demand
+      * came from a row without passing through db_settings, and one not yet
+      * read may have a row nobody asked for. The delete costs one statement
+      * when there is none.
+      *
+      * @param  string $module
+      * @param  string $key
+      * @return void
+      */
+     private function dropStoredRow( $module, $key ) {
+
+         unset( $this->db_settings[ $module ][ $key ] );
+
+         $this->removed[ $module . '|' . $key ] = true;
 
          $this->markDirty();
      }
