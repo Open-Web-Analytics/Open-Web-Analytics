@@ -120,6 +120,7 @@ class ReleaseCheck {
             'timezone'  => (string) ( CoreAPI::getSetting( 'base', 'timezone' ) ?: 'UTC' ),
             'url'       => (string) CoreAPI::getSetting( 'base', 'auto_update_releases_url' ),
             'download'  => (string) CoreAPI::getSetting( 'base', 'auto_update_download_url' ),
+            'ignore_parent_vcs' => (bool) CoreAPI::getSetting( 'base', 'auto_update_ignore_parent_vcs' ),
             // The scheduler's run: it lists only in its listing hours, and says nothing after the copy.
             'scheduled' => false,
             // What fixes this installation's listing hour and second: its auth
@@ -276,7 +277,7 @@ class ReleaseCheck {
             // A release automatic updates will install is not announced: its notice is the one that says it installed.
             $level    = $this->level();
             $installs = $this->context['enabled'] && $this->context['role'] === \OWA\Core\ServerRole::FULL
-                && Vcs::checkout( $this->root ) === null && Version::parse( $installed ) !== null;
+                && $this->checkout() === null && Version::parse( $installed ) !== null;
             $announce = $installs ? array_values( array_filter( $list,
                 static fn ( $r ) => Releases::installable( is_array( $r ) ? $r : [], $installed, $level ) === null ) ) : $list;
 
@@ -289,7 +290,7 @@ class ReleaseCheck {
             return $this->outcome( self::ROLE, null, [], sprintf( 'This server\'s role is %s; automatic updates run on a full server only.', $this->context['role'] ) );
         }
 
-        $checkout = Vcs::checkout( $this->root );
+        $checkout = $this->checkout();
 
         if ( $checkout !== null ) {
 
@@ -605,7 +606,7 @@ class ReleaseCheck {
         $c         = $this->context;
         $installed = (string) $c['installed'];
         $lines     = [ sprintf( 'Installed: %s', $installed ) ];
-        $vcs       = Vcs::checkout( $this->root );
+        $vcs       = $this->checkout();
         $window    = $this->window();
 
         if ( $vcs !== null ) {
@@ -960,5 +961,15 @@ class ReleaseCheck {
         }
 
         return [ 'outcome' => $outcome, 'version' => $v, 'lines' => $this->lines, 'problems' => $problems ];
+    }
+
+    /**
+     * The checkout that stops automatic updates here, or null.
+     *
+     * @return string|null
+     */
+    public function checkout() {
+
+        return Vcs::blocking( $this->root, (bool) $this->context['ignore_parent_vcs'] );
     }
 }

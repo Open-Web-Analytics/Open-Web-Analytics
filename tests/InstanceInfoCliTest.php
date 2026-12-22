@@ -329,12 +329,43 @@ final class InstanceInfoCliTest extends TestCase
     }
 
     /** A private method of the command, on an instance whose constructor never ran. */
-    private function invokePrivate(string $method)
+    private function invokePrivate(string $method, ...$args)
     {
         $cli = (new ReflectionClass(\OWA\Module\Base\Controller\InstanceInfoCli::class))
             ->newInstanceWithoutConstructor();
 
-        return (new ReflectionMethod($cli, $method))->invoke($cli);
+        return (new ReflectionMethod($cli, $method))->invoke($cli, ...$args);
+    }
+
+    /**
+     * The report says when automatic updates never run, and which checkout
+     * stops them. One above OWA is a warning that names the setting.
+     *
+     * @covers-setting base.auto_update_ignore_parent_vcs
+     */
+    public function testItSaysWhichCheckoutStopsAutomaticUpdates(): void
+    {
+        $tmp = sys_get_temp_dir() . '/owa-info-vcs-' . bin2hex(random_bytes(4));
+        mkdir($tmp . '/owa', 0755, true);
+
+        try {
+            $this->assertStringNotContainsString('never', (string) $this->invokePrivate('autoUpdates', $tmp . '/owa', false));
+
+            mkdir($tmp . '/.git');
+            $above = (string) $this->invokePrivate('autoUpdates', $tmp . '/owa', false);
+            $this->assertStringContainsString('never: a directory above OWA is a version control checkout (' . $tmp . '/.git)', $above);
+            $this->assertStringContainsString('OWA_AUTO_UPDATE_IGNORE_PARENT_VCS', $above);
+
+            $this->assertStringNotContainsString('never', (string) $this->invokePrivate('autoUpdates', $tmp . '/owa', true));
+
+            mkdir($tmp . '/owa/.git');
+            $own = (string) $this->invokePrivate('autoUpdates', $tmp . '/owa', true);
+            $this->assertStringContainsString('never: OWA runs from a version control checkout (' . $tmp . '/owa/.git)', $own);
+            $this->assertStringNotContainsString('OWA_AUTO_UPDATE_IGNORE_PARENT_VCS', $own, 'the setting cannot help here');
+
+        } finally {
+            exec('rm -rf ' . escapeshellarg($tmp));
+        }
     }
 
     /**

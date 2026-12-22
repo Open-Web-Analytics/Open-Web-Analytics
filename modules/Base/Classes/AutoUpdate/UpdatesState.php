@@ -50,7 +50,7 @@ class UpdatesState {
         $check     = new ReleaseCheck( $downloads );
 
         return self::describe( $downloads->versions(), $downloads->failure(), \OWA\Core\Env::version(),
-            Vcs::checkout( \OWA\Core\Env::root() ), (bool) CoreAPI::getSetting( 'base', 'auto_update' ), $downloads->count(),
+            Vcs::blocking( \OWA\Core\Env::root() ), (bool) CoreAPI::getSetting( 'base', 'auto_update' ), $downloads->count(),
             $check->window(), Downloads::updater()['readMarker']( \OWA\Core\Env::root() ), Problem::stored(),
             ReleaseCheck::ignoredWindow( CoreAPI::getSetting( 'base', 'auto_update_window' ) ) );
     }

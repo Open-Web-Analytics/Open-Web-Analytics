@@ -10,6 +10,7 @@ use OWA\Module\Base\Classes\AutoUpdate\ReleaseCheck;
 use OWA\Module\Base\Classes\AutoUpdate\Releases;
 use OWA\Module\Base\Classes\AutoUpdate\Signature;
 use OWA\Module\Base\Classes\AutoUpdate\Tar;
+use OWA\Module\Base\Classes\AutoUpdate\Vcs;
 use OWA\Module\Base\Classes\AutoUpdate\Version;
 
 require_once __DIR__ . '/bootstrap_owa.php';
@@ -739,6 +740,45 @@ final class ReleaseCheckTest extends TestCase
         $this->assertSame(ReleaseCheck::OFF, $this->check(['2.0.1'], ['enabled' => false])['outcome']);
         $this->assertSame(ReleaseCheck::ROLE, $this->check(['2.0.1'], ['role' => 'collector'])['outcome']);
         $this->assertSame([], $this->downloads()->versions());
+    }
+
+    /**
+     * A checkout in a directory above OWA stops automatic updates unless
+     * auto_update_ignore_parent_vcs says that repository ignores OWA; one in
+     * the OWA directory itself stops them either way.
+     *
+     * @covers-setting base.auto_update_ignore_parent_vcs
+     */
+    public function testACheckoutAboveOwaIsPassedOverOnlyByTheSetting(): void
+    {
+        mkdir($this->tmp . '/.git');
+
+        $result = $this->check(['2.0.1'], ['ignore_parent_vcs' => false]);
+        $this->assertSame(ReleaseCheck::CHECKOUT, $result['outcome']);
+        $this->assertStringContainsString($this->tmp . '/.git', implode("\n", $result['lines']));
+        $this->assertSame([], $this->downloads()->versions());
+
+        $this->assertNotSame(ReleaseCheck::CHECKOUT, $this->check(['2.0.1'], ['ignore_parent_vcs' => true])['outcome']);
+        $this->assertSame(['2.0.1'], $this->downloads()->versions(), 'downloaded, as on an install with no checkout');
+
+        file_put_contents($this->tmp . '/owa/.git', 'gitdir: elsewhere');
+        $result = $this->check(['2.0.1'], ['ignore_parent_vcs' => true]);
+        $this->assertSame(ReleaseCheck::CHECKOUT, $result['outcome'], 'one in the OWA directory always counts');
+        $this->assertStringContainsString($this->tmp . '/owa/.git', implode("\n", $result['lines']));
+    }
+
+    /** Vcs::checkout() looks up to the root; with $parents false, in the directory alone. */
+    public function testTheCheckoutCheckCanLookInTheDirectoryAlone(): void
+    {
+        mkdir($this->tmp . '/.hg');
+
+        $this->assertSame($this->tmp . '/.hg', Vcs::checkout($this->tmp . '/owa'));
+        $this->assertNull(Vcs::checkout($this->tmp . '/owa', false));
+        $this->assertNull(Vcs::blocking($this->tmp . '/owa', true));
+        $this->assertSame($this->tmp . '/.hg', Vcs::blocking($this->tmp . '/owa', false));
+
+        mkdir($this->tmp . '/owa/.svn');
+        $this->assertSame($this->tmp . '/owa/.svn', Vcs::blocking($this->tmp . '/owa', true));
     }
 
     /** A release automatic updates will install is not announced: the notice is the one that says it installed. The rest are. */

@@ -23,6 +23,7 @@ return [
     'auto_update_days' => '',
     'auto_update_download_url' => 'https://updates.openwebanalytics.com/download/',
     'auto_update_email_success' => true,
+    'auto_update_ignore_parent_vcs' => false,
     'auto_update_level' => 'minor',
     'auto_update_problem' => [],
     'auto_update_releases_url' => 'https://updates.openwebanalytics.com/releases',
