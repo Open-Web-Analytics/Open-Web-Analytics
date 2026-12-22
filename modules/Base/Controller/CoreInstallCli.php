@@ -455,7 +455,7 @@ class CoreInstallCli extends \OWA\Core\Controller\Cli {
         // this one: say now if it cannot, not at the first release.
         $root = \OWA\Core\Env::root();
 
-        if ( \OWA\Module\Base\Classes\AutoUpdate\Vcs::checkout( $root ) === null ) {
+        if ( \OWA\Module\Base\Classes\AutoUpdate\Vcs::blocking( $root ) === null ) {
 
             $dirs = \OWA\Module\Base\Classes\AutoUpdate\Preflight::unwritableCode( $root, [ \OWA\Core\Env::dataDir() ] );
 

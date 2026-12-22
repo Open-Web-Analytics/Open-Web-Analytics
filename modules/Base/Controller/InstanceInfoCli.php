@@ -344,6 +344,8 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
             'Add this line to the crontab of the user that owns the OWA files:  '
           . \OWA\Module\Base\Classes\SchedulerHealth::cronLine() );
 
+        $rows[] = $this->autoUpdates();
+
         $jobs  = $this->registeredJobs();
         $state = $this->jobState();
 
@@ -375,6 +377,34 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
         }
 
         return $rows;
+    }
+
+    /**
+     * Whether automatic updates run. A checkout above OWA is a warning: it may
+     * be a site's repository that ignores OWA, which the setting is for.
+     *
+     * @param  string|null $root           the OWA directory; null is this one
+     * @param  bool|null   $ignore_parents null reads auto_update_ignore_parent_vcs
+     * @return string report line
+     */
+    private function autoUpdates( $root = null, $ignore_parents = null ) {
+
+        $root     = $root ?? \OWA\Core\Env::root();
+        $checkout = \OWA\Module\Base\Classes\AutoUpdate\Vcs::blocking( $root, $ignore_parents );
+
+        if ( $checkout !== null && \OWA\Module\Base\Classes\AutoUpdate\Vcs::checkout( $root, false ) === null ) {
+
+            return $this->row( self::WARN, 'Automatic updates',
+                sprintf( 'never: a directory above OWA is a version control checkout (%s)', $checkout ),
+                'If that repository ignores the OWA directory, define OWA_AUTO_UPDATE_IGNORE_PARENT_VCS as true in owa-config.php.' );
+        }
+
+        if ( $checkout !== null ) {
+
+            return $this->fact( 'Automatic updates', sprintf( 'never: OWA runs from a version control checkout (%s)', $checkout ) );
+        }
+
+        return $this->fact( 'Automatic updates', \OWA\Core\CoreAPI::getSetting( 'base', 'auto_update' ) ? 'on' : 'off (the auto_update setting)' );
     }
 
     /**

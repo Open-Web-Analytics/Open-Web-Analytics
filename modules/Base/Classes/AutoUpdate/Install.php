@@ -335,7 +335,7 @@ class Install {
         $root      = (string) $c['root'];
         $installed = (string) $c['installed'];
 
-        $checkout = Vcs::checkout( $root );
+        $checkout = $check->checkout();
 
         if ( $checkout !== null ) {
 
