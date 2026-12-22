@@ -54,13 +54,14 @@ trait SettingsSingletonSnapshot
     /**
      * Private state, read and restored by reflection: the registry (a constant
      * marks its key static there), which keys are pending or were looked up,
-     * and the OWA_ROLE_CAPABILITIES problems.
+     * the rows the next save deletes, and the OWA_ROLE_CAPABILITIES problems.
      */
     private static $snapshot_private_properties = [
         'registry',
         'pending',
         'loaded',
         'loaded_at_boot',
+        'removed',
         'role_capability_problems',
     ];
 
