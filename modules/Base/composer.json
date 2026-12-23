@@ -1,7 +1,7 @@
 {
     "require": {
-        "guzzlehttp/guzzle": "^7.5",
-        "phpmailer/phpmailer": "^6.7",
+        "guzzlehttp/guzzle": "^7.19.1",
+        "phpmailer/phpmailer": "^7.4",
         "symfony/filesystem": "^7.4",
         "symfony/yaml": "^7.4",
         "ua-parser/uap-php": "^3.9"

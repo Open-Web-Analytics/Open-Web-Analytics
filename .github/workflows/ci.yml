@@ -45,8 +45,17 @@ jobs:
           extensions: mbstring, intl, json
           tools: composer:v2
 
+      # The lock file is what is tested: without --no-plugins the merge plugin,
+      # newly installed, runs a partial `composer update` of the modules'
+      # requirements on every fresh install.
       - name: Install dependencies
-        run: composer install --no-interaction --no-progress --prefer-dist
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
+
+      # A security advisory against a package a release ships fails CI, as it
+      # fails the Release Packager. The same on every PHP version: one leg.
+      - name: Audit the locked dependencies
+        if: matrix.php == '8.2'
+        run: composer audit --locked --no-dev
 
       - name: Lint (php -l)
         run: composer run-script lint
@@ -212,7 +221,7 @@ jobs:
           tools: composer:v2
 
       - name: Install dependencies
-        run: composer install --no-interaction --no-progress --prefer-dist
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
 
       # php-cgi prints a response's headers, which the CLI SAPI keeps none of.
       # The tests of what OWA writes in a header run under it
@@ -337,7 +346,7 @@ jobs:
           tools: composer:v2
 
       - name: Install dependencies
-        run: composer install --no-interaction --no-progress --prefer-dist
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
 
       - name: Install, rewind, upgrade
         id: cycle
@@ -413,7 +422,7 @@ jobs:
           tools: composer:v2
 
       - name: Install dependencies
-        run: composer install --no-interaction --no-progress --prefer-dist
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
 
       - name: Setup Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -503,7 +512,7 @@ jobs:
           tools: composer:v2
 
       - name: Install Composer dependencies
-        run: composer install --no-interaction --no-progress --prefer-dist
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
 
       - name: Setup Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0

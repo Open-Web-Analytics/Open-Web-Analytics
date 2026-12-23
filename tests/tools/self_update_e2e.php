@@ -271,7 +271,7 @@ function buildTree( $repo, $work, $ref = 'HEAD', $name = 'build' ) {
         mkdir( $dir, 0755, true );
         must( sprintf( 'git -C %s archive --format=tar %s | tar -x -C %s', escapeshellarg( $repo ), escapeshellarg( $ref ), escapeshellarg( $dir ) ) );
     }
-    must( sprintf( 'composer install --no-dev --optimize-autoloader --no-interaction --no-progress --quiet --working-dir=%s', escapeshellarg( $build ) ) );
+    must( sprintf( 'composer install --no-dev --no-plugins --optimize-autoloader --no-interaction --no-progress --quiet --working-dir=%s', escapeshellarg( $build ) ) );
 
     // public/ and the tracker manifest are build output, as npm run build leaves them; the bundles are an installation's.
     must( sprintf( 'cp -a %s %s', escapeshellarg( "$repo/public" ), escapeshellarg( "$build/" ) ) );
