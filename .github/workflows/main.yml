@@ -16,8 +16,30 @@ on:
 permissions: {}
 
 jobs:
+  # Before the release branch exists: a branch once pushed is hard to remove,
+  # so a release whose locked dependencies have a security advisory stops here.
+  audit:
+    name: Audit the locked dependencies
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        ref: ${{ github.ref }}
+        persist-credentials: false
+    - name: Setup PHP
+      uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      with:
+        php-version: '8.2'
+        tools: composer:v2
+    - name: Audit the packages a release ships
+      run: composer audit --locked --no-dev
+
   branch:
     name: Create the release branch
+    needs: audit
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,8 +111,19 @@ jobs:
         php-version: '8.2'
         extensions: sodium
         tools: composer:v2
+    # The lock file is what ships. Without --no-plugins the merge plugin, newly
+    # installed, runs a partial `composer update` of the modules' requirements:
+    # it ships versions the lock does not name when it succeeds, and logs
+    # "could not be resolved" without failing the step when it does not.
+    # Any such message fails the step.
     - name: Install Composer Dependancies
-      run: composer install --no-dev --optimize-autoloader --no-interaction --no-progress
+      run: |
+        set -o pipefail
+        composer install --no-dev --no-plugins --optimize-autoloader --no-interaction --no-progress 2>&1 | tee "$RUNNER_TEMP/composer.log"
+        if grep -nE 'could not be resolved|^ *Problem [0-9]+|failed, reverting' "$RUNNER_TEMP/composer.log"; then
+          echo "::error::composer install reported a problem."
+          exit 1
+        fi
     # setup node and build js/asset bundles
     - name: Setup Node/npm
       uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0

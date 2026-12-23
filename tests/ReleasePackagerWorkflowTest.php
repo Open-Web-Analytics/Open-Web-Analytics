@@ -39,7 +39,7 @@ final class ReleasePackagerWorkflowTest extends TestCase
 
         $jobs = self::jobs();
 
-        $this->assertSame( 'branch', array_key_first( $jobs ) );
+        $this->assertSame( [ 'audit', 'branch', 'build', 'sign' ], array_keys( $jobs ) );
 
         foreach ( $jobs as $name => $job ) {
 
@@ -48,7 +48,7 @@ final class ReleasePackagerWorkflowTest extends TestCase
             } ) );
 
             $this->assertCount( 1, $checkouts, "$name has one checkout" );
-            $this->assertSame( $name === 'branch' ? '${{ github.ref }}' : '${{ needs.branch.outputs.sha }}',
+            $this->assertSame( in_array( $name, [ 'audit', 'branch' ], true ) ? '${{ github.ref }}' : '${{ needs.branch.outputs.sha }}',
                 $checkouts[0]['with']['ref'], "$name checks out the wrong ref" );
 
             if ( $name !== 'branch' ) {
@@ -116,6 +116,28 @@ final class ReleasePackagerWorkflowTest extends TestCase
         foreach ( self::steps() as $step ) {
             $this->assertStringNotContainsString( '${{', (string) ( $step['run'] ?? '' ), (string) ( $step['name'] ?? '' ) );
         }
+    }
+
+    /**
+     * A security advisory against a locked package that ships stops the run
+     * before the release branch is pushed, and the tarball's vendor/ is the
+     * lock file's: the merge plugin's partial update, which ships other
+     * versions or fails without failing the step, never runs.
+     */
+    public function testTheShippedDependenciesAreAuditedAndComeFromTheLock(): void {
+
+        $jobs = self::jobs();
+
+        $this->assertSame( [ 'contents' => 'read' ], $jobs['audit']['permissions'] );
+        $this->assertSame( 'audit', $jobs['branch']['needs'] );
+        $this->assertContains( 'composer audit --locked --no-dev', array_map( fn ( $s ) => trim( (string) ( $s['run'] ?? '' ) ), $jobs['audit']['steps'] ) );
+
+        $install = array_values( array_filter( $jobs['build']['steps'], fn ( $s ) => str_contains( (string) ( $s['run'] ?? '' ), 'composer install' ) ) );
+
+        $this->assertCount( 1, $install );
+        $this->assertStringContainsString( 'composer install --no-dev --no-plugins ', $install[0]['run'] );
+        $this->assertStringContainsString( 'set -o pipefail', $install[0]['run'] );
+        $this->assertStringContainsString( 'could not be resolved', $install[0]['run'], 'a resolution failure fails the step' );
     }
 
     public function testEachJobGetsOnlyThePermissionsItDeclares(): void {
