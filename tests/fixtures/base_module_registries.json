@@ -309,6 +309,15 @@
         "base.jobsPruneCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\JobsPruneCli"
         },
+        "base.settingsCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\SettingsCli"
+        },
+        "base.settingsSetCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\SettingsSetCli"
+        },
+        "base.settingsUnsetCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\SettingsUnsetCli"
+        },
         "base.sitesEditTagSettings": {
             "class_name": "OWA\\Module\\Base\\Controller\\SitesEditTagSettings"
         },
@@ -443,6 +452,9 @@
         "jobs-forget": "base.jobsForgetCli",
         "jobs-prune": "base.jobsPruneCli",
         "publish-trackers": "base.trackerPublishCli",
+        "settings": "base.settingsCli",
+        "settings-set": "base.settingsSetCli",
+        "settings-unset": "base.settingsUnsetCli",
         "custom-dimension-list": "base.customDimensionListCli",
         "custom-dimension-apply": "base.customDimensionApplyCli",
         "custom-dimension-register": "base.customDimensionRegisterCli",

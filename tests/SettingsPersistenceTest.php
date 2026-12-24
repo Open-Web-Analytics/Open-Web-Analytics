@@ -61,10 +61,10 @@ final class SettingsPersistenceTest extends TestCase
     {
         $c = $this->settings();
 
-        $c->persistSetting('base', 'spam_detection', 'customised');
+        $c->persistSetting('base', 'spam_detection', 'strict');
 
         $this->assertSame(
-            'customised',
+            'strict',
             $c->db_settings['base']['spam_detection'] ?? null,
             'A genuine customisation must still be stored.'
         );
@@ -80,7 +80,7 @@ final class SettingsPersistenceTest extends TestCase
 
         $default = $c->default_config['base']['spam_detection'];
 
-        $c->persistSetting('base', 'spam_detection', 'customised');
+        $c->persistSetting('base', 'spam_detection', 'strict');
         $this->assertArrayHasKey('spam_detection', $c->db_settings['base']);
 
         $c->persistSetting('base', 'spam_detection', $default);
@@ -129,10 +129,10 @@ final class SettingsPersistenceTest extends TestCase
     }
 
     /**
-     * The form's protection must not narrow. isSensitiveSettingKey() is now
+     * The form's protection must not narrow. SettingChange::refusal() is
      * composed from the two Settings lists; their union has to stay exactly the
      * denylist that was hard-coded before, or a setting silently becomes
-     * form-writable again (an RCE primitive, per that method's own docblock).
+     * form-writable again (an RCE primitive: error_log_file + report_wrapper).
      */
     public function testFormDenylistStillCoversEveryOriginalKey(): void
     {
@@ -366,8 +366,8 @@ final class SettingsPersistenceTest extends TestCase
         $default = $c->default_config['base']['spam_detection'] ?? null;
         $this->assertNotNull($default, 'expected a code default for base.spam_detection');
 
-        $c->persistSetting('base', 'spam_detection', 'not-the-default');
-        $this->assertSame('not-the-default', $c->get('base', 'spam_detection'));
+        $c->persistSetting('base', 'spam_detection', 'strict');
+        $this->assertSame('strict', $c->get('base', 'spam_detection'));
 
         $c->removeSetting('base', 'spam_detection');
 
