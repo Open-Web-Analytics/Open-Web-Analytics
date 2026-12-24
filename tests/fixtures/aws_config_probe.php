@@ -9,8 +9,9 @@
  *
  *   none     no constant, and no region in the environment
  *   env      AWS_REGION in the environment
- *   shared   OWA_AWS_KEY, OWA_AWS_SECRET, OWA_AWS_TOKEN and OWA_AWS_REGION
- *   module   the shared ones, and OWA_PROBE_KEY and OWA_PROBE_SECRET for a module
+ *   shared   OWA_AWS_KEY, OWA_AWS_SECRET and OWA_AWS_REGION
+ *   module   the shared ones, and OWA_PROBE_KEY, OWA_PROBE_SECRET and
+ *            OWA_PROBE_TOKEN for a module
  */
 
 $mode = $argv[1] ?? '';
@@ -23,15 +24,15 @@ if ( $mode === 'env' ) {
 }
 
 if ( in_array( $mode, [ 'shared', 'module' ], true ) ) {
-    define( 'OWA_AWS_KEY', 'ASIASHAREDEXAMPLE' );
+    define( 'OWA_AWS_KEY', 'AKIASHAREDEXAMPLE' );
     define( 'OWA_AWS_SECRET', 'shared-secret' );
-    define( 'OWA_AWS_TOKEN', 'shared-session-token' );
     define( 'OWA_AWS_REGION', 'eu-west-3' );
 }
 
 if ( $mode === 'module' ) {
-    define( 'OWA_PROBE_KEY', 'AKIAMODULEEXAMPLE' );
+    define( 'OWA_PROBE_KEY', 'ASIAMODULEEXAMPLE' );
     define( 'OWA_PROBE_SECRET', 'module-secret' );
+    define( 'OWA_PROBE_TOKEN', 'module-session-token' );
 }
 
 require dirname( __DIR__, 2 ) . '/vendor/autoload.php';
@@ -40,7 +41,7 @@ require dirname( __DIR__, 2 ) . '/vendor/autoload.php';
 $own = [
     'OWA_PROBE_KEY'    => defined( 'OWA_PROBE_KEY' ) ? OWA_PROBE_KEY : '',
     'OWA_PROBE_SECRET' => defined( 'OWA_PROBE_SECRET' ) ? OWA_PROBE_SECRET : '',
-    'OWA_PROBE_TOKEN'  => '',
+    'OWA_PROBE_TOKEN'  => defined( 'OWA_PROBE_TOKEN' ) ? OWA_PROBE_TOKEN : '',
 ];
 
 echo 'PROBE ' . json_encode( [

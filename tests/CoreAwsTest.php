@@ -47,21 +47,22 @@ final class CoreAwsTest extends TestCase
     }
 
     /**
+     * A long-term key: no session token is shared.
+     *
      * @covers-setting OWA_AWS_KEY
      * @covers-setting OWA_AWS_SECRET
-     * @covers-setting OWA_AWS_TOKEN
      * @covers-setting OWA_AWS_REGION
      */
     public function testTheSharedConstantsServeEveryModule(): void
     {
         $r = $this->probe('shared');
 
-        $shared = ['key' => 'ASIASHAREDEXAMPLE', 'secret' => 'shared-secret', 'token' => 'shared-session-token'];
+        $shared = ['key' => 'AKIASHAREDEXAMPLE', 'secret' => 'shared-secret'];
 
         $this->assertSame($shared, $r['shared']);
         $this->assertSame($shared, $r['module'], 'a module without its own constants');
         $this->assertSame($shared, $r['args']['credentials']);
-        $this->assertSame('OWA_AWS_KEY, OWA_AWS_SECRET and OWA_AWS_TOKEN in owa-config.php', $r['module_source']);
+        $this->assertSame('OWA_AWS_KEY and OWA_AWS_SECRET in owa-config.php', $r['module_source']);
         $this->assertSame('eu-west-3', $r['region']);
     }
 
@@ -69,10 +70,11 @@ final class CoreAwsTest extends TestCase
     {
         $r = $this->probe('module');
 
-        $this->assertSame(['key' => 'AKIAMODULEEXAMPLE', 'secret' => 'module-secret'], $r['module'],
-            'its own key and secret, and not the shared session token');
-        $this->assertSame('OWA_PROBE_KEY and OWA_PROBE_SECRET in owa-config.php', $r['module_source']);
-        $this->assertSame('ASIASHAREDEXAMPLE', $r['shared']['key'], 'the shared ones are unchanged');
+        $this->assertSame(['key' => 'ASIAMODULEEXAMPLE', 'secret' => 'module-secret', 'token' => 'module-session-token'],
+            $r['module'], 'its own key, secret and session token');
+        $this->assertSame('OWA_PROBE_KEY, OWA_PROBE_SECRET and OWA_PROBE_TOKEN in owa-config.php', $r['module_source']);
+        $this->assertSame(['key' => 'AKIASHAREDEXAMPLE', 'secret' => 'shared-secret'], $r['shared'],
+            'the shared ones are unchanged');
     }
 
     public function testAClientIsMadeOncePerClassAndKey(): void

@@ -15,10 +15,13 @@ namespace OWA\Core;
  * SDK's default chain (environment, ~/.aws, then the instance or task role):
  *
  *   OWA_AWS_KEY,
- *   OWA_AWS_SECRET   for every module; else the default chain
- *   OWA_AWS_TOKEN    the session token that goes with temporary (STS)
- *                    credentials in OWA_AWS_KEY and OWA_AWS_SECRET
+ *   OWA_AWS_SECRET   a long-term key for every module; else the default chain
  *   OWA_AWS_REGION   the region a module uses when it has none of its own
+ *
+ * NO SHARED SESSION TOKEN. Temporary credentials expire and nothing here
+ * renews them. The default chain holds them instead: an instance or task
+ * role or a profile, which the SDK renews, or AWS_SESSION_TOKEN in the
+ * environment of the process they were issued to.
  *
  * A module may honour its own constants first: it reads them and passes
  * them in (credentials( $own )), so a module's existing configuration keeps
@@ -29,7 +32,8 @@ final class Aws {
 
     /**
      * Key, secret and any session token from owa-config.php: the module's own
-     * constants when its key and secret are both set, else OWA_AWS_*.
+     * constants when its key and secret are both set, else OWA_AWS_KEY and
+     * OWA_AWS_SECRET. A token comes only from the module's own.
      *
      * @param array<string, string> $own a module's own constants, name => value, in the
      *                                   order key, secret, token (Sqs::ownConstants())
@@ -173,7 +177,6 @@ final class Aws {
         $shared = [
             'OWA_AWS_KEY'    => defined( 'OWA_AWS_KEY' ) ? (string) OWA_AWS_KEY : '',
             'OWA_AWS_SECRET' => defined( 'OWA_AWS_SECRET' ) ? (string) OWA_AWS_SECRET : '',
-            'OWA_AWS_TOKEN'  => defined( 'OWA_AWS_TOKEN' ) ? (string) OWA_AWS_TOKEN : '',
         ];
 
         foreach ( [ $own, $shared ] as $set ) {
