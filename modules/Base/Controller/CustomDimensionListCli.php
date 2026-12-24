@@ -28,7 +28,6 @@ class CustomDimensionListCli extends CustomDimensionsCli {
 
     public function action() {
 
-        $db    = \OWA\Core\CoreAPI::dbSingleton();
         $only  = (string) $this->param( 'property' );
         $cubes = \OWA\Module\Base\Classes\Cube\Cubes::existing();
 
@@ -58,7 +57,7 @@ class CustomDimensionListCli extends CustomDimensionsCli {
 
             $this->write( sprintf( '%s: %d registered.%s',
                 $table, count( $rows ),
-                $db->tableExists( $table ) ? '' : ' The cube does not exist.' ) );
+                \OWA\Module\Base\Classes\Cube\Cubes::exists( $property_id ) ? '' : ' The cube does not exist.' ) );
 
             foreach ( $rows as $row ) {
 

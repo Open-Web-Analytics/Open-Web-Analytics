@@ -50,11 +50,15 @@ class ResultSetManager extends \OWA\Core\Base {
     public $labels = [];
 
     /**
-     * Data Access Object
+     * Data Access Object: the one given, or else the cube's reader once
+     * getResults() knows the Property (reader()).
      *
      * @var \OWA\Core\Db
      */
     public $db;
+
+    /** @var bool whether the caller gave $db, which then serves every query */
+    private $db_given = false;
 
     /**
      * The dimensions to groupby
@@ -135,7 +139,8 @@ class ResultSetManager extends \OWA\Core\Base {
         $this->filter_operators = array_keys( self::FILTER_OPERATORS );
 
         if ($db) {
-            $this->db = $db;
+            $this->db       = $db;
+            $this->db_given = true;
         } else {
             $this->db = \OWA\Core\CoreAPI::dbSingleton();
         }
@@ -1005,6 +1010,27 @@ class ResultSetManager extends \OWA\Core\Base {
         }
 
         return $entity;
+    }
+
+    /**
+     * The connection this query runs on: the one given to the constructor,
+     * else the reader of the Property's cube store (Cube\Cubes::store()),
+     * else the installation's.
+     *
+     * @return \OWA\Core\Db
+     */
+    public function reader() {
+
+        if ( $this->db_given ) {
+
+            return $this->db;
+        }
+
+        $property_id = $this->propertyIdForRequest();
+
+        return $property_id !== ''
+            ? \OWA\Module\Base\Classes\Cube\Cubes::store( $property_id )->reader()
+            : $this->db;
     }
 
     /**
@@ -2952,7 +2978,7 @@ class ResultSetManager extends \OWA\Core\Base {
 
         $limit = $cap === null ? '' : ' LIMIT ' . ( max( 0, (int) $cap ) + 1 );
 
-        $db  = \OWA\Core\CoreAPI::dbSingleton();
+        $db  = $this->reader();
         $row = $db->withSelectTimeLimit( self::QUERY_SECONDS, function () use ( $db, $inner, $limit ) {
             return $db->get_row( sprintf( 'SELECT COUNT(*) AS n FROM (%s%s) owa_groups', $inner[0], $limit ), $inner[1] );
         } );
@@ -3273,6 +3299,9 @@ class ResultSetManager extends \OWA\Core\Base {
 
             return $this->resultSet;
         }
+
+        // Before anything is built: a query is built on the connection it runs on.
+        $this->db = $this->reader();
 
         if ( $bm ) {
 

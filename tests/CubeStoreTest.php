@@ -12,7 +12,8 @@ use OWA\Module\Base\Classes\Cube\Store;
 
 /**
  * Where a Property's cube lives: Cubes::store() picks the store, and a build,
- * the status screen and custom dimensions reach the cube only through it.
+ * the status screen, custom dimensions and report queries reach the cube only
+ * through it.
  *
  * MysqlStore is asserted against a real cube. The build is asserted through a
  * store a `cube_store` filter supplies, which records what the build asked of
@@ -82,7 +83,8 @@ final class CubeStoreTest extends TestCase
 
     protected function setUp(): void
     {
-        CubeStoreTestPicker::$store = null;
+        CubeStoreTestPicker::$store     = null;
+        CubeStoreTestPicker::$asked_for = [];
         Cubes::forgetExistence();
 
         if ($this->needsDatabase() && !owa_test_db_available()) {
@@ -100,6 +102,65 @@ final class CubeStoreTest extends TestCase
     protected function tearDown(): void
     {
         CubeStoreTestPicker::$store = null;
+    }
+
+    public function testAReportReadsTheCubeOnItsStoresConnection(): void
+    {
+        $day = self::day(3);
+
+        self::seedRaw($day);
+        $this->assertTrue($this->rebuild($day)['ok']);
+
+        $reader    = \OWA\Core\CoreAPI::dbFactory();
+        $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        $recording->reader = $reader;
+        CubeStoreTestPicker::$store = $recording;
+
+        $runner = new \OWA\Module\Base\Classes\ReportQueryRunner([
+            'metrics'   => ['pageViews'],
+            'siteId'    => self::SITE,
+            'period'    => 'date_range',
+            'startDate' => (string) $day,
+            'endDate'   => (string) $day,
+        ]);
+        $rs = $runner->getResultSet();
+
+        $this->assertSame([], (array) $rs->request_errors);
+        $this->assertSame(1, (int) $rs->aggregates['pageViews']['value']);
+        $this->assertGreaterThan(0, $reader->num_queries, 'the aggregate ran on the store\'s connection');
+    }
+
+    public function testAConnectionGivenToTheQueryServesItWhateverTheStore(): void
+    {
+        $given     = \OWA\Core\CoreAPI::dbFactory();
+        $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        $recording->reader = \OWA\Core\CoreAPI::dbFactory();
+        CubeStoreTestPicker::$store = $recording;
+
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager($given);
+        $rsm->setSiteId(self::SITE);
+
+        $this->assertSame($given, $rsm->reader());
+
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
+        $rsm->setSiteId(self::SITE);
+
+        $this->assertSame($recording->reader, $rsm->reader());
+    }
+
+    public function testWhetherACubeExistsIsTheStoresAnswer(): void
+    {
+        $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        $recording->exists = false;
+        CubeStoreTestPicker::$store = $recording;
+
+        // The MySQL table is there; the store says the cube is not.
+        $this->assertTrue((new MysqlStore(self::PROPERTY))->exists());
+        $this->assertFalse(Cubes::exists(self::PROPERTY));
+        $this->assertFalse(\OWA\Module\Base\Controller\CustomDimensions::cubeState((string) self::PROPERTY)['exists']);
     }
 
     private function needsDatabase(): bool
@@ -356,12 +417,19 @@ final class CubeStoreTestRecorder implements Store
     /** @var string|null what replace() returns without replacing; null passes it on */
     public ?string $answer = null;
 
+    /** @var \OWA\Core\Db|null what reader() returns; null passes it on */
+    public ?\OWA\Core\Db $reader = null;
+
+    /** @var bool|null what exists() answers; null passes it on */
+    public ?bool $exists = null;
+
     public function __construct(private Store $inner)
     {
     }
 
     public function table() { return $this->inner->table(); }
-    public function exists() { return $this->inner->exists(); }
+    public function exists() { return $this->exists ?? $this->inner->exists(); }
+    public function reader() { return $this->reader ?? $this->inner->reader(); }
     public function create() { return $this->inner->create(); }
     public function replaceRefusal() { return $this->inner->replaceRefusal(); }
     public function spans() { return $this->inner->spans(); }

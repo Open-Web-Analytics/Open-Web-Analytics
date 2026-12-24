@@ -160,9 +160,10 @@ class OverlayLauncher extends \OWA\Core\Controller {
         $tp = new \OWA\Module\Base\Classes\TimePeriod();
         $tp->set( 'date_range', $period );
 
-        $db    = \OWA\Core\CoreAPI::dbSingleton();
-        $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $propertyId );
-        $cube  = $db->tableExists( $table );
+        $store = \OWA\Module\Base\Classes\Cube\Cubes::store( $propertyId );
+        $db    = $store->reader();
+        $table = $store->table();
+        $cube  = $store->exists();
 
         // The page's clicks in the period, for the Profiles named: [ SQL, bindings ].
         $where = function ( array $ids ) use ( $tp, $path, $query ) {

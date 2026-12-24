@@ -465,7 +465,6 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
             return [];
         }
 
-        $db      = \OWA\Core\CoreAPI::dbSingleton();
         $subject = self::SCOPES[ $scope ];
         $alias   = self::ALIAS;
 
@@ -507,9 +506,9 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
          * "Table 'owa_event_7' doesn't exist" -- an error about the schema for
          * what is really "there is nothing to count yet".
          */
-        $cubes = \OWA\Module\Base\Classes\Cube\Cubes::existing();
+        $store = \OWA\Module\Base\Classes\Cube\Cubes::store( $property );
 
-        if ( ! isset( $cubes[ (string) $property ] ) ) {
+        if ( ! $store->exists() ) {
 
             $this->set( 'funnel_step_error', \OWA\Core\CoreAPI::t(
                 'This Property\'s cube has not been built yet, so there is nothing to '
@@ -518,7 +517,8 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
             return null;
         }
 
-        $table = $cubes[ (string) $property ];
+        $table = $store->table();
+        $db    = $store->reader();
 
         $params = [];
         $select = [];

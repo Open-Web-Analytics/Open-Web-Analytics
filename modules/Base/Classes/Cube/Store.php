@@ -28,11 +28,22 @@ interface Store {
     const BUSY = 'busy';
 
     /**
-     * The cube's name, for messages.
+     * The cube's name: in messages, and in the FROM of a read run on reader().
      *
      * @return string
      */
     public function table();
+
+    /**
+     * The connection a read of this cube runs on: report queries, funnels,
+     * the overlay's page lookup, and the counts the CLI prints.
+     *
+     * Reads only. The build writes through createStaging() and replace(), and
+     * the tables it reads from stay on the installation's own connection.
+     *
+     * @return \OWA\Core\Db
+     */
+    public function reader();
 
     /** @return bool */
     public function exists();

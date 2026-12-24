@@ -36,6 +36,12 @@ class MysqlStore implements Store {
         return $this->table;
     }
 
+    /** The installation's own connection: the cube is a table beside raw. */
+    public function reader() {
+
+        return $this->db();
+    }
+
     public function exists() {
 
         return $this->table !== '' && $this->db()->tableExists( $this->table );
