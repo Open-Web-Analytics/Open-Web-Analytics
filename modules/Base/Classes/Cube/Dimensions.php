@@ -162,16 +162,21 @@ class Dimensions {
         $db    = \OWA\Core\CoreAPI::dbSingleton();
         $cube  = Cubes::tableFor( $property_id );
 
-        if ( ! $cube || ! $db->tableExists( $cube ) ) {
+        if ( ! $cube || ! Cubes::store( $property_id )->exists() ) {
 
             return self::MAX_PER_PROPERTY;
         }
 
+        /*
+         * Measured on a staging table, in the database the build runs on:
+         * every build writes its rows to one first, so that is where the row
+         * has to fit, whichever store holds the cube.
+         */
         $scratch = $cube . self::CAPACITY_SUFFIX;
 
         $db->query( sprintf( OWA_SQL_DROP_TABLE, $scratch ) );
 
-        if ( ! $db->createUnpartitionedCopy( $scratch, $cube ) ) {
+        if ( ! Cubes::store( $property_id )->createStaging( $scratch ) ) {
 
             return self::MAX_PER_PROPERTY;
         }
@@ -425,9 +430,7 @@ class Dimensions {
             return $fail( 'That is not a Property id.' );
         }
 
-        $db = \OWA\Core\CoreAPI::dbSingleton();
-
-        if ( ! $db->tableExists( $table ) ) {
+        if ( ! Cubes::store( $property_id )->exists() ) {
 
             /*
              * A cube exists once its Property has collected something
@@ -539,7 +542,7 @@ class Dimensions {
             return 'That is not a Property id.';
         }
 
-        if ( ! \OWA\Core\CoreAPI::dbSingleton()->tableExists( $table ) ) {
+        if ( ! Cubes::store( $property_id )->exists() ) {
 
             return \OWA\Core\CoreAPI::t( 'This Property has no reporting cube yet. It is created when the Property first collects data.' );
         }
@@ -640,14 +643,15 @@ class Dimensions {
             'dropped' => [], 'error' => '', 'skipped' => [] ];
 
         $table = Cubes::tableFor( $property_id );
-        $db    = \OWA\Core\CoreAPI::dbSingleton();
+        $store = $table ? Cubes::store( $property_id ) : null;
 
-        if ( ! $table || ! $db->tableExists( $table ) ) {
+        if ( ! $store || ! $store->exists() ) {
 
             return $nothing;
         }
 
-        $present  = self::registeredColumnsOn( $table );
+        $table    = $store->table();
+        $present  = self::registeredColumnsOf( $property_id );
         $wanted   = [];
         $rows     = [];
 
@@ -683,7 +687,7 @@ class Dimensions {
              * dimensions cannot reach. A refusal is recorded against the
              * registrations and the build carries on without them.
              */
-            if ( ! $db->alterColumnsRebuilding( $table, $add, $drop ) ) {
+            if ( ! $store->alterColumns( $add, $drop ) ) {
 
                 $message = sprintf(
                     \OWA\Core\CoreAPI::t( 'Altering %s was refused. Server error 1118 means the cube row is full: de-register a custom dimension first.' ), $table );
@@ -693,14 +697,14 @@ class Dimensions {
                     $skipped[ $column ] = $message;
                 }
 
-                self::recordStates( $property_id, self::registeredColumnsOn( $table ), $skipped );
+                self::recordStates( $property_id, self::registeredColumnsOf( $property_id ), $skipped );
 
                 return [ 'ok' => false, 'changed' => false, 'added' => [],
                     'dropped' => [], 'error' => $message, 'skipped' => $skipped ];
             }
         }
 
-        self::recordStates( $property_id, self::registeredColumnsOn( $table ), $skipped );
+        self::recordStates( $property_id, self::registeredColumnsOf( $property_id ), $skipped );
 
         return [
             'ok'      => true,
@@ -718,13 +722,12 @@ class Dimensions {
      * The authority on what is applied. A row in the registry is a statement of
      * intent; this is what the build can read.
      *
-     * @param string $table
+     * @param int|string $property_id
      * @return string[]
      */
-    public static function registeredColumnsOn( $table ) {
+    public static function registeredColumnsOf( $property_id ) {
 
-        return \OWA\Core\CoreAPI::dbSingleton()->listColumns(
-            $table, CustomDimension::PREFIX );
+        return Cubes::store( $property_id )->columns( CustomDimension::PREFIX );
     }
 
     /**

@@ -163,6 +163,9 @@ class Builder {
     /** @var string the Property this build is for */
     protected $property_id;
 
+    /** @var Store where the cube lives; the build itself runs on $db */
+    protected $store;
+
     /** @var string[] the site ids whose raw rows belong in it */
     protected $site_ids;
 
@@ -175,7 +178,8 @@ class Builder {
         $this->property_id = (string) $property_id;
         $this->site_ids    = Cubes::siteIds( $this->property_id );
 
-        $this->tables['target'] = Cubes::tableFor( $this->property_id );
+        $this->store            = Cubes::store( $this->property_id );
+        $this->tables['target'] = $this->store->table();
 
         foreach ( [
             'raw'      => 'base.event_raw',
@@ -186,9 +190,13 @@ class Builder {
                 \OWA\Core\CoreAPI::entityFactory( $entity )->getTableName();
         }
 
-        $this->tables['staging']  = $this->tables['target'] . self::STAGING_SUFFIX;
-        $this->tables['computed'] = $this->tables['target'] . self::COMPUTED_SUFFIX;
-        $this->tables['lists']    = $this->tables['target'] . self::LISTS_SUFFIX;
+        // The working tables are in the database the build runs on, whichever
+        // store holds the cube.
+        $working = Cubes::tableFor( $this->property_id );
+
+        $this->tables['staging']  = $working . self::STAGING_SUFFIX;
+        $this->tables['computed'] = $working . self::COMPUTED_SUFFIX;
+        $this->tables['lists']    = $working . self::LISTS_SUFFIX;
 
         $this->columns = new Columns();
         $this->steps   = $this->columns->steps( $this->derivedColumns() );
@@ -229,7 +237,7 @@ class Builder {
          * only the intersection is built. A pending dimension is simply not
          * filled yet.
          */
-        $present = array_flip( Dimensions::registeredColumnsOn( $this->tables['target'] ) );
+        $present = array_flip( Dimensions::registeredColumnsOf( $this->property_id ) );
 
         foreach ( Dimensions::forProperty( $this->property_id ) as $row ) {
 
@@ -331,7 +339,7 @@ class Builder {
 
         $spans = [];
 
-        foreach ( $this->db->getPartitionSpans( $this->tables['target'] ) as $span ) {
+        foreach ( $this->store->spans() as $span ) {
 
             if ( (int) $span['less_than'] > (int) $from && (int) $span['start'] <= (int) $to ) {
 
@@ -356,10 +364,7 @@ class Builder {
      */
     public function builtAt( array $span ) {
 
-        $row = $this->db->get_row( sprintf( 'SELECT built_at FROM %s PARTITION (%s) LIMIT 1',
-            $this->tables['target'], $span['name'] ) );
-
-        return is_array( $row ) && isset( $row['built_at'] ) ? (int) $row['built_at'] : null;
+        return $this->store->builtAt( $span );
     }
 
     /**
@@ -553,7 +558,7 @@ class Builder {
      */
     public function catchUpFrom( $from ) {
 
-        $spans  = $this->db->getPartitionSpans( $this->tables['target'] );
+        $spans  = $this->store->spans();
         $oldest = null;
 
         for ( $i = count( $spans ) - 1; $i >= 0; $i-- ) {
@@ -1015,39 +1020,19 @@ class Builder {
             return $result;
         }
 
-        if ( ! $this->db->exchangePartition(
-                $this->tables['target'], $span['name'], $this->tables['staging'] ) ) {
+        $replaced = $this->store->replace( $span, $this->tables['staging'] );
 
-            // A report was reading the cube for longer than the swap may wait.
-            if ( $this->db->lastPartitionChangeWasBusy() ) {
+        if ( $replaced !== Store::REPLACED ) {
 
-                $result['error'] = 'the cube was in use; the next run swaps it';
-
-                $this->dropWorkingTables();
-
-                return $result;
-            }
-
-            /*
-             * The likely cause is worth naming, because the message is all
-             * anyone gets: a column added to this table instantly -- MySQL 8's
-             * default -- leaves row-format metadata that the staging table,
-             * built by CREATE TABLE LIKE, cannot have.
-             */
-            \OWA\Core\CoreAPI::error( sprintf(
-                'Cube build: exchanging %s failed; %s is unchanged. If the server '
-              . 'reported 1731, run ALTER TABLE %s FORCE -- a column was added to it '
-              . 'instantly and staging cannot match that.',
-                $span['name'], $this->tables['target'], $this->tables['target'] ) );
-
-            $result['error'] = 'EXCHANGE PARTITION failed';
+            $result['error'] = $replaced === Store::BUSY
+                ? 'the cube was in use; the next run swaps it' : $replaced;
 
             $this->dropWorkingTables();
 
             return $result;
         }
 
-        // Staging now holds the partition's previous contents, swapped out.
+        // Staging now holds nothing the cube needs: on MySQL, the partition's previous contents.
         $this->dropWorkingTables();
 
         $this->advanceLastSeen( $span );
@@ -1994,19 +1979,9 @@ class Builder {
 
         $this->dropWorkingTables();
 
-        /*
-         * FLAT FROM THE START. EXCHANGE PARTITION refuses a partitioned table,
-         * and CREATE TABLE LIKE then REMOVE PARTITIONING created the cube's 72
-         * partitions only to delete them again -- 4,181ms of a 4,317ms build,
-         * against 136ms for everything that did actual work. Creating it
-         * unpartitioned costs 55ms.
-         *
-         * Built fresh every run rather than kept and emptied: it is derived
-         * from the live cube's own DDL, so it cannot be stale after a release
-         * adds a column or a custom dimension is registered, and there is no
-         * shape to check.
-         */
-        if ( ! $this->db->createUnpartitionedCopy( $this->tables['staging'], $this->tables['target'] ) ) {
+        // Built fresh every run rather than kept and emptied, in the shape the
+        // store's replace() accepts (MysqlStore::createStaging()).
+        if ( ! $this->store->createStaging( $this->tables['staging'] ) ) {
 
             \OWA\Core\CoreAPI::error( sprintf(
                 'Cube build: could not create %s.', $this->tables['staging'] ) );

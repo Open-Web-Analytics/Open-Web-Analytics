@@ -446,10 +446,10 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
         $none    = [ 'built' => 0, 'failed' => 0, 'locked' => 0, 'stopped' => '' ] + self::noneSkipped();
         $bad     = [ 'built' => 0, 'failed' => 1, 'locked' => 0,
                           'stopped' => sprintf( '%s could not be prepared', $table ) ] + self::noneSkipped();
-        $db      = \OWA\Core\CoreAPI::dbSingleton();
+        $store   = \OWA\Module\Base\Classes\Cube\Cubes::store( $property_id );
         $created = false;
 
-        if ( ! $db->tableExists( $table ) ) {
+        if ( ! $store->exists() ) {
 
             $earliest = \OWA\Module\Base\Classes\Cube\Cubes::earliestDay( $property_id );
 
@@ -511,7 +511,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              */
             if ( $earliest && $earliest < $range['from'] ) {
 
-                $range = $this->reachBackForFirstBuild( $table, $earliest, $range );
+                $range = $this->reachBackForFirstBuild( $store, $earliest, $range );
             }
         }
 
@@ -532,7 +532,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             if ( $first ) {
 
                 $want   = max( (int) $range['from'], (int) $first );
-                $result = $this->ensurePartitionsFrom( $table, $want );
+                $result = $store->coverFrom( $want );
 
                 if ( ! $result['covered'] && ! $result['added'] ) {
 
@@ -543,10 +543,11 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             }
         }
 
-        if ( ! $db->isPartitioned( $table ) ) {
+        $refusal = $store->replaceRefusal();
 
-            \OWA\Core\CoreAPI::error( sprintf(
-                '%s is not partitioned, and a build publishes by swapping a partition.', $table ) );
+        if ( $refusal !== '' ) {
+
+            \OWA\Core\CoreAPI::error( $refusal );
 
             return $bad;
         }
@@ -648,7 +649,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              * look the same; only what the cube holds tells them apart.
              */
             if ( $raw_from && (int) $span['start'] < $raw_from
-                 && $this->holdsDaysBefore( $table, $span, $raw_from ) ) {
+                 && $store->holdsDaysBefore( $span, $raw_from ) ) {
 
                 $this->write( sprintf(
                     '%s %s: kept as built. It holds days before %d, which raw no longer has, so a rebuild would lose them.',
@@ -778,44 +779,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
         return $this->raw_covers_from;
     }
 
-    /**
-     * Whether a cube partition holds any day before $day.
-     *
-     * @param string $table
-     * @param Span   $span
-     * @param int    $day yyyymmdd
-     * @return bool
-     */
-    protected function holdsDaysBefore( $table, array $span, $day ) {
-
-        $row = \OWA\Core\CoreAPI::dbSingleton()->get_row( sprintf(
-            'SELECT 1 AS present FROM %s PARTITION (%s) WHERE yyyymmdd < %d LIMIT 1',
-            $table, $span['name'], (int) $day ) );
-
-        return is_array( $row ) && ! empty( $row );
-    }
-
     /** @var int|null|false rawCoversFrom(), once per run of the command; false = not read yet */
     protected $raw_covers_from = false;
-
-    /**
-     * Dated partitions on $table back to $day, adding only what is missing.
-     *
-     * @param string $table
-     * @param int    $day yyyymmdd
-     * @return array{added: list<string>, start: string|null, covered: bool} extendPartitionsBack()'s result
-     */
-    protected function ensurePartitionsFrom( $table, $day ) {
-
-        // As partition-rotate reads them, so the next rotation finds the table in shape.
-        $detail_months = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'partition_detail_months' )
-            ?: \OWA\Core\Db::PARTITION_DETAIL_MONTHS;
-        $limit         = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'partition_max_partitions' )
-            ?: \OWA\Core\Db::PARTITION_COUNT_LIMIT;
-
-        return \OWA\Core\CoreAPI::dbSingleton()->extendPartitionsBack(
-            $table, (string) (int) $day, $detail_months, $limit );
-    }
 
     /**
      * Give a just-created cube dated partitions back to $earliest, and widen
@@ -824,14 +789,15 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      * If the partitions cannot be added, the range is left as it was: the
      * routine window still builds, and the error says what was not.
      *
-     * @param string $table
-     * @param int    $earliest yyyymmdd
+     * @param \OWA\Module\Base\Classes\Cube\Store $store
+     * @param int      $earliest yyyymmdd
      * @param DayRange $range
      * @return DayRange the range to build
      */
-    protected function reachBackForFirstBuild( $table, $earliest, array $range ) {
+    protected function reachBackForFirstBuild( $store, $earliest, array $range ) {
 
-        $result = $this->ensurePartitionsFrom( $table, $earliest );
+        $table  = $store->table();
+        $result = $store->coverFrom( $earliest );
 
         if ( ! $result['covered'] && ! $result['added'] ) {
 

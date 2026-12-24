@@ -355,8 +355,7 @@ class Cubes {
 
             $table = self::tableFor( $id );
 
-            self::$exists[ $id ] = $table !== ''
-                && \OWA\Core\CoreAPI::dbSingleton()->tableExists( $table );
+            self::$exists[ $id ] = $table !== '' && self::store( $id )->exists();
         }
 
         return self::$exists[ $id ];
@@ -448,25 +447,36 @@ class Cubes {
     }
 
     /**
-     * Create a Property's cube.
-     *
-     * Partitioned in the shape cmd=partition-rotate maintains, because
-     * Db::createTable() reads the entity: the front of the lead daily, the rest
-     * at the default granularity. A cube created monthly would rewrite a whole
-     * month on every build until the first rotate ran.
+     * Create a Property's cube, in its store.
      *
      * @param int|string $property_id
      * @return bool
      */
     public static function create( $property_id ) {
 
-        $entity = self::entityFor( $property_id );
-
-        if ( ! $entity ) {
+        if ( ! self::tableFor( $property_id ) ) {
 
             return false;
         }
 
-        return $entity->createTable() !== false;
+        return self::store( $property_id )->create();
+    }
+
+    /**
+     * Where a Property's cube lives.
+     *
+     * A MysqlStore unless a module's `cube_store` filter returns another
+     * Store for the Property. The filter is given the MysqlStore and the
+     * Property id.
+     *
+     * @param int|string $property_id
+     * @return Store
+     */
+    public static function store( $property_id ) {
+
+        $mysql = new MysqlStore( $property_id );
+        $store = \OWA\Core\CoreAPI::filter( 'cube_store', $mysql, (string) $property_id );
+
+        return $store instanceof Store ? $store : $mysql;
     }
 }

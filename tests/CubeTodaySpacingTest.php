@@ -263,7 +263,7 @@ final class CubeTodaySpacingTest extends TestCase
         $builder = new Builder(self::PROPERTY);
         $this->assertSame(Builder::dueAt($this->builtAt(), $record['msec']), $builder->nextBuildDue($this->span()));
 
-        $days = \OWA\Module\Base\Classes\Cube\Status::recentDays((string) self::PROPERTY, Cubes::tableFor(self::PROPERTY));
+        $days = \OWA\Module\Base\Classes\Cube\Status::recentDays((string) self::PROPERTY);
 
         $this->assertSame($builder->nextBuildDue($this->span()), $days[0]['next_build'], 'the status screen says when');
         $this->assertNull($days[1]['next_build'], 'and only for today');

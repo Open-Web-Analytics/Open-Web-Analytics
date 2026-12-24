@@ -91,7 +91,7 @@ final class CustomDimensionApplyCliTest extends CliControllerTestCase
     private static function cubeColumns(): array
     {
 
-        $columns = Dimensions::registeredColumnsOn(Cubes::tableFor(self::PROPERTY));
+        $columns = Dimensions::registeredColumnsOf(self::PROPERTY);
         sort($columns);
 
         return $columns;

@@ -1,0 +1,148 @@
+<?php
+namespace OWA\Module\Base\Classes\Cube;
+
+/**
+ * Where one Property's cube lives, and what a build and the cube's status
+ * screens need from it.
+ *
+ * THE BUILD STAYS IN THE DATABASE OWA RUNS ON. Every partition is built there
+ * into a staging table, from raw and the tables it joins, exactly as before.
+ * A store only holds the result: replace() takes the finished staging table
+ * and makes it the partition's contents in one step, the way the store does
+ * that natively. MysqlStore exchanges the partition; a column store loads the
+ * rows and replaces the range.
+ *
+ * A span is the unit of work, as a partition is today: {name, start,
+ * less_than}, oldest first, with yyyymmdd bounds.
+ *
+ * Cubes::store() names the store for a Property.
+ *
+ * @phpstan-import-type Span from \OWA\Core\Db
+ */
+interface Store {
+
+    /** replace() succeeded. */
+    const REPLACED = '';
+
+    /** replace() gave up because a report was reading the cube; the next run retries. */
+    const BUSY = 'busy';
+
+    /**
+     * The cube's name, for messages.
+     *
+     * @return string
+     */
+    public function table();
+
+    /** @return bool */
+    public function exists();
+
+    /**
+     * Create the cube, with spans covering its lead.
+     *
+     * @return bool
+     */
+    public function create();
+
+    /**
+     * Why replace() cannot publish a span, or '' when it can.
+     *
+     * @return string a sentence naming the cube, such as "owa_event_1 is not partitioned, ..."
+     */
+    public function replaceRefusal();
+
+    /**
+     * The cube's spans, oldest first, without any catch-all.
+     *
+     * @return list<Span>
+     */
+    public function spans();
+
+    /**
+     * Spans back to $day, adding only what is missing.
+     *
+     * @param int $day yyyymmdd
+     * @return array{added: list<string>, start: string|null, covered: bool}
+     */
+    public function coverFrom( $day );
+
+    /**
+     * When a span was last built, or null when it holds no row.
+     *
+     * @param Span $span
+     * @return int|null microseconds
+     */
+    public function builtAt( array $span );
+
+    /**
+     * Whether a span holds any day before $day.
+     *
+     * @param Span $span
+     * @param int  $day yyyymmdd
+     * @return bool
+     */
+    public function holdsDaysBefore( array $span, $day );
+
+    /**
+     * The cube's oldest day for these Profiles, or null.
+     *
+     * @param string[] $sites
+     * @return int|null yyyymmdd
+     */
+    public function firstDay( array $sites );
+
+    /**
+     * The cube's rows per day.
+     *
+     * @param int $from yyyymmdd
+     * @param int $to   yyyymmdd, inclusive
+     * @return array<int, int> yyyymmdd => rows
+     */
+    public function countsByDay( $from, $to );
+
+    /**
+     * Rows held outside every span, and where.
+     *
+     * @return array{name: string, rows: int} name is '' when the store has no such place
+     */
+    public function outsideSpans();
+
+    /**
+     * Create an empty staging table, in the database the build runs on, that
+     * replace() accepts: the cube's columns, unpartitioned.
+     *
+     * @param string $name
+     * @return bool
+     */
+    public function createStaging( $name );
+
+    /**
+     * Make a staging table's rows the contents of a span, atomically.
+     *
+     * The staging table is the caller's to drop afterwards, whatever is
+     * returned. On a failure the span is unchanged and the store has logged
+     * the error.
+     *
+     * @param Span   $span
+     * @param string $staging
+     * @return string REPLACED, BUSY, or what failed, such as "EXCHANGE PARTITION failed"
+     */
+    public function replace( array $span, $staging );
+
+    /**
+     * The cube's column names.
+     *
+     * @param string $prefix only those starting with it
+     * @return string[]
+     */
+    public function columns( $prefix = '' );
+
+    /**
+     * Add and drop columns in one change.
+     *
+     * @param array<string, string> $add  column => definition
+     * @param string[]              $drop
+     * @return bool
+     */
+    public function alterColumns( array $add, array $drop );
+}
