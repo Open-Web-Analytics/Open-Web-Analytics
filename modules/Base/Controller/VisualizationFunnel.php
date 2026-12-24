@@ -382,9 +382,11 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
             return null;
         }
 
+        // Written in the dialect of the cube it is read against.
         $predicate = new \OWA\Module\Base\Classes\EventPredicate(
             \OWA\Module\Base\Classes\TrackingEventHelpers::directoryIndexPages(),
-            $this->customColumns() );
+            $this->customColumns(),
+            \OWA\Module\Base\Classes\Cube\Cubes::store( (string) $this->getParam( 'propertyId' ) )->reader()->dialect() );
 
         $compiled = $predicate->compile( $event, \OWA\Module\Base\Classes\FunnelStep::matchOf( $step ),
             \OWA\Module\Base\Classes\FunnelStep::conditionsOf( $step, false ), $alias );
@@ -635,7 +637,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
 
             // COALESCE: CONCAT() of a NULL is NULL, and every session without
             // a visitor id would otherwise be one subject.
-            $subj  = 'CONCAT(COALESCE(' . $e . '.visitor_id, \'\'), \':\', ' . $e . '.session_id)';
+            $subj  = $db->dialect()->concat( [ 'COALESCE(' . $e . '.visitor_id, \'\')', '\':\'', $e . '.session_id' ] );
             $order = $e . '.visitor_id, ' . $e . '.session_id';
 
         } else {
@@ -646,7 +648,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
         }
 
         $tie = 'CASE WHEN ' . $e . '.event_seq IS NULL THEN CAST(' . $e . '.ts AS CHAR)'
-             . ' ELSE CONCAT(' . $e . '.session_id, \':\', ' . $e . '.event_seq) END';
+             . ' ELSE ' . $db->dialect()->concat( [ $e . '.session_id', '\':\'', $e . '.event_seq' ] ) . ' END';
 
         $sql = 'SELECT ' . $subj . ' AS subj, ' . $tie . ' AS ts, ' . $e . '.id AS rid, '
              . implode( ', ', $select )

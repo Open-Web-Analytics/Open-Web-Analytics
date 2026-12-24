@@ -30,6 +30,13 @@ namespace OWA\Module\Base\Classes;
  * `event.CONCAT_WS(...)` -- a call to a function in a schema named event. The
  * emitted SQL therefore carries `%1$s` wherever the alias belongs and the seam
  * substitutes rather than prefixes.
+ *
+ * IN WHICH DIALECT
+ * ----------------
+ * Written in the Db\Dialect given, or the installation's. A dimension is
+ * registered once, at boot, in the installation's; the seam renders it again
+ * from its entry (forEntry()) in the dialect of the connection the query runs
+ * on, which for a cube in another store is that store's.
  */
 class DimensionExpression {
 
@@ -57,9 +64,12 @@ class DimensionExpression {
      *
      * @param string[]        $parts      column names, at least two
      * @param string|string[] $separator  one for every gap, or one per gap
+     * @param \OWA\Core\Db\Dialect|null $dialect  null for the installation's
      * @return string  SQL with %1$s where the table alias belongs
      */
-    public static function sql( array $parts, $separator ) {
+    public static function sql( array $parts, $separator, $dialect = null ) {
+
+        $dialect = $dialect ?: new \OWA\Core\Db\DriverDialect();
 
         $parts = array_values( $parts );
 
@@ -121,11 +131,36 @@ class DimensionExpression {
         for ( $i = 1; $i < count( $parts ); $i++ ) {
 
             $terms[] = sprintf(
-                "CASE WHEN %%1\$s.%1\$s IS NULL OR %%1\$s.%1\$s = '' THEN '' ELSE CONCAT(%2\$s, %%1\$s.%1\$s) END",
-                $parts[ $i ], self::literal( $separator[ $i - 1 ] ) );
+                "CASE WHEN %%1\$s.%1\$s IS NULL OR %%1\$s.%1\$s = '' THEN '' ELSE %2\$s END",
+                $parts[ $i ], $dialect->concat( [ self::literal( $separator[ $i - 1 ] ), '%1$s.' . $parts[ $i ] ] ) );
         }
 
-        return sprintf( "NULLIF(CONCAT(%s), '')", implode( ', ', $terms ) );
+        return sprintf( "NULLIF(%s, '')", $dialect->concat( $terms ) );
+    }
+
+    /**
+     * A registered expression dimension's SQL in $dialect, from the parts,
+     * separator, date part and source column its entry keeps
+     * (Module::registerDimensionsFromConfig()).
+     *
+     * @param array<string, mixed>    $entry   a DimensionRegistry entry
+     * @param \OWA\Core\Db\Dialect $dialect
+     * @return string|null  SQL with %1$s where the table alias belongs; null
+     *                      when the entry does not say how to write it
+     */
+    public static function forEntry( array $entry, $dialect ) {
+
+        if ( isset( $entry['parts'], $entry['separator'] ) ) {
+
+            return self::sql( (array) $entry['parts'], $entry['separator'], $dialect );
+        }
+
+        if ( isset( $entry['datePart'], $entry['sourceColumn'] ) ) {
+
+            return self::datePart( (string) $entry['sourceColumn'], (string) $entry['datePart'], $dialect );
+        }
+
+        return null;
     }
 
     /**
@@ -194,9 +229,10 @@ class DimensionExpression {
      *
      * @param string $column  the yyyymmdd column; hhmm for CLOCK_PARTS
      * @param string $part    a key of PARTS or CLOCK_PARTS
+     * @param \OWA\Core\Db\Dialect|null $dialect  null for the installation's
      * @return string  SQL with %1$s where the table alias belongs
      */
-    public static function datePart( $column, $part ) {
+    public static function datePart( $column, $part, $dialect = null ) {
 
         if ( ! preg_match( self::COLUMN, (string) $column ) ) {
 
@@ -224,12 +260,6 @@ class DimensionExpression {
             return sprintf( $template, '%1$s', $column );
         }
 
-        $calendar = [
-            'dayOfWeek'  => OWA_SQL_DAY_OF_WEEK,
-            'dayOfYear'  => OWA_SQL_DAY_OF_YEAR,
-            'weekOfYear' => OWA_SQL_WEEK_OF_YEAR,
-        ];
-
         /*
          * THE EMITTED SQL IS sprintf'd AGAIN, by the seam, to put the alias in.
          * STR_TO_DATE's format is '%Y%m%d', so handing that straight back would
@@ -243,8 +273,8 @@ class DimensionExpression {
          */
         $marker = "\x00alias\x00";
 
-        $sql = sprintf( $calendar[ $part ],
-            sprintf( OWA_SQL_DATE_FROM_YYYYMMDD, $marker . '.' . $column ) );
+        $dialect = $dialect ?: new \OWA\Core\Db\DriverDialect();
+        $sql     = $dialect->calendarPart( (string) $part, $marker . '.' . $column );
 
         return str_replace( $marker, '%1$s', str_replace( '%', '%%', $sql ) );
     }

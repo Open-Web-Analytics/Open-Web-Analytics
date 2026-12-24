@@ -1865,20 +1865,21 @@ abstract class Module {
             if ( isset( $d['parts'] ) ) {
 
                 $options['parts']      = (array) $d['parts'];
+                $options['separator']  = isset( $d['separator'] ) ? $d['separator'] : ' / ';
                 $options['expression'] = true;
 
+                // In the installation's dialect; a query in another renders it again (DimensionExpression::forEntry()).
                 $column = \OWA\Module\Base\Classes\DimensionExpression::sql(
-                    $options['parts'],
-                    isset( $d['separator'] ) ? $d['separator'] : ' / ' );
+                    $options['parts'], $options['separator'] );
 
             } elseif ( isset( $d['datePart'] ) ) {
 
-                $options['datePart']   = (string) $d['datePart'];
-                $options['expression'] = true;
+                $options['datePart']     = (string) $d['datePart'];
+                $options['sourceColumn'] = isset( $d['column'] ) ? (string) $d['column'] : 'yyyymmdd';
+                $options['expression']   = true;
 
                 $column = \OWA\Module\Base\Classes\DimensionExpression::datePart(
-                    isset( $d['column'] ) ? $d['column'] : 'yyyymmdd',
-                    $options['datePart'] );
+                    $options['sourceColumn'], $options['datePart'] );
 
             } else {
 

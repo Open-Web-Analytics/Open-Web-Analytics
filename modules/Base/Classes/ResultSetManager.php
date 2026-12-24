@@ -1034,6 +1034,20 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
+     * A query object for a sub-query: built here, run inside a query on
+     * reader(), so written in reader()'s dialect.
+     *
+     * @return \OWA\Core\Db
+     */
+    protected function builder() {
+
+        $db = \OWA\Core\CoreAPI::dbFactory();
+        $db->useDialect( $this->reader()->dialect() );
+
+        return $db;
+    }
+
+    /**
      * The Property this query is of: the one set, or else the siteId's.
      *
      * @return string the Property id, or ''
@@ -1737,8 +1751,10 @@ class ResultSetManager extends \OWA\Core\Base {
          * CONCAT(...) into event.CONCAT(...), and MySQL reads that as a call
          * to a function named CONCAT in a schema named event.
          */
+        // In the dialect of the connection the query runs on, when the entry says how to write it.
         $dim['column'] = ! empty( $dim['expression'] )
-            ? sprintf( $dim['column'], $entity->getTableAlias() )
+            ? sprintf( \OWA\Module\Base\Classes\DimensionExpression::forEntry( $dim, $this->reader()->dialect() )
+                ?? $dim['column'], $entity->getTableAlias() )
             : $entity->getTableAlias().'.'.$dim['column'];
 
         return $dim;
@@ -2849,14 +2865,15 @@ class ResultSetManager extends \OWA\Core\Base {
      */
     public function groupKeySql() {
 
-        $parts = [];
+        $dialect = $this->reader()->dialect();
+        $parts   = [];
 
         foreach ( $this->groupColumns() as $column ) {
 
-            $parts[] = sprintf( "COALESCE(CONCAT('v', %s), 'n')", $column );
+            $parts[] = sprintf( "COALESCE(%s, 'n')", $dialect->concat( [ "'v'", $column ] ) );
         }
 
-        return $parts ? sprintf( OWA_SQL_GROUP_KEY, implode( ', ', $parts ) ) : null;
+        return $parts ? $dialect->groupKey( $parts ) : null;
     }
 
     /**
@@ -2920,7 +2937,7 @@ class ResultSetManager extends \OWA\Core\Base {
         }
 
         // The alias written in, not passed: passed, it is escaped, which opens a connection.
-        $inner = \OWA\Core\CoreAPI::dbFactory();
+        $inner = $this->builder();
         $inner->selectColumn( $key . ' AS owa_group_key' );
 
         foreach ( $this->groupColumns() as $column ) {
@@ -3410,7 +3427,7 @@ class ResultSetManager extends \OWA\Core\Base {
 
         if ( $segment ) {
             // use a new data access object
-            $db = \OWA\Core\CoreAPI::dbFactory();
+            $db = $this->builder();
             $db->select( $segment_entity->getTableAlias().'.*' );
             $db->from( $segment_entity->getTableName(), $segment_entity->getTableAlias() );
 
