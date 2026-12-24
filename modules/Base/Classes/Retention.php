@@ -228,7 +228,7 @@ class Retention {
 
         $start = self::cutoff( $months );
         $from  = $start ? max( (int) $start, (int) $first_raw ) : (int) $first_raw;
-        $held  = self::firstDayIn( $table, Cube\Cubes::siteIds( $property_id ) );
+        $held  = Cube\Cubes::store( $property_id )->firstDay( Cube\Cubes::siteIds( $property_id ) );
 
         // An empty cube is the first build's to fill, which reaches back on its own.
         if ( ! $held || $from >= $held ) {
@@ -625,27 +625,6 @@ class Retention {
     public static function months( $value ) {
 
         return is_numeric( $value ) && (int) $value > 0 ? (int) $value : 0;
-    }
-
-    /**
-     * The first day a table holds for these sites, or null.
-     *
-     * @param string   $table
-     * @param string[] $sites
-     * @return int|null
-     */
-    private static function firstDayIn( $table, array $sites ) {
-
-        if ( ! $sites ) {
-
-            return null;
-        }
-
-        $db  = \OWA\Core\CoreAPI::dbSingleton();
-        $row = (array) $db->get_row( sprintf( 'SELECT MIN(yyyymmdd) AS d FROM %s WHERE site_id IN (%s)',
-            $table, implode( ',', array_fill( 0, count( $sites ), '?' ) ) ), array_values( $sites ) );
-
-        return ! empty( $row['d'] ) ? (int) $row['d'] : null;
     }
 
     /**

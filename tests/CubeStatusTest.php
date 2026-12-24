@@ -261,7 +261,7 @@ final class CubeStatusTest extends TestCase
     /** A freshly created cube has its daily front, a year of lead and an empty catch-all. */
     public function testAHealthyCubesPartitionsAreGreen(): void
     {
-        $check = $this->invoke('partitionsCheck', [Cubes::tableFor(self::PROPERTY)]);
+        $check = $this->invoke('partitionsCheck', [(string) self::PROPERTY]);
 
         $this->assertSame(Status::GREEN, $check['level'], $check['detail']);
         $this->assertStringContainsString('catch-all empty', $check['detail']);
@@ -285,11 +285,11 @@ final class CubeStatusTest extends TestCase
         $db->query("INSERT INTO $table SELECT * FROM cube_status_probe");
         $db->query('DROP TEMPORARY TABLE cube_status_probe');
 
-        $facts = Status::partitionFacts($table);
+        $facts = Status::partitionFacts((string) self::PROPERTY);
 
         $this->assertSame(1, $facts['catch_all_rows']);
 
-        $check = $this->invoke('partitionsCheck', [$table]);
+        $check = $this->invoke('partitionsCheck', [(string) self::PROPERTY]);
 
         $this->assertSame(Status::RED, $check['level']);
         $this->assertStringContainsString('catch-all', $check['detail']);

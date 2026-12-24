@@ -158,7 +158,7 @@ final class CustomDimensionBuildTest extends TestCase
         // runtime.
         // Read off the TABLE, not the registry: a registration whose ALTER was
         // refused names a column that is not there, and DROPping it fails.
-        $columns = Dimensions::registeredColumnsOn($this->cube());
+        $columns = Dimensions::registeredColumnsOf(self::PROPERTY);
 
         if (Dimensions::forProperty(self::PROPERTY) || $columns) {
             $db->query(sprintf('DELETE FROM %s WHERE property_id = %d',
@@ -550,7 +550,7 @@ final class CustomDimensionBuildTest extends TestCase
         Dimensions::deregister(self::PROPERTY, 'going');
 
         // Still on the table, no longer in the registry.
-        $this->assertContains('cd_going', Dimensions::registeredColumnsOn($this->cube()));
+        $this->assertContains('cd_going', Dimensions::registeredColumnsOf(self::PROPERTY));
 
         $this->rebuild();
 
@@ -561,7 +561,7 @@ final class CustomDimensionBuildTest extends TestCase
 
         $this->apply();
 
-        $this->assertNotContains('cd_going', Dimensions::registeredColumnsOn($this->cube()));
+        $this->assertNotContains('cd_going', Dimensions::registeredColumnsOf(self::PROPERTY));
     }
 
     /**

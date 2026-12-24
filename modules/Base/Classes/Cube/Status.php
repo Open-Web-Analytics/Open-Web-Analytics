@@ -84,13 +84,12 @@ class Status {
 
         $job   = $job ?? \OWA\Module\Base\Classes\JobStatus::forJob( self::JOB );
         $table = Cubes::tableFor( $property_id );
-        $db    = \OWA\Core\CoreAPI::dbSingleton();
 
         $out = [
             'property_id' => (string) $property_id,
             'name'        => self::propertyName( $property_id ),
             'table'       => $table,
-            'exists'      => $table !== '' && $db->tableExists( $table ),
+            'exists'      => $table !== '' && Cubes::store( $property_id )->exists(),
             'checks'      => [],
             'behind_from' => null,
             'scheduler'   => $job,
@@ -127,7 +126,7 @@ class Status {
         $out['checks'][] = self::builtCheck( $out['behind_from'],
             $scheduler['level'] === self::RED || $last['level'] === self::RED );
 
-        $out['checks'][] = self::partitionsCheck( $table );
+        $out['checks'][] = self::partitionsCheck( $property_id );
         $out['checks'][] = self::dimensionsCheck( $property_id );
 
         $out['level'] = self::worst( $out['checks'] );
@@ -154,8 +153,8 @@ class Status {
             return $out;
         }
 
-        $out['partitions'] = self::partitionFacts( $out['table'] );
-        $out['days']       = self::recentDays( $property_id, $out['table'] );
+        $out['partitions'] = self::partitionFacts( $property_id );
+        $out['days']       = self::recentDays( $property_id );
 
         return $out;
     }
@@ -168,10 +167,9 @@ class Status {
      * the others null.
      *
      * @param  string $property_id
-     * @param  string $table  its cube
      * @return list<DayRow> newest first
      */
-    public static function recentDays( $property_id, $table ) {
+    public static function recentDays( $property_id ) {
 
         $to   = (int) date( 'Ymd' );
         $from = (int) date( 'Ymd', strtotime( '-' . ( self::DAYS - 1 ) . ' days' ) );
@@ -179,10 +177,11 @@ class Status {
         $raw  = self::countsByDay(
             \OWA\Core\CoreAPI::entityFactory( 'base.event_raw' )->getTableName(),
             $from, $to, Cubes::siteIds( $property_id ) );
-        $cube = self::countsByDay( $table, $from, $to, null );
+        $store = Cubes::store( $property_id );
+        $cube  = $store->countsByDay( $from, $to );
 
         $builder = new Builder( $property_id );
-        $spans   = \OWA\Core\CoreAPI::dbSingleton()->getPartitionSpans( $table );
+        $spans   = $store->spans();
         $built   = [];
         $rows    = [];
 
@@ -349,13 +348,13 @@ class Status {
     /**
      * How far the cube's partitions reach, and what is in the catch-all.
      *
-     * @param string $table
+     * @param string $property_id
      * @return PartitionFacts
      */
-    public static function partitionFacts( $table ) {
+    public static function partitionFacts( $property_id ) {
 
-        $db    = \OWA\Core\CoreAPI::dbSingleton();
-        $spans = $db->getPartitionSpans( $table );
+        $store = Cubes::store( $property_id );
+        $spans = $store->spans();
         $today = (int) date( 'Ymd' );
 
         $out = [
@@ -381,18 +380,10 @@ class Status {
             }
         }
 
-        foreach ( $db->listPartitions( $table ) as $p ) {
+        $outside = $store->outsideSpans();
 
-            if ( strtoupper( (string) $p['less_than'] ) === OWA_DTD_PARTITION_MAXVALUE ) {
-
-                $out['catch_all'] = $p['name'];
-
-                $row = $db->get_row( sprintf( 'SELECT COUNT(*) AS n FROM %s PARTITION (%s)',
-                    $table, $p['name'] ) );
-
-                $out['catch_all_rows'] = (int) ( $row['n'] ?? 0 );
-            }
-        }
+        $out['catch_all']      = $outside['name'];
+        $out['catch_all_rows'] = $outside['rows'];
 
         return $out;
     }
@@ -493,12 +484,12 @@ class Status {
     /**
      * Rows in the catch-all, how far the lead reaches, and whether today is a daily partition.
      *
-     * @param  string $table
+     * @param  string $property_id
      * @return Check
      */
-    protected static function partitionsCheck( $table ) {
+    protected static function partitionsCheck( $property_id ) {
 
-        $facts = self::partitionFacts( $table );
+        $facts = self::partitionFacts( $property_id );
 
         if ( $facts['catch_all_rows'] > 0 ) {
 
