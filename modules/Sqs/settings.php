@@ -9,9 +9,9 @@
  * is_active and schema_version are NOT here. Core\Module::settingsRegistry()
  * adds those to every module, from mechanicalSettings().
  *
- * No credentials and no queue name. Credentials come from the AWS SDK's
- * default chain, or OWA_SQS_KEY / OWA_SQS_SECRET / OWA_SQS_TOKEN in
- * owa-config.php, never the database; the queue names are derived, or
+ * No credentials and no queue name. Credentials come from OWA_SQS_KEY /
+ * OWA_SQS_SECRET / OWA_SQS_TOKEN or the shared OWA_AWS_* constants in
+ * owa-config.php, or the AWS SDK's default chain (Core\Aws), never the database; the queue names are derived, or
  * OWA_SQS_QUEUE_URL names the queue (Classes\Sqs::queueName()).
  *
  * OWA_SQS_QUEUE_URL activates the module and makes sqs the tracking intake's
@@ -29,8 +29,8 @@ return [
         /*
          * Read on log.php's path when the intake is sqs, so eager. No
          * default. OWA_SQS_REGION sets it. The region in OWA_SQS_QUEUE_URL
-         * wins over a stored one; with neither, AWS_REGION or
-         * AWS_DEFAULT_REGION in the environment is used
+         * wins over a stored one; with neither, OWA_AWS_REGION, then AWS_REGION
+         * or AWS_DEFAULT_REGION in the environment
          * (Classes\Sqs::region()). The region in an AWS profile is not read.
          */
         'region' => [
