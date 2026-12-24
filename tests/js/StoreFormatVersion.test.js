@@ -1,5 +1,4 @@
 /**
- * @jest-environment jsdom
  * @jest-environment-options {"url": "https://example.com/p"}
  */
 jest.mock('jquery', () => {

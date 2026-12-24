@@ -1,5 +1,4 @@
 /**
- * @jest-environment jsdom
  * @jest-environment-options {"url": "https://example.com/landing?utm_source=newsletter"}
  */
 import { OWA_instance as OWA } from '../../modules/Base/src/common/owa.js';

@@ -1,5 +1,4 @@
 /**
- * @jest-environment jsdom
  * @jest-environment-options {"url": "https://site.example/p"}
  */
 import { OWATracker } from '../../modules/Base/src/tracker/Tracker.js';

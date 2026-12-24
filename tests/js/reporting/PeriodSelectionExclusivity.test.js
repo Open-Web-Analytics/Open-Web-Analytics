@@ -1,5 +1,4 @@
 /**
- * @jest-environment jsdom
  */
 jest.mock('jquery', () => {
     const jq = jest.requireActual('jquery');
