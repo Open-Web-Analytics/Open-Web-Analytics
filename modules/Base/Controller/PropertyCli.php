@@ -270,15 +270,15 @@ class PropertyCli extends \OWA\Core\Controller\Cli {
      */
     protected static function cube( $id ) {
 
-        $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $id );
-        $db    = CoreAPI::dbSingleton();
+        $store = \OWA\Module\Base\Classes\Cube\Cubes::store( $id );
+        $table = $store->table();
 
-        if ( $table === '' || ! $db->tableExists( $table ) ) {
+        if ( ! $store->exists() ) {
 
             return CoreAPI::t( 'none yet' );
         }
 
-        $row = (array) $db->get_row( sprintf( 'SELECT COUNT(*) AS n, MAX(yyyymmdd) AS d FROM %s', $table ) );
+        $row = (array) $store->reader()->get_row( sprintf( 'SELECT COUNT(*) AS n, MAX(yyyymmdd) AS d FROM %s', $table ) );
 
         return sprintf( CoreAPI::t( '%1$s, %2$d rows, newest day %3$s' ), $table, (int) ( $row['n'] ?? 0 ),
             ! empty( $row['d'] ) ? \OWA\Module\Base\Classes\Cube\Status::day( $row['d'] ) : CoreAPI::t( 'none' ) );

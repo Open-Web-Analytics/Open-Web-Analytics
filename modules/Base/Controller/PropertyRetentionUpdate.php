@@ -57,7 +57,7 @@ class PropertyRetentionUpdate extends \OWA\Core\AdminController {
             (array) $this->getParam( 'config' ), (array) $this->getParam( 'override' ) );
 
         $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $propertyId );
-        $owed  = $table && \OWA\Core\CoreAPI::dbSingleton()->tableExists( $table )
+        $owed  = \OWA\Module\Base\Classes\Cube\Cubes::exists( $propertyId )
             ? \OWA\Module\Base\Classes\Retention::backfillFor( $propertyId, $table,
                 \OWA\Module\Base\Classes\Retention::cubeMonths( $propertyId ) )
             : null;

@@ -211,9 +211,10 @@ final class CubeReportingTest extends TestCase
     }
 
     /** A manager set up to read the fixture's day. */
-    private function manager(string $metrics, string $dimensions, string $siteId = self::SITE)
+    /** @param object|'' $db the connection the query runs on; '' for the cube store's */
+    private function manager(string $metrics, string $dimensions, string $siteId = self::SITE, $db = '')
     {
-        $rsm = new \OWA\Module\Base\Classes\ResultSetManager;
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager($db);
 
         $rsm->setMetrics(explode(',', $metrics));
         $rsm->setDimensions(explode(',', $dimensions));
@@ -403,8 +404,7 @@ final class CubeReportingTest extends TestCase
     /** Both of a query's statements run under the report time limit. */
     public function testTheTotalsAndTheRowsAreBothBounded(): void
     {
-        $rsm   = $this->manager('eventCount', 'eventName');
-        $proxy = new class ($rsm->db) {
+        $proxy = new class (\OWA\Core\CoreAPI::dbSingleton()) {
             public $inner;
             public $inLimit = false;
             /** @var list<array{string, bool}> */
@@ -451,8 +451,7 @@ final class CubeReportingTest extends TestCase
             }
         };
 
-        $rsm->db = $proxy;
-        $rs      = $rsm->getResults();
+        $rs = $this->manager('eventCount', 'eventName', self::SITE, $proxy)->getResults();
 
         $this->assertSame(8, (int) $rs->aggregates['eventCount']['value']);
         $this->assertSame([['getOneRow', true], ['getAllRows', true]], $proxy->reads);

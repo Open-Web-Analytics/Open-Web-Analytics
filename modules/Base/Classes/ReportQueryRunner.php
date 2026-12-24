@@ -33,6 +33,9 @@ class ReportQueryRunner {
     /** @var int|null statements the database had refused when this query began */
     private $refused_before = null;
 
+    /** @var \OWA\Core\Db|null the connection the query runs on (ResultSetManager::reader()) */
+    private $reader = null;
+
     /**
      * @param array<string, mixed> $values      the request's values: propertyId, siteId, metrics,
      *                                          dimensions, period, startDate, endDate, startTime,
@@ -176,8 +179,8 @@ class ReportQueryRunner {
      */
     private function wasRefused() {
 
-        return $this->refused_before !== null
-            && \OWA\Core\CoreAPI::dbSingleton()->queryErrorCount() > $this->refused_before;
+        return $this->refused_before !== null && $this->reader
+            && $this->reader->queryErrorCount() > $this->refused_before;
     }
 
     /**
@@ -194,7 +197,9 @@ class ReportQueryRunner {
             return false;
         }
 
-        $this->refused_before = \OWA\Core\CoreAPI::dbSingleton()->queryErrorCount();
+        // The Property's cube store's connection: the one that would refuse a statement.
+        $this->reader         = $rsm->reader();
+        $this->refused_before = $this->reader->queryErrorCount();
 
         return $this->withComparison( $rsm, $rsm->getResults() );
     }

@@ -66,9 +66,9 @@ class CustomDimensions extends \OWA\Core\AdminController {
      */
     public static function cubeState( $property_id ) {
 
-        $table  = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property_id );
-        $exists = $table
-            && \OWA\Core\CoreAPI::dbSingleton()->tableExists( $table );
+        $store  = \OWA\Module\Base\Classes\Cube\Cubes::store( $property_id );
+        $table  = $store->table();
+        $exists = $store->exists();
 
         return [
             'table'    => $table,
