@@ -28,6 +28,14 @@ interface Store {
     const BUSY = 'busy';
 
     /**
+     * The Property whose cube this is. Cubes::store() uses a store only for
+     * the Property it says.
+     *
+     * @return string
+     */
+    public function propertyId();
+
+    /**
      * The cube's name: in messages, and in the FROM of a read run on reader().
      *
      * @return string

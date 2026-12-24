@@ -462,6 +462,9 @@ class Cubes {
         return self::store( $property_id )->create();
     }
 
+    /** @var array<string, true> Property ids a refused store has been logged for, this process */
+    protected static $refused_store = [];
+
     /**
      * Where a Property's cube lives.
      *
@@ -469,14 +472,48 @@ class Cubes {
      * Store for the Property. The filter is given the MysqlStore and the
      * Property id.
      *
+     * ONLY A PROPERTY ID REACHES A FILTER: digits, no leading zero. The id
+     * often comes from a request, and a store may write it into the SQL it
+     * reads with. Anything else gets the MysqlStore, which holds no cube for it.
+     *
+     * ONLY THAT PROPERTY'S STORE IS USED. A read trusts the store's table
+     * entirely, so a store for another Property would show that Property's
+     * data here. One is refused, logged once, and the MysqlStore used instead.
+     *
      * @param int|string $property_id
      * @return Store
      */
     public static function store( $property_id ) {
 
-        $mysql = new MysqlStore( $property_id );
-        $store = \OWA\Core\CoreAPI::filter( 'cube_store', $mysql, (string) $property_id );
+        $id    = (string) $property_id;
+        $mysql = new MysqlStore( $id );
 
-        return $store instanceof Store ? $store : $mysql;
+        if ( ! preg_match( '/^[1-9][0-9]*$/', $id ) ) {
+
+            return $mysql;
+        }
+
+        $store = \OWA\Core\CoreAPI::filter( 'cube_store', $mysql, $id );
+
+        if ( ! $store instanceof Store ) {
+
+            return $mysql;
+        }
+
+        if ( (string) $store->propertyId() !== $id ) {
+
+            if ( ! isset( self::$refused_store[ $id ] ) ) {
+
+                self::$refused_store[ $id ] = true;
+
+                \OWA\Core\CoreAPI::error( sprintf(
+                    'The cube_store filter gave Property %s the store of Property %s. Reading its cube from MySQL instead.',
+                    $id, (string) $store->propertyId() ) );
+            }
+
+            return $mysql;
+        }
+
+        return $store;
     }
 }
