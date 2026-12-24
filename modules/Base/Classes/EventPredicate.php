@@ -84,6 +84,9 @@ class EventPredicate {
     /** @var array<string, string>  custom dimension column => label, applied to the Property */
     private $customColumns;
 
+    /** @var \OWA\Core\Db\Dialect|null  the dialect the compiled SQL is written in; null for the installation's */
+    private $dialect;
+
     /**
      * @param string[]|string|null $indexPages  canonicalise page_path conditions with
      *                                       these directory index file names
@@ -91,11 +94,15 @@ class EventPredicate {
      *                                       them as written
      * @param array<string, string> $customColumns the Property's applied custom dimensions,
      *                                       column => label (customColumnsFor())
+     * @param \OWA\Core\Db\Dialect|null $dialect the dialect of the connection the SQL
+     *                                       runs on: a cube store's reader's for a
+     *                                       read of the cube; null for the installation's
      */
-    public function __construct( $indexPages = null, array $customColumns = [] ) {
+    public function __construct( $indexPages = null, array $customColumns = [], $dialect = null ) {
 
         $this->indexPages    = $indexPages === null ? null : \OWA\Module\Base\Classes\V2Event::indexPageNames( $indexPages );
         $this->customColumns = $customColumns;
+        $this->dialect       = $dialect;
     }
 
     /** @return string  empty when the last compile succeeded */
@@ -299,7 +306,8 @@ class EventPredicate {
 
         self::ensureSqlVocabulary();
 
-        $E = \OWA\Module\Base\Entity\GoalEventDefinition::class;
+        $dialect = $this->dialect ?: new \OWA\Core\Db\DriverDialect();
+        $E       = \OWA\Module\Base\Entity\GoalEventDefinition::class;
 
         // NULL never reaches here: compile() requires the column to be set,
         // as matchesRow() does before it compares.
@@ -328,7 +336,7 @@ class EventPredicate {
                     return [ 'sql' => '( 0 = 1 )', 'params' => [] ];
                 }
 
-                return [ 'sql' => sprintf( OWA_SQL_CONTAINS, '?', $col ),
+                return [ 'sql' => $dialect->contains( '?', $col ),
                               'params' => [ $value ] ];
 
             case constant( $E . '::MATCH_BEGINS' ):
@@ -338,7 +346,7 @@ class EventPredicate {
                     return [ 'sql' => '( 0 = 1 )', 'params' => [] ];
                 }
 
-                return [ 'sql' => sprintf( OWA_SQL_STARTS_WITH, '?', $col ),
+                return [ 'sql' => $dialect->startsWith( '?', $col ),
                               'params' => [ $value ] ];
 
             case constant( $E . '::MATCH_REGEX' ):
@@ -348,7 +356,7 @@ class EventPredicate {
                     return [ 'sql' => '( 0 = 1 )', 'params' => [] ];
                 }
 
-                return [ 'sql' => $col . ' ' . OWA_SQL_REGEXP . ' ?',
+                return [ 'sql' => $dialect->matches( $col, '?' ),
                               'params' => [ $value ] ];
 
             case constant( $E . '::MATCH_GT' ):
@@ -364,6 +372,10 @@ class EventPredicate {
                  * sql_mode governs what may be STORED, so strict mode does not
                  * stop it yielding 0 with a warning. That would make
                  * "value > -1" true of every page on the site.
+                 *
+                 * The point as a bracket expression, not an escaped dot: how a
+                 * backslash in a string literal is read differs between
+                 * databases, and [.] means the same in every regex engine.
                  */
                 if ( ! is_numeric( $value ) ) {
 
@@ -372,8 +384,8 @@ class EventPredicate {
 
                 return [
                     'sql' => sprintf(
-                        '( %s %s \'^[-+]?[0-9]*\\\\.?[0-9]+$\' AND CAST( %s AS DECIMAL(30,10) ) %s ? )',
-                        $col, OWA_SQL_REGEXP, $col,
+                        '( %s AND CAST( %s AS DECIMAL(30,10) ) %s ? )',
+                        $dialect->matches( $col, "'^[-+]?[0-9]*[.]?[0-9]+$'" ), $col,
                         $operator === constant( $E . '::MATCH_GT' ) ? '>' : '<' ),
                     'params' => [ $value ] ];
 

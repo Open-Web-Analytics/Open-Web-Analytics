@@ -85,6 +85,9 @@ class Db extends \OWA\Core\Base {
      */
     public $num_queries = 0;
 
+    /** @var Db\Dialect|null what dialect() answers; null until first asked */
+    private $dialect = null;
+
     /**
      * The driver's raw result: false when a query failed, empty before one ran
      *
@@ -1117,7 +1120,7 @@ class Db extends \OWA\Core\Base {
                         break;
 
                     case '=~':
-                        $constraint .= sprintf("%s %s %s", $v['name'], OWA_SQL_REGEXP, $this->bindValue( $v['value'] ) );
+                        $constraint .= $this->dialect()->matches( $v['name'], $this->bindValue( $v['value'] ) );
                         break;
 
                     /*
@@ -1143,18 +1146,18 @@ class Db extends \OWA\Core\Base {
 
                     case '!~':
                         $constraint .= $this->tolerateNull( $tolerateNull, $v['name'],
-                            sprintf("%s %s %s",$v['name'], OWA_SQL_NOTREGEXP, $this->bindValue( $v['value'] ) ) );
+                            $this->dialect()->notMatches( $v['name'], $this->bindValue( $v['value'] ) ) );
                         break;
 
                     case '=@':
                         // Dialect-owned, like =~ and !~ above: the expression
                         // for "contains" is not the same SQL everywhere.
-                        $constraint .= sprintf( OWA_SQL_CONTAINS, $this->bindValue( $v['value'] ), $v['name'] );
+                        $constraint .= $this->dialect()->contains( $this->bindValue( $v['value'] ), $v['name'] );
                         break;
 
                     case '!@':
                         $constraint .= $this->tolerateNull( $tolerateNull, $v['name'],
-                            sprintf( OWA_SQL_NOT_CONTAINS, $this->bindValue( $v['value'] ), $v['name'] ) );
+                            $this->dialect()->notContains( $this->bindValue( $v['value'] ), $v['name'] ) );
                         break;
 
                     default:
@@ -2770,6 +2773,30 @@ class Db extends \OWA\Core\Base {
     public function rollbackTransaction() {
 
         return $this->query(OWA_SQL_ROLLBACK_TRANSACTION);
+    }
+
+    /**
+     * How this connection spells what SQL does not standardise: the
+     * installation driver's (Db\DriverDialect), unless useDialect() gave
+     * another. The WHERE clauses this object builds are written in it.
+     *
+     * @return Db\Dialect
+     */
+    public function dialect() {
+
+        return $this->dialect ?: ( $this->dialect = new Db\DriverDialect() );
+    }
+
+    /**
+     * Build in another dialect: a query this object only writes, for a
+     * connection elsewhere to run (ResultSetManager::builder()).
+     *
+     * @param Db\Dialect $dialect
+     * @return void
+     */
+    public function useDialect( Db\Dialect $dialect ) {
+
+        $this->dialect = $dialect;
     }
 
     /**

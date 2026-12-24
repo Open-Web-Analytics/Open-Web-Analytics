@@ -268,6 +268,8 @@ if ( ! defined( 'OWA_SQL_NOTREGEXP' ) ) { define('OWA_SQL_NOTREGEXP', 'NOT REGEX
 // A result row's group key: the parts, none NULL, joined by the unit
 // separator, which no stored value holds. ResultSetManager::groupKeySql().
 if ( ! defined( 'OWA_SQL_GROUP_KEY' ) ) { define('OWA_SQL_GROUP_KEY', 'CONCAT_WS(CHAR(31), %s)'); }
+// Terms end to end, NULL when any is NULL (Db\Dialect::concat()).
+if ( ! defined( 'OWA_SQL_CONCAT' ) ) { define('OWA_SQL_CONCAT', 'CONCAT(%s)'); }
 if ( ! defined( 'OWA_SQL_LIKE' ) ) { define('OWA_SQL_LIKE', 'LIKE'); }
 // Substring containment. MySQL spells it LOCATE(needle, haystack); PostgreSQL
 // has POSITION(needle IN haystack) and SQL Server CHARINDEX, so the whole

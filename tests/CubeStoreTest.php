@@ -150,6 +150,41 @@ final class CubeStoreTest extends TestCase
         $this->assertSame($recording->reader, $rsm->reader());
     }
 
+    public function testAQueryIsWrittenInItsStoresDialect(): void
+    {
+        require_once __DIR__ . '/ReadDialectTest.php';
+
+        $reader = \OWA\Core\CoreAPI::dbFactory();
+        $reader->useDialect(new ReadDialectTestFake());
+
+        $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        $recording->reader = $reader;
+        CubeStoreTestPicker::$store = $recording;
+
+        $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
+        $rsm->setSiteId(self::SITE);
+        $rsm->setMetrics(['pageViews']);
+        $rsm->setDimensions(['dayOfWeek', 'pagePathPlusQuery']);
+
+        $entity = $rsm->loadBaseEntity();
+        $alias  = $entity->getTableAlias();
+
+        $this->assertSame("dayOfWeek<$alias.yyyymmdd>", $rsm->lookupDimension('dayOfWeek', $entity)['column']);
+        $this->assertStringStartsWith('NULLIF(concat<', $rsm->lookupDimension('pagePathPlusQuery', $entity)['column']);
+
+        $key = (string) $rsm->groupKeySql();
+
+        $this->assertStringStartsWith("groupKey<COALESCE(concat<'v'|dayOfWeek<$alias.yyyymmdd>>, 'n')|", $key);
+
+        $rsm->addFilter('pagePath', '/a', '=@');
+
+        $inner = (array) $rsm->groupKeysQuery();
+
+        $this->assertStringContainsString('contains<?|', (string) $inner[0]);
+        $this->assertStringNotContainsString('LOCATE', (string) $inner[0]);
+    }
+
     public function testWhetherACubeExistsIsTheStoresAnswer(): void
     {
         $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
