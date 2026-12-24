@@ -1,5 +1,4 @@
 /**
- * @jest-environment jsdom
  * @jest-environment-options {"url": "https://example.com/p", "referrer": "https://referrer.example.net/landing"}
  *
  * Beacon contract test for the two REFERRED new-session pageview shapes — the
