@@ -29,6 +29,9 @@ final class CliArgumentsContractTest extends TestCase
         'jobs-retry'       => ['status', 'limit'],
         'jobs-forget'      => ['status', 'limit'],
         'jobs-prune'       => ['id', 'status', 'limit'],
+        'settings'         => ['setting', 'value'],
+        'settings-unset'   => ['value', 'module'],
+        'settings-set'     => ['module'],
     ];
 
     /** @return array<string, string> command => class, from every shipped module */

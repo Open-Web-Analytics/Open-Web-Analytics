@@ -63,7 +63,11 @@ class SitesEditTagSettings extends \OWA\Core\AdminController {
         }
 
         // Queued: the scheduler republishes the bundle within a minute.
-        \OWA\Module\Base\Classes\TrackerBundle::publishNow( $site_id );
+        foreach ( \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'tracking_tag' ) as $set ) {
+
+            \OWA\Module\Base\Classes\SettingChange::followUp( 'profile', $site_id,
+                (string) ( $set['module'] ?? '' ), (array) ( $set['settings'] ?? [] ) );
+        }
 
         $this->set( 'siteId', $site_id );
         $this->setRedirectAction( 'base.sitesInvocation' );

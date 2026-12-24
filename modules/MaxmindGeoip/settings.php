@@ -62,6 +62,7 @@ return [
         'ws_license_key' => [
             'config_constant' => 'OWA_MAXMIND_WS_LICENSE_KEY',
             'storable'    => true,
+            'credential'  => true,
             'description' => 'The licence key for the MaxMind web service lookup. Also used to download the '
                 . 'database when db_license_key is empty.',
         ],
@@ -80,6 +81,8 @@ return [
             'config_constant' => 'OWA_MAXMIND_LICENSE_KEY',
             'default'     => '',
             'storable'    => true,
+            // Shown on its screen; cmd=settings prints only whether it is set.
+            'credential'  => true,
             'type'        => 'text',
             'label'       => \OWA\Core\CoreAPI::t( 'Licence Key' ),
             'description' =>
