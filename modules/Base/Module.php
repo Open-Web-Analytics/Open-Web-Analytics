@@ -628,15 +628,9 @@ class Module extends \OWA\Core\Module {
         $module = (string) $event->get( 'module' );
         $keys   = (array) $event->get( 'keys' );
 
-        foreach ( \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'tracking_tag' ) as $set ) {
+        if ( \OWA\Module\Base\Classes\SettingChange::touchesTrackingTag( $module, $keys ) ) {
 
-            if ( ( $set['module'] ?? '' ) === $module
-                 && array_intersect( $keys, (array) ( $set['settings'] ?? [] ) ) ) {
-
-                \OWA\Module\Base\Classes\TrackerBundle::scheduleFullPublish();
-
-                break;
-            }
+            \OWA\Module\Base\Classes\TrackerBundle::scheduleFullPublish();
         }
 
         return OWA_EHS_EVENT_HANDLED;

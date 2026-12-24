@@ -568,7 +568,7 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
 
         $c = \OWA\Core\CoreAPI::configSingleton();
 
-        if ( ! method_exists( $c, 'declarationProblems' ) ) {
+        if ( ! method_exists( $c, 'ignoredRows' ) ) {
 
             return [];
         }
@@ -610,12 +610,12 @@ class InstanceInfoCli extends \OWA\Core\Controller\Cli {
           . 'stored values will revert to code defaults. Declare their settings in '
           . 'modules/<Module>/settings.php.' );
 
-        foreach ( (array) $c->declarationProblems() as $problem ) {
+        foreach ( (array) $c->ignoredRows() as $problem ) {
 
-            $rows[] = $this->row( self::WARN, '  stored', $problem,
-                'The row is in the database and the value is not used. Either declare the '
-              . "setting storable, or delete the row -- right now it reads as configured "
-              . 'and is not.' );
+            $rows[] = $this->row( self::WARN, '  stored', $problem['problem'],
+                sprintf( 'The row is in the database and the value is not used. Remove it with '
+                  . 'php cli.php cmd=settings-unset setting=%s.%s, or declare the setting storable.',
+                    $problem['module'], $problem['name'] ) );
         }
 
         foreach ( (array) $c->fieldSetProblems() as $problem ) {

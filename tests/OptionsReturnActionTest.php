@@ -220,15 +220,14 @@ final class OptionsReturnActionTest extends TestCase {
 
         /*
          * DATABASE STATE is the half the registry cannot express yet: code
-         * stores schema_version, a person must not. That is still the denylist.
+         * stores schema_version, a person must not. SettingChange::refusal()
+         * refuses it for every caller.
          */
-        $m = new ReflectionMethod( \OWA\Module\Base\Controller\OptionsUpdate::class, 'isSensitiveSettingKey' );
-
         $state = \OWA\Module\Base\Classes\Settings::databaseStateSettings();
         $state_module = array_key_first( $state );
         $state_key    = array_key_first( $state[ $state_module ] );
 
-        $this->assertTrue( $m->invoke( null, $state_module, $state_key ),
+        $this->assertNotNull( \OWA\Module\Base\Classes\SettingChange::refusal( $state_module, $state_key ),
             sprintf( '%s.%s is database state and must stay off every form',
                 $state_module, $state_key ) );
     }

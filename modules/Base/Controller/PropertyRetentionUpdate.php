@@ -56,16 +56,8 @@ class PropertyRetentionUpdate extends \OWA\Core\AdminController {
         \OWA\Module\Base\Classes\SettingsForm::saveScoped( self::fieldSet(), 'property', $propertyId,
             (array) $this->getParam( 'config' ), (array) $this->getParam( 'override' ) );
 
-        $table = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $propertyId );
-        $owed  = $table && \OWA\Core\CoreAPI::dbSingleton()->tableExists( $table )
-            ? \OWA\Module\Base\Classes\Retention::backfillFor( $propertyId, $table,
-                \OWA\Module\Base\Classes\Retention::cubeMonths( $propertyId ) )
-            : null;
-
-        if ( $owed ) {
-
-            \OWA\Module\Base\Classes\Retention::enqueueBackfills( [ $owed ] );
-        }
+        // A longer window queues the months it now covers.
+        \OWA\Module\Base\Classes\SettingChange::followUp( 'property', $propertyId, 'base', [ 'cube_retention_months' ] );
 
         $this->setRedirectAction( 'base.propertyRetention' );
         $this->setStatusCode( 2500 );
