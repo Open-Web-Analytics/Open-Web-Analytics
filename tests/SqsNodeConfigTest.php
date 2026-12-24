@@ -147,6 +147,23 @@ final class SqsNodeConfigTest extends TestCase
     }
 
     /**
+     * Without its own constants, the module uses the shared ones (Core\Aws).
+     *
+     * @covers-setting OWA_AWS_KEY
+     * @covers-setting OWA_AWS_SECRET
+     * @covers-setting OWA_AWS_REGION
+     */
+    public function testWithoutItsOwnConstantsTheSharedOnesAreUsed(): void
+    {
+        $r = $this->probe('shared');
+
+        $this->assertContains('sqs', $r['active']);
+        $this->assertSame('eu-west-3', $r['region']);
+        $this->assertSame('AKIASHAREDEXAMPLE', $r['key']);
+        $this->assertSame('OWA_AWS_KEY and OWA_AWS_SECRET in owa-config.php', $r['source']);
+    }
+
+    /**
      * @covers-setting OWA_SQS_QUEUE_URL
      */
     public function testWithNoSqsConstantTheBackendIsTheFileQueue(): void

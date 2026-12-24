@@ -22,9 +22,9 @@ namespace OWA\Module\Sqs;
  * by log.php: a collector that finds no queue keeps the beacon in its file
  * queue (async_log_dir), and `php cli.php cmd=drain-tracker-ingest
  * --forward-only`, run from its cron, forwards those once the queue answers.
- * Credentials are never stored: the AWS SDK's default chain, or OWA_SQS_KEY,
- * OWA_SQS_SECRET and, for temporary credentials, OWA_SQS_TOKEN in
- * owa-config.php.
+ * Credentials are never stored: OWA_SQS_KEY, OWA_SQS_SECRET and, for
+ * temporary credentials, OWA_SQS_TOKEN in owa-config.php; else the shared
+ * OWA_AWS_* ones; else the AWS SDK's default chain (Core\Aws).
  *
  * Replaces the RemoteQueue module, which forwarded beacons over HTTP to
  * another install's queue.php.

@@ -12,6 +12,9 @@
  *   collector  the same as url, on OWA_SERVER_ROLE collector
  *   derived    no queue URL: OWA_SQS_REGION and credentials from the
  *              environment, the module switched on by the caller
+ *   shared     no queue URL and no SQS credential or region: the shared
+ *              OWA_AWS_KEY, OWA_AWS_SECRET and OWA_AWS_REGION, the module
+ *              switched on by the caller and no region stored
  *   none       no SQS constant
  */
 
@@ -42,12 +45,20 @@ if ( $mode === 'derived' ) {
     define( 'OWA_SQS_REGION', 'eu-west-2' );
 }
 
+if ( $mode === 'shared' ) {
+    define( 'OWA_AWS_KEY', 'AKIASHAREDEXAMPLE' );
+    define( 'OWA_AWS_SECRET', 'shared-secret' );
+    define( 'OWA_AWS_REGION', 'eu-west-3' );
+}
+
 chdir( dirname( __DIR__, 2 ) );
 require 'owa.php';
 
-new owa( $mode === 'derived'
-    ? [ 'base' => [ 'request_type' => 'tracking' ], 'sqs' => [ 'is_active' => true ] ]
-    : [ 'request_type' => 'tracking' ] );
+new owa( match ( $mode ) {
+    'derived' => [ 'base' => [ 'request_type' => 'tracking' ], 'sqs' => [ 'is_active' => true ] ],
+    'shared'  => [ 'base' => [ 'request_type' => 'tracking' ], 'sqs' => [ 'is_active' => true, 'region' => '' ] ],
+    default   => [ 'request_type' => 'tracking' ],
+} );
 
 $active = \OWA\Core\CoreAPI::getActiveModules();
 $out    = [
@@ -73,6 +84,7 @@ if ( in_array( 'sqs', $active, true ) ) {
         'url'      => $queue->url( false ),
         'dlq_url'  => $queue->deadLetterQueue()->url( false ),
         'token'    => \OWA\Module\Sqs\Classes\Sqs::clientArgs( 'eu-west-2' )['credentials']['token'] ?? null,
+        'key'      => \OWA\Module\Sqs\Classes\Sqs::clientArgs( 'eu-west-2' )['credentials']['key'] ?? null,
         'source'   => \OWA\Module\Sqs\Classes\Sqs::credentialSource(),
     ];
 }

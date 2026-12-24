@@ -8,10 +8,11 @@ namespace OWA\Module\Sqs\Classes;
  * owa-config.php constants, all optional:
  *
  *   OWA_SQS_REGION      the region; else the one in OWA_SQS_QUEUE_URL, else the
- *                       stored region, else AWS_REGION or AWS_DEFAULT_REGION
- *                       in the environment
+ *                       stored region, else Core\Aws::defaultRegion()
  *   OWA_SQS_KEY,
- *   OWA_SQS_SECRET      credentials; else the AWS SDK's default chain
+ *   OWA_SQS_SECRET      credentials for SQS alone; else OWA_AWS_KEY and
+ *                       OWA_AWS_SECRET, else the AWS SDK's default chain
+ *                       (Core\Aws::credentials())
  *   OWA_SQS_TOKEN       the session token that goes with temporary (STS)
  *                       credentials in OWA_SQS_KEY and OWA_SQS_SECRET
  *   OWA_SQS_QUEUE_URL   the main queue's URL; its dead-letter queue is the
@@ -146,7 +147,7 @@ final class Sqs {
         try {
 
             $client  = self::client();
-            $account = $client->getCredentials()->wait()->getAccountId();
+            $account = \OWA\Core\Aws::accountId( $client );
 
         } catch ( \Throwable $t ) {
 
@@ -158,8 +159,9 @@ final class Sqs {
 
     /**
      * OWA_SQS_REGION, else the region in OWA_SQS_QUEUE_URL, else the stored
-     * region, else AWS_REGION or AWS_DEFAULT_REGION in the environment, else
-     * null. The region in an AWS profile (~/.aws/config) is not read.
+     * region, else OWA_AWS_REGION, else AWS_REGION or AWS_DEFAULT_REGION in
+     * the environment (Core\Aws::defaultRegion()), else null. The region in
+     * an AWS profile (~/.aws/config) is not read.
      *
      * @return string|null
      */
@@ -186,7 +188,7 @@ final class Sqs {
             return $region;
         }
 
-        return getenv( 'AWS_REGION' ) ?: ( getenv( 'AWS_DEFAULT_REGION' ) ?: null );
+        return \OWA\Core\Aws::defaultRegion();
     }
 
     /**
@@ -223,39 +225,28 @@ final class Sqs {
      */
     public static function credentialSource() {
 
-        $credentials = self::configCredentials();
-
-        if ( ! $credentials ) {
-
-            return 'the AWS default chain: environment, ~/.aws, then the instance or task role';
-        }
-
-        return isset( $credentials['token'] )
-            ? 'OWA_SQS_KEY, OWA_SQS_SECRET and OWA_SQS_TOKEN in owa-config.php'
-            : 'OWA_SQS_KEY and OWA_SQS_SECRET in owa-config.php';
+        return \OWA\Core\Aws::credentialSource( self::ownConstants() );
     }
 
-    /** @return array{key: string, secret: string, token?: string}|null key, secret and any session token from owa-config.php */
-    private static function configCredentials() {
+    /**
+     * This module's own credential constants, which Core\Aws uses before the
+     * shared OWA_AWS_* ones.
+     *
+     * @return array<string, string> name => value, '' when not set
+     */
+    private static function ownConstants() {
 
-        if ( defined( 'OWA_SQS_KEY' ) && defined( 'OWA_SQS_SECRET' ) && OWA_SQS_KEY && OWA_SQS_SECRET ) {
-
-            $credentials = [ 'key' => (string) OWA_SQS_KEY, 'secret' => (string) OWA_SQS_SECRET ];
-
-            if ( defined( 'OWA_SQS_TOKEN' ) && OWA_SQS_TOKEN ) {
-
-                $credentials['token'] = (string) OWA_SQS_TOKEN;
-            }
-
-            return $credentials;
-        }
-
-        return null;
+        return [
+            'OWA_SQS_KEY'    => defined( 'OWA_SQS_KEY' ) ? (string) OWA_SQS_KEY : '',
+            'OWA_SQS_SECRET' => defined( 'OWA_SQS_SECRET' ) ? (string) OWA_SQS_SECRET : '',
+            'OWA_SQS_TOKEN'  => defined( 'OWA_SQS_TOKEN' ) ? (string) OWA_SQS_TOKEN : '',
+        ];
     }
 
     /**
      * The SDK client's arguments for a region: the credentials from
-     * owa-config.php when set, and the HTTP limits for this request's role.
+     * owa-config.php when set (Core\Aws::clientArgs()), and the HTTP limits
+     * for this request's role.
      *
      * @param  string $region
      * @return array<string, mixed> the SqsClient constructor's arguments
@@ -263,21 +254,13 @@ final class Sqs {
     public static function clientArgs( $region ) {
 
         $logger = self::isLogger();
-        $args   = [
+
+        return \OWA\Core\Aws::clientArgs( [
             'region'  => (string) $region,
             'version' => self::API_VERSION,
             'http'    => $logger ? self::LOGGER_HTTP : self::CLI_HTTP,
             'retries' => $logger ? self::LOGGER_RETRIES : self::CLI_RETRIES,
-        ];
-
-        $credentials = self::configCredentials();
-
-        if ( $credentials ) {
-
-            $args['credentials'] = $credentials;
-        }
-
-        return $args;
+        ], self::ownConstants() );
     }
 
     /**
@@ -288,27 +271,23 @@ final class Sqs {
      */
     public static function client() {
 
-        static $clients = [];
-
         $region = self::region();
 
         if ( ! $region ) {
 
-            throw new \Exception( 'No AWS region: set it on the SQS settings screen, or OWA_SQS_REGION in owa-config.php, or give OWA_SQS_QUEUE_URL its region\'s host.' );
+            throw new \Exception( 'No AWS region: set it on the SQS settings screen, or OWA_SQS_REGION or OWA_AWS_REGION in owa-config.php, or give OWA_SQS_QUEUE_URL its region\'s host.' );
         }
 
         $args = self::clientArgs( $region );
 
-        // A test's mock: a fresh client each time, with dummy credentials so none are looked up.
+        // A test's mock: Core\Aws::client() makes a fresh client for it.
         if ( self::$handler ) {
 
-            $args['handler']       = self::$handler;
-            $args['credentials'] ??= [ 'key' => 'test', 'secret' => 'test' ];
-
-            return new \Aws\Sqs\SqsClient( $args );
+            $args['handler'] = self::$handler;
         }
 
-        return $clients[ $region . '|' . ( self::isLogger() ? 'logger' : 'other' ) ] ??= new \Aws\Sqs\SqsClient( $args );
+        return \OWA\Core\Aws::client( \Aws\Sqs\SqsClient::class, $args,
+            $region . '|' . ( self::isLogger() ? 'logger' : 'other' ) );
     }
 
     /**
