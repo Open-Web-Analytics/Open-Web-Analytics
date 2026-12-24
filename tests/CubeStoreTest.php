@@ -204,6 +204,8 @@ final class CubeStoreTest extends TestCase
             'testAPropertysCubeIsInMysqlByDefault',
             'testAStoreAFilterReturnsIsTheOneUsed',
             'testAFilterReturningSomethingElseLeavesTheCubeInMysql',
+            'testOnlyAPropertyIdIsHandedToAStore',
+            'testAStoreForAnotherPropertyIsRefused',
         ], true);
     }
 
@@ -223,6 +225,33 @@ final class CubeStoreTest extends TestCase
 
         $this->assertSame($recording, Cubes::store(self::PROPERTY));
         $this->assertSame([(string) self::PROPERTY], CubeStoreTestPicker::$asked_for);
+    }
+
+    public function testOnlyAPropertyIdIsHandedToAStore(): void
+    {
+        CubeStoreTestPicker::$store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        foreach (['', '0', '007', 'abc', '1 OR 1=1', '7793000000000001; DROP TABLE x', '-5', '1.5'] as $id) {
+            $store = Cubes::store($id);
+
+            $this->assertInstanceOf(MysqlStore::class, $store, var_export($id, true));
+            $this->assertSame($id, $store->propertyId());
+        }
+
+        $this->assertSame([], CubeStoreTestPicker::$asked_for, 'no filter was asked');
+    }
+
+    public function testAStoreForAnotherPropertyIsRefused(): void
+    {
+        $other = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        $other->property = '7793000000000002';
+        CubeStoreTestPicker::$store = $other;
+
+        $store = Cubes::store(self::PROPERTY);
+
+        $this->assertInstanceOf(MysqlStore::class, $store);
+        $this->assertSame((string) self::PROPERTY, $store->propertyId());
     }
 
     public function testAFilterReturningSomethingElseLeavesTheCubeInMysql(): void
@@ -462,6 +491,10 @@ final class CubeStoreTestRecorder implements Store
     {
     }
 
+    /** @var string|null what propertyId() answers; null passes it on */
+    public ?string $property = null;
+
+    public function propertyId() { return $this->property ?? $this->inner->propertyId(); }
     public function table() { return $this->inner->table(); }
     public function exists() { return $this->exists ?? $this->inner->exists(); }
     public function reader() { return $this->reader ?? $this->inner->reader(); }

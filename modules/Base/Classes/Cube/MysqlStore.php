@@ -31,6 +31,11 @@ class MysqlStore implements Store {
         return \OWA\Core\CoreAPI::dbSingleton();
     }
 
+    public function propertyId() {
+
+        return $this->property_id;
+    }
+
     public function table() {
 
         return $this->table;
