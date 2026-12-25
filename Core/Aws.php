@@ -18,6 +18,13 @@ namespace OWA\Core;
  *   OWA_AWS_SECRET   a long-term key for every module; else the default chain
  *   OWA_AWS_REGION   the region a module uses when it has none of its own
  *
+ * Those and the S3 working area are settings too (Base's aws_region,
+ * aws_s3_bucket, aws_s3_prefix, edited on the AWS page); a constant wins:
+ *
+ *   OWA_AWS_S3_BUCKET  the bucket modules keep working files in
+ *   OWA_AWS_S3_PREFIX  the folder in it OWA writes under, owa/ by default;
+ *                      each module writes in <prefix><module>/
+ *
  * NO SHARED SESSION TOKEN. Temporary credentials expire and nothing here
  * renews them. The default chain holds them instead: an instance or task
  * role or a profile, which the SDK renews, or AWS_SESSION_TOKEN in the
@@ -81,9 +88,9 @@ final class Aws {
     }
 
     /**
-     * The region for a module with none of its own: OWA_AWS_REGION, else
-     * AWS_REGION or AWS_DEFAULT_REGION in the environment. The region in an
-     * AWS profile (~/.aws/config) is not read.
+     * The region for a module with none of its own: OWA_AWS_REGION, else the
+     * one saved on the AWS page, else AWS_REGION or AWS_DEFAULT_REGION in the
+     * environment. The region in an AWS profile (~/.aws/config) is not read.
      *
      * @return string|null
      */
@@ -94,7 +101,70 @@ final class Aws {
             return (string) OWA_AWS_REGION;
         }
 
+        $saved = self::setting( 'aws_region' );
+
+        if ( $saved !== '' ) {
+
+            return $saved;
+        }
+
         return getenv( 'AWS_REGION' ) ?: ( getenv( 'AWS_DEFAULT_REGION' ) ?: null );
+    }
+
+    /**
+     * The bucket modules keep working files in; '' for none.
+     *
+     * @return string
+     */
+    public static function s3Bucket() {
+
+        return self::setting( 'aws_s3_bucket' );
+    }
+
+    /**
+     * The folder in the bucket OWA writes under: no leading slash, and a
+     * trailing one unless it is the bucket's top ('').
+     *
+     * @return string
+     */
+    public static function s3Prefix() {
+
+        $prefix = trim( self::setting( 'aws_s3_prefix' ), '/' );
+
+        return $prefix === '' ? '' : $prefix . '/';
+    }
+
+    /**
+     * Where a module's file goes: <prefix><module>/<name>.
+     *
+     * @param string $module the module's name, such as redshift
+     * @param string $name   the file's path in the module's folder
+     * @return string
+     */
+    public static function s3Key( $module, $name ) {
+
+        return self::s3Prefix() . trim( (string) $module, '/' ) . '/' . ltrim( (string) $name, '/' );
+    }
+
+    /**
+     * An IAM policy granting $actions (such as s3:PutObject) on everything
+     * under the prefix.
+     *
+     * @param list<string> $actions
+     * @return string the policy, as JSON
+     */
+    public static function s3Policy( array $actions ) {
+
+        $policy = [
+            'Version'   => '2012-10-17',
+            'Statement' => [ [
+                'Effect'   => 'Allow',
+                'Action'   => array_values( $actions ),
+                'Resource' => sprintf( 'arn:aws:s3:::%s/%s*', self::s3Bucket() ?: '<bucket>', self::s3Prefix() ),
+            ] ],
+        ];
+
+        return (string) json_encode( $policy, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
     }
 
     /**
@@ -163,6 +233,25 @@ final class Aws {
         }
 
         return $account ? (string) $account : null;
+    }
+
+    /**
+     * A Base AWS setting as text: its constant when defined, else what is
+     * saved, else ''. '' too on a boot that cannot read settings.
+     *
+     * @param string $name
+     * @return string
+     */
+    private static function setting( $name ) {
+
+        try {
+
+            return (string) \OWA\Core\CoreAPI::getSetting( 'base', $name );
+
+        } catch ( \Throwable $t ) {
+
+            return '';
+        }
     }
 
     /**

@@ -54,6 +54,15 @@ return [
             'fieldsets' => [ 'base.updates' ],
         ],
 
+        // What every module that uses AWS shares: the default region and the S3 working area.
+        [
+            'do'        => 'base.optionsAws',
+            'title'     => \OWA\Core\CoreAPI::t( 'AWS' ),
+            'group'     => 'General',
+            'order'     => 8,
+            'fieldsets' => [ 'base.aws' ],
+        ],
+
         [
             'do'    => 'base.optionsModules',
             'title' => \OWA\Core\CoreAPI::t( 'Modules' ),
@@ -125,6 +134,14 @@ return [
             'group'    => 'rest_api',
             'legend'   => \OWA\Core\CoreAPI::t( 'REST API' ),
             'settings' => [ 'app_passwords_enabled', 'app_passwords_require_https' ],
+        ],
+
+        // The group is the wiki's AWS settings table (settings-aws).
+        [
+            'id'       => 'base.aws',
+            'group'    => 'aws',
+            'legend'   => \OWA\Core\CoreAPI::t( 'AWS' ),
+            'settings' => [ 'aws_region', 'aws_s3_bucket', 'aws_s3_prefix' ],
         ],
 
         // The group is the wiki's Automatic Updates settings table (settings-auto_update).

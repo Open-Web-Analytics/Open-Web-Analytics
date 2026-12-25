@@ -38,6 +38,7 @@ return [
     'schedule-status'             => 'base.scheduleStatusCli',
     'instance-info'               => 'base.instanceInfoCli',
     'server-check'                => 'base.serverCheckCli',
+    'aws-check'                   => 'base.awsCheckCli',
     'cube-rebuild'                => 'base.cubeRebuildCli',
     'jobs'                        => 'base.jobsCli',
     'jobs-retry'                  => 'base.jobsRetryCli',

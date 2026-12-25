@@ -29,7 +29,8 @@ return [
         /*
          * Read on log.php's path when the intake is sqs, so eager. No
          * default. OWA_SQS_REGION sets it. The region in OWA_SQS_QUEUE_URL
-         * wins over a stored one; with neither, OWA_AWS_REGION, then AWS_REGION
+         * wins over a stored one; with neither, Base's aws_region (OWA_AWS_REGION
+         * or the AWS page), then AWS_REGION
          * or AWS_DEFAULT_REGION in the environment
          * (Classes\Sqs::region()). The region in an AWS profile is not read.
          */
@@ -41,7 +42,7 @@ return [
             'pattern'     => '/^[a-z]{2}(-gov)?-[a-z]+-\d$/',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'An AWS region looks like us-east-1.' ),
             'label'       => \OWA\Core\CoreAPI::t( 'AWS Region' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The region the tracker-ingest queues live in, such as us-east-1.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The region the tracker-ingest queues live in, such as us-east-1. Empty: the default region on the AWS page.' ),
         ],
 
         /*

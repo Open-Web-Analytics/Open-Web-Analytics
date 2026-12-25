@@ -51,7 +51,7 @@ final class CoreAwsTest extends TestCase
      *
      * @covers-setting OWA_AWS_KEY
      * @covers-setting OWA_AWS_SECRET
-     * @covers-setting OWA_AWS_REGION
+     * @covers-setting base.aws_region
      */
     public function testTheSharedConstantsServeEveryModule(): void
     {
