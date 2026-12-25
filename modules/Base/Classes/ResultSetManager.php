@@ -1829,7 +1829,7 @@ class ResultSetManager extends \OWA\Core\Base {
                         $numerator   = $this->getMetricImplementation( $sort_metric->getNumerator() )->getSelect();
                         $denominator = $this->getMetricImplementation( $sort_metric->getDenominator() )->getSelect();
 
-                        $sort_col = sprintf( 'COALESCE((%s) / NULLIF((%s), 0), 0)',
+                        $sort_col = sprintf( 'COALESCE((%s) * 1.0 / NULLIF((%s), 0), 0)',
                             $numerator[0], $denominator[0] );
 
                         if ( $sort_metric->getPrecision() !== null ) {
