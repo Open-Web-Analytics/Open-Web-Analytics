@@ -22,6 +22,6 @@ final class RedshiftDataApiReadTest extends PostgresReadTest
             throw new \RuntimeException('No Postgres server for the Data API: set OWA_TEST_PGSQL_DSN, with pdo_pgsql loaded.');
         }
 
-        return new DataApiDb(['workgroup' => 'ci', 'database' => 'owa', 'region' => 'us-east-1'], $api);
+        return new DataApiDb(['workgroup' => 'owa-ci', 'database' => 'owa', 'region' => 'us-east-1'], $api);
     }
 }
