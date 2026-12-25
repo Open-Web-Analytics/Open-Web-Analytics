@@ -95,7 +95,7 @@ class RedshiftDialect implements \OWA\Core\Db\Dialect {
     public function calendarPart( $part, $yyyymmdd ) {
 
         $fields = [
-            'dayOfWeek'  => 'CAST(EXTRACT(DOW FROM %s) AS INTEGER) + 1',
+            'dayOfWeek'  => 'CAST(EXTRACT(DOW FROM %s) AS INTEGER)',
             'dayOfYear'  => 'CAST(EXTRACT(DOY FROM %s) AS INTEGER)',
             'weekOfYear' => 'CAST(EXTRACT(WEEK FROM %s) AS INTEGER)',
         ];
