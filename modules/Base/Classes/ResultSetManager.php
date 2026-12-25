@@ -1822,12 +1822,14 @@ class ResultSetManager extends \OWA\Core\Base {
                          * that would order the page rather than the result.
                          *
                          * NULLIF, so a zero denominator is not an error, and
-                         * COALESCE, so it sorts as the 0 the value is.
+                         * COALESCE, so it sorts as the 0 the value is. * 1.0
+                         * because outside MySQL an integer divided by an
+                         * integer is an integer.
                          */
                         $numerator   = $this->getMetricImplementation( $sort_metric->getNumerator() )->getSelect();
                         $denominator = $this->getMetricImplementation( $sort_metric->getDenominator() )->getSelect();
 
-                        $sort_col = sprintf( 'COALESCE((%s) / NULLIF((%s), 0), 0)',
+                        $sort_col = sprintf( 'COALESCE((%s) * 1.0 / NULLIF((%s), 0), 0)',
                             $numerator[0], $denominator[0] );
 
                         if ( $sort_metric->getPrecision() !== null ) {

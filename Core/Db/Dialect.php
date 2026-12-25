@@ -11,9 +11,11 @@ namespace OWA\Core\Db;
  * installation's own connection answers with DriverDialect: the spellings its
  * driver's OWA_SQL_* constants give.
  *
- * Each method takes SQL expressions and returns one. Nothing is escaped or
- * bound here: the caller passes a placeholder, a column or a literal it has
- * already made safe.
+ * Each method but literal() takes SQL expressions and returns one. Nothing
+ * else is escaped or bound here: the caller passes a placeholder, a column or
+ * a literal it has already made safe. At most one argument of a call is a
+ * placeholder, so a dialect may write its arguments in any order without
+ * moving a binding.
  *
  * What SQL does standardise -- COUNT, SUM, COALESCE, CASE, comparisons,
  * arithmetic -- is written where it is used and is not here.
@@ -65,6 +67,25 @@ interface Dialect {
      * @return string
      */
     public function notMatches( $subject, $pattern );
+
+    /**
+     * $value as a string literal.
+     *
+     * For text OWA writes itself, such as a separator in a declared dimension.
+     * A value from a request is bound, never written as a literal.
+     *
+     * @param string $value
+     * @return string SQL
+     */
+    public function literal( $value );
+
+    /**
+     * $expression as text, whatever its type, at any length.
+     *
+     * @param string $expression SQL
+     * @return string
+     */
+    public function text( $expression );
 
     /**
      * The terms joined end to end, NULL when any of them is NULL.

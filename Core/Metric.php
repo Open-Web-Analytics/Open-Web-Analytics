@@ -375,9 +375,12 @@ class Metric extends \OWA\Core\Base {
                      * NULL counts as 0 here, which merges "false" with "not
                      * recorded": the three-valued boolean is a 1.x
                      * problem that v2's schema removes.
+                     *
+                     * = 1, not CASE x WHEN TRUE: the column is an integer, and
+                     * outside MySQL an integer does not compare with a boolean.
                      */
                     $statement = sprintf( OWA_SQL_COALESCE, sprintf(
-                        'sum(CASE %s WHEN TRUE THEN 1 ELSE 0 END)', $this->inputSql( $this->getColumn() ) ), '0' );
+                        'sum(CASE WHEN %s = 1 THEN 1 ELSE 0 END)', $this->inputSql( $this->getColumn() ) ), '0' );
                     break;
 
                 case 'avg_difference':

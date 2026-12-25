@@ -84,8 +84,8 @@ final class EventPredicateTest extends TestCase
             $E::MATCH_CONTAINS => [ 'than', 'LOCATE', '/thanks', '/other' ],
             $E::MATCH_BEGINS   => [ '/th', '/th', '/thanks', '/other' ],
             $E::MATCH_REGEX    => [ '^/th', 'REGEXP ?', '/thanks', '/other' ],
-            $E::MATCH_GT       => [ '5', ') > ?', '6', '4' ],
-            $E::MATCH_LT       => [ '5', ') < ?', '4', '6' ],
+            $E::MATCH_GT       => [ '5', 'END > ?', '6', '4' ],
+            $E::MATCH_LT       => [ '5', 'END < ?', '4', '6' ],
         ];
 
         $this->assertEqualsCanonicalizing( array_keys( GoalEventDefinition::operators() ), array_keys( $cases ),
