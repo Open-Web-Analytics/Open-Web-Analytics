@@ -116,6 +116,7 @@ class RedshiftDialect implements \OWA\Core\Db\Dialect {
      * length is multiplied by four, the most bytes a UTF-8 character takes.
      * CHAR becomes VARCHAR too: Redshift's CHAR holds single-byte characters
      * only. A flag (TINYINT) becomes SMALLINT, Redshift's smallest integer.
+     * A custom dimension's DOUBLE is DOUBLE PRECISION.
      *
      * @param string $mysql_type as an OWA_DTD_* constant spells it, e.g. VARCHAR(255)
      * @return string
@@ -137,6 +138,7 @@ class RedshiftDialect implements \OWA\Core\Db\Dialect {
 
         $types = [
             'BIGINT'     => 'BIGINT',
+            'DOUBLE'     => 'DOUBLE PRECISION',
             'INT'        => 'INTEGER',
             'INTEGER'    => 'INTEGER',
             'SMALLINT'   => 'SMALLINT',

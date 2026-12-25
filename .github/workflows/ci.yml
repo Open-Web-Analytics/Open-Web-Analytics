@@ -335,7 +335,7 @@ jobs:
         run: php tests/e2e/selfhost_harness.php up
 
       - name: Read the cube on both
-        run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/PostgresReadTest.php tests/RedshiftDataApiReadTest.php tests/RedshiftDialectTest.php tests/DataApiDbTest.php
+        run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/PostgresReadTest.php tests/RedshiftDataApiReadTest.php tests/RedshiftStorePostgresTest.php tests/RedshiftStoreTest.php tests/RedshiftDialectTest.php tests/DataApiDbTest.php
 
       - name: Tear down the scratch install
         if: always()

@@ -104,6 +104,11 @@ final class SqlPortabilityLintTest extends TestCase {
             // constant when a second backend exists.
             '/\\bUPDATE\\s+%?\\S+\\s+\\w+\\s+JOIN\\b/i' => 'advanceLastSeen(), one joined update',
         ],
+        // Run on the Redshift connection, not MySQL's: the cube's own table
+        // and columns, from Redshift's catalogue.
+        'modules/Redshift/Classes/RedshiftStore.php' => [
+            'information_schema' => 'the Redshift cube\'s table and columns, read in Redshift',
+        ],
         // Run only by Update066, on an upgrade from 1.x, which is MySQL.
         'modules/Base/Classes/TouchBackfill.php' => [
             '/\\bUPDATE\\s+%?\\S+\\s+\\w+\\s+JOIN\\b/i' => 'the 1.x upgrade\'s backfill',

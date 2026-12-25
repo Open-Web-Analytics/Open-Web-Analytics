@@ -7,8 +7,16 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Psr\Http\Message\RequestInterface;
 
 /**
- * The Redshift Data API's four calls a reader makes, answered by a Postgres
- * server: an SDK handler for DataApiDb in tests/RedshiftDataApiReadTest.php.
+ * The Redshift Data API's calls DataApiDb makes, answered by a Postgres
+ * server: an SDK handler for DataApiDb in tests/RedshiftDataApiReadTest.php
+ * and tests/RedshiftStorePostgresTest.php.
+ *
+ * A batch runs in one Postgres transaction, rolled back at its first failure.
+ * Two pieces of Redshift's SQL are made Postgres's: a CREATE TABLE's
+ * DISTSTYLE and SORTKEY are dropped, and a COPY ... FORMAT AS JSON 'auto'
+ * GZIP reads its file from the S3Memory given (fixtures/DataApiScript.php),
+ * each line loaded with json_populate_record, so a key left out is NULL as
+ * AWS documents for COPY.
  *
  * It holds a request to what the Data API documents: named parameters only,
  * each a non-empty string, at most MAX_SQL_BYTES of SQL; and answers as it
@@ -31,6 +39,9 @@ final class DataApiOnPostgres
 
     /** @var array<string, int> each operation's requests, for a test that wants the count */
     public array $calls = [];
+
+    /** Where COPY reads its files. */
+    public ?S3Memory $s3 = null;
 
     public function __construct(string $dsn, string $user, string $password)
     {
@@ -73,6 +84,9 @@ final class DataApiOnPostgres
             case 'ExecuteStatement':
                 return Create::promiseFor(new Result(['Id' => $this->execute($args)]));
 
+            case 'BatchExecuteStatement':
+                return Create::promiseFor(new Result(['Id' => $this->batch($args)]));
+
             case 'DescribeStatement':
                 $statement = $this->statement($args['Id']);
 
@@ -111,7 +125,7 @@ final class DataApiOnPostgres
         }
 
         try {
-            $statement = $this->pdo->prepare($sql);
+            $statement = $this->pdo->prepare((string) preg_replace('/\) DISTSTYLE AUTO SORTKEY \(\w+\)$/', ')', $sql));
 
             foreach ((array) ($args['Parameters'] ?? []) as $parameter) {
                 if (!is_string($parameter['value']) || $parameter['value'] === '') {
@@ -143,6 +157,58 @@ final class DataApiOnPostgres
         }
 
         return $id;
+    }
+
+    /** @param array<string, mixed> $args */
+    private function batch(array $args): string
+    {
+        $id = bin2hex(random_bytes(16));
+
+        $this->statements[$id] = ['status' => 'FINISHED', 'error' => '', 'columns' => [], 'rows' => [], 'affected' => 0];
+
+        $this->pdo->beginTransaction();
+
+        try {
+            foreach ((array) $args['Sqls'] as $sql) {
+                if (strlen((string) $sql) > self::MAX_SQL_BYTES) {
+                    throw new \RuntimeException('ValidationException: a statement is longer than 200 KB.');
+                }
+
+                $this->run((string) $sql);
+            }
+
+            $this->pdo->commit();
+        } catch (\Throwable $t) {
+            $this->pdo->rollBack();
+
+            $this->statements[$id] = ['status' => 'FAILED', 'error' => $t->getMessage(), 'columns' => [], 'rows' => [], 'affected' => -1];
+        }
+
+        return $id;
+    }
+
+    /** One statement of a batch, Redshift's spellings made Postgres's. */
+    private function run(string $sql): void
+    {
+        $copy = '~^COPY (\w+) \(([\w, ]+)\) FROM \'s3://([^/\']+)/([^\']+)\' IAM_ROLE \'arn:aws:iam::\d{12}:role/[\w+=,.@-]+\' FORMAT AS JSON \'auto\' GZIP$~';
+
+        if (preg_match($copy, $sql, $m)) {
+            $path = $m[3] . '/' . $m[4];
+
+            if (!$this->s3 || !isset($this->s3->objects[$path])) {
+                throw new \RuntimeException("ERROR: S3ServiceException: The specified key does not exist. ($path)");
+            }
+
+            $insert = $this->pdo->prepare(sprintf('INSERT INTO %1$s (%2$s) SELECT %2$s FROM json_populate_record(NULL::%1$s, ?)', $m[1], $m[2]));
+
+            foreach (explode("\n", rtrim((string) gzdecode($this->s3->objects[$path]), "\n")) as $line) {
+                $insert->execute([$line]);
+            }
+
+            return;
+        }
+
+        $this->pdo->exec((string) preg_replace('/\) DISTSTYLE AUTO SORTKEY \(\w+\)$/', ')', $sql));
     }
 
     /** @return array{status: string, error: string, columns: list<array{name: string, type: string}>, rows: list<list<mixed>>, affected: int} */

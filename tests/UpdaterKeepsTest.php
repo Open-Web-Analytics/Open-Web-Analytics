@@ -48,6 +48,7 @@ final class UpdaterKeepsTest extends TestCase
         'modules/Base/Update/Update062.php'                  => ['data'],
         'modules/Base/Update/Update078.php'                  => ['none'],
         'modules/MaxmindGeoip/Controller/GeoipUpdateDbCli.php' => ['data', 'outside'],
+        'modules/Redshift/Classes/RedshiftStore.php'         => ['outside'],
         'updater.php'                                        => ['top', 'data'],
     ];
 
