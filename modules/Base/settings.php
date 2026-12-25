@@ -174,6 +174,53 @@ return [
         'assets_url' => [ 'default' => '', 'description' => 'Where the built static files under public/ are served from, set by OWA_ASSETS_URL: the report screens\' scripts, styles, fonts and images, the tracker and its chunks, and the Profiles\' tracking bundles. Empty is the public URL followed by public/.' ],
         'async_log_dir' => [ 'config_constant' => 'OWA_ASYNC_LOG_DIR', 'default' => '', 'description' => 'The file event queue\'s directory: its batches, archive and dead letters, which only the cron user writes. Empty uses owa-data/queue/. The web server writes beacons to an inbox beside it, owa-data/logs/incoming-tracking-events/ (or incoming-tracking-events/ in this directory when it is set), which the drain copies them out of.' ],
         /*
+         * Shared by every module that uses AWS (Core\Aws); edited on the AWS
+         * page (base.optionsAws). Credentials are never stored: they come from
+         * owa-config.php or the SDK's default chain.
+         *
+         * The region is read on log.php's path when the SQS intake has none
+         * of its own, so eager.
+         */
+        'aws_region' => [
+            'config_constant' => 'OWA_AWS_REGION',
+            'default'  => '',
+            'storable' => true,
+            'autoload' => true,
+            'scopes'   => [ 'install' ],
+            'type'     => 'text',
+            'pattern'  => '/^$|^[a-z]{2}(-gov)?-[a-z]+-\d$/',
+            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Default Region is an AWS region, such as us-east-1.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'Default Region' ),
+            'description' =>
+                \OWA\Core\CoreAPI::t( 'The AWS region a module uses when it has none of its own, such as us-east-1. Empty: AWS_REGION or AWS_DEFAULT_REGION in the environment.' ),
+        ],
+        'aws_s3_bucket' => [
+            'config_constant' => 'OWA_AWS_S3_BUCKET',
+            'default'  => '',
+            'storable' => true,
+            'scopes'   => [ 'install' ],
+            'type'     => 'text',
+            'pattern'  => '/^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/',
+            'pattern_problem' => \OWA\Core\CoreAPI::t( 'S3 Bucket is a bucket name: 3 to 63 lower-case letters, digits, dots and hyphens.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'S3 Bucket' ),
+            'description' =>
+                \OWA\Core\CoreAPI::t( 'The S3 bucket modules keep their working files in, such as the files a Redshift cube store loads. Each file is deleted once it has been used. Empty: none, and a module that would use one does without.' ),
+        ],
+        'aws_s3_prefix' => [
+            'config_constant' => 'OWA_AWS_S3_PREFIX',
+            'default'  => 'owa/',
+            'storable' => true,
+            'scopes'   => [ 'install' ],
+            'type'     => 'text',
+            'pattern'  => '/^$|^[A-Za-z0-9!_.*\'()\/-]{1,200}$/',
+            'pattern_problem' => \OWA\Core\CoreAPI::t( 'S3 Prefix is letters, digits and !_.*\'()/- only, such as owa/.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'S3 Prefix' ),
+            'description' =>
+                \OWA\Core\CoreAPI::t( 'The folder in the bucket OWA writes under, such as owa/. Each module writes in a folder of its own inside it.' ),
+        ],
+        // The last Check access outcome (Classes\AwsStorage::check()), for the AWS page.
+        'aws_s3_check' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        /*
          * edit_reports is authoring a custom report, and edit_own_email is
          * changing the address on your own account, which moves where its
          * password resets go -- unlike your own name, and unlike edit_users,

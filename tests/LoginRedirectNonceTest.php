@@ -28,7 +28,7 @@ final class LoginRedirectNonceTest extends TestCase
      * controller that writes to a report is not a report screen.
      */
     private const WRITE_VERBS =
-        '/(Add|Edit|Save|Delete|Dismiss|Update|Apply|Activate|Deactivate|Install|Mark|Create|Revoke|Flush|Reset)/';
+        '/(Add|Edit|Save|Delete|Dismiss|Update|Apply|Activate|Deactivate|Install|Mark|Create|Revoke|Flush|Reset|Queue)/';
 
     public static function setUpBeforeClass(): void
     {
@@ -119,7 +119,8 @@ final class LoginRedirectNonceTest extends TestCase
      * NotificationReadAjax -- which is what `Mark` covers.
      *
      * `Save`, `Create`, `Revoke`, `Flush` and `Reset` are write verbs in the
-     * same sense as the rest: nothing named with one is read-only.
+     * same sense as the rest: nothing named with one is read-only. `Queue`
+     * writes a job to the job queue, as AwsCheckQueue does.
      */
     public function testOnlyWriteControllersRequireANonce()
     {

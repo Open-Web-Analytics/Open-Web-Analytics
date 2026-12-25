@@ -115,6 +115,7 @@ $_owa_messages = [
     3313 => ['headline' => \OWA\Core\CoreAPI::t( 'Updates are already being applied' ), 'message' => \OWA\Core\CoreAPI::t( 'Another request is applying them. Reload this page in a few minutes.' )],
     3314 => ['headline' => \OWA\Core\CoreAPI::t( 'Queued' ), 'message' => \OWA\Core\CoreAPI::t( 'The scheduler runs it within a minute. Reload this page to see the result.' )],
     3315 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'Nothing was queued: there is no downloaded release newer than the installed one, or the job queue could not be written.' )],
+    3316 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'Nothing was queued: the job queue could not be written.' )],
 
     // Report related
     3600 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'Unknown error.' )],

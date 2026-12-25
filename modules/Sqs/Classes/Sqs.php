@@ -159,7 +159,7 @@ final class Sqs {
 
     /**
      * OWA_SQS_REGION, else the region in OWA_SQS_QUEUE_URL, else the stored
-     * region, else OWA_AWS_REGION, else AWS_REGION or AWS_DEFAULT_REGION in
+     * region, else OWA_AWS_REGION or the AWS page's, else AWS_REGION or AWS_DEFAULT_REGION in
      * the environment (Core\Aws::defaultRegion()), else null. The region in
      * an AWS profile (~/.aws/config) is not read.
      *
@@ -275,7 +275,7 @@ final class Sqs {
 
         if ( ! $region ) {
 
-            throw new \Exception( 'No AWS region: set it on the SQS settings screen, or OWA_SQS_REGION or OWA_AWS_REGION in owa-config.php, or give OWA_SQS_QUEUE_URL its region\'s host.' );
+            throw new \Exception( 'No AWS region: set it on the SQS settings screen or the AWS page, or OWA_SQS_REGION or OWA_AWS_REGION in owa-config.php, or give OWA_SQS_QUEUE_URL its region\'s host.' );
         }
 
         $args = self::clientArgs( $region );

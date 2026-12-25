@@ -114,6 +114,15 @@
         "base.optionsUpdatesUpdate": {
             "class_name": "OWA\\Module\\Base\\Controller\\OptionsUpdatesUpdate"
         },
+        "base.optionsAws": {
+            "class_name": "OWA\\Module\\Base\\Controller\\OptionsAws"
+        },
+        "base.optionsAwsUpdate": {
+            "class_name": "OWA\\Module\\Base\\Controller\\OptionsAwsUpdate"
+        },
+        "base.awsCheckQueue": {
+            "class_name": "OWA\\Module\\Base\\Controller\\AwsCheckQueue"
+        },
         "base.updatesRun": {
             "class_name": "OWA\\Module\\Base\\Controller\\UpdatesRun"
         },
@@ -200,6 +209,9 @@
         },
         "base.serverCheckCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\ServerCheckCli"
+        },
+        "base.awsCheckCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\AwsCheckCli"
         },
         "base.versionInfoCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\VersionInfoCli"
@@ -437,6 +449,7 @@
         "schedule-status": "base.scheduleStatusCli",
         "instance-info": "base.instanceInfoCli",
         "server-check": "base.serverCheckCli",
+        "aws-check": "base.awsCheckCli",
         "cube-rebuild": "base.cubeRebuildCli",
         "jobs": "base.jobsCli",
         "jobs-retry": "base.jobsRetryCli",
@@ -651,6 +664,20 @@
                 "base.updates"
             ],
             "anchortext": "Updates",
+            "priviledge": "admin",
+            "section": "General",
+            "capability": "edit_settings",
+            "owa_titled": true
+        },
+        "base.optionsAws": {
+            "do": "base.optionsAws",
+            "title": "AWS",
+            "group": "General",
+            "order": 8,
+            "fieldsets": [
+                "base.aws"
+            ],
+            "anchortext": "AWS",
             "priviledge": "admin",
             "section": "General",
             "capability": "edit_settings",
@@ -872,6 +899,17 @@
             "settings": [
                 "app_passwords_enabled",
                 "app_passwords_require_https"
+            ],
+            "module": "base"
+        },
+        "base.aws": {
+            "id": "base.aws",
+            "group": "aws",
+            "legend": "AWS",
+            "settings": [
+                "aws_region",
+                "aws_s3_bucket",
+                "aws_s3_prefix"
             ],
             "module": "base"
         },
