@@ -142,6 +142,21 @@ final class RedshiftStorePostgresTest extends TestCase
         $this->assertNull($fresh->firstDay(['site-nobody']));
     }
 
+    public function testPruningLeavesOnlyTheDaysFromTheCutoff(): void
+    {
+        $store = $this->created();
+
+        $this->stage(self::rows(20261223, 1500));
+        $store->replace($this->day(20261223), $this->staging());
+
+        $kept = $this->stage(self::rows(20261224, 1600));
+        $store->replace($this->day(20261224), $this->staging());
+
+        $this->assertSame(3, $store->pruneBefore(20261224));
+        $this->assertSame([], $this->held(20261223));
+        $this->assertSame($kept, $this->held(20261224));
+    }
+
     public function testAFailedLoadLeavesTheSpanAsItWas(): void
     {
         $store  = $this->created();

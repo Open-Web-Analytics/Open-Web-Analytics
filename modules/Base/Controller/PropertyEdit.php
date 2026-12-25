@@ -194,7 +194,9 @@ class PropertyEdit extends \OWA\Core\AdminController {
     }
 
     /**
-     * The fieldsets the Property screen shows below its own fields.
+     * The fieldsets the Property screen shows below its own fields: Base's,
+     * those an active module adds to the `property` group, and the tracking
+     * tag's.
      *
      * @return array<FieldSet>
      */
@@ -205,6 +207,7 @@ class PropertyEdit extends \OWA\Core\AdminController {
                 \OWA\Module\Base\Classes\SettingsForm::registeredFieldSet( 'base.propertyAttribution' ),
                 \OWA\Module\Base\Classes\SettingsForm::registeredFieldSet( 'base.propertyReporting' ),
             ],
+            \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'property' ),
             \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'tracking_tag' ) );
     }
 

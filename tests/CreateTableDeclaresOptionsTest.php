@@ -17,8 +17,9 @@ class CreateTableDeclaresOptionsTest extends TestCase
      * Where a CREATE TABLE literal is not a table being declared.
      * MysqlDialect: OWA_SQL_CREATE_TABLE's last %s is createTable()'s options.
      * Db\Partitions: createUnpartitionedCopy() rewrites a SHOW CREATE TABLE of an existing table.
+     * RedshiftCheck: its scratch table is created in Redshift, which has no such options.
      */
-    const EXEMPT = ['Core/Db/MysqlDialect.php', 'Core/Db/Partitions.php'];
+    const EXEMPT = ['Core/Db/MysqlDialect.php', 'Core/Db/Partitions.php', 'modules/Redshift/Classes/RedshiftCheck.php'];
 
     /** @return array relative path => true, for each file holding a CREATE TABLE literal */
     private function filesCreatingTables(): array

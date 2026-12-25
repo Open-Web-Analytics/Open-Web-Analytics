@@ -149,6 +149,18 @@ interface Store {
     public function replace( array $span, $staging );
 
     /**
+     * Delete every row before $day: the cube's retention window, applied by
+     * the daily partition-rotate.
+     *
+     * Null from a store whose retention partition-rotate applies itself, by
+     * dropping partitions: MysqlStore.
+     *
+     * @param int $day yyyymmdd, the first day kept
+     * @return int|null|false rows deleted; null when partition-rotate applies it; false on a failure, logged
+     */
+    public function pruneBefore( $day );
+
+    /**
      * The cube's column names.
      *
      * @param string $prefix only those starting with it

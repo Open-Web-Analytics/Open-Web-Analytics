@@ -331,6 +331,12 @@ class PartitionRotateCli extends PartitionsCli {
             $this->queueBackfills( $whatif, $dry_run );
         }
 
+        // A cube held elsewhere has no partitions here: its store deletes the days.
+        if ( (string) $this->param( 'table' ) === '' ) {
+
+            $this->pruneOtherStores( $whatif, $raw_months, $dry_run );
+        }
+
         // Skipping every table is not success. Left as 'ok', a scheduled rotate
         // over unpartitioned tables would report a clean history while doing
         // nothing. 'refused' rather than 'failed' so the occurrence is still
@@ -426,6 +432,59 @@ class PartitionRotateCli extends PartitionsCli {
 
         return \OWA\Module\Base\Classes\Retention::cutoff(
             \OWA\Module\Base\Classes\Retention::cubeMonths( $property_id, $raw_months, $cube ) );
+    }
+
+    /**
+     * Apply each cube's retention window to the cubes kept outside this
+     * database (Cube\Store::pruneBefore()). A MySQL cube's partitions were
+     * dropped above.
+     *
+     * @param array<string, int|string> $whatif from whatIf()
+     * @param int  $raw_months the raw window in force for this run
+     * @param bool $dry_run
+     * @return void
+     */
+    protected function pruneOtherStores( array $whatif, $raw_months, $dry_run ) {
+
+        foreach ( \OWA\Module\Base\Classes\Cube\Cubes::propertyIds() as $property_id ) {
+
+            $store = \OWA\Module\Base\Classes\Cube\Cubes::store( $property_id );
+
+            if ( $store instanceof \OWA\Module\Base\Classes\Cube\MysqlStore ) {
+
+                continue;
+            }
+
+            $cube   = array_key_exists( 'cube', $whatif )
+                      && ( ! isset( $whatif['property'] ) || $whatif['property'] === $property_id )
+                ? $whatif['cube'] : null;
+            $cutoff = \OWA\Module\Base\Classes\Retention::cutoff(
+                \OWA\Module\Base\Classes\Retention::cubeMonths( $property_id, $raw_months, $cube ) );
+
+            if ( ! $cutoff || ! $store->exists() ) {
+
+                continue;
+            }
+
+            if ( $dry_run ) {
+
+                $this->write( sprintf( '%s: would delete every day before %d.', $store->table(), $cutoff ) );
+
+                continue;
+            }
+
+            $deleted = $store->pruneBefore( $cutoff );
+
+            if ( $deleted === false ) {
+
+                $this->write( sprintf( '%s: deleting the days before %d failed.', $store->table(), $cutoff ), 'error' );
+
+            } elseif ( $deleted ) {
+
+                $this->write( sprintf( '%s: deleted %d row%s before %d.', $store->table(), $deleted,
+                    \OWA\Core\Lib::plural( (int) $deleted, '', 's' ), $cutoff ), 'notice' );
+            }
+        }
     }
 
     /**

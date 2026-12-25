@@ -212,6 +212,12 @@ class MysqlStore implements Store {
         return 'EXCHANGE PARTITION failed';
     }
 
+    /** partition-rotate drops the partitions before the cutoff itself. */
+    public function pruneBefore( $day ) {
+
+        return null;
+    }
+
     public function columns( $prefix = '' ) {
 
         return $this->db()->listColumns( $this->table, $prefix );

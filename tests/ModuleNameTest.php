@@ -45,7 +45,7 @@ final class ModuleNameTest extends TestCase
 
     public function testEachShippedModuleDeclaresItsName(): void
     {
-        foreach (['Base' => 'base', 'Domstream' => 'domstream', 'MaxmindGeoip' => 'maxmind_geoip', 'Sqs' => 'sqs'] as $dir => $name) {
+        foreach (['Base' => 'base', 'Domstream' => 'domstream', 'MaxmindGeoip' => 'maxmind_geoip', 'Redshift' => 'redshift', 'Sqs' => 'sqs'] as $dir => $name) {
             $class = 'OWA\\Module\\' . $dir . '\\Module';
 
             $this->assertTrue(\OWA\Core\Module::declaresName($class), $class);
@@ -70,7 +70,7 @@ final class ModuleNameTest extends TestCase
         $this->assertContains('Base', $present);
         $this->assertNotContains(basename($this->dir), array_map(static fn ($c) => explode('\\', $c)[2],
             \OWA\Module\Base\Classes\TableInventory::moduleClasses()));
-        $this->assertSame(['base', 'currency_conversion', 'domstream', 'maxmind_geoip', 'sqs'], array_keys(\OWA\Core\VersionInfo::modules()));
+        $this->assertSame(['base', 'currency_conversion', 'domstream', 'maxmind_geoip', 'redshift', 'sqs'], array_keys(\OWA\Core\VersionInfo::modules()));
     }
 
     public function testAskingForItNamesTheClass(): void

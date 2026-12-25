@@ -351,6 +351,29 @@ final class RedshiftStoreTest extends TestCase
         $this->assertSame('DROP TABLE IF EXISTS ' . $this->table() . '_load', end($this->api->sql));
     }
 
+    // ---- retention ----------------------------------------------------------
+
+    public function testPruningDeletesTheDaysBeforeTheCutoffAndForgetsThem(): void
+    {
+        $this->days = [['yyyymmdd' => 20250105, 'built_at' => 1], ['yyyymmdd' => 20261224, 'built_at' => 2]];
+
+        $store = $this->store();
+        $this->assertSame(1, $store->builtAt(['name' => 'p20250101', 'start' => '20250101', 'less_than' => '20250201']));
+
+        $this->assertSame(0, $store->pruneBefore(20260101));
+        $this->assertContains(sprintf('DELETE FROM %s WHERE yyyymmdd < 20260101', $this->table()), $this->api->sql);
+        $this->assertNull($store->builtAt(['name' => 'p20250101', 'start' => '20250101', 'less_than' => '20250201']));
+        $this->assertSame(2, $store->builtAt($this->day()));
+        $this->assertSame('p20261201', $store->spans()[0]['name'], 'the spans start at the first day kept');
+    }
+
+    public function testAFailedPruneIsFalse(): void
+    {
+        $this->failing['DELETE FROM ' . $this->table() . ' WHERE yyyymmdd <'] = 'ERROR: permission denied';
+
+        $this->assertFalse($this->store()->pruneBefore(20260101));
+    }
+
     // ---- shape --------------------------------------------------------------
 
     public function testTheCubeIsCreatedInRedshiftTypesSortedByDay(): void
