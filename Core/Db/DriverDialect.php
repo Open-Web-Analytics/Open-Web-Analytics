@@ -36,6 +36,17 @@ class DriverDialect implements Dialect {
         return sprintf( '%s %s %s', $subject, OWA_SQL_NOTREGEXP, $pattern );
     }
 
+    public function literal( $value ) {
+
+        // Both MySQL and MariaDB read a backslash in a literal as an escape.
+        return "'" . str_replace( [ '\\', "'" ], [ '\\\\', "''" ], (string) $value ) . "'";
+    }
+
+    public function text( $expression ) {
+
+        return sprintf( 'CAST(%s AS CHAR)', $expression );
+    }
+
     public function concat( array $terms ) {
 
         // A third-party driver's dialect may predate the constant; CONCAT() is the common spelling.

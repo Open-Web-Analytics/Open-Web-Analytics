@@ -271,6 +271,74 @@ jobs:
         if: always()
         run: php tests/e2e/selfhost_harness.php down
 
+  postgres:
+    name: Cube reads on Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # A cube in another store is read in that store's SQL. RedshiftDialect's
+    # spellings are also PostgreSQL's, so tests/PostgresReadTest.php reads a
+    # fixture cube from MySQL and from a copy of it on Postgres and requires
+    # the same answers. OWA_TEST_PGSQL_REQUIRED makes a missing server fail
+    # the test rather than skip it. Postgres 15 is the first with REGEXP_INSTR.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: owa
+          POSTGRES_DB: owa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      OWA_E2E_DB_HOST: 127.0.0.1
+      OWA_E2E_DB_PORT: '3306'
+      OWA_E2E_DB_USER: root
+      OWA_E2E_DB_PASSWORD: ''
+      OWA_E2E_DB_NAME: owa_postgres_read
+      OWA_E2E_DB_TYPE: mysql
+      OWA_TEST_PGSQL_DSN: pgsql:host=127.0.0.1;port=5432;dbname=owa
+      OWA_TEST_PGSQL_USER: postgres
+      OWA_TEST_PGSQL_PASSWORD: owa
+      OWA_TEST_PGSQL_REQUIRED: '1'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, json, mysqli, pdo_mysql, pdo_pgsql, gd
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
+
+      - name: Provision a scratch install
+        run: php tests/e2e/selfhost_harness.php up
+
+      - name: Read the cube on both
+        run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/PostgresReadTest.php tests/RedshiftDialectTest.php
+
+      - name: Tear down the scratch install
+        if: always()
+        run: php tests/e2e/selfhost_harness.php down
+
   upgrade:
     name: Schema upgrade cycle (rewind, then upgrade${{ matrix.db_suffix }})
     runs-on: ubuntu-latest

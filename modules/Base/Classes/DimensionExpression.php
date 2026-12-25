@@ -132,7 +132,7 @@ class DimensionExpression {
 
             $terms[] = sprintf(
                 "CASE WHEN %%1\$s.%1\$s IS NULL OR %%1\$s.%1\$s = '' THEN '' ELSE %2\$s END",
-                $parts[ $i ], $dialect->concat( [ self::literal( $separator[ $i - 1 ] ), '%1$s.' . $parts[ $i ] ] ) );
+                $parts[ $i ], $dialect->concat( [ $dialect->literal( $separator[ $i - 1 ] ), '%1$s.' . $parts[ $i ] ] ) );
         }
 
         return sprintf( "NULLIF(%s, '')", $dialect->concat( $terms ) );
@@ -161,23 +161,6 @@ class DimensionExpression {
         }
 
         return null;
-    }
-
-    /**
-     * A separator as a SQL string literal.
-     *
-     * Separators come from a config file rather than from a request, so this is
-     * not the injection boundary -- it is here so that a declaration cannot
-     * produce SQL that fails to parse. Percent signs are refused in sql()
-     * rather than escaped here, for the reason given there.
-     *
-     * @param string $value
-     * @return string
-     */
-    private static function literal( $value ) {
-
-        return "'" . str_replace(
-            [ '\\', "'" ], [ '\\\\', "''" ], (string) $value ) . "'";
     }
 
     /**

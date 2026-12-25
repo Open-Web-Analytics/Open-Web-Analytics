@@ -636,8 +636,10 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
         if ( $scope === 'session' ) {
 
             // COALESCE: CONCAT() of a NULL is NULL, and every session without
-            // a visitor id would otherwise be one subject.
-            $subj  = $db->dialect()->concat( [ 'COALESCE(' . $e . '.visitor_id, \'\')', '\':\'', $e . '.session_id' ] );
+            // a visitor id would otherwise be one subject. As text first: the
+            // id is a number, and '' is not one outside MySQL.
+            $subj  = $db->dialect()->concat( [ 'COALESCE(' . $db->dialect()->text( $e . '.visitor_id' ) . ', \'\')',
+                '\':\'', $e . '.session_id' ] );
             $order = $e . '.visitor_id, ' . $e . '.session_id';
 
         } else {
@@ -647,7 +649,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
                    . $e . '.session_id), ' . $e . '.session_id';
         }
 
-        $tie = 'CASE WHEN ' . $e . '.event_seq IS NULL THEN CAST(' . $e . '.ts AS CHAR)'
+        $tie = 'CASE WHEN ' . $e . '.event_seq IS NULL THEN ' . $db->dialect()->text( $e . '.ts' )
              . ' ELSE ' . $db->dialect()->concat( [ $e . '.session_id', '\':\'', $e . '.event_seq' ] ) . ' END';
 
         $sql = 'SELECT ' . $subj . ' AS subj, ' . $tie . ' AS ts, ' . $e . '.id AS rid, '

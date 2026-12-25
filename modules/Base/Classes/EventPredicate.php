@@ -376,6 +376,10 @@ class EventPredicate {
                  * The point as a bracket expression, not an escaped dot: how a
                  * backslash in a string literal is read differs between
                  * databases, and [.] means the same in every regex engine.
+                 *
+                 * CASE, not AND: SQL does not promise to test AND's left side
+                 * first, and outside MySQL the CAST of a non-number fails the
+                 * query.
                  */
                 if ( ! is_numeric( $value ) ) {
 
@@ -384,7 +388,7 @@ class EventPredicate {
 
                 return [
                     'sql' => sprintf(
-                        '( %s AND CAST( %s AS DECIMAL(30,10) ) %s ? )',
+                        '( CASE WHEN %s THEN CAST( %s AS DECIMAL(30,10) ) END %s ? )',
                         $dialect->matches( $col, "'^[-+]?[0-9]*[.]?[0-9]+$'" ), $col,
                         $operator === constant( $E . '::MATCH_GT' ) ? '>' : '<' ),
                     'params' => [ $value ] ];

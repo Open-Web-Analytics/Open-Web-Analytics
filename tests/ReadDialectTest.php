@@ -139,6 +139,8 @@ final class ReadDialectTestFake implements Dialect
     public function startsWith($prefix, $subject) { return "startsWith<$prefix|$subject>"; }
     public function matches($subject, $pattern) { return "matches<$subject|$pattern>"; }
     public function notMatches($subject, $pattern) { return "notMatches<$subject|$pattern>"; }
+    public function literal($value) { return "'" . str_replace("'", "''", (string) $value) . "'"; }
+    public function text($expression) { return "text<$expression>"; }
     public function concat(array $terms) { return 'concat<' . implode('|', $terms) . '>'; }
     public function groupKey(array $terms) { return 'groupKey<' . implode('|', $terms) . '>'; }
     public function calendarPart($part, $yyyymmdd) { return "$part<$yyyymmdd>"; }
