@@ -278,7 +278,9 @@ jobs:
     # A cube in another store is read in that store's SQL. RedshiftDialect's
     # spellings are also PostgreSQL's, so tests/PostgresReadTest.php reads a
     # fixture cube from MySQL and from a copy of it on Postgres and requires
-    # the same answers. OWA_TEST_PGSQL_REQUIRED makes a missing server fail
+    # the same answers. tests/RedshiftDataApiReadTest.php makes the same reads
+    # through DataApiDb, with a Data API answered by the same server.
+    # OWA_TEST_PGSQL_REQUIRED makes a missing server fail
     # the test rather than skip it. Postgres 15 is the first with REGEXP_INSTR.
     services:
       mysql:
@@ -333,7 +335,7 @@ jobs:
         run: php tests/e2e/selfhost_harness.php up
 
       - name: Read the cube on both
-        run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/PostgresReadTest.php tests/RedshiftDialectTest.php
+        run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/PostgresReadTest.php tests/RedshiftDataApiReadTest.php tests/RedshiftDialectTest.php tests/DataApiDbTest.php
 
       - name: Tear down the scratch install
         if: always()
