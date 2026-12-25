@@ -283,7 +283,8 @@ final class PostgresReadTest extends TestCase
         PostgresReadTestPicker::$store = $postgres ? new PostgresReadTestStore(self::$postgres) : null;
         Cubes::forgetExistence();
 
-        $before = self::$postgres->queryErrorCount();
+        $before  = self::$postgres->queryErrorCount();
+        $queries = self::$postgres->num_queries;
 
         $rsm = new ResultSetManager();
         $rsm->setMetrics($metrics);
@@ -305,6 +306,13 @@ final class PostgresReadTest extends TestCase
         if ($postgres) {
             $this->assertSame($before, self::$postgres->queryErrorCount(),
                 'Postgres refused a query: ' . self::$postgres->lastQueryError());
+        }
+
+        // Each read is answered where it was meant to be, or the two could agree by both being MySQL's.
+        if ($postgres && !$rs->errors) {
+            $this->assertGreaterThan($queries, self::$postgres->num_queries, 'the read ran on Postgres');
+        } else {
+            $this->assertSame($queries, self::$postgres->num_queries, 'the read ran on MySQL');
         }
 
         $rows = array_map([self::class, 'values'], array_values((array) $rs->resultsRows));
