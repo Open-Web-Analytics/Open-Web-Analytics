@@ -213,7 +213,7 @@ final class DataApiDbTest extends TestCase
         $this->assertNull($db->prepare(null));
     }
 
-    public function testItBuildsInRedshiftDialectAndHasNoTransactions(): void
+    public function testItBuildsInRedshiftDialectAndHasNoTransactionAcrossCalls(): void
     {
         $db = $this->db(self::WORKGROUP, []);
 
@@ -221,6 +221,51 @@ final class DataApiDbTest extends TestCase
 
         $this->expectException(\LogicException::class);
         $db->beginTransaction();
+    }
+
+    public function testABatchIsSentAsOneTransactionAndWaitedFor(): void
+    {
+        $db = $this->db(self::WORKGROUP, [$this->executed('b1'), $this->described('STARTED'), $this->described('FINISHED')]);
+
+        $this->assertTrue($db->batch(['DELETE FROM t WHERE d = 1', 'INSERT INTO t SELECT * FROM l']));
+
+        $this->assertSame(['BatchExecuteStatement', [
+            'WorkgroupName' => 'reports',
+            'Database'      => 'owa',
+            'Sqls'          => ['DELETE FROM t WHERE d = 1', 'INSERT INTO t SELECT * FROM l'],
+        ]], $this->sent[0]);
+        $this->assertSame(['DescribeStatement', ['Id' => 'b1']], $this->sent[2]);
+        $this->assertArrayNotHasKey('ExecutionMode', $this->commands[0]->toArray(), 'TRANSACTION is the default');
+    }
+
+    public function testAFailedBatchSaysWhy(): void
+    {
+        $db = $this->db(self::WORKGROUP, [$this->executed('b1'),
+            $this->described('FAILED', false, -1, 'ERROR: Serializable isolation violation on table - 123')]);
+
+        $this->assertFalse($db->batch(['DELETE FROM t', 'INSERT INTO t SELECT * FROM l']));
+        $this->assertSame('ERROR: Serializable isolation violation on table - 123', $db->lastQueryError());
+    }
+
+    public function testABatchWaitsAsLongAsItIsGiven(): void
+    {
+        $db = $this->db(self::WORKGROUP, array_merge([$this->executed('b1')], array_fill(0, 200, $this->described('STARTED'))));
+
+        $this->assertFalse($db->batch(['COPY t FROM x'], 90));
+        $this->assertSame('Cancelled after 90 seconds.', $db->lastQueryError());
+        $this->assertGreaterThan(DataApiDb::DEFAULT_SECONDS, array_sum($db->slept), 'past the connection\'s own limit');
+    }
+
+    public function testABatchOutsideTheDataApisLimitsIsRefusedBeforeItIsSent(): void
+    {
+        $db = $this->db(self::WORKGROUP, []);
+
+        $this->assertFalse($db->batch([]));
+        $this->assertFalse($db->batch(array_fill(0, DataApiDb::MAX_BATCH + 1, 'SELECT 1')));
+        $this->assertStringContainsString('a batch is 1 to 40 statements, not 41', (string) $db->lastQueryError());
+        $this->assertFalse($db->batch(['SELECT 1', 'SELECT ' . str_repeat('1+', DataApiDb::MAX_SQL_BYTES) . '1']));
+        $this->assertStringContainsString('the Data API takes at most', (string) $db->lastQueryError());
+        $this->assertSame([], $this->sent);
     }
 
     // ---- the scripted Data API ----------------------------------------------

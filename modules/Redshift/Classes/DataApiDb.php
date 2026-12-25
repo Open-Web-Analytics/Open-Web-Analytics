@@ -30,8 +30,9 @@ namespace OWA\Module\Redshift\Classes;
  * or the seconds withSelectTimeLimit() gives; past that it is cancelled and
  * the query fails.
  *
- * Each statement runs in its own transaction: there are no multi-statement
- * transactions on this connection.
+ * Each query() runs in its own transaction. batch() runs up to MAX_BATCH
+ * statements as one (BatchExecuteStatement): all of them, or none. There is no
+ * transaction across calls, so beginTransaction() throws.
  *
  * @phpstan-import-type Row from \OWA\Core\Db
  * @phpstan-import-type Bindings from \OWA\Core\Db
@@ -51,6 +52,9 @@ class DataApiDb extends \OWA\Core\Db {
     const FIRST_POLL_SECONDS = 0.05;
 
     const MAX_POLL_SECONDS = 1.0;
+
+    /** BatchExecuteStatement takes at most 40 statements. */
+    const MAX_BATCH = 40;
 
     /**
      * workgroup or cluster, database, and secret_arn, db_user, region when given.
@@ -325,6 +329,84 @@ class DataApiDb extends \OWA\Core\Db {
     }
 
     /**
+     * Run statements as one transaction and wait for it: every statement takes
+     * effect, or none does.
+     *
+     * Values are written into the SQL; nothing is bound. False when the batch
+     * was refused, failed, or ran past $seconds, and then nothing changed.
+     *
+     * @param list<string> $statements 1 to MAX_BATCH, each at most MAX_SQL_BYTES
+     * @param int|null $seconds how long it may run; the connection's limit when null
+     * @return bool
+     */
+    public function batch( array $statements, $seconds = null ) {
+
+        $this->new_result = false;
+        $this->statement  = null;
+        $this->result     = [];
+
+        $statements = array_values( array_map( 'strval', $statements ) );
+        $sql        = implode( ";\n", $statements );
+
+        if ( ! $statements || count( $statements ) > self::MAX_BATCH ) {
+
+            $this->logQueryError( sprintf( 'Refusing to execute: a batch is 1 to %d statements, not %d.',
+                self::MAX_BATCH, count( $statements ) ), $sql );
+
+            return false;
+        }
+
+        foreach ( $statements as $statement ) {
+
+            if ( strlen( $statement ) > self::MAX_SQL_BYTES ) {
+
+                $this->logQueryError( sprintf( 'Refusing to execute: a statement is %d bytes and the Data API takes at most %d.',
+                    strlen( $statement ), self::MAX_SQL_BYTES ), $sql );
+
+                return false;
+            }
+        }
+
+        if ( ! $this->connection_status && ! $this->connect() ) {
+
+            return false;
+        }
+
+        $this->e->debug( sprintf( 'Batch: %s', $sql ) );
+
+        $this->num_queries += count( $statements );
+
+        /** @var \Aws\RedshiftDataAPIService\RedshiftDataAPIServiceClient $client */
+        $client  = $this->connection;
+        $request = $this->location() + [ 'Database' => (string) $this->target['database'], 'Sqls' => $statements ];
+
+        try {
+
+            $id = (string) $client->batchExecuteStatement( $request )['Id'];
+
+            $statement = $this->wait( $client, $id, $seconds === null ? $this->time_limit : max( 1, (int) $seconds ) );
+
+        } catch ( \Throwable $t ) {
+
+            $this->logQueryError( $t->getMessage(), $sql );
+
+            return false;
+        }
+
+        if ( is_string( $statement ) ) {
+
+            $this->logQueryError( $statement, $sql );
+
+            return false;
+        }
+
+        $this->statement     = $statement;
+        $this->statement_sql = '';
+
+        return true;
+    }
+
+    /**
      * Run $fn with each statement given at most $seconds.
      *
      * @param int      $seconds
@@ -348,13 +430,14 @@ class DataApiDb extends \OWA\Core\Db {
     }
 
     /**
-     * There are no multi-statement transactions on this connection.
+     * There is no transaction across calls on this connection: batch() is
+     * the one way to run statements together.
      *
      * @return bool
      */
     public function beginTransaction() {
 
-        throw new \LogicException( 'The Data API runs each statement in its own transaction.' );
+        throw new \LogicException( 'The Data API runs each call in its own transaction: use batch().' );
     }
 
     /**
@@ -362,7 +445,7 @@ class DataApiDb extends \OWA\Core\Db {
      */
     public function endTransaction() {
 
-        throw new \LogicException( 'The Data API runs each statement in its own transaction.' );
+        throw new \LogicException( 'The Data API runs each call in its own transaction: use batch().' );
     }
 
     /**
@@ -370,7 +453,7 @@ class DataApiDb extends \OWA\Core\Db {
      */
     public function rollbackTransaction() {
 
-        throw new \LogicException( 'The Data API runs each statement in its own transaction.' );
+        throw new \LogicException( 'The Data API runs each call in its own transaction: use batch().' );
     }
 
     /**
@@ -468,11 +551,13 @@ class DataApiDb extends \OWA\Core\Db {
      *
      * @param \Aws\RedshiftDataAPIService\RedshiftDataAPIServiceClient $client
      * @param string $id
+     * @param int|float|null $seconds how long to wait; the connection's limit when null
      * @return array{id: string, has_rows: bool, affected: int}|string a message when it did not finish
      */
-    private function wait( $client, $id ) {
+    private function wait( $client, $id, $seconds = null ) {
 
-        $deadline = $this->now() + $this->time_limit;
+        $seconds  = $seconds === null ? $this->time_limit : $seconds;
+        $deadline = $this->now() + $seconds;
         $pause    = self::FIRST_POLL_SECONDS;
 
         while ( true ) {
@@ -507,7 +592,7 @@ class DataApiDb extends \OWA\Core\Db {
                     // It may have finished meanwhile; it is no longer waited for either way.
                 }
 
-                return sprintf( 'Cancelled after %d seconds.', $this->time_limit );
+                return sprintf( 'Cancelled after %d seconds.', $seconds );
             }
 
             $this->sleep( $pause );
