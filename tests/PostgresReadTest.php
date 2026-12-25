@@ -22,6 +22,8 @@ use OWA\Module\Redshift\Classes\RedshiftDialect;
  * RedshiftDialect::columnType(). Each query runs twice through
  * ResultSetManager: once on the MySQL cube, once through a `cube_store` filter
  * whose store reads the Postgres one, and the two answers must be the same.
+ * RedshiftDataApiReadTest runs every test here again with the Postgres reads
+ * made through DataApiDb.
  *
  * Needs both the OWA database and OWA_TEST_PGSQL_DSN (fixtures/PostgresReader.php),
  * and skips without either, unless OWA_TEST_PGSQL_REQUIRED is set, as CI's
@@ -32,12 +34,15 @@ use OWA\Module\Redshift\Classes\RedshiftDialect;
  * does not, so values differing only in case would answer differently here for
  * a reason that is not the dialect's.
  */
-final class PostgresReadTest extends TestCase
+class PostgresReadTest extends TestCase
 {
     const PROPERTY = 7794000000000001;
     const SITE     = 'postgres-read-fixture';
 
     private static ?PostgresReader $postgres = null;
+
+    /** What the reads run on: the Postgres connection, or what readerOn() makes of it. */
+    private static ?\OWA\Core\Db $reader = null;
 
     private static string $skip = '';
 
@@ -58,8 +63,20 @@ final class PostgresReadTest extends TestCase
             return;
         }
 
+        self::$reader = static::readerOn(self::$postgres);
+
         self::dropFixture();
         self::createFixture();
+    }
+
+    /**
+     * The connection the reads run on, given the Postgres one; it in this
+     * class. RedshiftDataApiReadTest gives a DataApiDb whose Data API is
+     * this server.
+     */
+    protected static function readerOn(PostgresReader $postgres): \OWA\Core\Db
+    {
+        return $postgres;
     }
 
     public static function tearDownAfterClass(): void
@@ -71,6 +88,8 @@ final class PostgresReadTest extends TestCase
         }
 
         self::$postgres?->query(sprintf('DROP TABLE IF EXISTS %s', Cubes::tableFor(self::PROPERTY)));
+
+        self::$reader = null;
     }
 
     protected function setUp(): void
@@ -117,7 +136,7 @@ final class PostgresReadTest extends TestCase
         foreach ($cases as $name => $condition) {
             $this->assertSame(
                 $this->truth($this->mysql(), $condition(new DriverDialect())),
-                $this->truth(self::$postgres, $condition(new RedshiftDialect())),
+                $this->truth(self::$reader, $condition(new RedshiftDialect())),
                 $name);
         }
 
@@ -140,7 +159,7 @@ final class PostgresReadTest extends TestCase
         foreach ($values as $name => $expression) {
             $this->assertSame(
                 $this->value($this->mysql(), $expression(new DriverDialect())),
-                $this->value(self::$postgres, $expression(new RedshiftDialect())),
+                $this->value(self::$reader, $expression(new RedshiftDialect())),
                 $name);
         }
     }
@@ -163,13 +182,13 @@ final class PostgresReadTest extends TestCase
         foreach (['dayOfWeek', 'dayOfYear', 'weekOfYear'] as $part) {
             foreach ($days as $day) {
                 $mysql    = $this->value($this->mysql(), (new DriverDialect())->calendarPart($part, (string) $day));
-                $postgres = $this->value(self::$postgres, (new RedshiftDialect())->calendarPart($part, (string) $day));
+                $postgres = $this->value(self::$reader, (new RedshiftDialect())->calendarPart($part, (string) $day));
 
                 $this->assertSame($mysql, $postgres, "$part of $day");
             }
         }
 
-        $this->assertSame('6', $this->value(self::$postgres, (new RedshiftDialect())->calendarPart('dayOfWeek', '20210101')),
+        $this->assertSame('6', $this->value(self::$reader, (new RedshiftDialect())->calendarPart('dayOfWeek', '20210101')),
             'Friday is 6, counting Sunday as 1');
     }
 
@@ -280,11 +299,11 @@ final class PostgresReadTest extends TestCase
     private function read(bool $postgres, array $metrics, array $dimensions, array $filters = [], array $sort = [],
             bool $ordered = false): array
     {
-        PostgresReadTestPicker::$store = $postgres ? new PostgresReadTestStore(self::$postgres) : null;
+        PostgresReadTestPicker::$store = $postgres ? new PostgresReadTestStore(self::$reader) : null;
         Cubes::forgetExistence();
 
-        $before  = self::$postgres->queryErrorCount();
-        $queries = self::$postgres->num_queries;
+        $before  = self::$reader->queryErrorCount();
+        $queries = self::$reader->num_queries;
 
         $rsm = new ResultSetManager();
         $rsm->setMetrics($metrics);
@@ -304,15 +323,15 @@ final class PostgresReadTest extends TestCase
         $rs = $rsm->getResults();
 
         if ($postgres) {
-            $this->assertSame($before, self::$postgres->queryErrorCount(),
-                'Postgres refused a query: ' . self::$postgres->lastQueryError());
+            $this->assertSame($before, self::$reader->queryErrorCount(),
+                'Postgres refused a query: ' . self::$reader->lastQueryError());
         }
 
         // Each read is answered where it was meant to be, or the two could agree by both being MySQL's.
         if ($postgres && !$rs->errors) {
-            $this->assertGreaterThan($queries, self::$postgres->num_queries, 'the read ran on Postgres');
+            $this->assertGreaterThan($queries, self::$reader->num_queries, 'the read ran on Postgres');
         } else {
-            $this->assertSame($queries, self::$postgres->num_queries, 'the read ran on MySQL');
+            $this->assertSame($queries, self::$reader->num_queries, 'the read ran on MySQL');
         }
 
         $rows = array_map([self::class, 'values'], array_values((array) $rs->resultsRows));

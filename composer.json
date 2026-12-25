@@ -71,6 +71,7 @@
             "merge-scripts": true
         },
         "aws/aws-sdk-php": [
+            "RedshiftDataAPIService",
             "Sqs"
         ]
     }
