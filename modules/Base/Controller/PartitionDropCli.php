@@ -20,6 +20,10 @@ namespace OWA\Module\Base\Controller;
  *   cmd=partition-drop older-than=12months only=cubes     every reporting cube only
  *   cmd=partition-drop older-than=12months property=<id>  one Property's cube
  *
+ * A cube kept outside this database, such as in Redshift, has the days before
+ * the cutoff deleted (PartitionsCli::pruneOtherStoresBefore()), unless table=
+ * or only=raw narrows the run.
+ *
  * THE MANUAL PRUNE, not bound by the retention settings (Classes\Retention),
  * which govern the scheduled partition-rotate. Raw and cubes are independent:
  * a cube keeps months dropped from raw, and a rebuild leaves those months as
@@ -43,20 +47,20 @@ class PartitionDropCli extends PartitionsCli {
                 'only' => [
                     'type'        => 'select',
                     'options'     => [ 'raw', 'cubes' ],
-                    'description' => 'Drop from the raw event tables only, or from every reporting cube only.',
+                    'description' => 'Drop from the raw event tables only, or from every reporting cube only, wherever it is kept.',
                 ],
                 'property' => [
                     'type'        => 'property',
-                    'description' => 'Drop only from this Property\'s cube.',
+                    'description' => 'Drop only from this Property\'s cube, in every store it is kept in.',
                 ],
                 'table' => [
                     'type'        => 'string',
                     'value'       => '<name>',
-                    'description' => 'Drop only from this table.',
+                    'description' => 'Drop only from this table in OWA\'s database.',
                 ],
                 '--force' => [
                     'type'        => 'flag',
-                    'description' => 'Proceed when every historical partition of a table would be dropped.',
+                    'description' => 'Proceed when every historical partition of a table, or every day of a cube kept elsewhere, would be dropped.',
                 ],
                 '--dry-run' => [
                     'type'        => 'flag',
@@ -122,6 +126,11 @@ class PartitionDropCli extends PartitionsCli {
             $this->dropOlderThan( $table, $cutoff, $dry_run );
         }
 
+        foreach ( $this->otherStoreProperties() as $property_id ) {
+
+            $touched += $this->pruneOtherStoresBefore( $property_id, (int) $cutoff, $dry_run );
+        }
+
         // Skipping everything is not success -- see partition-rotate.
         if ( ! $touched && ! $unread ) {
 
@@ -142,16 +151,23 @@ class PartitionDropCli extends PartitionsCli {
 
         if ( $property !== '' ) {
 
-            $cube = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property );
+            $cube  = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property );
+            $here  = $cube && in_array( $cube, $tables, true );
+            $other = false;
 
-            if ( ! $cube || ! in_array( $cube, $tables, true ) ) {
+            foreach ( \OWA\Module\Base\Classes\Cube\Cubes::reachableStores( $property ) as $name => $store ) {
+
+                $other = $other || ( $name !== \OWA\Module\Base\Classes\Cube\Cubes::MYSQL && $store->exists() );
+            }
+
+            if ( ! $here && ! $other ) {
 
                 $this->refuse( sprintf( 'Property %s has no reporting cube.', $property ) );
 
                 return false;
             }
 
-            return [ $cube ];
+            return $here ? [ $cube ] : [];
         }
 
         if ( $only === '' ) {
@@ -172,5 +188,23 @@ class PartitionDropCli extends PartitionsCli {
         }
 
         return $keep;
+    }
+
+    /**
+     * The Properties whose cubes outside this database this run reaches:
+     * property=, or every Property unless table= or only=raw narrows it.
+     *
+     * @return list<string>
+     */
+    protected function otherStoreProperties() {
+
+        if ( (string) $this->param( 'table' ) !== '' || (string) $this->param( 'only' ) === 'raw' ) {
+
+            return [];
+        }
+
+        $property = (string) $this->param( 'property' );
+
+        return $property !== '' ? [ $property ] : \OWA\Module\Base\Classes\Cube\Cubes::propertyIds();
     }
 }

@@ -588,7 +588,7 @@ final class CubeStoreTest extends TestCase
         $out    = $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false);
 
         $this->assertSame(['pruneBefore ' . $cutoff], $store->calls);
-        $this->assertStringContainsString(sprintf('%s: deleted 42 rows before %d.', Cubes::tableFor(self::PROPERTY), $cutoff), $out);
+        $this->assertStringContainsString(sprintf('%s in Probe: deleted 42 rows before %d.', Cubes::tableFor(self::PROPERTY), $cutoff), $out);
     }
 
     public function testADryRunSaysWhatItWouldDelete(): void
@@ -601,7 +601,7 @@ final class CubeStoreTest extends TestCase
         $out = $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], true);
 
         $this->assertSame([], $store->calls);
-        $this->assertStringContainsString(sprintf('%s: would delete every day before %d.', Cubes::tableFor(self::PROPERTY),
+        $this->assertStringContainsString(sprintf('%s in Probe: would delete every day before %d.', Cubes::tableFor(self::PROPERTY),
             \OWA\Module\Base\Classes\Retention::cutoff(3)), $out);
     }
 
@@ -619,6 +619,89 @@ final class CubeStoreTest extends TestCase
 
         $this->assertNull((new MysqlStore(self::PROPERTY))->pruneBefore(20200101), 'partition-rotate drops a MySQL cube\'s partitions');
         $this->assertSame('', $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false));
+    }
+
+    /** cmd=partition-drop deletes the days before its cutoff from a cube in another store. */
+    public function testPartitionDropReachesACubeInAnotherStore(): void
+    {
+        $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $store->exists = true;
+        $store->pruned = 7;
+
+        CubeStoreTestPicker::use($store, 'mysql');
+
+        $out = $this->drop([], 20250101);
+
+        $this->assertSame(['pruneBefore 20250101'], $store->calls);
+        $this->assertStringContainsString(Cubes::tableFor(self::PROPERTY) . ' in Probe: deleted 7 rows before 20250101.', $out);
+
+        $store->calls = [];
+        $out = $this->drop([], 29990101);
+
+        $this->assertSame(['pruneBefore ' . date('Ymd')], $store->calls, 'today is kept');
+    }
+
+    public function testPartitionDropNeedsForceToEmptyACubeInAnotherStore(): void
+    {
+        $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $store->exists = true;
+        $store->first  = 20240101;
+
+        CubeStoreTestPicker::use($store, 'mysql');
+
+        $out = $this->drop([], 20250101);
+
+        $this->assertSame([], $store->calls);
+        $this->assertStringContainsString(Cubes::tableFor(self::PROPERTY) . ' in Probe: 20250101 would delete every day it holds. '
+            . 'If that is intended, re-run with --force.', $out);
+
+        $this->drop(['force' => true], 20250101);
+        $this->assertSame(['pruneBefore 20250101'], $store->calls);
+    }
+
+    public function testWhichPropertiesPartitionDropReachesInOtherStores(): void
+    {
+        $class  = new ReflectionClass(\OWA\Module\Base\Controller\PartitionDropCli::class);
+        $method = new ReflectionMethod(\OWA\Module\Base\Controller\PartitionDropCli::class, 'otherStoreProperties');
+
+        $with = function (array $params) use ($class, $method) {
+            $cli = $class->newInstanceWithoutConstructor();
+            $class->getProperty('params')->setValue($cli, $params);
+
+            return $method->invoke($cli);
+        };
+
+        $this->assertSame([], $with(['only' => 'raw']));
+        $this->assertSame([], $with(['table' => 'owa_event_raw']));
+        $this->assertSame(['123'], $with(['property' => '123', 'only' => 'cubes']));
+        $this->assertContains((string) self::PROPERTY, $with([]));
+    }
+
+    /**
+     * PartitionDropCli's step for cubes outside MySQL, for the fixture
+     * Property, and what it wrote.
+     *
+     * @param array<string, mixed> $params
+     */
+    private function drop(array $params, int $cutoff): string
+    {
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionDropCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $class->getProperty('params')->setValue($cli, $params);
+
+        $stream = fopen('php://memory', 'w+');
+        $was    = \OWA\Core\Controller\Cli::$output_stream;
+        \OWA\Core\Controller\Cli::$output_stream = $stream;
+
+        try {
+            (new ReflectionMethod($cli, 'pruneOtherStoresBefore'))->invoke($cli, (string) self::PROPERTY, $cutoff, false);
+        } finally {
+            \OWA\Core\Controller\Cli::$output_stream = $was;
+        }
+
+        rewind($stream);
+
+        return (string) stream_get_contents($stream);
     }
 
     /**
@@ -830,7 +913,10 @@ final class CubeStoreTestRecorder implements Store
     public function coverFrom($day) { return $this->inner->coverFrom($day); }
     public function builtAt(array $span) { return $this->inner->builtAt($span); }
     public function holdsDaysBefore(array $span, $day) { return $this->inner->holdsDaysBefore($span, $day); }
-    public function firstDay(array $sites) { return $this->inner->firstDay($sites); }
+    /** @var int|null what firstDay() answers; null passes it on */
+    public ?int $first = null;
+
+    public function firstDay(array $sites) { return $this->first ?? $this->inner->firstDay($sites); }
     public function countsByDay($from, $to) { return $this->inner->countsByDay($from, $to); }
     public function outsideSpans() { return $this->inner->outsideSpans(); }
     public function columns($prefix = '') { return $this->inner->columns($prefix); }
