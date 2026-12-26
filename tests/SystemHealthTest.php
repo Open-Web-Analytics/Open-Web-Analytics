@@ -392,7 +392,8 @@ final class SystemHealthTest extends TestCase
     /**
      * The installation section: versions, exactly the installer's environment
      * checks, the retired constants still set, and whether admin notices can
-     * be e-mailed.
+     * be e-mailed. Then only what this installation has to report, such as
+     * an unused override or old error logs, which a used one may have.
      */
     public function testTheInstallationIsItsVersionsAndTheInstallersChecks(): void
     {
@@ -401,11 +402,15 @@ final class SystemHealthTest extends TestCase
         $this->assertSame(['OWA', 'Server role', 'PHP', 'Schema', 'Tracker'], array_keys($install['facts']));
         $this->assertSame((string) \OWA\Core\Env::version(), $install['facts']['OWA']);
 
-        $checks = \OWA\Module\Base\Classes\EnvironmentCheck::all((string) \OWA\Core\CoreAPI::getSetting('base', 'config_file'));
-        $this->assertSame(
-            array_merge(array_column($checks, 'name'), array_keys(\OWA\Core\ServerRole::upgradeNotices()), ['Admin notice e-mail']),
-            array_column($install['findings'], 'label'),
+        $checks   = \OWA\Module\Base\Classes\EnvironmentCheck::all((string) \OWA\Core\CoreAPI::getSetting('base', 'config_file'));
+        $expected = array_merge(array_column($checks, 'name'), array_keys(\OWA\Core\ServerRole::upgradeNotices()), ['Admin notice e-mail']);
+
+        $this->assertSame($expected, array_column(array_slice($install['findings'], 0, count($expected)), 'label'),
             'the same checks the installer and cmd=instance-info read, then the retired constants, then notice mail');
+
+        foreach (array_slice($install['findings'], count($expected)) as $finding) {
+            $this->assertNotSame('green', $finding['level'], $finding['label'] . ' is shown only when there is something to report');
+        }
     }
 
     /** OWA_BACKUP_DIR, when set: red inside what the web server serves, whoever can write it. */

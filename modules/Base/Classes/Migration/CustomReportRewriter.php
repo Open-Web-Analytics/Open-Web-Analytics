@@ -100,7 +100,8 @@ class CustomReportRewriter {
             $renamed = self::asNames( $query['dimensions'] ) !== $before;
         }
 
-        if ( isset( $query['sort'] ) && (string) $query['sort'] !== '' ) {
+        // 1.14 stored the sort as one string. A list is a later shape, kept as it is.
+        if ( isset( $query['sort'] ) && is_string( $query['sort'] ) && $query['sort'] !== '' ) {
 
             $descending = substr( (string) $query['sort'], -1 ) === '-';
             $name       = rtrim( (string) $query['sort'], '-' );
