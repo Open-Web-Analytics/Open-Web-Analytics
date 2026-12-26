@@ -41,6 +41,31 @@ $owa_c = (array) $view->cube;
     </table>
 </fieldset>
 
+<?php if ( count( $owa_c['stores'] ?? [] ) > 1 || ( isset( $owa_c['stores'][0] ) && $owa_c['stores'][0]['name'] !== \OWA\Module\Base\Classes\Cube\Cubes::MYSQL ) ): ?>
+
+<fieldset data-ui="cube:stores">
+    <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Stores' ) ); ?></legend>
+
+    <table class="management">
+        <tr>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Status' ) ); ?></th>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Store' ) ); ?></th>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Built through' ) ); ?></th>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Detail' ) ); ?></th>
+        </tr>
+        <?php foreach ( $owa_c['stores'] as $owa_store ): ?>
+        <tr data-ui="cube:store-<?php $view->out( $owa_store['name'] ); ?>">
+            <td><?php echo owa_cube_status_badge( $owa_store['level'] ); /* trusted: escapes its text */ ?></td>
+            <td><?php $view->out( $owa_store['label'] ); ?><?php if ( $owa_store['default'] ): ?> <?php $view->out( \OWA\Core\CoreAPI::t( '(default)' ) ); ?><?php endif; ?></td>
+            <td><?php $view->out( $owa_store['built_through'] ? \OWA\Module\Base\Classes\Cube\Status::day( $owa_store['built_through'] ) : '—' ); ?></td>
+            <td><?php $view->out( $owa_store['detail'] ); ?></td>
+        </tr>
+        <?php endforeach; ?>
+    </table>
+</fieldset>
+
+<?php endif; ?>
+
 <?php if ( $owa_c['exists'] ): ?>
 
 <fieldset>

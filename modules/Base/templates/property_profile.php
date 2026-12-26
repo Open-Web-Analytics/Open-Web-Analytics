@@ -88,6 +88,9 @@
 
             if ( \OWA\Module\Base\Classes\Cube\StoreChoice::shown( $owa_storeId ) ):
                 $owa_mayChange = \OWA\Module\Base\Classes\Cube\StoreChoice::mayChange();
+                // How each store's cube stands, for a Property that exists.
+                $owa_states    = $owa_storeId !== ''
+                    ? array_column( \OWA\Module\Base\Classes\Cube\Status::stores( $owa_storeId ), null, 'name' ) : [];
         ?>
         <fieldset class="options" id="base.propertyStores" data-ui="property:stores">
             <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Report storage' ) );?></legend>
@@ -97,6 +100,7 @@
                     <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Store' ) );?></th>
                     <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Kept here' ) );?></th>
                     <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Default' ) );?></th>
+                    <?php if ( $owa_storeId !== '' ):?><th><?php $view->out( \OWA\Core\CoreAPI::t( 'Status' ) );?></th><?php endif;?>
                 </tr></thead>
                 <tbody>
                 <?php foreach ( \OWA\Module\Base\Classes\Cube\StoreChoice::rows( $owa_storeId ) as $owa_store ):?>
@@ -117,6 +121,9 @@
                     </td>
                     <td><input type="radio" name="cubeDefaultStore" value="<?php $view->out( $owa_store['name'] );?>"
                                aria-labelledby="owa_store_<?php $view->out( $owa_store['name'] );?>"<?php echo $owa_store['default'] ? ' checked' : '';?><?php if ( ! $owa_mayChange ):?> disabled<?php endif;?>></td>
+                    <?php if ( $owa_storeId !== '' ):?>
+                    <td data-ui="property:state"><?php $view->out( isset( $owa_states[ $owa_store['name'] ] ) ? $owa_states[ $owa_store['name'] ]['detail'] : \OWA\Core\CoreAPI::t( 'Not kept here.' ) );?></td>
+                    <?php endif;?>
                 </tr>
                 <?php endforeach;?>
                 </tbody>
