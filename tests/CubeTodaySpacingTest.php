@@ -222,7 +222,8 @@ final class CubeTodaySpacingTest extends TestCase
     {
         \OWA\Core\CoreAPI::settingCacheFlush();
 
-        return \OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
+        // MySQL's, under stores as every store's is.
+        return \OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING)['stores']['mysql'] ?? null;
     }
 
     /** Pretend today's partition was last built at $usec, taking $msec. */
@@ -234,7 +235,7 @@ final class CubeTodaySpacingTest extends TestCase
             Cubes::tableFor(self::PROPERTY), $usec, $this->today()));
 
         \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING,
-            ['partition' => $this->span()['name'], 'built_at' => $usec, 'msec' => $msec]);
+            ['stores' => ['mysql' => ['partition' => $this->span()['name'], 'built_at' => $usec, 'msec' => $msec]]]);
 
         return $usec;
     }
@@ -259,6 +260,8 @@ final class CubeTodaySpacingTest extends TestCase
         $this->assertSame($this->span()['name'], $record['partition']);
         $this->assertSame($this->builtAt(), $record['built_at']);
         $this->assertGreaterThanOrEqual(0, $record['msec']);
+        $this->assertSame(['stores'], array_keys(\OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING)),
+            'nothing at the top level');
         $this->assertLessThanOrEqual(intdiv($after - $before, 1000) + 1, $record['msec']);
 
         $builder = new Builder(self::PROPERTY);
@@ -321,8 +324,34 @@ final class CubeTodaySpacingTest extends TestCase
         $built = $this->builtAt();
 
         \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING,
-            ['partition' => 'p19700101', 'built_at' => $built, 'msec' => 3600000]);
+            ['stores' => ['mysql' => ['partition' => 'p19700101', 'built_at' => $built, 'msec' => 3600000]]]);
 
         $this->assertSame(Builder::dueAt($built, null), (new Builder(self::PROPERTY))->nextBuildDue($this->span()));
+    }
+
+    /**
+     * A record at the row's top level, where MySQL's was kept before every
+     * store had its own, is not MySQL's any more: today waits the floor, and
+     * the next build's record replaces the row.
+     *
+     * @covers-setting base.cube_last_build
+     */
+    public function testARecordKeptTheOldWayIsTheFloorAndIsReplaced(): void
+    {
+        $this->seedRaw();
+        $this->build(['from' => (string) $this->today(), 'to' => (string) $this->today()]);
+
+        $built = $this->builtAt();
+
+        \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING,
+            ['partition' => $this->span()['name'], 'built_at' => $built, 'msec' => 3600000]);
+
+        $this->assertSame(Builder::dueAt($built, null), (new Builder(self::PROPERTY))->nextBuildDue($this->span()));
+
+        $this->build(['from' => (string) $this->today(), 'to' => (string) $this->today()]);
+
+        \OWA\Core\CoreAPI::settingCacheFlush();
+
+        $this->assertSame(['stores'], array_keys(\OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING)));
     }
 }

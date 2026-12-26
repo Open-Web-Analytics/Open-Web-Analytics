@@ -36,7 +36,7 @@ class PartitionDropCli extends PartitionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Drops partitions holding only data older than a cutoff. A partition that straddles the cutoff is kept, and the command reports the date before which data no longer exists. Not bound by the retention settings.',
+            'description' => 'Drops partitions holding only data older than a cutoff. A partition that straddles the cutoff is kept: for the event tables the command reports the date before which data no longer exists, and for a reporting cube how many rows it deleted. Not bound by the retention settings.',
             'arguments'   => [
                 'older-than' => [
                     'type'        => 'date',
@@ -123,7 +123,15 @@ class PartitionDropCli extends PartitionsCli {
 
             $touched++;
 
-            $this->dropOlderThan( $table, $cutoff, $dry_run );
+            // A cube is pruned as every store is (Store::pruneBefore()); raw by its partitions.
+            if ( \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table ) !== '' ) {
+
+                $this->pruneMysqlCube( $table, $cutoff, $dry_run );
+
+            } else {
+
+                $this->dropOlderThan( $table, $cutoff, $dry_run );
+            }
         }
 
         foreach ( $this->otherStoreProperties() as $property_id ) {

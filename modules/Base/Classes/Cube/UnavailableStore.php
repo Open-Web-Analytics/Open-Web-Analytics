@@ -124,6 +124,6 @@ class UnavailableStore implements Store {
 
     public function pruneBefore( $day ) {
 
-        return null;
+        return 0;
     }
 }

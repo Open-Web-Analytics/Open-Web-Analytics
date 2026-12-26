@@ -395,7 +395,7 @@ final class CubeStoreTest extends TestCase
 
         $last = \OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
 
-        $this->assertSame($span['name'], $last['partition'], 'MySQL\'s record');
+        $this->assertSame($span['name'], $last['stores']['mysql']['partition'], 'MySQL\'s record');
         $this->assertSame($span['name'], $last['stores']['probe']['partition'], 'the other store\'s');
 
         \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
@@ -631,8 +631,9 @@ final class CubeStoreTest extends TestCase
 
         CubeStoreTestPicker::reset();
 
-        $this->assertNull((new MysqlStore(self::PROPERTY))->pruneBefore(20200101), 'partition-rotate drops a MySQL cube\'s partitions');
-        $this->assertSame('', $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false));
+        $this->assertSame(0, (new MysqlStore(self::PROPERTY))->pruneBefore(20200101), 'no partition holds only days before 2020');
+        $this->assertSame('', $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false),
+            'a MySQL cube is pruned with its table\'s partition upkeep, not with the other stores');
     }
 
     /** cmd=partition-drop deletes the days before its cutoff from a cube in another store. */

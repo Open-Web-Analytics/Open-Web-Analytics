@@ -376,6 +376,45 @@ final class CubeBatchLoadTest extends TestCase
             \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
         }
     }
+
+    /**
+     * RETENTION REACHES MYSQL AS EVERY STORE: Store::pruneBefore() drops the
+     * partitions that hold only days before the cutoff, and keeps the one
+     * holding the cutoff whole. Last, since it drops the oldest month.
+     */
+    public function testPruningDropsThePartitionsWhollyBeforeTheCutoff(): void
+    {
+        $store  = new MysqlStore(self::PROPERTY);
+        $cutoff = Batches::dayAfter(self::$d1);
+        $before = $this->builtAtByDay();
+
+        $this->assertArrayHasKey(self::$older, $before);
+
+        // Through partition-drop, as the daily rotate does: a dry run first.
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionDropCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $class->getProperty('params')->setValue($cli, []);
+        $prune = new ReflectionMethod($cli, 'pruneMysqlCube');
+
+        $said = $this->outputDuring(fn () => $prune->invoke($cli, $this->cube(), (string) $cutoff, true));
+
+        $this->assertStringContainsString(sprintf('%s: would delete every day before %d.', $this->cube(), $cutoff), $said);
+        $this->assertSame($before, $this->builtAtByDay(), 'a dry run deletes nothing');
+
+        $deleted = null;
+        $said    = $this->outputDuring(function () use ($prune, $cli, $cutoff, &$deleted) {
+            $deleted = $prune->invoke($cli, $this->cube(), (string) $cutoff, false);
+        });
+
+        $after = $this->builtAtByDay();
+
+        $this->assertSame(1, $deleted, 'the older month\'s one row');
+        $this->assertStringContainsString(sprintf('%s: deleted 1 row before %d.', $this->cube(), $cutoff), $said);
+        $this->assertArrayNotHasKey(self::$older, $after, 'a month wholly before the cutoff is dropped');
+        $this->assertArrayHasKey(self::$d1, $after, 'the month holding the cutoff is kept whole, so its days before it stay');
+        $this->assertArrayHasKey(self::$d3, $after);
+        $this->assertSame(0, $store->pruneBefore($cutoff), 'nothing more to drop');
+    }
 }
 
 /** Counts its exchanges. */
