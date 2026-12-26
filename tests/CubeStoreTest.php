@@ -380,7 +380,7 @@ final class CubeStoreTest extends TestCase
 
         $this->assertContains('replace ' . $span['name'] . ' ' . Cubes::tableFor(self::PROPERTY) . '_rebuild', $probe->calls);
         $this->assertStringContainsString(Cubes::tableFor(self::PROPERTY) . ' in Probe: ', $out, 'the second store is named');
-        $this->assertStringContainsString('2 partitions across 1 cube rebuilt.', $out);
+        $this->assertStringContainsString('2 batches across 1 cube rebuilt.', $out);
 
         $last = \OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
 
@@ -760,7 +760,7 @@ final class CubeStoreTest extends TestCase
     {
         $builder = new Builder(self::PROPERTY);
 
-        return $builder->rebuild($builder->partitions($day, $day)[0]);
+        return $builder->rebuild($builder->batches($day, $day)[0]);
     }
 
     /** @return array{name: string, start: string, less_than: string} */
@@ -944,6 +944,13 @@ final class CubeStoreTestRecorder implements Store
         $this->calls[] = 'replace ' . $span['name'] . ' ' . $staging;
 
         return $this->answer ?? $this->inner->replace($span, $staging);
+    }
+
+    public function finish()
+    {
+        $this->calls[] = 'finish';
+
+        return $this->inner->finish();
     }
 }
 

@@ -606,7 +606,7 @@ foreach ( \OWA\Module\Base\Classes\Cube\Cubes::allTables() as $table ) {
     }
 
     $builder = new \OWA\Module\Base\Classes\Cube\Builder( $property_id );
-    $spans   = $builder->partitions( (int) date( 'Ymd' ), (int) date( 'Ymd' ) );
+    $spans   = $builder->batches( (int) date( 'Ymd' ), (int) date( 'Ymd' ) );
     $result  = $spans ? $builder->rebuild( $spans[0] ) : [ 'ok' => false, 'error' => 'no partition for today' ];
 
     if ( empty( $result['ok'] ) ) {

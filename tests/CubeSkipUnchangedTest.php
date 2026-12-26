@@ -122,7 +122,7 @@ final class CubeSkipUnchangedTest extends TestCase
 
     private function span(): array
     {
-        return (new Builder(self::PROPERTY))->partitions($this->today(), $this->today())[0];
+        return (new Builder(self::PROPERTY))->batches($this->today(), $this->today())[0];
     }
 
     private function session(): int
@@ -279,7 +279,7 @@ final class CubeSkipUnchangedTest extends TestCase
         $yesterday = date('Ymd', strtotime('-1 day'));
         $log       = $this->outputDuring(fn () => $this->build(['from' => $yesterday, 'to' => $yesterday]));
 
-        $this->assertStringContainsString('0 partitions across 1 cube rebuilt. Skipped: 1 with no data.', $log);
+        $this->assertStringContainsString('0 batches across 1 cube rebuilt. Skipped: 3 with no data.', $log);
         $this->assertStringNotContainsString('unchanged since their last build', $log);
     }
 

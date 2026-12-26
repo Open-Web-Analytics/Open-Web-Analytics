@@ -280,7 +280,7 @@ final class CubeWindowSpanSessionsTest extends TestCase
 
         $day     = (int) date('Ymd', strtotime('-3 days'));
         $builder = new Builder(self::PROPERTY);
-        $span    = $builder->partitions($day, $day)[0];
+        $span    = $builder->batches($day, $day)[0];
 
         $start = (int) $span['start'];
         $end   = (int) $span['less_than'];

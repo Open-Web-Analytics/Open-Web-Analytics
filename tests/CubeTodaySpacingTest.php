@@ -177,7 +177,7 @@ final class CubeTodaySpacingTest extends TestCase
 
     private function span(): array
     {
-        return (new Builder(self::PROPERTY))->partitions($this->today(), $this->today())[0];
+        return (new Builder(self::PROPERTY))->batches($this->today(), $this->today())[0];
     }
 
     /** One page view today, written the way ingest writes it: it arrives now. */

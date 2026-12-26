@@ -2,7 +2,7 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Rebuild the reporting cubes from owa_event_raw, a partition at a time.
+ * Rebuild the reporting cubes from owa_event_raw, a batch of days at a time.
  *
  *   cmd=cube-rebuild                     yesterday and today
  *   cmd=cube-rebuild from=20260901       that date through to today
@@ -20,33 +20,32 @@ namespace OWA\Module\Base\Controller;
  * a Property that has never collected anything, and creating it on the first
  * event would put that CREATE TABLE inside a beacon request.
  *
- * The cost of a cube that has stopped collecting is one empty partition per
- * run, and it is not optional: skipping it would leave rows in a partition that
- * raw no longer has.
+ * The cost of a cube that has stopped collecting is one empty batch per run,
+ * and it is not optional: skipping it would leave rows in the cube that raw no
+ * longer has.
  *
- * Convergent: a partition rebuilt twice comes out the same, so a missed run
- * costs freshness and nothing else.
+ * Convergent: a batch rebuilt twice comes out the same, so a missed run costs
+ * freshness and nothing else.
  *
- * THE DATES SELECT PARTITIONS, NOT DAYS. A build rebuilds a whole partition,
- * because the swap is the unit of work -- so `from=20260915 to=20260915` against
- * monthly partitioning rebuilds every row of September, and `days=3` usually
- * resolves to the one current partition rather than to three days of work. The
- * command prints what each date range resolved to for exactly that reason.
+ * THE BUILD WORKS IN BATCHES OF DAYS (Cube\Batches): a day at a time where the
+ * routine run works, a month at a time further back, cut to the dates named.
+ * How a store lays out its rows is the store's affair (Store::replace()): a
+ * MySQL cube exchanges a partition once every batch inside it is built.
  *
- * It is also why partition granularity and the run interval are one decision
- * rather than two: at a quarter-hourly cadence on a monthly partition,
- * the last run of the month rewrites a month.
+ * NAMED DATES ARE WIDENED BY A DAY EACH SIDE (resolveRange()). A build reads a
+ * day either side of its batch for the sessions that cross midnight, so a
+ * correction to one day can change its neighbours' exits and session totals.
  *
  * REGISTERED AS `rebuild-cube`, every five minutes at a spread offset
  * (Cron::minutelySpreadFor()). The default range is yesterday and today, and a
- * routine run skips the partitions that have not changed, so most runs cost a
- * scan per partition and no swap. Today's partition changes on every run, so
+ * routine run skips the days that have not changed, so most runs cost a scan
+ * per day and no swap. Today changes on every run, so
  * a routine run rebuilds it only once it is due: ten times its last build's
  * duration after that build began, and at least five minutes
  * (Builder::nextBuildDue()).
  *
  * TWO CADENCES ARE POSSIBLE, one job each, because they answer
- * different questions. A frequent run over the current partition sets how stale
+ * different questions. A frequent run over today sets how stale
  * a report can be; an infrequent run over the trailing window is where a late
  * first_visit or a session that closed after the last rebuild is picked up. An
  * installation that wants them states them in owa-config.php:
@@ -70,7 +69,7 @@ namespace OWA\Module\Base\Controller;
  * against each other by it. They are serialised here instead, by a lock keyed on
  * the cube itself (JobLease 'cube-build:<table>'): the staging and computed
  * tables are named after the target, so two builds of one cube would fight over
- * them, and the two cadences overlap on today's partition by construction.
+ * them, and the two cadences overlap on today by construction.
  * Keying it on the cube makes it per Property, so two Properties still build at
  * the same time -- and a Property whose cube is locked is skipped rather than
  * failing the run, since the build in progress produces what this one would.
@@ -88,11 +87,11 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
     public static function usage() {
 
         return [
-            'description' => 'Rebuilds the reporting cubes from the raw event table, one partition at a time. With no property=, covers every existing cube and every Property with raw events in the range, creating a cube on a Property\'s first data. Dates select partitions, so a range is widened to the whole partitions it touches.',
+            'description' => 'Rebuilds the reporting cubes from the raw event table, in batches of days. With no property=, covers every existing cube and every Property with raw events in the range, creating a cube on a Property\'s first data. Named dates are widened by a day on each side, for the sessions that cross midnight.',
             'arguments'   => [
                 'from' => [
                     'type'        => 'date',
-                    'description' => 'First date to rebuild. With no to=, the range runs through today. With no dates at all, the range is yesterday and today, and a cube that is behind is caught up from its oldest unsettled partition.',
+                    'description' => 'First date to rebuild. With no to=, the range runs through today. With no dates at all, the range is yesterday and today, and a cube that is behind is caught up from its oldest unsettled day.',
                 ],
                 'to' => [
                     'type'        => 'date',
@@ -110,11 +109,11 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 ],
                 '--dry-run' => [
                     'type'        => 'flag',
-                    'description' => 'Print each partition\'s build statement, and change nothing. Says whether a missing cube would be created.',
+                    'description' => 'Print each batch\'s build statement, and change nothing. Says whether a missing cube would be created.',
                 ],
                 '--steps' => [
                     'type'        => 'flag',
-                    'description' => 'After each partition, print the time and row count of every build step.',
+                    'description' => 'After each batch, print the time and row count of every build step.',
                 ],
             ],
         ];
@@ -123,8 +122,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
     /**
      * How long the per-cube build lock outlives proof of life.
      *
-     * Sized for ONE partition, not a whole run, because the run refreshes after
-     * each. A million-row partition takes minutes; thirty is generous against
+     * Sized for ONE batch, not a whole run, because the run refreshes after
+     * each. A million-row batch takes minutes; thirty is generous against
      * that and short enough that a crashed build does not
      * block the next one for a working day.
      */
@@ -132,15 +131,15 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
     /**
      * The scheduler's and the job queue's lease: two of the five-minute
-     * cadence, refreshed after each partition. A run outliving it is not
+     * cadence, refreshed after each batch. A run outliving it is not
      * duplicated, because a second run skips a cube whose BUILD_LEASE is held.
      */
     const JOB_LEASE = 600;
 
     /**
-     * Why a partition was not built, each counted on its own, so the summary
+     * Why a batch was not built, each counted on its own, so the summary
      * names the reasons that occurred: a first build's empty years do not
-     * read as partitions built before.
+     * read as batches built before.
      */
     const SKIPPED = [
         'skipped_empty'     => '%d with no data',
@@ -162,8 +161,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      */
     public static function summary( int $built, int $cubes, bool $dry_run, array $skipped ): string {
 
-        $line = sprintf( '%d partition%s across %d cube%s%s.',
-            $built, $built === 1 ? '' : 's', $cubes, $cubes === 1 ? '' : 's', $dry_run ? ' (dry run)' : ' rebuilt' );
+        $line = sprintf( '%d batch%s across %d cube%s%s.',
+            $built, $built === 1 ? '' : 'es', $cubes, $cubes === 1 ? '' : 's', $dry_run ? ' (dry run)' : ' rebuilt' );
 
         $why = [];
 
@@ -284,7 +283,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              * WHERE IT STOPPED FIRST, because the scheduler keeps this message
              * (last_message, 250 characters) and it is what the cube status
              * screen shows as the reason. The next scheduled run starts again
-             * from that partition.
+             * from that batch.
              */
             return $this->fail( sprintf( '%s. %d cube%s stopped; the next run resumes there.',
                 implode( '; ', $stopped ), count( $stopped ), \OWA\Core\Lib::plural( count( $stopped ), '', 's' ) ) );
@@ -310,8 +309,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      * The second half: a cube is created on first data, by a build.
      * The first half is why it is a union rather than just the collecting set
      * -- a Property that has stopped collecting still has to be rebuilt, or a
-     * partition keeps rows that raw no longer has. A build is convergent, so a
-     * cube with nothing to say costs one empty partition.
+     * cube keeps rows that raw no longer has. A build is convergent, so a
+     * cube with nothing to say costs one empty batch.
      *
      * @param DayRange $range from resolveRange()
      * @return string[]  property ids
@@ -396,7 +395,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
          * failure would read as builds mysteriously failing.
          *
          * And the two cadences this command is meant to run at OVERLAP by
-         * construction: a frequent run over the current partition and an hourly
+         * construction: a frequent run over today and an hourly
          * one over the trailing window both cover today. The scheduler's own
          * lease is keyed on the JOB NAME, which is what lets them run
          * concurrently, so it cannot be what stops them colliding.
@@ -572,9 +571,9 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              * else would ever put it there: later rebuilds cover yesterday and
              * today.
              *
-             * The cube is created with its lead only, so its first partition
-             * starts this month; older days need dated partitions first, or
-             * partitions() would find nothing covering them.
+             * A MySQL cube is created with its lead only, so its first
+             * partition starts this month; older days need dated partitions
+             * first, or nothing would hold them.
              */
             if ( $earliest && $earliest < $range['from'] ) {
 
@@ -583,14 +582,12 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
         }
 
         /*
-         * NAMED DATES REACH BACK TOO. A cube has dated partitions only as far
-         * as something gave it them -- its lead, or a first build's reach-back
-         * to the first day in raw -- and partitions() can only build what a
-         * partition covers. A run asking for older dates found none and built
-         * just the partitions that existed, saying "covers 3 partition(s)" for
-         * 15 years of migrated history and nothing more. So the cube is given
-         * partitions back to the start of what was asked for, or the first day
-         * raw holds, whichever is later; nothing is added where they exist.
+         * NAMED DATES REACH BACK TOO. A MySQL cube has dated partitions only as
+         * far as something gave it them -- its lead, or a first build's
+         * reach-back to the first day in raw -- and a batch no partition holds
+         * cannot be published. So the store is given room back to the start of
+         * what was asked for, or the first day raw holds, whichever is later;
+         * nothing is added where it exists.
          */
         if ( ! $dry_run && ! $routine ) {
 
@@ -642,11 +639,14 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         $builder = new \OWA\Module\Base\Classes\Cube\Builder( $property_id, $store, $store_name );
 
+        // Batches inside a larger MySQL partition are published together, by finish() below.
+        $builder->holdUntilFinish();
+
         /*
          * CATCH UP AFTER A GAP. A routine run covers yesterday and today, so
          * an outage, or a run that stopped at a failure, would otherwise leave
          * the days in between built by no one. Nothing records how far a build
-         * got; Builder::catchUpFrom() reads it off the partitions. A cube this
+         * got; Builder::catchUpFrom() asks the store, a batch at a time. A cube this
          * run created has already reached back to its first day.
          */
         if ( $routine && ! $created ) {
@@ -656,59 +656,38 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             if ( $catch_up !== null ) {
 
                 $this->write( sprintf(
-                    '%s is behind: partitions from %d were not settled, so this run starts there.',
+                    '%s is behind: days from %d were not settled, so this run starts there.',
                     $table, $catch_up ), 'notice' );
 
                 $range['from'] = $catch_up;
             }
         }
 
-        $partitions = $builder->partitions( $range['from'], $range['to'] );
+        $batches = $builder->batches( $range['from'], $range['to'] );
 
-        if ( ! $partitions ) {
-
-            /*
-             * A dated partition covering the range is missing, which means the
-             * rows are in the catch-all or nowhere. Refused rather than
-             * rebuilt: exchanging into pmax would put rows in a partition that
-             * does not describe them.
-             */
-            \OWA\Core\CoreAPI::error( sprintf(
-                'No dated partition of %s covers %d to %d. Run cmd=partition-rotate to extend the lead.',
-                $table, $range['from'], $range['to'] ) );
-
-            return $bad;
-        }
-
-        /*
-         * Say what the dates RESOLVED TO, not what was asked for. A build
-         * rebuilds whole partitions -- the swap is the unit of work -- so
-         * date=20260915 against monthly partitioning rebuilds all of September,
-         * and reporting the requested day back would hide that entirely.
-         */
-        $this->write( sprintf( '%s: %d to %d covers %d partition%s.%s',
-            $table, $range['from'], $range['to'], count( $partitions ), \OWA\Core\Lib::plural( count( $partitions ), '', 's' ),
+        $this->write( sprintf( '%s: %d to %d, in %d batch%s.%s',
+            $table, $range['from'], $range['to'], count( $batches ), \OWA\Core\Lib::plural( count( $batches ), '', 'es' ),
             $dry_run ? ' Dry run.' : '' ), 'info' );
 
         $outcome = $none;
 
         /*
-         * OLDEST FIRST, AND STOP AT THE FIRST FAILURE. partitions() returns
-         * them in order; stopping keeps what a run leaves built contiguous,
-         * which is what lets catchUpFrom() read the next start off the
-         * partitions -- a run that carried on past a failure would stamp newer
-         * partitions settled and leave the failed one behind them for good.
+         * OLDEST FIRST, AND STOP AT THE FIRST FAILURE. batches() returns them
+         * in order; stopping keeps what a run leaves built contiguous, which is
+         * what lets catchUpFrom() read the next start off the store -- a run
+         * that carried on past a failure would stamp newer days settled and
+         * leave the failed batch behind them for good.
          */
         $raw_from = $this->rawCoversFrom();
 
-        foreach ( $partitions as $span ) {
+        foreach ( $batches as $span ) {
 
             /*
              * THE CUBE HOLDS DAYS RAW NO LONGER HAS: raw's partitions were
              * dropped (partition-drop only=raw) and the next rotate has not
              * yet dropped the cube's (PartitionRotateCli::cutoffFor()). A
-             * rebuild replaces the partition with what raw has, which would
-             * lose those days, so the partition is left as built.
+             * rebuild replaces the batch's days with what raw has, which would
+             * lose them, so the batch is left as built.
              *
              * Asked of the cube's own rows, not of partition boundaries. Raw's
              * oldest partition holds everything below it, so a table that never
@@ -733,7 +712,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              * through dozens of these, and each would otherwise be a staging
              * table and an EXCHANGE PARTITION on a shared server.
              */
-            if ( ! $dry_run && $builder->builtAt( $span ) === null && ! $builder->hasRaw( $span ) ) {
+            if ( ! $dry_run && ! $builder->hasRaw( $span ) && $builder->builtAt( $span ) === null ) {
 
                 $outcome['skipped_empty']++;
 
@@ -741,7 +720,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             }
 
             /*
-             * Today's partition, until it is due. It changes on every run and
+             * Today, until it is due. It changes on every run and
              * its build costs more as the day's traffic grows, so its builds
              * are spaced by what the last one took. A routine run only, like
              * the skip below.
@@ -764,7 +743,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             /*
              * NOTHING HAS ARRIVED SINCE IT WAS BUILT, and its sessions had all
              * closed by then (Builder::isCurrent()). What lets rebuild-cube run
-             * every few minutes: a quiet Property costs one scan per partition
+             * every few minutes: a quiet Property costs one scan per batch
              * and no swap. A routine run only -- a range an operator names is
              * built as named, which is how a build is forced.
              *
@@ -801,7 +780,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 $outcome['stopped'] = sprintf( '%s stopped at %s: %s', $table, $span['name'],
                     $result['error'] !== '' ? $result['error'] : 'see the error log' );
 
-                \OWA\Core\CoreAPI::error( $outcome['stopped'] . '. Later partitions were not built.' );
+                \OWA\Core\CoreAPI::error( $outcome['stopped'] . '. Later batches were not built.' );
 
                 break;
             }
@@ -816,14 +795,35 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             $this->reportSteps( $builder );
 
             /*
-             * Proof of life per partition, not one lease for the whole run. A
+             * Proof of life per batch, not one lease for the whole run. A
              * backfill can legitimately run for hours -- days=365 is many
-             * partitions -- and sizing one lease for that would leave a crashed
+             * batches -- and sizing one lease for that would leave a crashed
              * run blocking every later build until it expired. Refreshing means
-             * the lease only has to outlive ONE partition.
+             * the lease only has to outlive ONE batch.
              */
             $lock->refresh( self::BUILD_LEASE );
             $this->heartbeat();
+        }
+
+        /*
+         * WHAT THE STORE KEPT IS PUBLISHED, whether the run finished or
+         * stopped: a MySQL partition holding several batches is exchanged once
+         * the last of them is built, with the days no batch named as they were.
+         */
+        if ( ! $dry_run ) {
+
+            $finished = $builder->finish();
+
+            if ( $finished !== \OWA\Module\Base\Classes\Cube\Store::REPLACED ) {
+
+                $why = sprintf( '%s: publishing what was built failed: %s', $table,
+                    $finished === \OWA\Module\Base\Classes\Cube\Store::BUSY ? 'the cube was in use' : $finished );
+
+                \OWA\Core\CoreAPI::error( $why . '.' );
+
+                $outcome['failed']  = max( 1, (int) $outcome['failed'] );
+                $outcome['stopped'] = $outcome['stopped'] !== '' ? $outcome['stopped'] . '; ' . $why : $why;
+            }
         }
 
         return $outcome;
@@ -966,22 +966,19 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             $from = $from !== null ? (int) $from : $today;
             $to   = $to !== null ? (int) $to : $today;
 
-            return $from <= $to ? [ 'from' => $from, 'to' => $to ] : null;
+            return $from <= $to ? self::widened( $from, $to, $today ) : null;
         }
 
         $days = $this->param( 'days' );
 
         if ( $days !== null ) {
 
-            return [
-                'from' => (int) date( 'Ymd', strtotime( '-' . ( $days - 1 ) . ' days' ) ),
-                'to'   => $today,
-            ];
+            return self::widened( (int) date( 'Ymd', strtotime( '-' . ( $days - 1 ) . ' days' ) ), $today, $today );
         }
 
         /*
-         * YESTERDAY AND TODAY, not today. A session whose last event is in the
-         * previous partition and which closed after that partition's final
+         * YESTERDAY AND TODAY, not today. A session whose last event is on the
+         * previous day and which closed after that day's final
          * build has is_exit = 0 -- correctly, it was still open at the time --
          * and nothing would ever revisit it. Its exit page would be missing for
          * good.
@@ -989,18 +986,33 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
          * The read already looks back a day for session CONTEXT; this is the
          * other end, the terminal values settling.
          *
-         * It is close to free because a range resolves to PARTITIONS: mid-month
-         * under monthly granularity both dates land in one, and the second
-         * partition appears exactly when there is a boundary to settle. Under
-         * the daily granularity 2.8 wants, it is two every day, which is the
-         * case this exists for.
-         *
          * One day rather than one idle timeout because a day is the smallest
-         * unit a partition is cut on, and session_length is half an hour.
+         * batch, and session_length is half an hour.
          */
         return [
             'from' => (int) date( 'Ymd', strtotime( '-1 day' ) ),
             'to'   => $today,
+        ];
+    }
+
+    /**
+     * A named range, a day wider on each side and no later than today.
+     *
+     * A build reads a day either side of its batch for the sessions that run
+     * across midnight (Builder::LOOKBACK_DAYS, LOOKAHEAD_DAYS), so the days
+     * next to a corrected one hold exits and session totals the correction
+     * can change. Rebuilding them too costs two days.
+     *
+     * @param int $from  yyyymmdd
+     * @param int $to    yyyymmdd, inclusive
+     * @param int $today yyyymmdd
+     * @return DayRange
+     */
+    protected static function widened( $from, $to, $today ) {
+
+        return [
+            'from' => \OWA\Module\Base\Classes\Cube\Batches::dayBefore( $from ),
+            'to'   => min( \OWA\Module\Base\Classes\Cube\Batches::dayAfter( $to ), (int) $today ),
         ];
     }
 }

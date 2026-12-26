@@ -287,7 +287,7 @@ function buildFixtureCube(string $site_id): array
     $builder = new \OWA\Module\Base\Classes\Cube\Builder($property_id);
     $rows    = 0;
 
-    foreach ($builder->partitions((int) $span['lo'], (int) $span['hi']) as $partition) {
+    foreach ($builder->batches((int) $span['lo'], (int) $span['hi']) as $partition) {
 
         $result = $builder->rebuild($partition);
 

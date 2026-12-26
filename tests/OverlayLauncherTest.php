@@ -85,7 +85,7 @@ final class OverlayLauncherTest extends TestCase
 
         $builder = new Builder(self::PROPERTY);
 
-        foreach ($builder->partitions($day, $day) as $span) {
+        foreach ($builder->batches($day, $day) as $span) {
             if (!$builder->rebuild($span)['ok']) {
                 throw new \RuntimeException('building the fixture cube failed');
             }

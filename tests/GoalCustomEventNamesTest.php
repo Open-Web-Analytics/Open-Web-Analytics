@@ -128,7 +128,7 @@ final class GoalCustomEventNamesTest extends TestCase
 
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
 
-        foreach ($builder->partitions((int) date('Ymd'), (int) date('Ymd')) as $span) {
+        foreach ($builder->batches((int) date('Ymd'), (int) date('Ymd')) as $span) {
             $this->assertTrue($builder->rebuild($span)['ok'], 'rebuilding ' . $span['name']);
         }
 

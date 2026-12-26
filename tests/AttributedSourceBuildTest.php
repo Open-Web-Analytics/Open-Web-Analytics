@@ -163,7 +163,7 @@ final class AttributedSourceBuildTest extends TestCase
     {
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
 
-        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+        foreach ($builder->batches($this->yyyymmdd, $this->yyyymmdd) as $span) {
             $result = $builder->rebuild($span);
             $this->assertTrue($result['ok'], 'rebuild failed: ' . $result['error']);
         }

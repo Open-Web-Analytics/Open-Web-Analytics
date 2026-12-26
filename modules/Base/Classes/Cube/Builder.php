@@ -172,6 +172,9 @@ class Builder {
     /** @var string[] the site ids whose raw rows belong in it */
     protected $site_ids;
 
+    /** @var bool the caller calls finish() after its last batch (holdUntilFinish()) */
+    protected $hold = false;
+
     /**
      * @param int|string $property_id  whose cube this builds
      * @param Store|null $store        which of its stores, by default the one
@@ -342,41 +345,24 @@ class Builder {
     }
 
     /**
-     * The partitions of the cube covering a date range, oldest first.
-     *
-     * A partition is the unit of work because the swap is. The catch-all is
-     * never returned: exchanging into it would put rows in a partition that
-     * does not describe them.
+     * The batches a build of a date range works through, oldest first
+     * (Batches::covering()): the same whichever store it builds, since the
+     * store fits them to its own layout (Store::replace()).
      *
      * @param int $from yyyymmdd
      * @param int $to   yyyymmdd, inclusive
      * @return list<Span>
      */
-    public function partitions( $from, $to ) {
+    public function batches( $from, $to ) {
 
-        $spans = [];
-
-        foreach ( $this->store->spans() as $span ) {
-
-            if ( (int) $span['less_than'] > (int) $from && (int) $span['start'] <= (int) $to ) {
-
-                $spans[] = $span;
-            }
-        }
-
-        return $spans;
+        return Batches::covering( $from, $to );
     }
 
     /**
-     * When a partition of the cube was last built, or null if it holds no row.
+     * When the oldest build of a batch's days ran in this store, or null if
+     * it holds none of them (Store::builtAt()).
      *
-     * built_at is stamped on every row a build writes, so one row answers for
-     * the partition. A partition merged by partition-rotate holds rows from
-     * several builds; whichever one comes back, an older value only makes the
-     * partition look unsettled, which costs one rebuild and leaves it
-     * single-valued again. So LIMIT 1, not a scan for the MAX.
-     *
-     * @param Span $span from partitions()
+     * @param Span $span from batches()
      * @return int|null microseconds
      */
     public function builtAt( array $span ) {
@@ -558,34 +544,36 @@ class Builder {
      * Where a scheduled build of this cube has to start, when that is earlier
      * than $from.
      *
-     * NOTHING RECORDS HOW FAR A BUILD GOT, so the partitions are asked. From
-     * the one holding $from, walk back: a partition that is unsettled, or empty
-     * in the cube while raw has rows for it, has to be rebuilt; the first
-     * SETTLED partition ends the walk. That is sound because a build goes
+     * NOTHING RECORDS HOW FAR A BUILD GOT, so the store is asked, a batch at a
+     * time. From the batch before $from, walk back: a batch that is unsettled,
+     * or empty in the store while raw has rows for it, has to be rebuilt; the
+     * first SETTLED batch ends the walk. That is sound because a build goes
      * oldest first and stops at its first failure (CubeRebuildCli), so a run
      * only ever leaves a contiguous stretch built -- nothing older than a
-     * settled partition was left behind by it.
+     * settled batch was left behind by it.
      *
-     * A partition empty in both raw and the cube says nothing either way and
-     * the walk passes over it, so a dormant cube walks back to its last busy
-     * day, which is settled.
+     * A batch empty in both raw and the store says nothing either way and the
+     * walk passes over it, so a dormant cube walks back to its last busy day,
+     * which is settled. The walk ends at raw's first day.
      *
      * @param int $from yyyymmdd, the routine window's start
-     * @return int|null yyyymmdd of the oldest partition to rebuild, if before $from
+     * @return int|null yyyymmdd of the oldest batch to rebuild, if before $from
      */
     public function catchUpFrom( $from ) {
 
-        $spans  = $this->store->spans();
+        $first = Cubes::earliestDay( $this->property_id );
+
+        if ( ! $first || (int) $first >= (int) $from ) {
+
+            return null;
+        }
+
+        $spans  = $this->batches( (int) $first, Batches::dayBefore( (int) $from ) );
         $oldest = null;
 
         for ( $i = count( $spans ) - 1; $i >= 0; $i-- ) {
 
             $span = $spans[ $i ];
-
-            if ( (int) $span['start'] >= (int) $from ) {
-
-                continue;   // inside the routine window, rebuilt anyway
-            }
 
             $built_at = $this->builtAt( $span );
 
@@ -777,6 +765,28 @@ class Builder {
     }
 
     /**
+     * Let the store keep batches to publish together, for a caller that builds
+     * a run of them oldest first and then calls finish(). Without it, each
+     * rebuild() publishes what it built before it returns.
+     *
+     * @return void
+     */
+    public function holdUntilFinish() {
+
+        $this->hold = true;
+    }
+
+    /**
+     * Publish whatever the store kept (Store::finish()).
+     *
+     * @return string Store::REPLACED, Store::BUSY, or what failed
+     */
+    public function finish() {
+
+        return $this->store->finish();
+    }
+
+    /**
      * What each step did on the last build.
      *
      * @return list<StepAccount>
@@ -830,7 +840,20 @@ class Builder {
 
         try {
 
-            return $this->build( $span, $dry_run );
+            $result = $this->build( $span, $dry_run );
+
+            if ( $result['ok'] && ! $dry_run && ! $this->hold ) {
+
+                $finished = $this->store->finish();
+
+                if ( $finished !== Store::REPLACED ) {
+
+                    $result['ok']    = false;
+                    $result['error'] = $finished === Store::BUSY ? 'the cube was in use; the next run swaps it' : $finished;
+                }
+            }
+
+            return $result;
 
         } finally {
 
@@ -1092,7 +1115,7 @@ class Builder {
 
         $replaced = $this->store->replace( $span, $this->tables['staging'] );
 
-        if ( $replaced !== Store::REPLACED ) {
+        if ( $replaced !== Store::REPLACED && $replaced !== Store::HELD ) {
 
             $result['error'] = $replaced === Store::BUSY
                 ? 'the cube was in use; the next run swaps it' : $replaced;
@@ -1102,7 +1125,8 @@ class Builder {
             return $result;
         }
 
-        // Staging now holds nothing the cube needs: on MySQL, the partition's previous contents.
+        // Staging now holds nothing the cube needs: on MySQL, the partition's previous
+        // contents, or rows the store has copied to publish with the rest of their partition.
         $this->dropWorkingTables();
 
         $this->advanceLastSeen( $span );

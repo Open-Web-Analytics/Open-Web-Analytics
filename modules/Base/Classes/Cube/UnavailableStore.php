@@ -96,6 +96,12 @@ class UnavailableStore implements Store {
         return $this->replaceRefusal();
     }
 
+    /** Nothing is ever kept. */
+    public function finish() {
+
+        return self::REPLACED;
+    }
+
     public function columns( $prefix = '' ) {
 
         return [];
