@@ -409,6 +409,12 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
         $cutoff = min( (int) $cutoff, $today );
         $pruned = 0;
 
+        // Batches built but not loaded yet would put the days back.
+        if ( ! $dry_run ) {
+
+            \OWA\Module\Base\Classes\Cube\Outputs::dropBefore( (string) $property_id, $cutoff );
+        }
+
         foreach ( \OWA\Module\Base\Classes\Cube\Cubes::reachableStores( $property_id ) as $name => $store ) {
 
             if ( $name === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL || ! $store->exists() ) {

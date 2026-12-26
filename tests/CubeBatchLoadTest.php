@@ -7,6 +7,7 @@ require_once __DIR__ . '/CapturesLog.php';
 require_once __DIR__ . '/PropertyFixtures.php';
 
 use OWA\Module\Base\Classes\Cube\Batches;
+use OWA\Module\Base\Classes\Cube\BuildOutput;
 use OWA\Module\Base\Classes\Cube\Cubes;
 use OWA\Module\Base\Classes\Cube\MysqlStore;
 use OWA\Module\Base\Classes\Cube\Store;
@@ -190,19 +191,24 @@ final class CubeBatchLoadTest extends TestCase
         $this->fail('no partition holds ' . $day);
     }
 
-    /** A staging table holding the cube's rows for $from to $to, stamped $built_at. */
-    private function staging(int $from, int $to, int $built_at): string
+    /** A build output holding the cube's rows for $from to $to, stamped $built_at. */
+    private function builtOutput(int $from, int $to, int $built_at): BuildOutput
     {
-        $db   = \OWA\Core\CoreAPI::dbSingleton();
-        $name = $this->cube() . '_t';
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $output = new BuildOutput(self::PROPERTY, ['start' => $from, 'less_than' => $to], $built_at);
 
-        $db->query(sprintf('DROP TABLE IF EXISTS %s', $name));
-        $this->assertTrue((new MysqlStore(self::PROPERTY))->createStaging($name));
+        $db->query(sprintf('DROP TABLE IF EXISTS %s', $output->table()));
+        $this->assertTrue((new MysqlStore(self::PROPERTY))->createStaging($output->table()));
         $db->query(sprintf('INSERT INTO %s SELECT * FROM %s WHERE yyyymmdd >= %d AND yyyymmdd < %d',
-            $name, $this->cube(), $from, $to));
-        $db->query(sprintf('UPDATE %s SET built_at = %d', $name, $built_at));
+            $output->table(), $this->cube(), $from, $to));
+        $db->query(sprintf('UPDATE %s SET built_at = %d', $output->table(), $built_at));
 
-        return $name;
+        return $output;
+    }
+
+    private function exists(BuildOutput $output): bool
+    {
+        return \OWA\Core\CoreAPI::dbSingleton()->tableExists($output->table());
     }
 
     private function heldTables(): array
@@ -264,14 +270,15 @@ final class CubeBatchLoadTest extends TestCase
         $before = $this->builtAtByDay();
         $stamp  = $before[self::$d2] + 1000;
 
-        $answer = $store->replace(['name' => 'p' . self::$d2, 'start' => (string) self::$d2,
-            'less_than' => (string) Batches::dayAfter(self::$d2)], $this->staging(self::$d2, Batches::dayAfter(self::$d2), $stamp));
+        $output = $this->builtOutput(self::$d2, Batches::dayAfter(self::$d2), $stamp);
 
-        $this->assertSame(Store::HELD, $answer);
+        $this->assertSame(Store::HELD, $store->load($output));
         $this->assertSame($before, $this->builtAtByDay(), 'nothing is published yet');
         $this->assertCount(1, $this->heldTables());
+        $this->assertTrue($this->exists($output), 'kept until its partition is published');
 
         $this->assertSame(Store::REPLACED, $store->finish());
+        $this->assertFalse($this->exists($output), 'published, so dropped');
 
         $after = $this->builtAtByDay();
 
@@ -287,12 +294,10 @@ final class CubeBatchLoadTest extends TestCase
         $stamp = $this->builtAtByDay()[self::$d2] + 2000;
         $next  = (int) $this->partitionOf(self::$d2)['less_than'];
 
-        $this->assertSame(Store::HELD, $store->replace(['name' => 'p' . self::$d2, 'start' => (string) self::$d2,
-            'less_than' => (string) Batches::dayAfter(self::$d2)], $this->staging(self::$d2, Batches::dayAfter(self::$d2), $stamp)));
+        $this->assertSame(Store::HELD, $store->load($this->builtOutput(self::$d2, Batches::dayAfter(self::$d2), $stamp)));
 
         // A batch of the next month, which holds nothing.
-        $store->replace(['name' => 'p' . $next, 'start' => (string) $next, 'less_than' => (string) Batches::dayAfter($next)],
-            $this->staging($next, Batches::dayAfter($next), $stamp));
+        $store->load($this->builtOutput($next, Batches::dayAfter($next), $stamp));
 
         $this->assertSame($stamp, $this->builtAtByDay()[self::$d2], 'published before the run ends');
         $this->assertSame(Store::REPLACED, $store->finish());
@@ -305,12 +310,11 @@ final class CubeBatchLoadTest extends TestCase
         $mid   = Batches::dayAfter(self::$d2);
         $stamp = $this->builtAtByDay()[self::$d2] + 3000;
 
-        $this->assertSame(Store::HELD, $store->replace(['name' => $part['name'], 'start' => $part['start'], 'less_than' => (string) $mid],
-            $this->staging((int) $part['start'], $mid, $stamp)));
+        $this->assertSame(Store::HELD, $store->load($this->builtOutput((int) $part['start'], $mid, $stamp)));
         $this->assertSame(0, $store->exchanges);
 
-        $this->assertSame(Store::REPLACED, $store->replace(['name' => 'p' . $mid, 'start' => (string) $mid, 'less_than' => $part['less_than']],
-            $this->staging($mid, (int) $part['less_than'], $stamp)), 'the last batch of the partition publishes it');
+        $this->assertSame(Store::REPLACED, $store->load($this->builtOutput($mid, (int) $part['less_than'], $stamp)),
+            'the last batch of the partition publishes it');
         $this->assertSame(1, $store->exchanges);
 
         $built = $this->builtAtByDay();
@@ -331,9 +335,12 @@ final class CubeBatchLoadTest extends TestCase
 
         $this->assertSame((string) $today, $part['start'], "today is a partition of its own");
 
-        $this->assertSame(Store::REPLACED, $store->replace($part, $this->staging($today, Batches::dayAfter($today), 1)));
+        $output = $this->builtOutput($today, Batches::dayAfter($today), 1);
+
+        $this->assertSame(Store::REPLACED, $store->load($output));
         $this->assertSame(1, $store->exchanges);
         $this->assertSame([], $this->heldTables(), 'no held table for it');
+        $this->assertFalse($this->exists($output), 'it held the partition\'s previous rows, so it is dropped');
     }
 
     public function testDaysNoDatedPartitionHoldsAreRefused(): void
@@ -341,10 +348,10 @@ final class CubeBatchLoadTest extends TestCase
         $store  = new MysqlStore(self::PROPERTY);
         $before = $this->builtAtByDay();
 
-        $staging = $this->staging(20990101, 20990102, 1);
-        $answer  = null;
-        $log     = $this->logDuring(function () use ($store, $staging, &$answer) {
-            $answer = $store->replace(['name' => 'p20990101', 'start' => '20990101', 'less_than' => '20990102'], $staging);
+        $output = $this->builtOutput(20990101, 20990102, 1);
+        $answer = null;
+        $log    = $this->logDuring(function () use ($store, $output, &$answer) {
+            $answer = $store->load($output);
         });
 
         $this->assertSame('no dated partition holds those days', $answer);
@@ -366,7 +373,7 @@ final class CubeBatchLoadTest extends TestCase
     protected function tearDown(): void
     {
         if (owa_test_db_available()) {
-            \OWA\Core\CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s_t', $this->cube()));
+            \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
         }
     }
 }

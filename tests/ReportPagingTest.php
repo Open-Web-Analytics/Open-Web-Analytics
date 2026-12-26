@@ -107,6 +107,7 @@ final class ReportPagingTest extends TestCase
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->query(sprintf('DELETE FROM %s', Cubes::tableFor(self::PROPERTY)));
+        \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
 
         for ($i = 0; $i < self::GROUPS; $i++) {
 

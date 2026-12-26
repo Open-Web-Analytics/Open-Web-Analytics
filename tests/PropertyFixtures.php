@@ -23,7 +23,8 @@ function owa_test_property_domain($property_id): string
 
 /**
  * Remove a test Property: its Profiles, its row, and its cube with the
- * cube's build tables (owa_event_<id>, _rebuild, _computed, _held_*). Anything
+ * cube's build tables (owa_event_<id>, _rebuild, _computed, _held_*) and its
+ * build outputs (Cube\\BuildOutput). Anything
  * already gone is skipped.
  *
  * @param int|string $property_id
@@ -50,6 +51,8 @@ function owa_test_remove_property($property_id): void
         foreach ($db->listTables($cube . \OWA\Module\Base\Classes\Cube\MysqlStore::HELD_INFIX) as $held) {
             $db->query(sprintf('DROP TABLE IF EXISTS %s', $held));
         }
+
+        \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) $property_id);
     }
 
     \OWA\Core\CoreAPI::forgetRegisteredSites();

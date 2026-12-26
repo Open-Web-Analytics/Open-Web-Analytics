@@ -138,7 +138,8 @@ return [
     'rebuild-cube' => [
         'command'     => 'cube-rebuild',
         'schedule'    => [ 'spread' => 'minutely', 'interval' => 5 ],
-        'params'      => [],
+        // Each store loads in a job of its own (cmd=cube-load), so a slow one holds up neither the next run nor the others.
+        'params'      => [ 'queue-loads' => true ],
         'description' => 'Builds each Property\'s reporting cube from new events, every 5 minutes. Skips the days that '
           . 'have not changed.',
     ],

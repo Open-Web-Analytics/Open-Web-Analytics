@@ -1024,7 +1024,7 @@ final class CubeBuildTest extends TestCase
             $result = $this->today(new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY));
 
             $this->assertFalse($result['ok']);
-            $this->assertSame('the cube was in use; the next run swaps it', $result['error']);
+            $this->assertStringEndsWith('the cube was in use; the next load swaps it', $result['error']);
 
         } finally {
             $other->rollback();

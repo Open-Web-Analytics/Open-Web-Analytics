@@ -6,11 +6,11 @@ namespace OWA\Module\Base\Classes\Cube;
  * screens need from it.
  *
  * THE BUILD STAYS IN THE DATABASE OWA RUNS ON. Each batch of days (Batches)
- * is built there into a staging table, from raw and the tables it joins. A
- * store only holds the result: replace() takes the finished staging table and
- * makes it those days' contents, the way the store does that natively.
- * MysqlStore exchanges partitions; a column store loads the rows and replaces
- * the range.
+ * is built there once, whichever stores the Property is kept in, into a build
+ * output (BuildOutput). Each store then loads it in its own job
+ * (cmd=cube-load), the way it does that natively: load() takes the output
+ * and makes it those days' contents. MysqlStore exchanges partitions; a
+ * column store loads the files and replaces the range.
  *
  * The build knows nothing of how a store lays out its rows. A span is a range
  * of days, {name, start, less_than} with yyyymmdd bounds, and a store takes
@@ -22,13 +22,13 @@ namespace OWA\Module\Base\Classes\Cube;
  */
 interface Store {
 
-    /** replace() succeeded. */
+    /** load() succeeded. */
     const REPLACED = '';
 
-    /** replace() gave up because a report was reading the cube; the next run retries. */
+    /** load() gave up because a report was reading the cube; the next run retries. */
     const BUSY = 'busy';
 
-    /** replace() kept the rows, to publish with the rest of what holds them (finish()). */
+    /** load() kept the rows, to publish with the rest of what holds them (finish()). */
     const HELD = 'held';
 
     /**
@@ -50,7 +50,7 @@ interface Store {
      * The connection a read of this cube runs on: report queries, funnels,
      * the overlay's page lookup, and the counts the CLI prints.
      *
-     * Reads only. The build writes through createStaging() and replace(), and
+     * Reads only. A load writes through load(), and
      * the tables it reads from stay on the installation's own connection.
      *
      * @return \OWA\Core\Db
@@ -68,7 +68,7 @@ interface Store {
     public function create();
 
     /**
-     * Why replace() cannot publish a span, or '' when it can.
+     * Why load() cannot publish an output, or '' when it can.
      *
      * @return string a sentence naming the cube, such as "owa_event_1 is not partitioned, ..."
      */
@@ -133,8 +133,9 @@ interface Store {
     public function outsideSpans();
 
     /**
-     * Create an empty staging table, in the database the build runs on, that
-     * replace() accepts: the cube's columns, unpartitioned.
+     * Create an empty staging table, in the database the build runs on, in
+     * the shape load() accepts as an output's table: the cube's columns,
+     * unpartitioned.
      *
      * @param string $name
      * @return bool
@@ -142,27 +143,39 @@ interface Store {
     public function createStaging( $name );
 
     /**
-     * Make a staging table's rows the contents of a span's days.
+     * Whether load() reads an output's table, in the database the build runs
+     * on. A store that does consumes it: no other store may read it after.
      *
-     * A store that can only replace a larger unit than the span -- a MySQL
-     * partition holding a month or a year -- may keep the rows and answer
-     * HELD, publishing them with the rest of that unit when a later span
-     * reaches past it or at finish(). Spans arrive oldest first.
-     *
-     * The staging table is the caller's to drop afterwards, whatever is
-     * returned. On a failure the span is unchanged and the store has logged
-     * the error.
-     *
-     * @param Span   $span
-     * @param string $staging
-     * @return string REPLACED, HELD, BUSY, or what failed, such as "EXCHANGE PARTITION failed"
+     * @return bool
      */
-    public function replace( array $span, $staging );
+    public function takesTable();
 
     /**
-     * Publish whatever replace() kept, keeping the days no span named as
-     * they are. Called once the last span of a run has been given, or after
-     * it stopped.
+     * Whether load() reads an output's files (Export).
+     *
+     * @return bool
+     */
+    public function wantsFile();
+
+    /**
+     * Make a build output's rows the contents of its days.
+     *
+     * A store that can only replace a larger unit than the output's days -- a
+     * MySQL partition holding a month or a year -- may keep the rows and
+     * answer HELD, publishing them with the rest of that unit when a later
+     * output reaches past it or at finish(). Outputs arrive oldest build first.
+     *
+     * On a failure the days are unchanged and the store has logged the error.
+     *
+     * @param BuildOutput $output
+     * @return string REPLACED, HELD, BUSY, or what failed, such as "EXCHANGE PARTITION failed"
+     */
+    public function load( BuildOutput $output );
+
+    /**
+     * Publish whatever load() kept, keeping the days no output named as they
+     * are. Called once the last output of a run has been given, or after it
+     * stopped.
      *
      * @return string REPLACED, BUSY, or what failed
      */

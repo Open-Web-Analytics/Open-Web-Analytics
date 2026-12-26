@@ -142,7 +142,7 @@ final class CubeWindowSpanSessionsTest extends TestCase
         $builder = $class->newInstanceWithoutConstructor();
 
         $class->getProperty('db')->setValue($builder, $db);
-        $class->getProperty('store')->setValue($builder, new class(1, $db) extends \OWA\Module\Base\Classes\Cube\MysqlStore {
+        $store = new class(1, $db) extends \OWA\Module\Base\Classes\Cube\MysqlStore {
             public function __construct($property_id, private object $fake)
             {
                 parent::__construct($property_id);
@@ -152,7 +152,10 @@ final class CubeWindowSpanSessionsTest extends TestCase
             {
                 return $this->fake;
             }
-        });
+        };
+
+        $class->getProperty('store')->setValue($builder, $store);
+        $class->getProperty('stores')->setValue($builder, ['mysql' => $store]);
         $class->getProperty('site_ids')->setValue($builder, ['site-a']);
         $class->getProperty('tables')->setValue($builder, ['raw' => 'owa_event_raw', 'target' => 'owa_event_1']);
         $class->getProperty('columns')->setValue($builder, new Columns());

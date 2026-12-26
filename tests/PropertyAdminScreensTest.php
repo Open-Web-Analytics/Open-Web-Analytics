@@ -374,11 +374,20 @@ final class PropertyAdminScreensTest extends TestCase
                 $auth = $user->isAuthenticated();
                 $user->setAuthStatus( true );
 
+                // A screen, signed in by this process: an earlier test may have left the REST API's request type or sign-in.
+                $mode   = \OWA\Core\CoreAPI::getSetting( 'base', 'request_type' );
+                $method = new \ReflectionProperty( \OWA\Core\Auth::get_instance(), 'auth_method' );
+                $was    = $method->getValue( \OWA\Core\Auth::get_instance() );
+                \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', \OWA\Core\RequestType::UI );
+                $method->setValue( \OWA\Core\Auth::get_instance(), null );
+
                 try {
                     return (array) ( new \OWA\Module\Base\Controller\OrganizationEdit( [ 'do' => 'base.organizationEdit',
                         'nonce' => \OWA\Core\CoreAPI::createNonce( 'base.organizationEdit' ), 'name' => '   ' ] ) )->doAction();
                 } finally {
                     $user->setAuthStatus( $auth );
+                    \OWA\Core\CoreAPI::setSetting( 'base', 'request_type', $mode );
+                    $method->setValue( \OWA\Core\Auth::get_instance(), $was );
                 }
             } );
 

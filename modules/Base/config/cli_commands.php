@@ -40,6 +40,7 @@ return [
     'server-check'                => 'base.serverCheckCli',
     'aws-check'                   => 'base.awsCheckCli',
     'cube-rebuild'                => 'base.cubeRebuildCli',
+    'cube-load'                   => 'base.cubeLoadCli',
     'jobs'                        => 'base.jobsCli',
     'jobs-retry'                  => 'base.jobsRetryCli',
     'jobs-forget'                 => 'base.jobsForgetCli',

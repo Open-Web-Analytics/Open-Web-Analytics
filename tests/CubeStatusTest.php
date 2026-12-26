@@ -102,6 +102,7 @@ final class CubeStatusTest extends TestCase
             $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
                 \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName(), self::SITE));
             $db->query(sprintf('DELETE FROM %s', Cubes::tableFor(self::PROPERTY)));
+            \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
         }
     }
 

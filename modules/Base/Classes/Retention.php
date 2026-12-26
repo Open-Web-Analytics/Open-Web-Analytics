@@ -269,7 +269,7 @@ class Retention {
         foreach ( $backfills as $b ) {
 
             $ok = \OWA\Core\CoreAPI::enqueueJob( 'cube-rebuild',
-                [ 'property' => $b['property_id'], 'from' => (string) $b['from'], 'to' => (string) $b['to'] ],
+                [ 'property' => $b['property_id'], 'from' => (string) $b['from'], 'to' => (string) $b['to'], 'queue-loads' => true ],
                 'cube-backfill:' . $b['property_id'] );
 
             if ( $ok !== false ) {

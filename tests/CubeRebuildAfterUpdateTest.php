@@ -77,8 +77,8 @@ final class CubeRebuildAfterUpdateTest extends TestCase
 
         $this->assertCount(1, $jobs, 'one rebuild for the fixture cube, after two calls: the dedupe key holds until it is claimed');
         $this->assertSame('cube-rebuild', $jobs[0]['command']);
-        $this->assertSame(['property' => (string) self::FIXTURE_PROPERTY, 'from' => date('Ymd', $first)],
-            json_decode($jobs[0]['params'], true));
+        $this->assertSame(['property' => (string) self::FIXTURE_PROPERTY, 'from' => date('Ymd', $first), 'queue-loads' => true],
+            json_decode($jobs[0]['params'], true), 'its loads queued after it, as the scheduled build\'s are');
         $this->assertMatchesRegularExpression(
             '/Cube rebuilds queued: \d+\. Until they finish, on earlier days: Probe rows are stale\./', $log);
     }

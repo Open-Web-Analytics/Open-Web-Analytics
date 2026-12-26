@@ -92,6 +92,7 @@ final class CubeSkipUnchangedTest extends TestCase
         $db = \OWA\Core\CoreAPI::dbSingleton();
         $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'", $this->raw(), self::SITE));
         $db->query(sprintf('DELETE FROM %s', Cubes::tableFor(self::PROPERTY)));
+        \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
     }
 
     private static function dropFixture(): void

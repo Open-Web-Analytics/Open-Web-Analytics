@@ -39,6 +39,7 @@ final class UpdaterKeepsTest extends TestCase
         'modules/Base/Classes/AutoUpdate/Tar.php'            => ['outside'],
         'modules/Base/Classes/Backup.php'                    => ['outside'],
         'modules/Base/Classes/ConfigSecrets.php'             => ['top'],
+        'modules/Base/Classes/Cube/Export.php'               => ['data'],
         'modules/Base/Classes/Error.php'                     => ['data', 'outside'],
         'modules/Base/Classes/FileEventQueue.php'            => ['data'],
         'modules/Base/Classes/Settings.php'                  => ['top'],
@@ -48,7 +49,6 @@ final class UpdaterKeepsTest extends TestCase
         'modules/Base/Update/Update062.php'                  => ['data'],
         'modules/Base/Update/Update078.php'                  => ['none'],
         'modules/MaxmindGeoip/Controller/GeoipUpdateDbCli.php' => ['data', 'outside'],
-        'modules/Redshift/Classes/RedshiftStore.php'         => ['outside'],
         'updater.php'                                        => ['top', 'data'],
     ];
 
@@ -103,6 +103,20 @@ final class UpdaterKeepsTest extends TestCase
             TrackerBundle::$outDir = $out;
         }
         $this->assertSame('public/tracker/', TrackerBundle::DIR);
+
+        // Where a cube build's files go in use: the bootstrap points them elsewhere too.
+        $exports                                         = \OWA\Module\Base\Classes\Cube\Export::$root;
+        \OWA\Module\Base\Classes\Cube\Export::$root = null;
+        try {
+            $file = (new \OWA\Module\Base\Classes\Cube\BuildOutput('1', ['start' => 20261224, 'less_than' => 20261225], 1))->dir()
+                . \OWA\Module\Base\Classes\Cube\Export::CUBE;
+
+            if (str_starts_with($file, $root . '/')) {
+                $this->assertTrue($kept($file), 'a cube build\'s files');
+            }
+        } finally {
+            \OWA\Module\Base\Classes\Cube\Export::$root = $exports;
+        }
         $this->assertTrue($kept($u['marker']($root)), 'the install marker');
         $this->assertTrue($kept(InstallLock::path()), 'the install lock');
         $this->assertStringNotContainsString('/', $this->relative($root, (string) \OWA\Core\CoreAPI::getSetting('base', 'config_file')), 'owa-config.php is at the top');
