@@ -8,7 +8,9 @@ require_once __DIR__ . '/fixtures/DataApiOnPostgres.php';
 require_once __DIR__ . '/fixtures/PostgresReader.php';
 
 use OWA\Core\CoreAPI;
+use OWA\Module\Base\Classes\Cube\BuildOutput;
 use OWA\Module\Base\Classes\Cube\Cubes;
+use OWA\Module\Base\Classes\Cube\Export;
 use OWA\Module\Base\Classes\Cube\Store;
 use OWA\Module\Redshift\Classes\DataApiDb;
 use OWA\Module\Redshift\Classes\RedshiftStore;
@@ -16,9 +18,9 @@ use OWA\Module\Redshift\Classes\RedshiftStore;
 /**
  * RedshiftStore writing a cube on a Postgres server through the Data API:
  * fixtures/DataApiOnPostgres.php, whose COPY reads the store's files from an
- * S3 bucket in memory. A span built in MySQL staging must come back from the
- * cube value for value, by COPY and by INSERT, and a failed load must leave
- * the span as it was.
+ * S3 bucket in memory. A span built in MySQL staging, exported as a build
+ * output's files, must come back from the cube value for value, by COPY and
+ * by INSERT, and a failed load must leave the span as it was.
  *
  * Needs both the OWA database and OWA_TEST_PGSQL_DSN, and skips without
  * either, unless OWA_TEST_PGSQL_REQUIRED is set, as CI's Postgres job sets it.
@@ -92,6 +94,7 @@ final class RedshiftStorePostgresTest extends TestCase
 
         if (owa_test_db_available()) {
             CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s', $this->staging()));
+            \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
         }
     }
 
@@ -101,7 +104,7 @@ final class RedshiftStorePostgresTest extends TestCase
 
         $staged = $this->stage(self::rows(20261224, 1700));
 
-        $this->assertSame(Store::REPLACED, $store->replace($this->day(20261224), $this->staging()));
+        $this->assertSame(Store::REPLACED, $store->load($this->exported(20261224)));
         $this->assertSame($staged, $this->held(20261224));
         $this->assertSame([], $this->s3->objects, 'the file is deleted once loaded');
     }
@@ -113,23 +116,23 @@ final class RedshiftStorePostgresTest extends TestCase
         $store  = $this->created();
         $staged = $this->stage(self::rows(20261224, 1700));
 
-        $this->assertSame(Store::REPLACED, $store->replace($this->day(20261224), $this->staging()));
+        $this->assertSame(Store::REPLACED, $store->load($this->exported(20261224)));
         $this->assertSame($staged, $this->held(20261224));
         $this->assertFalse($this->tableExists($this->table() . '_load'), 'the load table is dropped in the swap');
     }
 
-    public function testReplacingASpanReplacesOnlyItsDays(): void
+    public function testLoadingAnOutputReplacesOnlyItsDays(): void
     {
         $store = $this->created();
 
         $this->stage(self::rows(20261223, 1500));
-        $store->replace($this->day(20261223), $this->staging());
+        $store->load($this->exported(20261223));
 
         $this->stage(self::rows(20261224, 1600));
-        $store->replace($this->day(20261224), $this->staging());
+        $store->load($this->exported(20261224));
 
         $staged = $this->stage([['id' => 9, 'built_at' => 1700, 'yyyymmdd' => 20261224]]);
-        $this->assertSame(Store::REPLACED, $store->replace($this->day(20261224), $this->staging()));
+        $this->assertSame(Store::REPLACED, $store->load($this->exported(20261224)));
 
         $this->assertSame($staged, $this->held(20261224), 'the old rows of the day are gone');
         $this->assertCount(3, $this->held(20261223), 'the day before is untouched');
@@ -147,10 +150,10 @@ final class RedshiftStorePostgresTest extends TestCase
         $store = $this->created();
 
         $this->stage(self::rows(20261223, 1500));
-        $store->replace($this->day(20261223), $this->staging());
+        $store->load($this->exported(20261223));
 
         $kept = $this->stage(self::rows(20261224, 1600));
-        $store->replace($this->day(20261224), $this->staging());
+        $store->load($this->exported(20261224));
 
         $this->assertSame(3, $store->pruneBefore(20261224));
         $this->assertSame([], $this->held(20261223));
@@ -161,18 +164,18 @@ final class RedshiftStorePostgresTest extends TestCase
     {
         $store  = $this->created();
         $before = $this->stage(self::rows(20261224, 1600));
-        $store->replace($this->day(20261224), $this->staging());
+        $store->load($this->exported(20261224));
 
         $this->stage([['id' => 1, 'built_at' => 1700, 'yyyymmdd' => 20261224, 'page_title' => 'new']]);
 
         $this->s3->fail = 'PutObject';
-        $this->assertNotSame(Store::REPLACED, $store->replace($this->day(20261224), $this->staging()));
+        $this->assertNotSame(Store::REPLACED, $store->load($this->exported(20261224)));
         $this->assertSame($before, $this->held(20261224), 'nothing deleted when the upload failed');
 
         $this->s3->fail = '';
         $this->api->s3  = new S3Memory();   // COPY finds no file: the DELETE before it is rolled back
         $this->assertStringContainsString('The specified key does not exist',
-            $store->replace($this->day(20261224), $this->staging()));
+            $store->load($this->exported(20261224)));
         $this->assertSame($before, $this->held(20261224), 'the DELETE was rolled back with the COPY');
     }
 
@@ -305,5 +308,18 @@ final class RedshiftStorePostgresTest extends TestCase
     private function staging(): string
     {
         return $this->table() . '_rebuild';
+    }
+
+    /** @var int a build time for each export, so no two share a name */
+    private static int $exports = 1000;
+
+    /** What is staged, as a build output's files for one day. */
+    private function exported(int $day): BuildOutput
+    {
+        $output = new BuildOutput(self::PROPERTY, $this->day($day), ++self::$exports);
+
+        $this->assertTrue(Export::write($output, $this->staging()), 'the files are written');
+
+        return $output;
     }
 }
