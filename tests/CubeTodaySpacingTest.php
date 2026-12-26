@@ -332,12 +332,13 @@ final class CubeTodaySpacingTest extends TestCase
     /**
      * A record at the row's top level, where MySQL's was kept before every
      * store had its own, is not MySQL's any more: today waits the floor, and
-     * the next build's record replaces the row.
+     * the next build's record replaces the row. Needs a scratch-DB run.
      *
      * @covers-setting base.cube_last_build
      */
     public function testARecordKeptTheOldWayIsTheFloorAndIsReplaced(): void
     {
+        $this->requireDb();
         $this->seedRaw();
         $this->build(['from' => (string) $this->today(), 'to' => (string) $this->today()]);
 
