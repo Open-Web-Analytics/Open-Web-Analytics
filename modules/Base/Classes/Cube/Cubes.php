@@ -538,6 +538,40 @@ class Cubes {
     }
 
     /**
+     * The tables a cube's queries read besides the cube, which a store
+     * outside this database needs a copy of: a module adds each through the
+     * `cube_lookup_tables` filter, which is given this list and returns it
+     * with its own added:
+     *
+     *   entity         the entity, as entityFactory() takes it
+     *   day_column     its yyyymmdd column: a store copies the rows of the
+     *                  days it loads
+     *   lookback_days  how many days before a loaded day a query may read
+     *
+     * @return list<array{entity: string, day_column: string, lookback_days: int}>
+     */
+    public static function lookupTables() {
+
+        $out = [];
+
+        foreach ( (array) \OWA\Core\CoreAPI::filter( 'cube_lookup_tables', [] ) as $lookup ) {
+
+            if ( is_array( $lookup ) && isset( $lookup['entity'], $lookup['day_column'] )
+                 && preg_match( '/^[a-z_]+\.[a-z_]+$/', (string) $lookup['entity'] )
+                 && preg_match( '/^[a-z_][a-z0-9_]*$/', (string) $lookup['day_column'] ) ) {
+
+                $out[] = [
+                    'entity'        => (string) $lookup['entity'],
+                    'day_column'    => (string) $lookup['day_column'],
+                    'lookback_days' => max( 0, (int) ( $lookup['lookback_days'] ?? 0 ) ),
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Whether a Property's cube is kept in MySQL: its own choice, else the install's.
      *
      * @param int|string $property_id

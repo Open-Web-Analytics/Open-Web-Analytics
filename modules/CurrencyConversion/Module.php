@@ -13,8 +13,9 @@ namespace OWA\Module\CurrencyConversion;
  *     config/cli_commands.php);
  *   - listeners for three filters Base fires: currency_amount_sql (the
  *     conversion, Classes\Conversion::amountSql()), currency_conversion_status
- *     (the line under a Property's currency) and system_health_sections (its
- *     System Health section).
+ *     (the line under a Property's currency), system_health_sections (its
+ *     System Health section) and cube_lookup_tables (the rates, which a cube
+ *     kept outside OWA's database needs a copy of).
  */
 class Module extends \OWA\Core\Module {
 
@@ -70,5 +71,6 @@ class Module extends \OWA\Core\Module {
         $this->registerFilter( 'currency_amount_sql', Classes\Conversion::class . '::amountSql' );
         $this->registerFilter( 'currency_conversion_status', Classes\Conversion::class . '::status' );
         $this->registerFilter( 'system_health_sections', Classes\RatesHealth::class . '::sections' );
+        $this->registerFilter( 'cube_lookup_tables', Classes\Conversion::class . '::lookupTables' );
     }
 }

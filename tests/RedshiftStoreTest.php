@@ -165,6 +165,78 @@ final class RedshiftStoreTest extends TestCase
         $this->assertSame([], $this->s3->objects, 'deleted once loaded');
     }
 
+    /**
+     * A loaded span brings the rows of the tables its queries also read, for
+     * its days and the lookback before them: the exchange rates.
+     */
+    public function testALoadedSpanCopiesTheRatesItsDaysAreConvertedWith(): void
+    {
+        $this->needsDb();
+        $this->withRates(function () {
+            $this->stage([['id' => 1, 'built_at' => 1700]]);
+
+            $this->assertSame(Store::REPLACED, $this->store()->replace($this->day(), $this->staging()));
+
+            $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+
+            $this->assertCount(1, array_filter($this->api->sql, fn ($sql) => $sql === sprintf(
+                'CREATE TABLE IF NOT EXISTS %s (day INTEGER NOT NULL, currency VARCHAR(12) NOT NULL, rate DECIMAL(20,10) NOT NULL, '
+              . 'source VARCHAR(64) NOT NULL, fetched_at BIGINT NOT NULL) DISTSTYLE ALL SORTKEY (day)', $rates)));
+
+            $copy = $this->api->batches[1];
+
+            $this->assertSame(sprintf('DELETE FROM %s WHERE day >= 20261214 AND day < 20261225', $rates), $copy[0],
+                'the span and the ten days before it');
+            $this->assertSame(sprintf("INSERT INTO %s (day, currency, rate, source, fetched_at) VALUES "
+              . "(20261220, 'USD', 1.0817000000, 'ecb', 1), (20261223, 'USD', 1.0901000000, 'ecb', 1)", $rates), $copy[1],
+                'not 20261201, before the lookback, nor 20261225, after the span');
+        });
+    }
+
+    public function testRatesThatCannotBeCopiedLeaveTheSpanLoadedAndAreLogged(): void
+    {
+        $this->needsDb();
+        $this->withRates(function () {
+            $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+
+            $this->failing = ['DELETE FROM ' . $rates => 'permission denied for relation ' . $rates];
+            $this->stage([['id' => 1, 'built_at' => 1700]]);
+
+            $this->assertSame(Store::REPLACED, $this->store()->replace($this->day(), $this->staging()));
+        });
+    }
+
+    /**
+     * Runs $fn with owa_exchange_rate holding a few rates and the conversion
+     * module's lookup table listed; skipped where the table already exists.
+     */
+    private function withRates(callable $fn): void
+    {
+        $entity = CoreAPI::entityFactory(\OWA\Module\CurrencyConversion\Classes\Rates::ENTITY);
+        $db     = CoreAPI::dbSingleton();
+
+        if ($db->tableExists($entity->getTableName())) {
+            $this->markTestSkipped('owa_exchange_rate already exists; this test creates and drops its own.');
+        }
+
+        $this->assertTrue((bool) $entity->createTable());
+
+        $listeners = CoreAPI::getEventDispatch()->listenersByFilterType;
+        CoreAPI::registerFilter('cube_lookup_tables', \OWA\Module\CurrencyConversion\Classes\Conversion::class . '::lookupTables');
+
+        try {
+            foreach ([[20261201, '1.0500'], [20261220, '1.0817'], [20261223, '1.0901'], [20261225, '1.1000']] as [$day, $rate]) {
+                $db->query(sprintf("INSERT INTO %s (day, currency, rate, source, fetched_at) VALUES (%d, 'USD', %s, 'ecb', 1)",
+                    $entity->getTableName(), $day, $rate));
+            }
+
+            $fn();
+        } finally {
+            CoreAPI::getEventDispatch()->listenersByFilterType = $listeners;
+            $db->query(sprintf('DROP TABLE IF EXISTS %s', $entity->getTableName()));
+        }
+    }
+
     public function testEachRowIsAJsonObjectOfStringsWithANullLeftOut(): void
     {
         $this->needsDb();

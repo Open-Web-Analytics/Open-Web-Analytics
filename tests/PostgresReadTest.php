@@ -272,6 +272,62 @@ class PostgresReadTest extends TestCase
             [], $sort, true));
     }
 
+    /**
+     * A revenue amount converted at the rates of the last day before its own
+     * (CurrencyConversion\Classes\Conversion), summed: the same total from
+     * both stores, with the rates table copied as a Redshift cube's load
+     * copies it.
+     */
+    public function testConvertedRevenueSumsTheSame(): void
+    {
+        $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+        $db    = \OWA\Core\CoreAPI::dbSingleton();
+        $rows  = 'zz_postgres_fx_rows';
+
+        if ($db->tableExists($rates)) {
+            $this->markTestSkipped('owa_exchange_rate already exists; this test creates and drops its own.');
+        }
+
+        $create = [
+            $rates => '(day INTEGER NOT NULL, currency %s NOT NULL, rate DECIMAL(20,10) NOT NULL)',
+            $rows  => '(currency %s, yyyymmdd INTEGER NOT NULL, amount BIGINT NOT NULL)',
+        ];
+        $insert = [
+            sprintf("INSERT INTO %s (day, currency, rate) VALUES (20261218, 'USD', 1.0817), (20261218, 'JPY', 160.12), "
+              . "(20261221, 'USD', 1.0901), (20261221, 'JPY', 161.40)", $rates),
+            // A Monday after a weekend, a Tuesday, a day before any rate, the Property's own currency, none, and the euro.
+            sprintf("INSERT INTO %s (currency, yyyymmdd, amount) VALUES ('JPY', 20261221, 100000), ('JPY', 20261222, 250000), "
+              . "('JPY', 20261201, 5000), ('USD', 20261222, 1999), (NULL, 20261222, 700), ('EUR', 20261222, 1000)", $rows),
+        ];
+
+        try {
+            foreach ([[$db, 'CHAR(3)'], [self::$postgres, 'VARCHAR(12)']] as [$conn, $char]) {
+                foreach ($create as $table => $shape) {
+                    $conn->query(sprintf('DROP TABLE IF EXISTS %s', $table));
+                    $this->assertNotFalse($conn->query(sprintf('CREATE TABLE %s ' . $shape, $table, $char)), $conn->lastQueryError());
+                }
+
+                foreach ($insert as $sql) {
+                    $this->assertNotFalse($conn->query($sql), $conn->lastQueryError());
+                }
+            }
+
+            $sql = sprintf('SELECT SUM(round(r.amount * %s)) AS total FROM %s r',
+                \OWA\Module\CurrencyConversion\Classes\Conversion::factorSql('r.currency', 'r.yyyymmdd', 'USD'), $rows);
+
+            $mysql = (int) ($db->get_row($sql)['total'] ?? -1);
+
+            // 100000 at the 18th's rates, 250000 at the 21st's, 5000 as reported, then USD and none as they are, and the euro at the 21st's.
+            $this->assertSame(676 + 1689 + 5000 + 1999 + 700 + 1090, $mysql);
+            $this->assertSame($mysql, (int) (self::$reader->get_row($sql)['total'] ?? -2), self::$reader->lastQueryError());
+        } finally {
+            foreach (array_keys($create) as $table) {
+                $db->query(sprintf('DROP TABLE IF EXISTS %s', $table));
+                self::$postgres?->query(sprintf('DROP TABLE IF EXISTS %s', $table));
+            }
+        }
+    }
+
     // ---- reading -----------------------------------------------------------
 
     const METRICS = ['eventCount', 'pageViews', 'sessions', 'totalUsers', 'newUsers', 'entrances', 'exits',
