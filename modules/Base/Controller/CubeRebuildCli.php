@@ -422,7 +422,35 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
         try {
 
-            return $this->buildUnderLock( $property_id, $table, $range, $dry_run, $lock, $routine );
+            /*
+             * EACH STORE THE PROPERTY IS KEPT IN, the one its reports are read
+             * from first. Each is built on its own: its spans, and when each
+             * was built, are its own.
+             */
+            $stores = \OWA\Module\Base\Classes\Cube\Cubes::writeStores( $property_id );
+
+            if ( ! $stores ) {
+
+                $stopped = sprintf( 'Property %s has no cube store that is active and can be reached, so nothing was built',
+                    $property_id );
+
+                \OWA\Core\CoreAPI::error( $stopped . '.' );
+
+                return [ 'built' => 0, 'failed' => 1, 'locked' => 0, 'stopped' => $stopped ] + self::noneSkipped();
+            }
+
+            $read  = array_key_first( $stores );
+            $total = null;
+
+            foreach ( $stores as $name => $store ) {
+
+                $outcome = $this->buildUnderLock( $property_id, $table, $range, $dry_run, $lock, $routine,
+                    $store, (string) $name, $name === $read );
+
+                $total = $total === null ? $outcome : self::addOutcomes( $total, $outcome );
+            }
+
+            return $total;
 
         } finally {
 
@@ -431,7 +459,31 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
-     * The build itself, with this cube's lock already held.
+     * Two stores' outcomes as one.
+     *
+     * @param Outcome $a
+     * @param Outcome $b
+     * @return Outcome
+     */
+    private static function addOutcomes( array $a, array $b ): array {
+
+        foreach ( $b as $key => $value ) {
+
+            if ( $key === 'stopped' ) {
+
+                $a['stopped'] = implode( '; ', array_filter( [ (string) ( $a['stopped'] ?? '' ), (string) $value ] ) );
+
+            } else {
+
+                $a[ $key ] = (int) ( $a[ $key ] ?? 0 ) + (int) $value;
+            }
+        }
+
+        return $a;
+    }
+
+    /**
+     * The build of one store, with this cube's lock already held.
      *
      * @param string   $property_id
      * @param string   $table
@@ -439,14 +491,29 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      * @param bool     $dry_run
      * @param \OWA\Module\Base\Classes\JobLease $lock
      * @param bool     $routine  no dates were named: catch up if the cube is behind
+     * @param \OWA\Module\Base\Classes\Cube\Store|null $store which store, by default the one reports are read from
+     * @param string   $store_name its name in Cubes::storeTypes()
+     * @param bool     $is_read    whether reports are read from it
      * @return Outcome built, failed, locked, stopped, and a count per SKIPPED reason
      */
-    protected function buildUnderLock( $property_id, $table, array $range, $dry_run, $lock, $routine = false ) {
+    protected function buildUnderLock( $property_id, $table, array $range, $dry_run, $lock, $routine = false,
+                                       $store = null, $store_name = '', $is_read = true ) {
+
+        if ( ! $store instanceof \OWA\Module\Base\Classes\Cube\Store ) {
+
+            $read       = \OWA\Module\Base\Classes\Cube\Cubes::readStore( $property_id );
+            $store      = $read['store'];
+            $store_name = $read['name'];
+        }
+
+        // Messages name a cube outside MySQL with its store.
+        $types = \OWA\Module\Base\Classes\Cube\Cubes::storeTypes();
+        $table = $store_name === '' || $store_name === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL
+            ? $table : sprintf( '%s in %s', $store->table(), $types[ $store_name ]['label'] ?? $store_name );
 
         $none    = [ 'built' => 0, 'failed' => 0, 'locked' => 0, 'stopped' => '' ] + self::noneSkipped();
         $bad     = [ 'built' => 0, 'failed' => 1, 'locked' => 0,
                           'stopped' => sprintf( '%s could not be prepared', $table ) ] + self::noneSkipped();
-        $store   = \OWA\Module\Base\Classes\Cube\Cubes::store( $property_id );
         $created = false;
 
         if ( ! $store->exists() ) {
@@ -483,7 +550,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              * to do it. A build already runs on a schedule and already holds
              * this cube's lock.
              */
-            if ( ! \OWA\Module\Base\Classes\Cube\Cubes::create( $property_id ) ) {
+            if ( ! \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property_id ) || ! $store->create() ) {
 
                 \OWA\Core\CoreAPI::error( sprintf(
                     'Could not create %s. Nothing was built for Property %s.',
@@ -493,7 +560,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             }
 
             $this->write( sprintf(
-                '%s created: Property %s has collected its first data.', $table, $property_id ), 'notice' );
+                '%s created for Property %s.', $table, $property_id ), 'notice' );
 
             $created = true;
 
@@ -570,10 +637,10 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
          */
         if ( ! $dry_run ) {
 
-            $this->reconcileDimensions( $property_id, $table );
+            $this->reconcileDimensions( $property_id, $table, $store, $is_read );
         }
 
-        $builder = new \OWA\Module\Base\Classes\Cube\Builder( $property_id );
+        $builder = new \OWA\Module\Base\Classes\Cube\Builder( $property_id, $store, $store_name );
 
         /*
          * CATCH UP AFTER A GAP. A routine run covers yesterday and today, so
@@ -826,12 +893,14 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      * a Property with no reporting at all.
      *
      * @param string $property_id
-     * @param string $table
+     * @param string $table  as messages name it
+     * @param \OWA\Module\Base\Classes\Cube\Store|null $store which of its stores
+     * @param bool   $is_read whether reports are read from it
      * @return void
      */
-    protected function reconcileDimensions( $property_id, $table ) {
+    protected function reconcileDimensions( $property_id, $table, $store = null, $is_read = true ) {
 
-        $result = \OWA\Module\Base\Classes\Cube\Dimensions::reconcile( $property_id );
+        $result = \OWA\Module\Base\Classes\Cube\Dimensions::reconcile( $property_id, $store, $is_read );
 
         if ( $result['added'] || $result['dropped'] ) {
 

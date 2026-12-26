@@ -6,7 +6,6 @@ require_once __DIR__ . '/bootstrap_owa.php';
 
 use OWA\Core\CoreAPI;
 use OWA\Module\Base\Classes\Cube\Cubes;
-use OWA\Module\Base\Classes\Cube\MysqlStore;
 use OWA\Module\Redshift\Classes\Redshift;
 use OWA\Module\Redshift\Classes\RedshiftStore;
 use OWA\Module\Redshift\Module;
@@ -20,7 +19,7 @@ final class RedshiftModuleTest extends TestCase
     const PROPERTY = '7797000000000001';
 
     const NAMES = ['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'read_db_user', 'load_secret_arn',
-        'load_db_user', 'copy_role_arn', 'cube_store'];
+        'load_db_user', 'copy_role_arn', 'cube_active'];
 
     const SECRET = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:owa-reports-AbCdEf';
 
@@ -34,7 +33,7 @@ final class RedshiftModuleTest extends TestCase
     {
         foreach (self::NAMES as $name) {
             $this->was[$name] = CoreAPI::getSetting('redshift', $name);
-            CoreAPI::setSetting('redshift', $name, $name === 'cube_store' ? false : '');
+            CoreAPI::setSetting('redshift', $name, $name === 'cube_active' ? false : '');
         }
 
         $this->was['base.aws_region']     = CoreAPI::getSetting('base', 'aws_region');
@@ -60,7 +59,7 @@ final class RedshiftModuleTest extends TestCase
         Redshift::forget();
     }
 
-    public function testTheModuleIsShippedInactiveWithItsPageCommandAndPropertyField(): void
+    public function testTheModuleIsShippedInactiveWithItsPageAndCommand(): void
     {
         $module = CoreAPI::moduleClassFactory('redshift', 'Module');
 
@@ -70,58 +69,67 @@ final class RedshiftModuleTest extends TestCase
             (array) (new ReflectionProperty(Module::class, 'cli_commands'))->getValue($module));
         $this->assertTrue(\OWA\Module\Redshift\Controller\RedshiftCheckCli::QUEUEABLE, 'Check access queues it');
 
-        $set = \OWA\Module\Base\Classes\SettingsForm::registeredFieldSet('redshift.propertyStore');
-        $this->assertSame('property', $set['group'] ?? null, 'on each Property\'s screen');
-        $this->assertSame(['cube_store'], $set['settings'] ?? null);
-
-        $this->assertSame(['install', 'property'], CoreAPI::configSingleton()->scopesFor('redshift', 'cube_store'));
+        $this->assertSame(['install', 'property'], CoreAPI::configSingleton()->scopesFor('redshift', 'cube_active'));
     }
 
-    public function testTheStoreFilterIsRegisteredOnlyByRegisterFilters(): void
+    public function testTheStoreIsAddedOnlyByRegisterFilters(): void
     {
         $module = CoreAPI::moduleClassFactory('redshift', 'Module');
 
-        $this->assertNotContains(Redshift::class . '::cubeStore', $this->listenersOf('cube_store'), 'not by building the module');
+        $this->assertNotContains(Redshift::class . '::cubeStores', $this->listenersOf('cube_stores'), 'not by building the module');
+        $this->assertArrayNotHasKey('redshift', Cubes::storeTypes());
 
         $module->registerFilters();
 
-        $this->assertContains(Redshift::class . '::cubeStore', $this->listenersOf('cube_store'));
+        $this->assertContains(Redshift::class . '::cubeStores', $this->listenersOf('cube_stores'));
+
+        $types = Cubes::storeTypes();
+
+        $this->assertSame(['mysql', 'redshift'], array_keys($types));
+        $this->assertSame('Amazon Redshift', $types['redshift']['label']);
+        $this->assertSame('redshift.optionsRedshift', $types['redshift']['page'], 'its switch is on its page');
     }
 
-    public function testAPropertyThatDidNotChooseRedshiftKeepsItsStore(): void
+    /**
+     * @covers-setting redshift.cube_active
+     */
+    public function testAPropertyIsKeptInRedshiftWhenEveryPropertyOrItSaysSo(): void
+    {
+        $this->assertFalse(Redshift::activeFor(self::PROPERTY));
+
+        CoreAPI::setSetting('redshift', 'cube_active', true);
+
+        $this->assertTrue(Redshift::activeFor(self::PROPERTY), 'every Property');
+    }
+
+    public function testAPropertyGetsOneStoreForTheProcess(): void
     {
         $this->complete();
 
-        $mysql = new MysqlStore(self::PROPERTY);
-
-        $this->assertSame($mysql, Redshift::cubeStore($mysql, self::PROPERTY));
-    }
-
-    public function testAPropertyThatChoseRedshiftGetsOneStoreForTheProcess(): void
-    {
-        $this->complete();
-        CoreAPI::setSetting('redshift', 'cube_store', true);
-
-        $store = Redshift::cubeStore(new MysqlStore(self::PROPERTY), self::PROPERTY);
+        $store = Redshift::reachableStore(self::PROPERTY);
 
         $this->assertInstanceOf(RedshiftStore::class, $store);
         $this->assertSame(self::PROPERTY, $store->propertyId());
         $this->assertSame(Cubes::tableFor(self::PROPERTY), $store->table());
-        $this->assertSame($store, Redshift::cubeStore(new MysqlStore(self::PROPERTY), self::PROPERTY), 'its days are read once');
+        $this->assertSame($store, Redshift::reachableStore(self::PROPERTY), 'its days are read once');
     }
 
-    public function testAnIncompleteConnectionLeavesReportsInMysqlAndSaysWhyOnce(): void
+    public function testAnIncompleteConnectionReachesNoStoreAndSaysWhyOnceForAPropertyKeptThere(): void
     {
-        CoreAPI::setSetting('redshift', 'cube_store', true);
-
-        $mysql = new MysqlStore(self::PROPERTY);
-
-        $log = $this->logDuring(function () use ($mysql) {
-            $this->assertSame($mysql, Redshift::cubeStore($mysql, self::PROPERTY));
-            $this->assertSame($mysql, Redshift::cubeStore($mysql, self::PROPERTY));
+        $log = $this->logDuring(function () {
+            $this->assertNull(Redshift::reachableStore(self::PROPERTY));
         });
 
-        $this->assertSame(1, substr_count($log, 'Property ' . self::PROPERTY . ' keeps its reports in Redshift, but no workgroup or cluster is set'));
+        $this->assertSame('', $log, 'not kept there: nothing to say');
+
+        CoreAPI::setSetting('redshift', 'cube_active', true);
+
+        $log = $this->logDuring(function () {
+            $this->assertNull(Redshift::reachableStore(self::PROPERTY));
+            $this->assertNull(Redshift::reachableStore(self::PROPERTY));
+        });
+
+        $this->assertSame(1, substr_count($log, 'Property ' . self::PROPERTY . ' is kept in Redshift, but no workgroup or cluster is set'));
     }
 
     /**

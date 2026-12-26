@@ -634,24 +634,30 @@ class Dimensions {
      * two makes EXCHANGE PARTITION refuse the pair. `cube-build:<table>` is
      * that lock and it already exists.
      *
+     * A Property kept in more than one store has each reconciled by its own
+     * build. The registrations' states record the store its reports are read
+     * from, since that is what a report of the dimension shows.
+     *
      * @param int|string $property_id
+     * @param Store|null $store  which of its stores, by default the one its reports are read from
+     * @param bool       $record whether the registrations' states follow this store
      * @return array{ok: bool, changed: bool, added: list<string>, dropped: list<string>, error: string, skipped: array<string, string>}  skipped is column => why it was not added
      */
-    public static function reconcile( $property_id ) {
+    public static function reconcile( $property_id, $store = null, $record = true ) {
 
         $nothing = [ 'ok' => true, 'changed' => false, 'added' => [],
             'dropped' => [], 'error' => '', 'skipped' => [] ];
 
-        $table = Cubes::tableFor( $property_id );
-        $store = $table ? Cubes::store( $property_id ) : null;
+        $table  = Cubes::tableFor( $property_id );
+        $store  = $store instanceof Store ? $store : ( $table ? Cubes::store( $property_id ) : null );
 
-        if ( ! $store || ! $store->exists() ) {
+        if ( ! $table || ! $store || ! $store->exists() ) {
 
             return $nothing;
         }
 
         $table    = $store->table();
-        $present  = self::registeredColumnsOf( $property_id );
+        $present  = self::registeredColumnsOf( $property_id, $store );
         $wanted   = [];
         $rows     = [];
 
@@ -671,7 +677,10 @@ class Dimensions {
 
             // Still reconcile the STATES: a row can say pending against a
             // column that is already there, after a failed write or a rollback.
-            self::recordStates( $property_id, $present, [] );
+            if ( $record ) {
+
+                self::recordStates( $property_id, $present, [] );
+            }
 
             return $nothing;
         }
@@ -697,14 +706,20 @@ class Dimensions {
                     $skipped[ $column ] = $message;
                 }
 
-                self::recordStates( $property_id, self::registeredColumnsOf( $property_id ), $skipped );
+                if ( $record ) {
+
+                    self::recordStates( $property_id, self::registeredColumnsOf( $property_id, $store ), $skipped );
+                }
 
                 return [ 'ok' => false, 'changed' => false, 'added' => [],
                     'dropped' => [], 'error' => $message, 'skipped' => $skipped ];
             }
         }
 
-        self::recordStates( $property_id, self::registeredColumnsOf( $property_id ), $skipped );
+        if ( $record ) {
+
+            self::recordStates( $property_id, self::registeredColumnsOf( $property_id, $store ), $skipped );
+        }
 
         return [
             'ok'      => true,
@@ -723,11 +738,14 @@ class Dimensions {
      * intent; this is what the build can read.
      *
      * @param int|string $property_id
+     * @param Store|null $store which of its stores, by default the one its reports are read from
      * @return string[]
      */
-    public static function registeredColumnsOf( $property_id ) {
+    public static function registeredColumnsOf( $property_id, $store = null ) {
 
-        return Cubes::store( $property_id )->columns( CustomDimension::PREFIX );
+        $store = $store instanceof Store ? $store : Cubes::store( $property_id );
+
+        return $store->columns( CustomDimension::PREFIX );
     }
 
     /**

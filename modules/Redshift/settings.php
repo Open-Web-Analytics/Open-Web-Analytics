@@ -12,8 +12,8 @@
  * its ARN, a cluster's database user, or, on a workgroup with neither, the
  * IAM identity of those credentials. An ARN names a secret without holding it.
  *
- * Autoloaded: a report reads cube_store to find its cube (Module::cubeStore()),
- * and the rest the moment that says Redshift.
+ * Autoloaded: a report reads cube_active to find its cube
+ * (Classes\Redshift::cubeStores()), and the rest the moment that says Redshift.
  */
 return [
 
@@ -122,18 +122,20 @@ return [
         ],
 
         /*
-         * Install default, and each Property's own choice on its screen. A
-         * Property switched to Redshift has its cube created there by the next
-         * build, from its first day in raw; its MySQL cube is left as it is.
+         * The install's value is "every Property"; a Property's own value,
+         * set in the list on the Redshift page, overrides it. A Property
+         * switched on has its cube created there by the next build, from its
+         * first day in raw. Its reports are read from Redshift once Redshift
+         * is the default store on its Details screen.
          */
-        'cube_store' => [
+        'cube_active' => [
             'default'  => false,
             'storable' => true,
             'autoload' => true,
             'scopes'   => [ 'install', 'property' ],
             'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Keep reports in Redshift' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Reports are read from a cube in Redshift, which the scheduler builds and keeps up to date. Switched on, the next build creates the cube there from the first day of data; until it has caught up, reports cover less.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'Activate Redshift for every Property' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Each build also writes every Property\'s reporting data to Redshift, except a Property set to Off in the Properties list on the Redshift page.' ),
         ],
 
         // The last Check access, for the page (Classes\RedshiftCheck).

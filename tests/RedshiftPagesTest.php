@@ -3,33 +3,83 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
+require_once __DIR__ . '/PropertyFixtures.php';
+require_once __DIR__ . '/AsAdministrator.php';
 
 use OWA\Core\CoreAPI;
-use OWA\Module\Base\Classes\SettingsForm;
 use OWA\Module\Redshift\Classes\Redshift;
 
 /**
- * The Redshift page, and "Keep reports in Redshift" on each Property's
- * screen, which an active Redshift module adds through the screen's
- * `property` group.
+ * The Redshift page: its settings, and the list of Properties with a switch
+ * each, which OptionsRedshiftUpdate saves.
  *
  * The page is asserted on the render, as MaxmindOptionsPageTest explains: a
  * template that fails renders as nothing.
  */
 final class RedshiftPagesTest extends TestCase
 {
-    private const PROPERTY = 'zz-redshift-property-screen';
+    use AsAdministrator;
+
+    private const ALPHA = '7798000000000001';
+    private const BETA  = '7798000000000002';
+
+    /** @var array<string, mixed> */
+    private static $listeners;
 
     public static function setUpBeforeClass(): void
     {
-        // Constructing the module registers its Property fieldset, as boot does for an active one.
-        CoreAPI::moduleClassFactory('redshift', 'Module');
+        self::$listeners = CoreAPI::getEventDispatch()->listenersByFilterType;
+
+        // As boot does for an active module.
+        CoreAPI::moduleClassFactory('redshift', 'Module')->registerFilters();
+
+        if (!owa_test_db_available()) {
+            return;
+        }
+
+        foreach ([self::ALPHA => 'Alpha store fixture', self::BETA => 'Beta store fixture'] as $id => $name) {
+            owa_test_remove_property($id);
+
+            $property = CoreAPI::entityFactory('base.property');
+            $property->setProperties([
+                'id'            => $id,
+                'name'          => $name,
+                'domain'        => owa_test_property_domain($id),
+                'property_type' => \OWA\Module\Base\Entity\Property::TYPE_WEB,
+                'creation_date' => time(),
+            ]);
+
+            if (!$property->create()) {
+                throw new \RuntimeException('seeding owa_property failed');
+            }
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        CoreAPI::getEventDispatch()->listenersByFilterType = self::$listeners;
+
+        if (owa_test_db_available()) {
+            owa_test_remove_property(self::ALPHA);
+            owa_test_remove_property(self::BETA);
+        }
+    }
+
+    protected function setUp(): void
+    {
+        CoreAPI::setSetting('redshift', 'cube_active', false);
     }
 
     protected function tearDown(): void
     {
+        CoreAPI::setSetting('redshift', 'cube_active', false);
+
         if (owa_test_db_available()) {
-            CoreAPI::clearScopedSetting('property', self::PROPERTY, 'redshift', 'cube_store');
+            foreach ([self::ALPHA, self::BETA] as $id) {
+                foreach ([['redshift', 'cube_active'], ['base', 'cube_default_store'], ['base', 'cube_mysql_active']] as [$m, $k]) {
+                    CoreAPI::clearScopedSetting('property', $id, $m, $k);
+                }
+            }
         }
     }
 
@@ -48,6 +98,8 @@ final class RedshiftPagesTest extends TestCase
             'copy_role_policy'    => '{"Resource": "arn:aws:s3:::owa-example-bucket/owa/redshift/*"}',
             'copy_role_trust'     => '{"Service": ["redshift.amazonaws.com"]}',
             'check'               => null,
+            'properties'          => [],
+            'every_property'      => false,
             'settings_page_title' => 'Amazon Redshift',
         ], $overrides);
 
@@ -65,7 +117,7 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringContainsString('class="panel_headline">Amazon Redshift<', $html);
 
         foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'read_db_user', 'load_secret_arn',
-                'load_db_user', 'copy_role_arn', 'cube_store'] as $name) {
+                'load_db_user', 'copy_role_arn', 'cube_active'] as $name) {
             $this->assertStringContainsString("config[redshift.$name]", $html);
         }
 
@@ -93,7 +145,7 @@ final class RedshiftPagesTest extends TestCase
     {
         $html = $this->render(['problem' => 'no database is set on the Redshift page.']);
 
-        $this->assertStringContainsString('Reports stay in MySQL: no database is set on the Redshift page.', $html);
+        $this->assertStringContainsString('Nothing is written to or read from Redshift: no database is set on the Redshift page.', $html);
         $this->assertStringNotContainsString('redshift.checkQueue', $html);
         $this->assertStringContainsString('value="redshift.checkQueue"', $this->render());
     }
@@ -111,33 +163,268 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringContainsString('tells &lt;text&gt; apart', $failed, 'escaped');
     }
 
-    public function testThePropertyScreenOffersTheChoiceBesideBasesOwn(): void
+    public function testThePageListsEachPropertyWithItsChoice(): void
     {
-        $sets = (array) (new ReflectionMethod(\OWA\Module\Base\Controller\PropertyEdit::class, 'scopedFieldSets'))->invoke(null);
-        $ids  = array_column($sets, 'id');
+        $html = $this->render(['every_property' => true, 'properties' => [
+            ['id' => self::ALPHA, 'name' => 'Alpha <site>', 'domain' => 'alpha.example', 'active' => true, 'own' => '', 'reads_from' => 'MySQL'],
+            ['id' => self::BETA, 'name' => 'Beta', 'domain' => '', 'active' => false, 'own' => '0', 'reads_from' => 'Amazon Redshift'],
+        ]]);
 
-        $this->assertContains('redshift.propertyStore', $ids);
-        $this->assertGreaterThan(array_search('base.propertyReporting', $ids, true), array_search('redshift.propertyStore', $ids, true));
+        $this->assertStringContainsString('name="redshiftProperty[' . self::ALPHA . ']"', $html);
+        $this->assertStringContainsString('Alpha &lt;site&gt;', $html, 'escaped');
+        $this->assertMatchesRegularExpression('/<option value="" selected>As every Property \(On\)<\/option>/', $html);
+        $this->assertMatchesRegularExpression('/<option value="0" selected>Off<\/option>/', $html, 'Beta\'s own choice');
+        $this->assertStringContainsString('propertyId=' . self::BETA, $html, 'a link to its Details screen');
+        $this->assertStringContainsString('>Amazon Redshift</a>', $html);
+    }
 
-        $html = SettingsForm::scopedFieldSet(SettingsForm::registeredFieldSet('redshift.propertyStore'), 'property', '', 'owa_');
-        $this->assertStringContainsString('name="owa_config[redshift.cube_store]"', $html);
-        $this->assertStringContainsString('Keep reports in Redshift', $html);
+    public function testThePropertiesAreListedWithWhereTheirReportsAreRead(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('reads owa_property');
+        }
+
+        CoreAPI::setScopedSetting('property', self::BETA, 'redshift', 'cube_active', true);
+        CoreAPI::setScopedSetting('property', self::BETA, 'base', 'cube_default_store', 'redshift');
+
+        $rows = array_column(\OWA\Module\Redshift\Controller\OptionsRedshift::properties(), null, 'id');
+
+        $this->assertSame(['name' => 'Alpha store fixture', 'active' => false, 'own' => '', 'reads_from' => 'MySQL'],
+            array_intersect_key($rows[self::ALPHA], array_flip(['name', 'active', 'own', 'reads_from'])));
+        $this->assertSame(['active' => true, 'own' => '1', 'reads_from' => 'Amazon Redshift'],
+            array_intersect_key($rows[self::BETA], array_flip(['active', 'own', 'reads_from'])));
     }
 
     /**
-     * @covers-setting redshift.cube_store
+     * @covers-setting redshift.cube_active
      */
-    public function testAPropertysChoiceOverridesTheInstalls(): void
+    public function testEachPropertysChoiceIsSavedAndAsEveryPropertyStoresNothing(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('writes scoped setting rows');
         }
 
-        $this->assertFalse(Redshift::chosenFor(self::PROPERTY), 'the install\'s default');
+        CoreAPI::setScopedSetting('property', self::BETA, 'redshift', 'cube_active', false);
 
-        $this->assertTrue(SettingsForm::saveScoped(SettingsForm::registeredFieldSet('redshift.propertyStore'), 'property',
-            self::PROPERTY, ['redshift.cube_store' => '1'], ['redshift.cube_store' => '1']));
+        $save = $this->save(['redshiftProperty' => [self::ALPHA => '1', self::BETA => '']]);
 
-        $this->assertTrue(Redshift::chosenFor(self::PROPERTY));
+        $this->assertSame([], $save['errors']);
+        $this->assertTrue(Redshift::activeFor(self::ALPHA));
+        $this->assertNull(CoreAPI::getScopedSettingRow('property', self::BETA, 'redshift', 'cube_active'), 'follows every Property');
+
+        CoreAPI::setSetting('redshift', 'cube_active', true);
+
+        $this->assertTrue(Redshift::activeFor(self::BETA));
+    }
+
+    public function testAPropertyReadingFromRedshiftCannotBeSwitchedOff(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('writes scoped setting rows');
+        }
+
+        CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
+        CoreAPI::setScopedSetting('property', self::ALPHA, 'base', 'cube_default_store', 'redshift');
+
+        $errors = $this->save(['redshiftProperty' => [self::ALPHA => '0']], false)['errors'];
+
+        $this->assertSame(['redshiftProperty' => 'Alpha store fixture reads its reports from Redshift. Choose another default store on its Details screen first.'],
+            $errors);
+
+        // Nor by turning every Property off while it follows them.
+        CoreAPI::clearScopedSetting('property', self::ALPHA, 'redshift', 'cube_active');
+        CoreAPI::setSetting('redshift', 'cube_active', true);
+
+        $this->assertNotSame([], $this->save(['config' => ['redshift.cube_active' => '0']], false)['errors']);
+    }
+
+    public function testAPropertyKeptOnlyInRedshiftCannotBeSwitchedOff(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('writes scoped setting rows');
+        }
+
+        CoreAPI::setScopedSetting('property', self::BETA, 'redshift', 'cube_active', true);
+        CoreAPI::setScopedSetting('property', self::BETA, 'base', 'cube_mysql_active', false);
+
+        $errors = $this->save(['redshiftProperty' => [self::BETA => '0']], false)['errors'];
+
+        $this->assertSame(['redshiftProperty' => 'Beta store fixture is kept in no other store. Turn MySQL on for it on its Details screen first.'],
+            $errors);
+    }
+
+    /**
+     * The Property's Details screen: the stores, MySQL's switch and the
+     * default, refused when the default is a store it is not kept in.
+     *
+     * @covers-setting base.cube_default_store
+     * @covers-setting base.cube_mysql_active
+     */
+    public function testThePropertyScreenSavesItsStoresAndRefusesADefaultItIsNotKeptIn(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('writes scoped setting rows');
+        }
+
+        $rows = \OWA\Module\Base\Classes\Cube\StoreChoice::rows(self::ALPHA);
+
+        $this->assertSame(['mysql', 'redshift'], array_column($rows, 'name'));
+        $this->assertSame([true, false], array_column($rows, 'active'));
+        $this->assertTrue(\OWA\Module\Base\Classes\Cube\StoreChoice::shown(self::ALPHA));
+
+        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '1', 'cubeDefaultStore' => 'redshift']));
+        $this->assertSame('Reports can only be read from a store the Property is kept in.', $errors['cubeDefaultStore'] ?? null);
+
+        CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
+
+        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'redshift']));
+        $this->assertArrayNotHasKey('cubeDefaultStore', $errors);
+
+        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'mysql']));
+        $this->assertSame('Reports can only be read from a store the Property is kept in.', $errors['cubeDefaultStore'] ?? null);
+
+        CoreAPI::clearScopedSetting('property', self::ALPHA, 'redshift', 'cube_active');
+
+        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'mysql']));
+        $this->assertSame('A Property must be kept in at least one store.', $errors['cubeDefaultStore'] ?? null);
+    }
+
+    public function testThePropertyScreenListsTheStoresWithMysqlsSwitchAndTheDefault(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('reads scoped settings');
+        }
+
+        $html = self::asAdministrator(fn () => $this->renderProperty());
+
+        $this->assertStringContainsString('data-ui="property:stores"', $html);
+        $this->assertMatchesRegularExpression('/<select name="cubeMysqlActive"[^>]*>\s*<option value="1" selected>On/', $html);
+        $this->assertMatchesRegularExpression('/name="cubeDefaultStore" value="mysql"[^>]*checked/', $html);
+        $this->assertMatchesRegularExpression('/name="cubeDefaultStore" value="redshift"(?:(?!checked)[^>])*>/', $html);
+        $this->assertStringContainsString('Change on the Amazon Redshift page', $html);
+        $this->assertStringContainsString('do=redshift.optionsRedshift', $html);
+        $this->assertStringNotContainsString(' disabled>', $html);
+
+        $user = CoreAPI::getCurrentUser();
+        $role = $user->getRole();
+
+        try {
+            $user->setRole('viewer');
+            $viewer = $this->renderProperty();
+        } finally {
+            $user->setRole($role);
+        }
+
+        $this->assertMatchesRegularExpression('/<select name="cubeMysqlActive"[^>]* disabled>/', $viewer, 'shown, not changeable');
+        $this->assertStringNotContainsString('Change on the Amazon Redshift page', $viewer);
+    }
+
+    private function renderProperty(): string
+    {
+        $template = new \OWA\Core\Template('base');
+        $template->setTemplateFile('base', 'property_profile.php');
+
+        foreach (['headline' => 'Property Details', 'property' => ['id' => self::ALPHA, 'name' => 'Alpha store fixture',
+                'domain' => owa_test_property_domain(self::ALPHA), 'property_type' => 'web'], 'posted' => null] as $key => $value) {
+            $template->set($key, $value);
+        }
+
+        return (string) $template->fetch();
+    }
+
+    public function testThePropertyScreenStoresOnlyWhatDiffersFromTheInstall(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('writes scoped setting rows');
+        }
+
+        $choice = \OWA\Module\Base\Classes\Cube\StoreChoice::class;
+
+        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_default_store', 'redshift', 'mysql'));
+        $this->assertSame('redshift', \OWA\Module\Base\Classes\Cube\Cubes::defaultStore(self::ALPHA));
+
+        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_default_store', 'mysql', 'mysql'));
+        $this->assertNull(CoreAPI::getScopedSettingRow('property', self::ALPHA, 'base', 'cube_default_store'));
+
+        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_mysql_active', false, true));
+        $this->assertFalse(\OWA\Module\Base\Classes\Cube\Cubes::mysqlActive(self::ALPHA));
+
+        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_mysql_active', true, 1));
+        $this->assertNull(CoreAPI::getScopedSettingRow('property', self::ALPHA, 'base', 'cube_mysql_active'));
+    }
+
+    public function testOnlySomeoneWhoEditsSettingsChangesWhereAPropertyIsKept(): void
+    {
+        $user = CoreAPI::getCurrentUser();
+        $role = $user->getRole();
+
+        try {
+            $user->setRole('viewer');
+            $this->assertFalse(\OWA\Module\Base\Classes\Cube\StoreChoice::mayChange());
+
+            $user->setRole('admin');
+            $this->assertTrue(\OWA\Module\Base\Classes\Cube\StoreChoice::mayChange());
+        } finally {
+            $user->setRole($role);
+        }
+    }
+
+    /**
+     * The Redshift page's save, validated and, when it passes and $act, run.
+     *
+     * @return array{errors: array<string, string>}
+     */
+    private function save(array $params, bool $act = true): array
+    {
+        $c = new \OWA\Module\Redshift\Controller\OptionsRedshiftUpdate($params);
+
+        $errors = $this->errors($c);
+
+        if ($act && !$errors) {
+            $c->action();
+        }
+
+        return ['errors' => $errors];
+    }
+
+    /**
+     * The Property screen's validation for ALPHA with these store fields.
+     *
+     * @return array<string, string>
+     */
+    private function propertyErrors(array $params): array
+    {
+        $c = new \OWA\Module\Base\Controller\PropertyEdit($params + ['propertyId' => self::ALPHA, 'name' => 'Alpha store fixture',
+            'domain' => owa_test_property_domain(self::ALPHA)]);
+
+        $errors = $this->errors($c);
+
+        return $errors;
+    }
+
+    /**
+     * A controller's validation messages, by field.
+     *
+     * @return array<string, string>
+     */
+    private function errors(\OWA\Core\Controller $c): array
+    {
+        $c->validate();
+
+        $v = (new ReflectionProperty(\OWA\Core\Controller::class, 'v'))->getValue($c);
+
+        if (!$v) {
+            return [];
+        }
+
+        $v->doValidations();
+
+        $errors = [];
+
+        foreach ((array) $c->getValidationErrorMsgs() as $field => $message) {
+            $errors[(string) $field] = is_array($message) ? (string) ($message['message'] ?? '') : (string) $message;
+        }
+
+        return $errors;
     }
 }

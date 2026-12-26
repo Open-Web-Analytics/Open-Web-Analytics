@@ -39,46 +39,59 @@ class Redshift {
     private static $logged = [];
 
     /**
-     * Whether a Property's reports are kept in Redshift: its own choice, else the install's.
+     * Whether a Property's cube is kept in Redshift: its own choice, else the install's.
      *
      * @param int|string $property_id
      * @return bool
      */
-    public static function chosenFor( $property_id ) {
+    public static function activeFor( $property_id ) {
 
-        return (bool) CoreAPI::getSetting( self::MODULE, 'cube_store', 'property', (string) $property_id );
+        return (bool) CoreAPI::getSetting( self::MODULE, 'cube_active', 'property', (string) $property_id );
     }
 
     /**
-     * The `cube_store` filter: a RedshiftStore for a Property that chose
-     * Redshift, when the connection is complete. Otherwise the store given.
+     * The `cube_stores` filter: Redshift among the stores a cube can be kept in.
      *
-     * @param \OWA\Module\Base\Classes\Cube\Store $store the MySQL one
-     * @param string $property_id
-     * @return \OWA\Module\Base\Classes\Cube\Store
+     * @param array<string, mixed> $types
+     * @return array<string, mixed>
      */
-    public static function cubeStore( $store, $property_id ) {
+    public static function cubeStores( $types ) {
+
+        $types = is_array( $types ) ? $types : [];
+
+        $types['redshift'] = [
+            'label'  => CoreAPI::t( 'Amazon Redshift' ),
+            'active' => [ self::class, 'activeFor' ],
+            'store'  => [ self::class, 'reachableStore' ],
+            'page'   => 'redshift.optionsRedshift',
+        ];
+
+        return $types;
+    }
+
+    /**
+     * A Property's RedshiftStore, or null while the connection is incomplete:
+     * logged once for a Property kept in Redshift.
+     *
+     * @param int|string $property_id
+     * @return RedshiftStore|null
+     */
+    public static function reachableStore( $property_id ) {
 
         $property_id = (string) $property_id;
-
-        if ( ! self::chosenFor( $property_id ) ) {
-
-            return $store;
-        }
-
-        $problem = self::problem();
+        $problem     = self::problem();
 
         if ( $problem !== '' ) {
 
-            if ( ! isset( self::$logged[ $property_id ] ) ) {
+            if ( ! isset( self::$logged[ $property_id ] ) && self::activeFor( $property_id ) ) {
 
                 self::$logged[ $property_id ] = true;
 
-                CoreAPI::error( sprintf( 'Property %s keeps its reports in Redshift, but %s Its reports are read from MySQL meanwhile.',
+                CoreAPI::error( sprintf( 'Property %s is kept in Redshift, but %s Nothing is written to or read from Redshift for it meanwhile.',
                     $property_id, $problem ) );
             }
 
-            return $store;
+            return null;
         }
 
         return self::store( $property_id );

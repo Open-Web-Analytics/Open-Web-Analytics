@@ -295,6 +295,30 @@ return [
                 . 'daily maintenance run and <strong>cannot be recovered</strong>. Reporting data '
                 . 'can never reach further back than this. Leave blank to keep everything.' ),
         ],
+        /*
+         * Where a Property's cube is kept (Cube\Cubes::storeTypes()). Set on
+         * the Property's Details screen; the install's value applies to every
+         * Property that sets none.
+         */
+        'cube_mysql_active' => [
+            'default'  => true,
+            'storable' => true,
+            'autoload' => true,
+            'scopes'   => [ 'install', 'property' ],
+            'type'     => 'boolean',
+            'label'    => \OWA\Core\CoreAPI::t( 'Keep reports in MySQL' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Whether each build writes the Property\'s reporting data to OWA\'s own database.' ),
+        ],
+        'cube_default_store' => [
+            'default'  => 'mysql',
+            'storable' => true,
+            'autoload' => true,
+            'scopes'   => [ 'install', 'property' ],
+            'type'     => 'string',
+            'pattern'  => '/^[a-z][a-z0-9_]*$/',
+            'label'    => \OWA\Core\CoreAPI::t( 'Read reports from' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The store a Property\'s reports are read from: mysql, or the name of a store a module adds, such as redshift.' ),
+        ],
         'cube_retention_months' => [
             // No value is the same window as event data.
             'default'  => null,

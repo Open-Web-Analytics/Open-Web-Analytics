@@ -306,6 +306,7 @@ final class SettingsDeclarationContractTest extends TestCase
             ],
             'property' => [
                 'Details'        => $call( \OWA\Module\Base\Controller\PropertyEdit::class, 'scopedFieldSets' ),
+                'Report storage' => [ \OWA\Module\Base\Classes\Cube\StoreChoice::fieldSet() ],
                 'Data retention' => [ $call( \OWA\Module\Base\Controller\PropertyRetentionUpdate::class, 'fieldSet' ) ],
             ],
         ];
