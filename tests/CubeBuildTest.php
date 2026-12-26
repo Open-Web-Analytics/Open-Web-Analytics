@@ -512,7 +512,7 @@ final class CubeBuildTest extends TestCase
     private function rebuild(): void
     {
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
-        $spans = $builder->partitions($this->yyyymmdd, $this->yyyymmdd);
+        $spans = $builder->batches($this->yyyymmdd, $this->yyyymmdd);
 
         $this->assertNotEmpty($spans, $this->cube() . ' has no dated partition covering today');
 
@@ -855,7 +855,7 @@ final class CubeBuildTest extends TestCase
 
     private function today(\OWA\Module\Base\Classes\Cube\Builder $builder): array
     {
-        $spans = $builder->partitions($this->yyyymmdd, $this->yyyymmdd);
+        $spans = $builder->batches($this->yyyymmdd, $this->yyyymmdd);
         $this->assertCount(1, $spans);
 
         return $builder->rebuild($spans[0]);
@@ -1361,7 +1361,7 @@ final class CubeBuildTest extends TestCase
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
 
         foreach ([$day1, $day2] as $day) {
-            foreach ($builder->partitions($day, $day) as $span) {
+            foreach ($builder->batches($day, $day) as $span) {
                 $this->assertTrue($builder->rebuild($span)['ok'], 'rebuilding ' . $span['name']);
             }
         }
@@ -1817,7 +1817,7 @@ final class CubeBuildTest extends TestCase
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
         $builder->candidate_page = 1;
 
-        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+        foreach ($builder->batches($this->yyyymmdd, $this->yyyymmdd) as $span) {
             $this->assertTrue($builder->rebuild($span)['ok'], 'rebuild of ' . $span['name'] . ' failed');
         }
 
@@ -1878,7 +1878,7 @@ final class CubeBuildTest extends TestCase
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
         $builder->list_page = 1;
 
-        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+        foreach ($builder->batches($this->yyyymmdd, $this->yyyymmdd) as $span) {
             $this->assertTrue($builder->rebuild($span)['ok'], 'rebuild of ' . $span['name'] . ' failed');
         }
 
@@ -1915,7 +1915,7 @@ final class CubeBuildTest extends TestCase
             }
         };
 
-        foreach ($builder->partitions($this->yyyymmdd, $this->yyyymmdd) as $span) {
+        foreach ($builder->batches($this->yyyymmdd, $this->yyyymmdd) as $span) {
             $result = $builder->rebuild($span);
             $this->assertFalse($result['ok']);
             $this->assertSame('classifying the site list values failed', $result['error']);

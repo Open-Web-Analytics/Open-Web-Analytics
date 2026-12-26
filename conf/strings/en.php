@@ -2103,7 +2103,7 @@ return [
     'To login you need to set your password by clicking on the link below. The link works for %d day.' => [ 'To login you need to set your password by clicking on the link below. The link works for %d day.', 'To login you need to set your password by clicking on the link below. The link works for %d days.' ],
     'To update now, run this from the command line. A download is tens of megabytes and can take longer than a web request is allowed to:' => 'To update now, run this from the command line. A download is tens of megabytes and can take longer than a web request is allowed to:',
     'Today' => 'Today',
-    'Today is not in a daily partition, so every build rewrites a whole period. cmd=partition-rotate carves the daily front back.' => 'Today is not in a daily partition, so every build rewrites a whole period. cmd=partition-rotate carves the daily front back.',
+    'Today is not in a daily partition, so every build of today copies the rest of its period. cmd=partition-rotate carves the daily front back.' => 'Today is not in a daily partition, so every build of today copies the rest of its period. cmd=partition-rotate carves the daily front back.',
     'Top Content' => 'Top Content',
     'Top Orders' => 'Top Orders',
     'Top Referrers' => 'Top Referrers',

@@ -556,7 +556,7 @@ function seedCube(): array
     $rows    = 0;
     $failed  = [];
 
-    foreach ($builder->partitions((int) $span['lo'], (int) $span['hi']) as $partition) {
+    foreach ($builder->batches((int) $span['lo'], (int) $span['hi']) as $partition) {
 
         $result = $builder->rebuild($partition);
 

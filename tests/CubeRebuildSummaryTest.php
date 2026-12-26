@@ -20,22 +20,22 @@ final class CubeRebuildSummaryTest extends TestCase
 
     public function testNothingSkippedSaysOnlyWhatWasBuilt(): void
     {
-        $this->assertSame('84 partitions across 1 cube rebuilt.',
+        $this->assertSame('84 batches across 1 cube rebuilt.',
             CubeRebuildCli::summary(84, 1, false, $this->skipped([])));
     }
 
-    public function testEmptyPartitionsAreSaidToHaveNoData(): void
+    public function testEmptyBatchesAreSaidToHaveNoData(): void
     {
         $line = CubeRebuildCli::summary(84, 1, false, $this->skipped(['skipped_empty' => 5]));
 
-        $this->assertSame('84 partitions across 1 cube rebuilt. Skipped: 5 with no data.', $line);
+        $this->assertSame('84 batches across 1 cube rebuilt. Skipped: 5 with no data.', $line);
         $this->assertStringNotContainsString('unchanged', $line);
     }
 
     public function testEachReasonThatOccurredIsNamed(): void
     {
         $this->assertSame(
-            '1 partition across 2 cubes rebuilt. Skipped: 3 with no data, 4 unchanged since their last build, '
+            '1 batch across 2 cubes rebuilt. Skipped: 3 with no data, 4 unchanged since their last build, '
           . '1 for today, not due yet, 2 holding days raw no longer has.',
             CubeRebuildCli::summary(1, 2, false, $this->skipped([
                 'skipped_empty'     => 3,
@@ -47,7 +47,7 @@ final class CubeRebuildSummaryTest extends TestCase
 
     public function testADryRunSaysSo(): void
     {
-        $this->assertSame('2 partitions across 1 cube (dry run).',
+        $this->assertSame('2 batches across 1 cube (dry run).',
             CubeRebuildCli::summary(2, 1, true, $this->skipped([])));
     }
 }

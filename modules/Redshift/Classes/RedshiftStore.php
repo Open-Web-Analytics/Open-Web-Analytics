@@ -191,60 +191,36 @@ class RedshiftStore implements Store {
         return '';
     }
 
+    /**
+     * The build's batches (Cube\Batches) over the days the cube holds, back to
+     * any coverFrom() day and on through the month after this one. Redshift
+     * replaces any range of days, so it has no layout of its own.
+     */
     public function spans() {
 
-        $days   = $this->days();
-        $today  = $this->today !== null ? $this->today : (int) date( 'Ymd' );
-        $today  = self::date( $today );
-        $window = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'cube_rebuild_window_days' );
-        $window = $window > 0 ? $window : 7;
-
-        // Daily from the month the window reaches back into.
-        $daily = self::monthStart( $today->modify( sprintf( '-%d day', $window ) ) );
-
-        // Through the month after this one, and further if the cube holds later days.
-        $end = self::monthStart( $today )->modify( '+2 month' );
+        $days  = $this->days();
+        $today = $this->today !== null ? $this->today : (int) date( 'Ymd' );
+        $first = \OWA\Module\Base\Classes\Cube\Batches::dailyFrom( $today );
 
         if ( $days ) {
 
-            $last = self::date( (int) max( array_keys( $days ) ) );
-
-            if ( $last >= $end ) {
-
-                $end = self::monthStart( $last )->modify( '+1 month' );
-            }
+            $first = min( $first, (int) min( array_keys( $days ) ) );
         }
-
-        $first = $days ? (int) min( array_keys( $days ) ) : null;
 
         if ( $this->floor !== null ) {
 
-            $first = $first === null ? $this->floor : min( $first, $this->floor );
+            $first = min( $first, $this->floor );
         }
 
-        $month = $first === null ? $daily : min( $daily, self::monthStart( self::date( $first ) ) );
-        $spans = [];
+        // Through the month after this one, and further if the cube holds later days.
+        $end = \OWA\Module\Base\Classes\Cube\Batches::monthStartAfter( $today, 2 );
 
-        while ( $month < $end ) {
+        if ( $days && (int) max( array_keys( $days ) ) >= $end ) {
 
-            $next = $month->modify( '+1 month' );
-
-            if ( $month < $daily ) {
-
-                $spans[] = self::span( $month, $next );
-
-            } else {
-
-                for ( $day = $month; $day < $next; $day = $day->modify( '+1 day' ) ) {
-
-                    $spans[] = self::span( $day, $day->modify( '+1 day' ) );
-                }
-            }
-
-            $month = $next;
+            $end = \OWA\Module\Base\Classes\Cube\Batches::monthStartAfter( (int) max( array_keys( $days ) ), 1 );
         }
 
-        return $spans;
+        return \OWA\Module\Base\Classes\Cube\Batches::layout( $first, $end, $today );
     }
 
     /** Spans are computed, so nothing is added: later spans() reach back to $day. */
@@ -433,6 +409,12 @@ class RedshiftStore implements Store {
 
             ksort( $this->days );
         }
+
+        return self::REPLACED;
+    }
+
+    /** Every span is loaded as it comes: nothing is kept for later. */
+    public function finish() {
 
         return self::REPLACED;
     }
@@ -951,40 +933,5 @@ class RedshiftStore implements Store {
     protected static function isNumericType( $type ) {
 
         return in_array( $type, [ 'smallint', 'integer', 'bigint', 'numeric', 'decimal', 'real', 'double precision' ], true );
-    }
-
-    /**
-     * @param \DateTimeImmutable $from
-     * @param \DateTimeImmutable $to
-     * @return Span
-     */
-    protected static function span( \DateTimeImmutable $from, \DateTimeImmutable $to ) {
-
-        return [ 'name' => 'p' . $from->format( 'Ymd' ), 'start' => $from->format( 'Ymd' ), 'less_than' => $to->format( 'Ymd' ) ];
-    }
-
-    /**
-     * @param int $yyyymmdd
-     * @return \DateTimeImmutable
-     */
-    protected static function date( $yyyymmdd ) {
-
-        $date = \DateTimeImmutable::createFromFormat( '!Ymd', sprintf( '%08d', (int) $yyyymmdd ), new \DateTimeZone( 'UTC' ) );
-
-        if ( ! $date ) {
-
-            throw new \InvalidArgumentException( sprintf( '%s is not a yyyymmdd date.', $yyyymmdd ) );
-        }
-
-        return $date;
-    }
-
-    /**
-     * @param \DateTimeImmutable $day
-     * @return \DateTimeImmutable
-     */
-    protected static function monthStart( \DateTimeImmutable $day ) {
-
-        return $day->setDate( (int) $day->format( 'Y' ), (int) $day->format( 'n' ), 1 );
     }
 }

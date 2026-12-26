@@ -307,7 +307,7 @@ final class CubeStatusTest extends TestCase
         self::seedRaw(self::SITE, $day);
         $this->build($day, $day);
 
-        $span = (new Builder(self::PROPERTY))->partitions($day, $day)[0];
+        $span = (new Builder(self::PROPERTY))->batches($day, $day)[0];
 
         $this->assertLessThanOrEqual(self::day(1), (int) $span['less_than'],
             "$day shares a partition with yesterday");

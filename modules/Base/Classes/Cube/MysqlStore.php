@@ -3,18 +3,33 @@ namespace OWA\Module\Base\Classes\Cube;
 
 /**
  * A cube held in the database OWA runs on: owa_event_<property id>,
- * partitioned by yyyymmdd. A span is a partition, and replace() is
- * EXCHANGE PARTITION.
+ * partitioned by yyyymmdd, and published only by EXCHANGE PARTITION -- a
+ * report reads the old partition or the new one, never part of each.
+ *
+ * A BATCH IS NOT A PARTITION. Recent days are one partition each, and a
+ * batch of one of them is exchanged straight in. A batch inside a larger
+ * partition -- a month, a year block -- is copied into that partition's held
+ * table (heldTable()) until the batches reach past its end, or the run ends
+ * (finish()); then the days no batch named are copied in from the cube as
+ * they are, built_at included, and the held table is exchanged. A long
+ * rebuild exchanges each partition once.
  *
  * @phpstan-import-type Span from \OWA\Core\Db
+ * @phpstan-type Held array{lo: int, less_than: int, table: string, covered: list<array{0: int, 1: int}>}
  */
 class MysqlStore implements Store {
+
+    /** Between the cube's name and a partition's, in a held table's name. */
+    const HELD_INFIX = '_held_';
 
     /** @var string */
     protected $property_id;
 
     /** @var string */
     protected $table;
+
+    /** @var array<string, Held> partition name => what replace() has kept for it this run */
+    protected $held = [];
 
     /**
      * @param int|string $property_id
@@ -94,16 +109,15 @@ class MysqlStore implements Store {
     }
 
     /**
-     * built_at is stamped on every row a build writes, so one row answers for
-     * the partition. A partition merged by partition-rotate holds rows from
-     * several builds; whichever one comes back, an older value only makes the
-     * partition look unsettled, which costs one rebuild and leaves it
-     * single-valued again. So LIMIT 1, not a scan for the MAX.
+     * built_at is stamped on every row a build writes. A span's days can come
+     * from several builds -- a partition merged by partition-rotate, or put
+     * together from batches -- so the oldest answers for them: one older
+     * build makes them look unsettled, never settled too soon.
      */
     public function builtAt( array $span ) {
 
-        $row = $this->db()->get_row( sprintf( 'SELECT built_at FROM %s PARTITION (%s) LIMIT 1',
-            $this->table, $span['name'] ) );
+        $row = $this->db()->get_row( sprintf( 'SELECT MIN(built_at) AS built_at FROM %s WHERE yyyymmdd >= %d AND yyyymmdd < %d',
+            $this->table, (int) $span['start'], (int) $span['less_than'] ) );
 
         return is_array( $row ) && isset( $row['built_at'] ) ? (int) $row['built_at'] : null;
     }
@@ -111,8 +125,8 @@ class MysqlStore implements Store {
     public function holdsDaysBefore( array $span, $day ) {
 
         $row = $this->db()->get_row( sprintf(
-            'SELECT 1 AS present FROM %s PARTITION (%s) WHERE yyyymmdd < %d LIMIT 1',
-            $this->table, $span['name'], (int) $day ) );
+            'SELECT 1 AS present FROM %s WHERE yyyymmdd >= %d AND yyyymmdd < %d LIMIT 1',
+            $this->table, (int) $span['start'], min( (int) $span['less_than'], (int) $day ) ) );
 
         return is_array( $row ) && ! empty( $row );
     }
@@ -184,9 +198,288 @@ class MysqlStore implements Store {
 
     public function replace( array $span, $staging ) {
 
+        $start = (int) $span['start'];
+        $end   = (int) $span['less_than'];
+
+        // What is kept for a partition this batch has moved past can gain nothing more.
+        foreach ( array_keys( $this->held ) as $name ) {
+
+            if ( $this->held[ $name ]['less_than'] <= $start ) {
+
+                $published = $this->publish( $name );
+
+                if ( $published !== self::REPLACED ) {
+
+                    return $published;
+                }
+            }
+        }
+
+        $parts = $this->partitionsOverlapping( $start, $end );
+
+        if ( ! $parts ) {
+
+            \OWA\Core\CoreAPI::error( sprintf(
+                'Cube build: no dated partition of %s holds %d to %d. Run cmd=partition-rotate to extend the lead.',
+                $this->table, $start, $this->lastDay( $end ) ) );
+
+            return 'no dated partition holds those days';
+        }
+
+        $last = end( $parts );
+
+        if ( (int) $last['less_than'] < $end ) {
+
+            \OWA\Core\CoreAPI::error( sprintf(
+                'Cube build: no dated partition of %s holds %d to %d. Run cmd=partition-rotate to extend the lead.',
+                $this->table, (int) $last['less_than'], $this->lastDay( $end ) ) );
+
+            return 'no dated partition holds those days';
+        }
+
+        // One partition, exactly these days: the staging table is its new contents.
+        if ( count( $parts ) === 1 && ! isset( $this->held[ $parts[0]['name'] ] )
+             && $start <= (int) $parts[0]['start'] && $end >= (int) $parts[0]['less_than'] ) {
+
+            return $this->exchange( $parts[0]['name'], $staging );
+        }
+
+        $kept = false;
+
+        foreach ( $parts as $part ) {
+
+            if ( ! $this->keep( $part, $staging, max( $start, $part['lo'] ), min( $end, (int) $part['less_than'] ) ) ) {
+
+                return sprintf( 'keeping the rows for %s failed', $part['name'] );
+            }
+
+            if ( $this->uncovered( $part['name'] ) ) {
+
+                $kept = true;
+
+                continue;
+            }
+
+            $published = $this->publish( $part['name'] );
+
+            if ( $published !== self::REPLACED ) {
+
+                return $published;
+            }
+        }
+
+        return $kept ? self::HELD : self::REPLACED;
+    }
+
+    /**
+     * Publish every partition replace() kept rows for, then drop any held
+     * table an earlier run left behind.
+     *
+     * Each is still published after one fails: what was built is kept
+     * wherever it can be.
+     */
+    public function finish() {
+
+        $result = self::REPLACED;
+
+        foreach ( array_keys( $this->held ) as $name ) {
+
+            $published = $this->publish( $name );
+
+            if ( $published !== self::REPLACED && $result === self::REPLACED ) {
+
+                $result = $published;
+            }
+        }
+
+        if ( $this->table !== '' ) {
+
+            foreach ( $this->db()->listTables( $this->table . self::HELD_INFIX ) as $left ) {
+
+                $this->db()->query( sprintf( OWA_SQL_DROP_TABLE, $left ) );
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * The table a partition is put together in before its exchange.
+     *
+     * @param string $partition
+     * @return string
+     */
+    public function heldTable( $partition ) {
+
+        return $this->table . self::HELD_INFIX . $partition;
+    }
+
+    /**
+     * The dated partitions holding any of $start to $end, oldest first, each
+     * with lo: where it begins to hold rows. The first partition has no lower
+     * bound -- it holds everything below its end -- so its lo is 0.
+     *
+     * @param int $start yyyymmdd
+     * @param int $end   yyyymmdd, exclusive
+     * @return list<array{name: string, start: string, less_than: string, lo: int}>
+     */
+    protected function partitionsOverlapping( $start, $end ) {
+
+        $out = [];
+
+        foreach ( $this->spans() as $i => $part ) {
+
+            $lo = $i === 0 ? 0 : (int) $part['start'];
+
+            if ( $lo < $end && (int) $part['less_than'] > $start ) {
+
+                $out[] = $part + [ 'lo' => $lo ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Copy a batch's rows for one partition into that partition's held table,
+     * creating it for the partition's first batch.
+     *
+     * @param array{name: string, start: string, less_than: string, lo: int} $part
+     * @param string $staging
+     * @param int    $from yyyymmdd
+     * @param int    $to   yyyymmdd, exclusive
+     * @return bool
+     */
+    protected function keep( array $part, $staging, $from, $to ) {
+
+        $db   = $this->db();
+        $name = $part['name'];
+
+        if ( ! isset( $this->held[ $name ] ) ) {
+
+            $held = $this->heldTable( $name );
+
+            $db->query( sprintf( OWA_SQL_DROP_TABLE, $held ) );
+
+            if ( ! $db->createUnpartitionedCopy( $held, $this->table ) ) {
+
+                \OWA\Core\CoreAPI::error( sprintf( 'Cube build: could not create %s.', $held ) );
+
+                return false;
+            }
+
+            $this->held[ $name ] = [ 'lo' => $part['lo'], 'less_than' => (int) $part['less_than'], 'table' => $held, 'covered' => [] ];
+        }
+
+        if ( $db->query( sprintf( 'INSERT INTO %s SELECT * FROM %s WHERE yyyymmdd >= %d AND yyyymmdd < %d',
+                $this->held[ $name ]['table'], $staging, (int) $from, (int) $to ) ) === false ) {
+
+            \OWA\Core\CoreAPI::error( sprintf( 'Cube build: copying %d to %d into %s failed; %s is unchanged.',
+                $from, $this->lastDay( $to ), $this->held[ $name ]['table'], $this->table ) );
+
+            $this->discard( $name );
+
+            return false;
+        }
+
+        $this->held[ $name ]['covered'][] = [ (int) $from, (int) $to ];
+
+        return true;
+    }
+
+    /**
+     * The ranges of a held partition no batch has given rows for.
+     *
+     * @param string $name
+     * @return list<array{0: int, 1: int}> [start, end) pairs
+     */
+    protected function uncovered( $name ) {
+
+        $held    = $this->held[ $name ];
+        $covered = $held['covered'];
+
+        usort( $covered, static fn ( $a, $b ) => $a[0] <=> $b[0] );
+
+        $gaps = [];
+        $at   = $held['lo'];
+
+        foreach ( $covered as [ $from, $to ] ) {
+
+            if ( $from > $at ) {
+
+                $gaps[] = [ $at, $from ];
+            }
+
+            $at = max( $at, $to );
+        }
+
+        if ( $at < $held['less_than'] ) {
+
+            $gaps[] = [ $at, $held['less_than'] ];
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * Fill a held partition's other days from the cube, as they are, and
+     * exchange it in.
+     *
+     * @param string $name
+     * @return string REPLACED, BUSY, or what failed
+     */
+    protected function publish( $name ) {
+
+        $held = $this->held[ $name ];
+
+        foreach ( $this->uncovered( $name ) as [ $from, $to ] ) {
+
+            if ( $this->db()->query( sprintf( 'INSERT INTO %s SELECT * FROM %s WHERE yyyymmdd >= %d AND yyyymmdd < %d',
+                    $held['table'], $this->table, $from, $to ) ) === false ) {
+
+                \OWA\Core\CoreAPI::error( sprintf( 'Cube build: copying the unchanged days of %s into %s failed; %s is unchanged.',
+                    $name, $held['table'], $this->table ) );
+
+                $this->discard( $name );
+
+                return sprintf( 'copying the unchanged days of %s failed', $name );
+            }
+        }
+
+        $exchanged = $this->exchange( $name, $held['table'] );
+
+        // It now holds the partition's previous contents, or the rows that were not published.
+        $this->discard( $name );
+
+        return $exchanged;
+    }
+
+    /**
+     * @param string $name
+     * @return void
+     */
+    protected function discard( $name ) {
+
+        if ( isset( $this->held[ $name ] ) ) {
+
+            $this->db()->query( sprintf( OWA_SQL_DROP_TABLE, $this->held[ $name ]['table'] ) );
+
+            unset( $this->held[ $name ] );
+        }
+    }
+
+    /**
+     * EXCHANGE PARTITION, and what its failure means.
+     *
+     * @param string $partition
+     * @param string $with
+     * @return string REPLACED, BUSY, or what failed
+     */
+    protected function exchange( $partition, $with ) {
+
         $db = $this->db();
 
-        if ( $db->exchangePartition( $this->table, $span['name'], $staging ) ) {
+        if ( $db->exchangePartition( $this->table, $partition, $with ) ) {
 
             return self::REPLACED;
         }
@@ -207,9 +500,18 @@ class MysqlStore implements Store {
             'Cube build: exchanging %s failed; %s is unchanged. If the server '
           . 'reported 1731, run ALTER TABLE %s FORCE -- a column was added to it '
           . 'instantly and staging cannot match that.',
-            $span['name'], $this->table, $this->table ) );
+            $partition, $this->table, $this->table ) );
 
         return 'EXCHANGE PARTITION failed';
+    }
+
+    /**
+     * @param int $end yyyymmdd, exclusive
+     * @return int yyyymmdd, the last day before it
+     */
+    protected function lastDay( $end ) {
+
+        return Batches::dayBefore( (int) $end );
     }
 
     /** partition-rotate drops the partitions before the cutoff itself. */

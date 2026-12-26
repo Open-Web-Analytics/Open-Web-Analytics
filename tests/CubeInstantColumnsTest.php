@@ -215,7 +215,7 @@ final class CubeInstantColumnsTest extends TestCase
         $this->assertFalse($this->db()->hasInstantColumns($this->cube()));
 
         $builder = new Builder(self::PROPERTY);
-        $span    = $builder->partitions((int) date('Ymd'), (int) date('Ymd'))[0];
+        $span    = $builder->batches((int) date('Ymd'), (int) date('Ymd'))[0];
         $result  = $builder->rebuild($span);
 
         $this->assertTrue($result['ok'], sprintf('%s (the server said: %s)',

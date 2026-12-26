@@ -145,7 +145,7 @@ final class CubeCatchUpTest extends TestCase
     /** The cube partition holding a day. */
     private function spanFor(int $yyyymmdd): array
     {
-        $spans = (new Builder(self::PROPERTY))->partitions($yyyymmdd, $yyyymmdd);
+        $spans = (new Builder(self::PROPERTY))->batches($yyyymmdd, $yyyymmdd);
 
         $this->assertCount(1, $spans, "one partition holds $yyyymmdd");
 

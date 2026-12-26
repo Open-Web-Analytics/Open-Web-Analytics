@@ -214,7 +214,7 @@ class Status {
 
                 $builder              = new Builder( $property_id, $store, $name );
                 $row['behind_from']   = $builder->catchUpFrom( $yesterday );
-                $row['built_through'] = self::builtThrough( $builder, $store->spans() );
+                $row['built_through'] = self::builtThrough( $builder, $property_id );
 
                 if ( $row['behind_from'] === null ) {
 
@@ -239,16 +239,18 @@ class Status {
     }
 
     /**
-     * The newest day a store holds a build of: the last day of its newest
-     * span that has been built, no later than today.
+     * The newest day a store holds a build of: the last day of the newest
+     * batch it holds a build of, no later than today.
      *
-     * @param  Builder     $builder
-     * @param  list<Span>  $spans  oldest first
+     * @param  Builder $builder
+     * @param  string  $property_id
      * @return int|null yyyymmdd
      */
-    protected static function builtThrough( Builder $builder, array $spans ) {
+    protected static function builtThrough( Builder $builder, $property_id ) {
 
         $today = (int) date( 'Ymd' );
+        $first = Cubes::earliestDay( $property_id );
+        $spans = $first ? $builder->batches( min( (int) $first, $today ), $today ) : [];
 
         for ( $i = count( $spans ) - 1; $i >= 0; $i-- ) {
 
@@ -296,7 +298,7 @@ class Status {
 
     /**
      * Per recent day: raw rows for the Property, cube rows, the partition that
-     * holds the day and when it was last built. A gap is raw above zero with
+     * holds the day and when the day was last built. A gap is raw above zero with
      * the cube at zero, or the two disagreeing on a settled day. Today's row
      * also says when a routine run rebuilds it next (Builder::nextBuildDue()),
      * the others null.
@@ -317,20 +319,15 @@ class Status {
 
         $builder = new Builder( $property_id );
         $spans   = $store->spans();
-        $built   = [];
         $rows    = [];
 
         for ( $i = 0; $i < self::DAYS; $i++ ) {
 
-            $day  = (int) date( 'Ymd', strtotime( "-$i days" ) );
-            $span = self::spanFor( $spans, $day );
+            $day   = (int) date( 'Ymd', strtotime( "-$i days" ) );
+            $span  = self::spanFor( $spans, $day );
+            $batch = self::spanFor( $builder->batches( $day, $day ), $day );
 
-            if ( $span && ! array_key_exists( $span['name'], $built ) ) {
-
-                $built[ $span['name'] ] = $builder->builtAt( $span );
-            }
-
-            $built_at = $span ? $built[ $span['name'] ] : null;
+            $built_at = $batch ? $builder->builtAt( $batch ) : null;
 
             $rows[] = [
                 'day'        => $day,
@@ -338,9 +335,9 @@ class Status {
                 'cube'       => (int) ( $cube[ $day ] ?? 0 ),
                 'partition'  => $span ? $span['name'] : '',
                 'built_at'   => $built_at,
-                'settled'    => $span ? $builder->isSettled( $span, $built_at ) : false,
-                'next_build' => $i === 0 && $span && $built_at !== null
-                    ? Builder::dueAt( $built_at, $builder->buildMsec( $span, $built_at ) ) : null,
+                'settled'    => $batch ? $builder->isSettled( $batch, $built_at ) : false,
+                'next_build' => $i === 0 && $batch && $built_at !== null
+                    ? Builder::dueAt( $built_at, $builder->buildMsec( $batch, $built_at ) ) : null,
             ];
         }
 
@@ -660,7 +657,7 @@ class Status {
         if ( ! $facts['today_daily'] ) {
 
             return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::YELLOW,
-                \OWA\Core\CoreAPI::t( 'Today is not in a daily partition, so every build rewrites a whole period. '
+                \OWA\Core\CoreAPI::t( 'Today is not in a daily partition, so every build of today copies the rest of its period. '
               . 'cmd=partition-rotate carves the daily front back.' ) );
         }
 

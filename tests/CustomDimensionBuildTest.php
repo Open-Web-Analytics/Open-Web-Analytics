@@ -228,7 +228,7 @@ final class CustomDimensionBuildTest extends TestCase
     private function rebuild(): void
     {
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
-        $spans   = $builder->partitions($this->yyyymmdd, $this->yyyymmdd);
+        $spans   = $builder->batches($this->yyyymmdd, $this->yyyymmdd);
 
         $this->assertNotEmpty($spans);
 
@@ -493,7 +493,7 @@ final class CustomDimensionBuildTest extends TestCase
     private function statement(): string
     {
         $builder = new \OWA\Module\Base\Classes\Cube\Builder(self::PROPERTY);
-        $spans   = $builder->partitions($this->yyyymmdd, $this->yyyymmdd);
+        $spans   = $builder->batches($this->yyyymmdd, $this->yyyymmdd);
 
         return (string) $builder->rebuild($spans[0], true)['sql'];
     }

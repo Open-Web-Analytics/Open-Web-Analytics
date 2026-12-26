@@ -197,23 +197,30 @@ final class CubeRebuildRangeTest extends TestCase
         // picking up what arrived late, both of which reach forward.
         $range = $this->range(['from' => '20260915']);
 
-        $this->assertSame(20260915, $range['from']);
-        $this->assertSame((int) date('Ymd'), $range['to']);
+        $this->assertSame(20260914, $range['from'], 'a day before, for the sessions that cross midnight');
+        $this->assertSame((int) date('Ymd'), $range['to'], 'and never past today');
     }
 
     public function testDaysIsTheSameWindowSaidRelatively(): void
     {
         $range = $this->range(['days' => '6']);
 
-        $this->assertSame((int) date('Ymd', strtotime('-5 days')), $range['from']);
+        $this->assertSame((int) date('Ymd', strtotime('-6 days')), $range['from']);
         $this->assertSame((int) date('Ymd'), $range['to']);
     }
 
-    public function testAClosedWindowIsHonouredExactly(): void
+    /**
+     * A day wider on each side: a build reads a day either side of its batch
+     * for the sessions that cross midnight, so a correction to the named days
+     * can change their neighbours' exits and session totals.
+     */
+    public function testANamedWindowIsWidenedByADayEachSide(): void
     {
-        $range = $this->range(['from' => '20260901', 'to' => '20260930']);
+        $this->assertSame(['from' => 20260831, 'to' => 20261001],
+            $this->range(['from' => '20260901', 'to' => '20260930']));
 
-        $this->assertSame(['from' => 20260901, 'to' => 20260930], $range);
+        $this->assertSame(['from' => 20251231, 'to' => 20260102],
+            $this->range(['from' => '20260101', 'to' => '20260101']), 'across a year boundary');
     }
 
     /** Refused before the command runs (Core\Params), rather than guessed. */
