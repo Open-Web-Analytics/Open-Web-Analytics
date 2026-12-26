@@ -132,6 +132,10 @@ final class ValidateAfterAuthorisationTest extends TestCase
     {
         $this->mode( \OWA\Core\RequestType::UI );
 
+        // Signed out: a refused nonce then sends the screen to the login form. An earlier test may have signed in.
+        \OWA\Core\CoreAPI::getCurrentUser()->setAuthStatus( false );
+        $this->signedInBy( null );
+
         $c = $this->controller( [ 'do' => 'base.testValidateAfterAuth', 'nonce' => 'not-a-nonce' ], '', true );
         $data = (array) $c->doAction();
 

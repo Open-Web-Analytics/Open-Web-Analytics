@@ -181,4 +181,15 @@ final class CustomReportRewriterTest extends TestCase
         $this->assertSame([], $out['changes']);
         $this->assertSame($widgets, $out['definition']['widgets']);
     }
+
+    /** A sort saved as a list is a later shape than 1.14's one string: kept as it is, without a warning. */
+    public function testASortAlreadyAListIsKept(): void
+    {
+        $sort    = [['field' => 'sessions', 'desc' => true]];
+        $widgets = [['type' => 'grid', 'query' => ['metrics' => 'sessions', 'dimensions' => 'sessionSource', 'sort' => $sort]]];
+
+        $out = $this->rewrite($widgets);
+
+        $this->assertSame($sort, $out['definition']['widgets'][0]['query']['sort']);
+    }
 }

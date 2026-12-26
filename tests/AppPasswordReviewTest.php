@@ -41,10 +41,22 @@ final class AppPasswordReviewTest extends RestControllerTestCase
             ['user_id' => $this->user_id, 'password' => 'a-new-password-' . $this->tok]));
     }
 
+    /**
+     * The account's own notices: an installation's notices to everyone, such
+     * as a new release, are not this test's.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function ownNotices(): array
+    {
+        return array_values(array_filter(NotificationManager::undismissedFor($this->user_id),
+            fn ($row) => (string) ($row['user_id'] ?? '') === (string) $this->user_id));
+    }
+
     /** @return list<string> */
     private function notices(): array
     {
-        return array_column(NotificationManager::undismissedFor($this->user_id), 'title');
+        return array_column($this->ownNotices(), 'title');
     }
 
     public function testAChangeAsksForAReviewAndRevokesNothing(): void
@@ -65,7 +77,7 @@ final class AppPasswordReviewTest extends RestControllerTestCase
         $this->assertNotNull(AppPasswords::verify($made['token']), 'still works');
         $this->assertSame(['Your password was changed. Review your 2 application passwords.'], $this->notices());
 
-        $notice = NotificationManager::undismissedFor($this->user_id)[0];
+        $notice = $this->ownNotices()[0];
         $this->assertStringContainsString('in Application passwords, under My preferences', (string) $notice['body'],
             'The notice names a screen the menu does not have.');
         $this->assertStringEndsWith('owa_do=base.myAppPasswords', (string) $notice['url']);

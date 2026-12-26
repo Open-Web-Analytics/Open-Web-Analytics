@@ -26,12 +26,12 @@ final class GeolocationPerAddressTest extends TestCase
 
         if ( ! self::$attached ) {
 
-            // Answers only this test's addresses (198.51.100.0/24); every other lookup passes through unchanged.
+            // Answers only this test's addresses (198.51.100.0/24, 2001:db8::/32); every other lookup passes through unchanged.
             \OWA\Core\CoreAPI::getEventDispatch()->attachFilter( 'geolocation', static function ( $geo ) {
 
                 $ip = (string) ( $geo['ip_address'] ?? '' );
 
-                if ( strpos( $ip, '198.51.100.' ) !== 0 ) {
+                if ( strpos( $ip, '198.51.100.' ) !== 0 && strpos( $ip, '2001:db8::' ) !== 0 ) {
 
                     return $geo;
                 }
@@ -121,14 +121,22 @@ final class GeolocationPerAddressTest extends TestCase
         $max = Geolocation::MAX_CACHED_ADDRESSES;
 
         // 198.51.100.0 is the oldest, and is dropped once one more address than the limit is looked up.
+        // Every one a real address: a geolocation filter such as MaxMind's refuses anything else.
         for ( $i = 0; $i <= $max; $i++ ) {
 
-            $geo->getGeolocationFromIp( sprintf( '198.51.100.%d', $i % 256 ) . ( $i >= 256 ? '-' . $i : '' ) );
+            $geo->getGeolocationFromIp( self::address( $i ) );
         }
 
         $geo->getGeolocationFromIp( '198.51.100.0' );
 
-        $this->assertSame( 2, self::$calls['198.51.100.0'] );
-        $this->assertSame( 1, self::$calls[ sprintf( '198.51.100.%d-%d', $max % 256, $max ) ] );
+        $this->assertSame( 2, self::$calls['198.51.100.0'] ?? null );
+        $this->assertSame( 1, self::$calls[ self::address( $max ) ] ?? null );
+    }
+
+    /** The nth of this test's addresses: 198.51.100.0/24, then 2001:db8::/32. */
+    private static function address( int $n ): string
+    {
+
+        return $n < 256 ? sprintf( '198.51.100.%d', $n ) : sprintf( '2001:db8::%x', $n );
     }
 }

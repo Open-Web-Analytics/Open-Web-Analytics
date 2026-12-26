@@ -182,6 +182,10 @@ final class InstallFinishTest extends CliControllerTestCase
         mkdir($this->tmp . '/public', 0755);
         \OWA\Core\CoreAPI::setSetting('base', 'public_path', $this->tmp . '/public');
         \OWA\Core\CoreAPI::setSetting('base', 'auto_update_releases_url', 'http://127.0.0.1:9/releases');
+
+        // The suite writes bundles to a directory of its own (bootstrap_owa.php); these go where public_path says.
+        $out_was = \OWA\Module\Base\Classes\TrackerBundle::$outDir;
+        \OWA\Module\Base\Classes\TrackerBundle::$outDir = null;
         $d = new Downloads($this->tmp . '/updates');
 
         try {
@@ -223,6 +227,7 @@ final class InstallFinishTest extends CliControllerTestCase
             \OWA\Core\CoreAPI::setSetting('base', 'updates_dir', '');
             \OWA\Core\CoreAPI::setSetting('base', 'public_path', $was[0]);
             \OWA\Core\CoreAPI::setSetting('base', 'auto_update_releases_url', $was[1]);
+            \OWA\Module\Base\Classes\TrackerBundle::$outDir = $out_was;
             @chmod($this->tmp . '/public/tracker', 0755);
         }
     }

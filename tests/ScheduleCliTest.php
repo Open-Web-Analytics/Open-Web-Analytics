@@ -304,10 +304,26 @@ final class ScheduleCliTest extends CliControllerTestCase
             $this->assertStringContainsString('so rebuild-cube cannot run', $named->getCliOutcome()['message']);
             $this->assertSame([], $named->considered);
 
-            // A command that needs the schema is still refused by doAction().
-            $rebuild = new \OWA\Module\Base\Controller\CubeRebuildCli([]);
+            /*
+             * A command that needs the schema is still refused by doAction().
+             * Except in a process that has run the installer or the updater
+             * (OWA_INSTALLING, OWA_UPDATING, which an earlier test's controller
+             * may have defined): the gate stands aside there by design.
+             * Recorded rather than run, so no cube is built either way.
+             */
+            $rebuild = new class([]) extends \OWA\Module\Base\Controller\CubeRebuildCli {
+                public bool $ran = false;
+                public function action() { $this->ran = true; }
+            };
             $rebuild->doAction();
-            $this->assertSame('schema updates are pending', $rebuild->getCliOutcome()['message']);
+
+            if (defined('OWA_INSTALLING') || defined('OWA_UPDATING')) {
+                $this->assertTrue($rebuild->ran);
+            } else {
+                $this->assertSame('schema updates are pending', $rebuild->getCliOutcome()['message']);
+                $this->assertFalse($rebuild->ran);
+            }
+
             \OWA\Core\Controller\Cli::$exit_code = 0;
         } finally {
             $c->set('base', 'schema_version', $was);
