@@ -35,6 +35,7 @@ class OptionsRedshift extends \OWA\Core\AdminController {
                 'check'              => \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'check' ) ?: null,
                 'properties'         => self::properties(),
                 'every_property'     => (bool) \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'cube_active' ),
+                'default_all'        => \OWA\Core\CoreAPI::getSetting( 'base', 'cube_default_store' ) === 'redshift',
                 'posted',
             ] ] );
 

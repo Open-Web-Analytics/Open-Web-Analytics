@@ -100,6 +100,7 @@ final class RedshiftPagesTest extends TestCase
             'check'               => null,
             'properties'          => [],
             'every_property'      => false,
+            'default_all'         => false,
             'settings_page_title' => 'Amazon Redshift',
         ], $overrides);
 
@@ -228,14 +229,61 @@ final class RedshiftPagesTest extends TestCase
 
         $errors = $this->save(['redshiftProperty' => [self::ALPHA => '0']], false)['errors'];
 
-        $this->assertSame(['redshiftProperty' => 'Alpha store fixture reads its reports from Redshift. Choose another default store on its Details screen first.'],
-            $errors);
+        $this->assertSame('These Properties would read their reports from Redshift without being kept there: Alpha store fixture. '
+            . 'Set them to On, or choose another default store on their Details screens.', $errors['redshiftProperty'] ?? null);
 
         // Nor by turning every Property off while it follows them.
         CoreAPI::clearScopedSetting('property', self::ALPHA, 'redshift', 'cube_active');
         CoreAPI::setSetting('redshift', 'cube_active', true);
 
         $this->assertNotSame([], $this->save(['config' => ['redshift.cube_active' => '0']], false)['errors']);
+    }
+
+    public function testThePageCanMakeRedshiftEveryPropertysDefault(): void
+    {
+        $this->assertMatchesRegularExpression('/<select name="redshiftDefault"[^>]*>\s*<option value="0" selected>Off/', $this->render());
+        $this->assertMatchesRegularExpression('/<option value="1" selected>On<\/option>/', $this->render(['default_all' => true]));
+    }
+
+    /**
+     * Every Property that does not choose its own default follows it, so each
+     * of those must be kept in Redshift; one that chose its own does not.
+     *
+     * @covers-setting base.cube_default_store
+     */
+    public function testRedshiftAsEveryPropertysDefaultNeedsEachOfThemKeptThere(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('reads scoped setting rows');
+        }
+
+        $was = CoreAPI::getSetting('base', 'cube_default_store');
+
+        try {
+            CoreAPI::setSetting('base', 'cube_default_store', 'mysql');
+            CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
+
+            $errors = $this->save(['redshiftDefault' => '1'], false)['errors'];
+
+            $this->assertStringContainsString('Beta store fixture', $errors['redshiftProperty'] ?? '');
+            $this->assertStringNotContainsString('Alpha store fixture', $errors['redshiftProperty'] ?? '');
+
+            CoreAPI::setScopedSetting('property', self::BETA, 'base', 'cube_default_store', 'mysql');
+
+            $errors = $this->save(['redshiftDefault' => '1'], false)['errors'];
+            $this->assertStringNotContainsString('store fixture', $errors['redshiftProperty'] ?? '', 'Beta chose its own');
+
+            $after = new ReflectionMethod(\OWA\Module\Redshift\Controller\OptionsRedshiftUpdate::class, 'installDefaultAfter');
+
+            $this->assertSame('redshift', $after->invoke(new \OWA\Module\Redshift\Controller\OptionsRedshiftUpdate(['redshiftDefault' => '1'])));
+            $this->assertSame('mysql', $after->invoke(new \OWA\Module\Redshift\Controller\OptionsRedshiftUpdate(['redshiftDefault' => '0'])));
+            $this->assertSame('mysql', $after->invoke(new \OWA\Module\Redshift\Controller\OptionsRedshiftUpdate([])), 'not posted: as it was');
+
+            CoreAPI::setSetting('base', 'cube_default_store', 'redshift');
+            $this->assertSame('mysql', $after->invoke(new \OWA\Module\Redshift\Controller\OptionsRedshiftUpdate(['redshiftDefault' => '0'])));
+        } finally {
+            CoreAPI::setSetting('base', 'cube_default_store', $was);
+        }
     }
 
     public function testAPropertyKeptOnlyInRedshiftCannotBeSwitchedOff(): void
@@ -249,8 +297,8 @@ final class RedshiftPagesTest extends TestCase
 
         $errors = $this->save(['redshiftProperty' => [self::BETA => '0']], false)['errors'];
 
-        $this->assertSame(['redshiftProperty' => 'Beta store fixture is kept in no other store. Turn MySQL on for it on its Details screen first.'],
-            $errors);
+        $this->assertSame(['redshiftKeptNowhere' => 'These Properties would be kept in no store: Beta store fixture. '
+            . 'Turn MySQL on for them on their Details screens first.'], $errors);
     }
 
     /**

@@ -16,6 +16,16 @@ foreach ( $view->settings_fieldsets as $set ) {
 <fieldset name="owa-options" class="options" id="redshift.properties" data-ui="redshift:properties">
     <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Properties' ) ); ?></legend>
     <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'cube_active', '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints ?>
+    <div class="setting" id="redshift_default" data-ui="redshift:default">
+        <label class="title" for="owa_redshift_default"><?php $view->out( \OWA\Core\CoreAPI::t( 'Read every Property\'s reports from Redshift' ) ); ?></label>
+        <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Makes Redshift the default store of every Property that does not choose its own on its Details screen. Each of them must be kept in Redshift.' ) ); ?></div>
+        <div class="field">
+            <select name="redshiftDefault" id="owa_redshift_default">
+                <option value="0"<?php if ( ! $view->default_all ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) ); ?></option>
+                <option value="1"<?php if ( $view->default_all ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) ); ?></option>
+            </select>
+        </div>
+    </div>
     <?php if ( $view->properties ): ?>
     <table class="management">
         <thead><tr>

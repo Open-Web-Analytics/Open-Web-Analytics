@@ -9,7 +9,9 @@ use OWA\Module\Redshift\Classes\Redshift;
  * Saves the Redshift page: its settings, and the Properties kept in Redshift.
  *
  * A Property set to "As every Property" stores nothing of its own, so it
- * follows that switch; On or Off is stored for it.
+ * follows that switch; On or Off is stored for it. "Read every Property's
+ * reports from Redshift" sets the install's default store, which a Property
+ * that chose its own on its Details screen does not follow.
  */
 class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
 
@@ -17,25 +19,36 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
 
         parent::validate();
 
-        foreach ( $this->switched() as $id => $on ) {
+        $switched = $this->switched();
+        $nowhere  = [];
+        $unkept   = [];
 
-            if ( $on ) {
+        foreach ( Cubes::propertyIds() as $id ) {
 
-                continue;
+            $kept = $switched[ $id ] ?? Redshift::activeFor( $id );
+
+            if ( ! $kept && $this->defaultAfter( $id ) === 'redshift' ) {
+
+                $unkept[] = $this->propertyName( $id );
+
+            } elseif ( isset( $switched[ $id ] ) && ! $kept && ! StoreChoice::activeWith( $id, 'redshift', false ) ) {
+
+                $nowhere[] = $this->propertyName( $id );
             }
+        }
 
-            if ( Cubes::defaultStore( $id ) === 'redshift' ) {
+        if ( $unkept ) {
 
-                $this->addValidationError( 'redshiftProperty', sprintf( \OWA\Core\CoreAPI::t(
-                    '%s reads its reports from Redshift. Choose another default store on its Details screen first.' ),
-                    $this->propertyName( $id ) ) );
+            $this->addValidationError( 'redshiftProperty', sprintf( \OWA\Core\CoreAPI::t(
+                'These Properties would read their reports from Redshift without being kept there: %s. Set them to On, or choose another default store on their Details screens.' ),
+                implode( ', ', $unkept ) ) );
+        }
 
-            } elseif ( ! StoreChoice::activeWith( $id, 'redshift', false ) ) {
+        if ( $nowhere ) {
 
-                $this->addValidationError( 'redshiftProperty', sprintf( \OWA\Core\CoreAPI::t(
-                    '%s is kept in no other store. Turn MySQL on for it on its Details screen first.' ),
-                    $this->propertyName( $id ) ) );
-            }
+            $this->addValidationError( 'redshiftKeptNowhere', sprintf( \OWA\Core\CoreAPI::t(
+                'These Properties would be kept in no store: %s. Turn MySQL on for them on their Details screens first.' ),
+                implode( ', ', $nowhere ) ) );
         }
     }
 
@@ -57,6 +70,53 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
                 \OWA\Core\CoreAPI::setScopedSetting( 'property', $id, Redshift::MODULE, 'cube_active', $choice === '1' );
             }
         }
+
+        $default = $this->installDefaultAfter();
+
+        if ( $default !== (string) \OWA\Core\CoreAPI::getSetting( 'base', 'cube_default_store' ) ) {
+
+            $c = \OWA\Core\CoreAPI::configSingleton();
+            $c->persistSetting( 'base', 'cube_default_store', $default );
+            $c->save();
+        }
+    }
+
+    /**
+     * The install's default store as this post leaves it: Redshift, when
+     * "Read every Property's reports from Redshift" is On; MySQL, when it is
+     * Off and was On; otherwise as it was.
+     *
+     * @return string
+     */
+    protected function installDefaultAfter() {
+
+        $current = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'cube_default_store' );
+        $posted  = $this->getParam( 'redshiftDefault' );
+
+        if ( $posted === null ) {
+
+            return $current;
+        }
+
+        if ( (string) $posted === '1' ) {
+
+            return 'redshift';
+        }
+
+        return $current === 'redshift' ? Cubes::MYSQL : $current;
+    }
+
+    /**
+     * A Property's default store as this post leaves it: its own, else the install's.
+     *
+     * @param string $id
+     * @return string
+     */
+    protected function defaultAfter( $id ) {
+
+        $own = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $id, 'base', 'cube_default_store' );
+
+        return $own !== null && (string) $own !== '' ? (string) $own : $this->installDefaultAfter();
     }
 
     /**
