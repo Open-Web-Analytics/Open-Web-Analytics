@@ -432,7 +432,9 @@ final class CubeStoreTest extends TestCase
 
         $this->assertSame('Probe', $checks['store_probe']['label'], 'the other store is one of the cube\'s checks');
         $this->assertArrayNotHasKey('store_mysql', $checks, 'the default store has its own checks');
-        $this->assertSame('yellow', $summary['level']);
+        // Red, not yellow, when the scheduler is down, as it is where nothing runs cron.
+        $this->assertContains($checks['store_probe']['level'], ['yellow', 'red']);
+        $this->assertNotSame('green', $summary['level'], 'it counts towards the cube\'s level');
     }
 
     public function testAStoreThatCannotBeReachedIsRedWhenReportsShouldBeReadFromIt(): void
