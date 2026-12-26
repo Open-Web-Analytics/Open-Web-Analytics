@@ -96,6 +96,14 @@
                     is_array( $view->posted ?? null ) ? $view->posted : null );
             }
 
+            // What an active module adds for the Property, such as where its reports are kept.
+            foreach ( \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'property' ) as $set ) {
+
+                echo \OWA\Module\Base\Classes\SettingsForm::scopedFieldSet( // trusted: SettingsForm escapes what it prints
+                    $set, 'property', (string) ( $view->property['id'] ?? '' ), '',
+                    is_array( $view->posted ?? null ) ? $view->posted : null );
+            }
+
             // The tracking tag defaults for this Property's Profiles.
             foreach ( \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'tracking_tag' ) as $set ) {
 

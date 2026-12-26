@@ -384,6 +384,81 @@ final class CubeStoreTest extends TestCase
             'the staging table is dropped');
     }
 
+    /** The daily rotate gives a cube kept outside MySQL its retention window through its store. */
+    public function testTheRotateAppliesACubesWindowThroughAStoreOutsideMysql(): void
+    {
+        $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $store->exists = true;
+        $store->pruned = 42;
+
+        CubeStoreTestPicker::$store = $store;
+
+        $cutoff = \OWA\Module\Base\Classes\Retention::cutoff(3);
+        $out    = $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false);
+
+        $this->assertSame(['pruneBefore ' . $cutoff], $store->calls);
+        $this->assertStringContainsString(sprintf('%s: deleted 42 rows before %d.', Cubes::tableFor(self::PROPERTY), $cutoff), $out);
+    }
+
+    public function testADryRunSaysWhatItWouldDelete(): void
+    {
+        $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $store->exists = true;
+
+        CubeStoreTestPicker::$store = $store;
+
+        $out = $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], true);
+
+        $this->assertSame([], $store->calls);
+        $this->assertStringContainsString(sprintf('%s: would delete every day before %d.', Cubes::tableFor(self::PROPERTY),
+            \OWA\Module\Base\Classes\Retention::cutoff(3)), $out);
+    }
+
+    public function testACubeKeptWholeOrInMysqlIsNotPrunedThere(): void
+    {
+        $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $store->exists = true;
+
+        CubeStoreTestPicker::$store = $store;
+
+        $this->prune(['cube' => 0, 'property' => (string) self::PROPERTY], false);
+        $this->assertSame([], $store->calls, 'no window: everything is kept');
+
+        CubeStoreTestPicker::$store = null;
+
+        $this->assertNull((new MysqlStore(self::PROPERTY))->pruneBefore(20200101), 'partition-rotate drops a MySQL cube\'s partitions');
+        $this->assertSame('', $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false));
+    }
+
+    /**
+     * PartitionRotateCli's step for cubes outside MySQL, and what it wrote.
+     *
+     * @param array<string, int|string> $whatif
+     */
+    private function prune(array $whatif, bool $dry_run): string
+    {
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionRotateCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $class->getProperty('params')->setValue($cli, []);
+
+        $stream = fopen('php://memory', 'w+');
+        $was    = \OWA\Core\Controller\Cli::$output_stream;
+        \OWA\Core\Controller\Cli::$output_stream = $stream;
+
+        try {
+            (new ReflectionMethod($cli, 'pruneOtherStores'))->invoke($cli, $whatif, 0, $dry_run);
+        } finally {
+            \OWA\Core\Controller\Cli::$output_stream = $was;
+        }
+
+        rewind($stream);
+
+        $lines = array_filter(explode("\n", (string) stream_get_contents($stream)),
+            fn ($line) => str_contains($line, Cubes::tableFor(self::PROPERTY)));
+
+        return implode("\n", $lines);
+    }
+
     /** @return array{ok: bool, error: string} */
     private function rebuild(int $day): array
     {
@@ -509,6 +584,16 @@ final class CubeStoreTestRecorder implements Store
     public function outsideSpans() { return $this->inner->outsideSpans(); }
     public function columns($prefix = '') { return $this->inner->columns($prefix); }
     public function alterColumns(array $add, array $drop) { return $this->inner->alterColumns($add, $drop); }
+
+    /** @var int|null|false what pruneBefore() answers without pruning; null passes it on */
+    public $pruned = null;
+
+    public function pruneBefore($day)
+    {
+        $this->calls[] = 'pruneBefore ' . $day;
+
+        return $this->pruned ?? $this->inner->pruneBefore($day);
+    }
 
     public function createStaging($name)
     {

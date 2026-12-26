@@ -437,6 +437,30 @@ class RedshiftStore implements Store {
         return self::REPLACED;
     }
 
+    /** One DELETE; the days it removed leave what builtAt() knows. */
+    public function pruneBefore( $day ) {
+
+        if ( ! $this->exists() ) {
+
+            return 0;
+        }
+
+        if ( ! $this->loader->query( sprintf( 'DELETE FROM %s WHERE yyyymmdd < %d', $this->table, (int) $day ) ) ) {
+
+            \OWA\Core\CoreAPI::error( sprintf( 'Deleting the days of %s before %d failed: %s',
+                $this->table, (int) $day, $this->loader->lastQueryError() ) );
+
+            return false;
+        }
+
+        if ( $this->days !== null ) {
+
+            $this->days = array_filter( $this->days, fn ( $held ) => $held >= (int) $day, ARRAY_FILTER_USE_KEY );
+        }
+
+        return $this->loader->getAffectedRows();
+    }
+
     public function columns( $prefix = '' ) {
 
         $out = [];

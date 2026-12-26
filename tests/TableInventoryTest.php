@@ -50,6 +50,7 @@ final class TableInventoryTest extends TestCase
             \OWA\Module\CurrencyConversion\Module::class,
             \OWA\Module\Domstream\Module::class,
             \OWA\Module\MaxmindGeoip\Module::class,
+            \OWA\Module\Redshift\Module::class,
             \OWA\Module\Sqs\Module::class,
         ], TableInventory::moduleClasses());
 

@@ -416,6 +416,24 @@ class Cubes {
     }
 
     /**
+     * Every Property's id, in order.
+     *
+     * @return string[]
+     */
+    public static function propertyIds() {
+
+        $out = [];
+
+        foreach ( (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf( 'SELECT id FROM %s ORDER BY id',
+                \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ) ) as $row ) {
+
+            $out[] = (string) $row['id'];
+        }
+
+        return $out;
+    }
+
+    /**
      * The oldest day raw holds for any of a Property's Profiles, or null.
      *
      * What a build creating a Property's cube reads from: everything collected

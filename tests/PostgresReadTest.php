@@ -620,4 +620,5 @@ final class PostgresReadTestStore implements Store
     public function replace(array $span, $staging) { return $this->inner->replace($span, $staging); }
     public function columns($prefix = '') { return $this->inner->columns($prefix); }
     public function alterColumns(array $add, array $drop) { return $this->inner->alterColumns($add, $drop); }
+    public function pruneBefore($day) { return $this->inner->pruneBefore($day); }
 }
