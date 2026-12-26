@@ -436,12 +436,8 @@ class PartitionRotateCli extends PartitionsCli {
 
     /**
      * Apply each cube's retention window to the cubes kept outside this
-     * database (Cube\Store::pruneBefore()). A MySQL cube's partitions were
-     * dropped above.
-     *
-     * Every store that can be reached, whether or not the Property is still
-     * kept there: a cube left behind by switching a store off keeps no day
-     * longer than the window either.
+     * database (PartitionsCli::pruneOtherStoresBefore()). A MySQL cube's
+     * partitions were dropped above.
      *
      * @param array<string, int|string> $whatif from whatIf()
      * @param int  $raw_months the raw window in force for this run
@@ -452,56 +448,16 @@ class PartitionRotateCli extends PartitionsCli {
 
         foreach ( \OWA\Module\Base\Classes\Cube\Cubes::propertyIds() as $property_id ) {
 
-            foreach ( \OWA\Module\Base\Classes\Cube\Cubes::reachableStores( $property_id ) as $name => $store ) {
+            $cube   = array_key_exists( 'cube', $whatif )
+                      && ( ! isset( $whatif['property'] ) || $whatif['property'] === $property_id )
+                ? $whatif['cube'] : null;
+            $cutoff = \OWA\Module\Base\Classes\Retention::cutoff(
+                \OWA\Module\Base\Classes\Retention::cubeMonths( $property_id, $raw_months, $cube ) );
 
-                if ( $name !== \OWA\Module\Base\Classes\Cube\Cubes::MYSQL ) {
+            if ( $cutoff ) {
 
-                    $this->pruneStore( $store, $property_id, $whatif, $raw_months, $dry_run );
-                }
+                $this->pruneOtherStoresBefore( $property_id, (int) $cutoff, $dry_run );
             }
-        }
-    }
-
-    /**
-     * One store's part of pruneOtherStores().
-     *
-     * @param \OWA\Module\Base\Classes\Cube\Store $store
-     * @param string $property_id
-     * @param array<string, int|string> $whatif
-     * @param int  $raw_months
-     * @param bool $dry_run
-     * @return void
-     */
-    protected function pruneStore( $store, $property_id, array $whatif, $raw_months, $dry_run ) {
-
-        $cube   = array_key_exists( 'cube', $whatif )
-                  && ( ! isset( $whatif['property'] ) || $whatif['property'] === $property_id )
-            ? $whatif['cube'] : null;
-        $cutoff = \OWA\Module\Base\Classes\Retention::cutoff(
-            \OWA\Module\Base\Classes\Retention::cubeMonths( $property_id, $raw_months, $cube ) );
-
-        if ( ! $cutoff || ! $store->exists() ) {
-
-            return;
-        }
-
-        if ( $dry_run ) {
-
-            $this->write( sprintf( '%s: would delete every day before %d.', $store->table(), $cutoff ) );
-
-            return;
-        }
-
-        $deleted = $store->pruneBefore( $cutoff );
-
-        if ( $deleted === false ) {
-
-            $this->write( sprintf( '%s: deleting the days before %d failed.', $store->table(), $cutoff ), 'error' );
-
-        } elseif ( $deleted ) {
-
-            $this->write( sprintf( '%s: deleted %d row%s before %d.', $store->table(), $deleted,
-                \OWA\Core\Lib::plural( (int) $deleted, '', 's' ), $cutoff ), 'notice' );
         }
     }
 

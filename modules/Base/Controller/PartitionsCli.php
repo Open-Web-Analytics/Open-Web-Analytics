@@ -385,6 +385,79 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
+     * Delete the days before a cutoff from a Property's cubes outside this
+     * database (Cube\Store::pruneBefore()). A MySQL cube's partitions are
+     * dropped by dropOlderThan().
+     *
+     * Every store that can be reached, whether or not the Property is still
+     * kept there. Days, not partitions: such a store deletes exactly the days
+     * before the cutoff. Today is never deleted, so a cutoff in the future is
+     * taken as today.
+     *
+     * Where guardsAllHistory(), a cutoff that would leave a store's cube
+     * nothing from it on needs --force.
+     *
+     * @param string $property_id
+     * @param int    $cutoff yyyymmdd
+     * @param bool   $dry_run
+     * @return int stores pruned, or that would be
+     */
+    protected function pruneOtherStoresBefore( $property_id, $cutoff, $dry_run ) {
+
+        $types  = \OWA\Module\Base\Classes\Cube\Cubes::storeTypes();
+        $today  = (int) $this->today();
+        $cutoff = min( (int) $cutoff, $today );
+        $pruned = 0;
+
+        foreach ( \OWA\Module\Base\Classes\Cube\Cubes::reachableStores( $property_id ) as $name => $store ) {
+
+            if ( $name === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL || ! $store->exists() ) {
+
+                continue;
+            }
+
+            $label = sprintf( '%s in %s', $store->table(), $types[ $name ]['label'] ?? $name );
+
+            if ( $this->guardsAllHistory() && ! $this->param( 'force' )
+                 && ! $store->countsByDay( $cutoff, $today )
+                 && $store->firstDay( \OWA\Module\Base\Classes\Cube\Cubes::siteIds( $property_id ) ) !== null ) {
+
+                $this->write( sprintf(
+                    '%s: %d would delete every day it holds. If that is intended, re-run with --force.', $label, $cutoff ) );
+
+                continue;
+            }
+
+            $pruned++;
+
+            if ( $dry_run ) {
+
+                $this->write( sprintf( '%s: would delete every day before %d.', $label, $cutoff ) );
+
+                continue;
+            }
+
+            $deleted = $store->pruneBefore( $cutoff );
+
+            if ( $deleted === false ) {
+
+                $this->fail( sprintf( '%s: deleting the days before %d failed.', $label, $cutoff ) );
+
+            } elseif ( $deleted ) {
+
+                $this->write( sprintf( '%s: deleted %d row%s before %d.', $label, $deleted,
+                    \OWA\Core\Lib::plural( (int) $deleted, '', 's' ), $cutoff ), 'notice' );
+
+            } else {
+
+                $this->write( sprintf( '%s: nothing before %d.', $label, $cutoff ), 'info' );
+            }
+        }
+
+        return $pruned;
+    }
+
+    /**
      * Merge old periods so the table fits its partition budget, deleting nothing.
      *
      * This is what decouples partition count from retention. Without it the only
