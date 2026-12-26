@@ -153,6 +153,23 @@ class Conversion {
         return null;
     }
 
+    /** How far back a row's rate lookup may reach: past a weekend and the longest run of ECB holidays. */
+    const LOOKBACK_DAYS = 10;
+
+    /**
+     * cube_lookup_tables: the rates, which rateSql() reads beside the cube.
+     *
+     * @param  mixed $tables another listener's list
+     * @return list<array<string, mixed>>
+     */
+    public static function lookupTables( $tables ) {
+
+        $tables   = is_array( $tables ) ? array_values( $tables ) : [];
+        $tables[] = [ 'entity' => Rates::ENTITY, 'day_column' => 'day', 'lookback_days' => self::LOOKBACK_DAYS ];
+
+        return $tables;
+    }
+
     /**
      * currency_conversion_status: the line under a Property's currency.
      *

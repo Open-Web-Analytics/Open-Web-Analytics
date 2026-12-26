@@ -97,6 +97,9 @@ class RedshiftStore implements Store {
     /** @var int|null yyyymmdd that spans() treats as today; null for today */
     protected $today;
 
+    /** @var array<string, true> lookup tables known to exist in Redshift, this process */
+    protected $lookups_created = [];
+
     /**
      * @param int|string    $property_id
      * @param DataApiDb     $reader  reads the cube
@@ -418,6 +421,8 @@ class RedshiftStore implements Store {
             return $loaded;
         }
 
+        $this->shipLookups( $span );
+
         // What the cube now holds for these days, without asking Redshift again.
         if ( $this->days !== null ) {
 
@@ -692,6 +697,124 @@ class RedshiftStore implements Store {
         }
 
         return $days;
+    }
+
+    /**
+     * Copy the rows of the tables a cube's queries also read, for a span's
+     * days and the days before it a lookup may reach, from OWA's database to
+     * Redshift: Base's `cube_lookup_tables` filter names them, such as the
+     * exchange rates a revenue metric converts with. One transaction per
+     * table: the range deleted, then inserted.
+     *
+     * A failure is logged and leaves the cube as loaded: a query reads the
+     * table's earlier rows meanwhile, and the next load of the span copies
+     * them again.
+     *
+     * @param Span $span
+     * @return void
+     */
+    protected function shipLookups( array $span ) {
+
+        foreach ( \OWA\Module\Base\Classes\Cube\Cubes::lookupTables() as $lookup ) {
+
+            $entity = \OWA\Core\CoreAPI::entityFactory( $lookup['entity'] );
+            $table  = $entity->getTableName();
+            $day    = $lookup['day_column'];
+            $from   = (int) ( new \DateTimeImmutable( (string) $span['start'] ) )
+                ->modify( sprintf( '-%d days', $lookup['lookback_days'] ) )->format( 'Ymd' );
+            $to     = (int) $span['less_than'];
+
+            if ( ! isset( $this->lookups_created[ $table ] ) ) {
+
+                $columns = [];
+
+                try {
+
+                    foreach ( $entity->getColumns() as $name ) {
+
+                        $columns[] = sprintf( '%s %s NOT NULL', $name,
+                            RedshiftDialect::columnType( $entity->getColumn( $name )->get( 'data_type' ) ) );
+                    }
+
+                } catch ( \InvalidArgumentException $e ) {
+
+                    \OWA\Core\CoreAPI::error( sprintf( 'Cube build: %s cannot be copied to Redshift: %s', $table, $e->getMessage() ) );
+
+                    continue;
+                }
+
+                if ( ! $this->loader->query( sprintf( 'CREATE TABLE IF NOT EXISTS %s (%s) DISTSTYLE ALL SORTKEY (%s)',
+                        $table, implode( ', ', $columns ), $day ) ) ) {
+
+                    \OWA\Core\CoreAPI::error( sprintf( 'Cube build: creating %s in Redshift failed: %s',
+                        $table, $this->loader->lastQueryError() ) );
+
+                    continue;
+                }
+
+                $this->lookups_created[ $table ] = true;
+            }
+
+            $names = $entity->getColumns();
+            $rows  = (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf(
+                'SELECT %s FROM %s WHERE %s >= %d AND %s < %d', implode( ', ', $names ), $table, $day, $from, $day, $to ) );
+
+            $statements = [ sprintf( 'DELETE FROM %s WHERE %s >= %d AND %s < %d', $table, $day, $from, $day, $to ) ];
+            $head       = sprintf( 'INSERT INTO %s (%s) VALUES ', $table, implode( ', ', $names ) );
+            $values     = [];
+            $bytes      = 0;
+
+            foreach ( $rows as $row ) {
+
+                $tuple = $this->lookupTuple( (array) $row, $names );
+
+                if ( $values && $bytes + strlen( $tuple ) > self::INSERT_BYTES ) {
+
+                    $statements[] = $head . implode( ', ', $values );
+                    $values       = [];
+                    $bytes        = 0;
+                }
+
+                $values[] = $tuple;
+                $bytes   += strlen( $tuple ) + 2;
+            }
+
+            if ( $values ) {
+
+                $statements[] = $head . implode( ', ', $values );
+            }
+
+            if ( count( $statements ) > DataApiDb::MAX_BATCH || ! $this->loader->batch( $statements, self::LOAD_SECONDS ) ) {
+
+                \OWA\Core\CoreAPI::error( sprintf( 'Cube build: copying %s to Redshift for %s failed: %s',
+                    $table, $span['name'], count( $statements ) > DataApiDb::MAX_BATCH
+                        ? 'too many rows for one transaction' : $this->loader->lastQueryError() ) );
+            }
+        }
+    }
+
+    /**
+     * One row of a lookup table as a VALUES tuple: a number bare, other values
+     * as literals.
+     *
+     * @param array<string, mixed> $row
+     * @param list<string>         $names
+     * @return string
+     */
+    protected function lookupTuple( array $row, array $names ) {
+
+        $dialect = $this->loader->dialect();
+        $out     = [];
+
+        foreach ( $names as $name ) {
+
+            $value = $row[ $name ] ?? null;
+
+            $out[] = $value === null ? 'NULL'
+                : ( preg_match( '/^-?[0-9]+(\.[0-9]+)?$/', (string) $value ) ? (string) $value : $dialect->literal( (string) $value ) );
+        }
+
+        return '(' . implode( ', ', $out ) . ')';
     }
 
     /**
