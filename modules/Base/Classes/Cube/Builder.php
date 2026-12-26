@@ -166,19 +166,36 @@ class Builder {
     /** @var Store where the cube lives; the build itself runs on $db */
     protected $store;
 
+    /** @var string the store's name in Cubes::storeTypes() */
+    protected $store_name;
+
     /** @var string[] the site ids whose raw rows belong in it */
     protected $site_ids;
 
     /**
      * @param int|string $property_id  whose cube this builds
+     * @param Store|null $store        which of its stores, by default the one
+     *                                 its reports are read from
+     * @param string     $store_name   that store's name in Cubes::storeTypes()
      */
-    public function __construct( $property_id ) {
+    public function __construct( $property_id, $store = null, $store_name = '' ) {
 
         $this->db          = \OWA\Core\CoreAPI::dbSingleton();
         $this->property_id = (string) $property_id;
         $this->site_ids    = Cubes::siteIds( $this->property_id );
 
-        $this->store            = Cubes::store( $this->property_id );
+        if ( $store instanceof Store ) {
+
+            $this->store      = $store;
+            $this->store_name = $store_name !== '' ? (string) $store_name : Cubes::MYSQL;
+
+        } else {
+
+            $read             = Cubes::readStore( $this->property_id );
+            $this->store      = $read['store'];
+            $this->store_name = $read['name'] !== '' ? $read['name'] : Cubes::MYSQL;
+        }
+
         $this->tables['target'] = $this->store->table();
 
         foreach ( [
@@ -237,7 +254,7 @@ class Builder {
          * only the intersection is built. A pending dimension is simply not
          * filled yet.
          */
-        $present = array_flip( Dimensions::registeredColumnsOf( $this->property_id ) );
+        $present = array_flip( Dimensions::registeredColumnsOf( $this->property_id, $this->store ) );
 
         foreach ( Dimensions::forProperty( $this->property_id ) as $row ) {
 
@@ -659,9 +676,10 @@ class Builder {
      * How long the build that published this partition took, if it was the
      * last build of this cube; null otherwise.
      *
-     * One record per Property, of its last build, matched on partition and
-     * built_at: a build of another partition since, or a build that recorded
-     * nothing, leaves the duration unknown, and dueAt() takes the floor.
+     * One record per Property and store, of its last build there, matched on
+     * partition and built_at: a build of another partition since, or a build
+     * that recorded nothing, leaves the duration unknown, and dueAt() takes
+     * the floor.
      *
      * @param Span $span
      * @param int  $built_at from builtAt()
@@ -669,8 +687,7 @@ class Builder {
      */
     public function buildMsec( array $span, $built_at ) {
 
-        $last = \OWA\Core\CoreAPI::getScopedSettingRow(
-            'property', $this->property_id, 'base', self::LAST_BUILD_SETTING );
+        $last = $this->lastBuilds()[ $this->store_name ] ?? null;
 
         if ( ! is_array( $last ) || ! isset( $last['partition'], $last['built_at'], $last['msec'] ) ) {
 
@@ -687,7 +704,9 @@ class Builder {
 
     /**
      * Record a published build: its partition, built_at, and how long it took
-     * from built_at to the swap. One row per Property, replaced by each build.
+     * from built_at to the swap. One row per Property: MySQL's record at its
+     * top level, another store's under `stores`, each replaced by its next
+     * build.
      *
      * A failure is not the build's: the partition is published, and the next
      * routine run sees an unknown duration and waits the floor.
@@ -699,11 +718,62 @@ class Builder {
      */
     protected function recordBuild( array $span, $built_at, $usec ) {
 
-        \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING, [
+        $record = [
             'partition' => (string) $span['name'],
             'built_at'  => (int) $built_at,
             'msec'      => (int) round( max( 0, (int) $usec ) / 1000 ),
-        ] );
+        ];
+
+        $row = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING );
+        $row = is_array( $row ) ? $row : [];
+
+        if ( $this->store_name === Cubes::MYSQL ) {
+
+            $row = array_merge( $row, $record );
+
+        } else {
+
+            $row['stores'] = ( isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [] );
+            $row['stores'][ $this->store_name ] = $record;
+        }
+
+        \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING, $row );
+    }
+
+    /**
+     * Each store's last-build record, by store name.
+     *
+     * @return array<string, mixed>
+     */
+    protected function lastBuilds() {
+
+        $row = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING );
+
+        if ( ! is_array( $row ) ) {
+
+            return [];
+        }
+
+        $out = isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [];
+
+        unset( $out[ Cubes::MYSQL ] );
+
+        if ( isset( $row['partition'] ) ) {
+
+            $out[ Cubes::MYSQL ] = $row;
+        }
+
+        return $out;
+    }
+
+    /**
+     * The store this builds.
+     *
+     * @return Store
+     */
+    public function store() {
+
+        return $this->store;
     }
 
     /**

@@ -16,8 +16,8 @@ use OWA\Module\Base\Classes\Cube\Store;
  * through it.
  *
  * MysqlStore is asserted against a real cube. The build is asserted through a
- * store a `cube_store` filter supplies, which records what the build asked of
- * it and passes everything to the MysqlStore underneath.
+ * store a `cube_stores` filter adds, "probe", which records what the build
+ * asked of it and passes everything to the MysqlStore underneath.
  */
 final class CubeStoreTest extends TestCase
 {
@@ -29,7 +29,7 @@ final class CubeStoreTest extends TestCase
 
     public static function setUpBeforeClass(): void
     {
-        \OWA\Core\CoreAPI::registerFilter('cube_store', [CubeStoreTestPicker::class, 'pick']);
+        \OWA\Core\CoreAPI::registerFilter('cube_stores', [CubeStoreTestPicker::class, 'types']);
 
         if (!owa_test_db_available()) {
             return;
@@ -72,7 +72,7 @@ final class CubeStoreTest extends TestCase
 
     public static function tearDownAfterClass(): void
     {
-        CubeStoreTestPicker::$store = null;
+        CubeStoreTestPicker::reset();
 
         if (!owa_test_db_available()) {
             return;
@@ -83,9 +83,9 @@ final class CubeStoreTest extends TestCase
 
     protected function setUp(): void
     {
-        CubeStoreTestPicker::$store     = null;
-        CubeStoreTestPicker::$asked_for = [];
+        CubeStoreTestPicker::reset();
         Cubes::forgetExistence();
+        Cubes::forgetRefusals();
 
         if ($this->needsDatabase() && !owa_test_db_available()) {
             $this->markTestSkipped('OWA database not reachable; this reads a cube.');
@@ -101,7 +101,7 @@ final class CubeStoreTest extends TestCase
 
     protected function tearDown(): void
     {
-        CubeStoreTestPicker::$store = null;
+        CubeStoreTestPicker::reset();
     }
 
     public function testAReportReadsTheCubeOnItsStoresConnection(): void
@@ -115,7 +115,7 @@ final class CubeStoreTest extends TestCase
         $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
         $recording->reader = $reader;
-        CubeStoreTestPicker::$store = $recording;
+        CubeStoreTestPicker::use($recording);
 
         $runner = new \OWA\Module\Base\Classes\ReportQueryRunner([
             'metrics'   => ['pageViews'],
@@ -137,7 +137,7 @@ final class CubeStoreTest extends TestCase
         $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
         $recording->reader = \OWA\Core\CoreAPI::dbFactory();
-        CubeStoreTestPicker::$store = $recording;
+        CubeStoreTestPicker::use($recording);
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager($given);
         $rsm->setSiteId(self::SITE);
@@ -160,7 +160,7 @@ final class CubeStoreTest extends TestCase
         $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
         $recording->reader = $reader;
-        CubeStoreTestPicker::$store = $recording;
+        CubeStoreTestPicker::use($recording);
 
         $rsm = new \OWA\Module\Base\Classes\ResultSetManager();
         $rsm->setSiteId(self::SITE);
@@ -190,7 +190,7 @@ final class CubeStoreTest extends TestCase
         $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
         $recording->exists = false;
-        CubeStoreTestPicker::$store = $recording;
+        CubeStoreTestPicker::use($recording);
 
         // The MySQL table is there; the store says the cube is not.
         $this->assertTrue((new MysqlStore(self::PROPERTY))->exists());
@@ -206,6 +206,12 @@ final class CubeStoreTest extends TestCase
             'testAFilterReturningSomethingElseLeavesTheCubeInMysql',
             'testOnlyAPropertyIdIsHandedToAStore',
             'testAStoreForAnotherPropertyIsRefused',
+            'testAPropertyKeptInSeveralStoresReadsFromItsDefault',
+            'testReportsAreReadFromAnotherStoreWhenTheDefaultIsNotActive',
+            'testAPropertyKeptNowhereHasNoCube',
+            'testAStoreThatCannotBeReachedIsNotWritten',
+            'testAModuleCannotReplaceMysql',
+            'testWhatAStoreChoiceRefuses',
         ], true);
     }
 
@@ -221,7 +227,7 @@ final class CubeStoreTest extends TestCase
     {
         $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
-        CubeStoreTestPicker::$store = $recording;
+        CubeStoreTestPicker::use($recording);
 
         $this->assertSame($recording, Cubes::store(self::PROPERTY));
         $this->assertSame([(string) self::PROPERTY], CubeStoreTestPicker::$asked_for);
@@ -229,7 +235,7 @@ final class CubeStoreTest extends TestCase
 
     public function testOnlyAPropertyIdIsHandedToAStore(): void
     {
-        CubeStoreTestPicker::$store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        CubeStoreTestPicker::use(new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY)));
 
         foreach (['', '0', '007', 'abc', '1 OR 1=1', '7793000000000001; DROP TABLE x', '-5', '1.5'] as $id) {
             $store = Cubes::store($id);
@@ -246,7 +252,7 @@ final class CubeStoreTest extends TestCase
         $other = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
         $other->property = '7793000000000002';
-        CubeStoreTestPicker::$store = $other;
+        CubeStoreTestPicker::use($other);
 
         $store = Cubes::store(self::PROPERTY);
 
@@ -256,9 +262,147 @@ final class CubeStoreTest extends TestCase
 
     public function testAFilterReturningSomethingElseLeavesTheCubeInMysql(): void
     {
-        CubeStoreTestPicker::$store = 'not a store';
+        CubeStoreTestPicker::use('not a store');
 
         $this->assertInstanceOf(MysqlStore::class, Cubes::store(self::PROPERTY));
+    }
+
+    /**
+     * @covers-setting base.cube_default_store
+     * @covers-setting base.cube_mysql_active
+     */
+    public function testAPropertyKeptInSeveralStoresReadsFromItsDefault(): void
+    {
+        $probe = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        CubeStoreTestPicker::use($probe, 'mysql');
+
+        $this->assertSame(['mysql', 'probe'], Cubes::activeStores(self::PROPERTY));
+        $this->assertInstanceOf(MysqlStore::class, Cubes::store(self::PROPERTY));
+        $this->assertSame(['mysql', 'probe'], array_keys(Cubes::writeStores(self::PROPERTY)));
+
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_default_store', 'probe');
+
+        $this->assertSame($probe, Cubes::store(self::PROPERTY));
+        $this->assertSame(['probe', 'mysql'], array_keys(Cubes::writeStores(self::PROPERTY)), 'the default is built first');
+
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_mysql_active', false);
+
+        $this->assertSame(['probe'], Cubes::activeStores(self::PROPERTY));
+        $this->assertSame(['probe'], array_keys(Cubes::writeStores(self::PROPERTY)));
+    }
+
+    public function testReportsAreReadFromAnotherStoreWhenTheDefaultIsNotActive(): void
+    {
+        $probe = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        CubeStoreTestPicker::use($probe);
+        CubeStoreTestPicker::$active = false;
+
+        $this->assertInstanceOf(MysqlStore::class, Cubes::store(self::PROPERTY));
+        $this->assertSame(['mysql'], array_keys(Cubes::writeStores(self::PROPERTY)));
+
+        CubeStoreTestPicker::$active = true;
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_mysql_active', false);
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_default_store', 'mysql');
+
+        $this->assertSame($probe, Cubes::store(self::PROPERTY), 'the only store it is kept in');
+    }
+
+    public function testAPropertyKeptNowhereHasNoCube(): void
+    {
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_mysql_active', false);
+
+        $store = Cubes::store(self::PROPERTY);
+
+        $this->assertInstanceOf(\OWA\Module\Base\Classes\Cube\UnavailableStore::class, $store);
+        $this->assertFalse($store->exists());
+        $this->assertFalse(Cubes::exists(self::PROPERTY), 'its reports say they are not ready');
+        $this->assertSame([], Cubes::writeStores(self::PROPERTY));
+        $this->assertNotSame(Store::REPLACED, $store->replace(['name' => 'p', 'start' => '20260101', 'less_than' => '20260102'], 'x'));
+    }
+
+    public function testAStoreThatCannotBeReachedIsNotWritten(): void
+    {
+        CubeStoreTestPicker::use(null, 'mysql');
+        CubeStoreTestPicker::$active = true;
+
+        $this->assertSame(['mysql', 'probe'], Cubes::activeStores(self::PROPERTY));
+        $this->assertSame(['mysql'], array_keys(Cubes::writeStores(self::PROPERTY)));
+        $this->assertSame([], array_diff(array_keys(Cubes::reachableStores(self::PROPERTY)), ['mysql']));
+    }
+
+    public function testAModuleCannotReplaceMysql(): void
+    {
+        \OWA\Core\CoreAPI::registerFilter('cube_stores', [CubeStoreTestHijack::class, 'types']);
+
+        try {
+            CubeStoreTestHijack::$on = true;
+
+            $types = Cubes::storeTypes();
+
+            $this->assertSame('MySQL', $types['mysql']['label']);
+            $this->assertArrayNotHasKey('Bad Name', $types);
+            $this->assertInstanceOf(MysqlStore::class, Cubes::storeNamed('mysql', self::PROPERTY));
+        } finally {
+            CubeStoreTestHijack::$on = false;
+        }
+    }
+
+    public function testWhatAStoreChoiceRefuses(): void
+    {
+        $choice = \OWA\Module\Base\Classes\Cube\StoreChoice::class;
+
+        $this->assertSame('', $choice::problem(['mysql'], 'mysql'));
+        $this->assertSame('', $choice::problem(['mysql', 'redshift'], 'redshift'));
+        $this->assertSame('A Property must be kept in at least one store.', $choice::problem([], 'mysql'));
+        $this->assertSame('Reports can only be read from a store the Property is kept in.', $choice::problem(['mysql'], 'redshift'));
+        $this->assertSame('Reports can only be read from a store the Property is kept in.', $choice::problem(['mysql'], ''));
+    }
+
+    /**
+     * A PROPERTY KEPT IN TWO STORES IS BUILT IN BOTH, under one lock, and
+     * each store's last build is recorded on its own.
+     *
+     * @covers-setting base.cube_last_build
+     */
+    public function testABuildWritesEveryStoreThePropertyIsKeptIn(): void
+    {
+        $day   = self::day(3);
+        $probe = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+
+        CubeStoreTestPicker::use($probe, 'mysql');
+
+        self::seedRaw($day);
+
+        $out  = $this->runRebuild(['from' => (string) $day, 'to' => (string) $day]);
+        $span = $this->spanFor($probe, $day);
+
+        $this->assertContains('replace ' . $span['name'] . ' ' . Cubes::tableFor(self::PROPERTY) . '_rebuild', $probe->calls);
+        $this->assertStringContainsString(Cubes::tableFor(self::PROPERTY) . ' in Probe: ', $out, 'the second store is named');
+        $this->assertStringContainsString('2 partitions across 1 cube rebuilt.', $out);
+
+        $last = \OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
+
+        $this->assertSame($span['name'], $last['partition'], 'MySQL\'s record');
+        $this->assertSame($span['name'], $last['stores']['probe']['partition'], 'the other store\'s');
+
+        \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
+    }
+
+    /** A store the Property is no longer kept in still has its retention window applied. */
+    public function testTheRotatePrunesAStoreThePropertyIsNoLongerKeptIn(): void
+    {
+        $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $store->exists = true;
+        $store->pruned = 1;
+
+        CubeStoreTestPicker::use($store, 'mysql');
+        CubeStoreTestPicker::$active = false;
+
+        $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false);
+
+        $this->assertSame(['pruneBefore ' . \OWA\Module\Base\Classes\Retention::cutoff(3)], $store->calls);
     }
 
     public function testTheMysqlStoreDescribesItsCube(): void
@@ -342,7 +486,7 @@ final class CubeStoreTest extends TestCase
         $day       = self::day(4);
         $recording = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
-        CubeStoreTestPicker::$store = $recording;
+        CubeStoreTestPicker::use($recording);
 
         self::seedRaw($day);
 
@@ -372,7 +516,7 @@ final class CubeStoreTest extends TestCase
         $busy = new CubeStoreTestRecorder($mysql);
         $busy->answer = Store::BUSY;
 
-        CubeStoreTestPicker::$store = $busy;
+        CubeStoreTestPicker::use($busy);
 
         $result = $this->rebuild($day);
 
@@ -391,7 +535,7 @@ final class CubeStoreTest extends TestCase
         $store->exists = true;
         $store->pruned = 42;
 
-        CubeStoreTestPicker::$store = $store;
+        CubeStoreTestPicker::use($store);
 
         $cutoff = \OWA\Module\Base\Classes\Retention::cutoff(3);
         $out    = $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false);
@@ -405,7 +549,7 @@ final class CubeStoreTest extends TestCase
         $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
         $store->exists = true;
 
-        CubeStoreTestPicker::$store = $store;
+        CubeStoreTestPicker::use($store);
 
         $out = $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], true);
 
@@ -419,12 +563,12 @@ final class CubeStoreTest extends TestCase
         $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
         $store->exists = true;
 
-        CubeStoreTestPicker::$store = $store;
+        CubeStoreTestPicker::use($store);
 
         $this->prune(['cube' => 0, 'property' => (string) self::PROPERTY], false);
         $this->assertSame([], $store->calls, 'no window: everything is kept');
 
-        CubeStoreTestPicker::$store = null;
+        CubeStoreTestPicker::reset();
 
         $this->assertNull((new MysqlStore(self::PROPERTY))->pruneBefore(20200101), 'partition-rotate drops a MySQL cube\'s partitions');
         $this->assertSame('', $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false));
@@ -457,6 +601,28 @@ final class CubeStoreTest extends TestCase
             fn ($line) => str_contains($line, Cubes::tableFor(self::PROPERTY)));
 
         return implode("\n", $lines);
+    }
+
+    /** cmd=cube-rebuild for the fixture Property, and what it wrote. */
+    private function runRebuild(array $params): string
+    {
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\CubeRebuildCli::class);
+        $cli   = $class->newInstanceWithoutConstructor();
+        $class->getProperty('params')->setValue($cli, $params + ['property' => (string) self::PROPERTY]);
+
+        $stream = fopen('php://memory', 'w+');
+        $was    = \OWA\Core\Controller\Cli::$output_stream;
+        \OWA\Core\Controller\Cli::$output_stream = $stream;
+
+        try {
+            $cli->action();
+        } finally {
+            \OWA\Core\Controller\Cli::$output_stream = $was;
+        }
+
+        rewind($stream);
+
+        return (string) stream_get_contents($stream);
     }
 
     /** @return array{ok: bool, error: string} */
@@ -526,19 +692,57 @@ final class CubeStoreTest extends TestCase
     }
 }
 
-/** The `cube_store` listener these tests attach: returns $store when one is set. */
+/**
+ * The `cube_stores` listener these tests attach: a store named probe, there
+ * and active while use() has given it a store, and the Property's default.
+ */
 final class CubeStoreTestPicker
 {
-    /** @var mixed */
+    /** @var mixed what the probe store's factory returns */
     public static $store = null;
+
+    /** @var bool|null whether probe is active; null: while a store is set */
+    public static ?bool $active = null;
 
     /** @var list<string> */
     public static array $asked_for = [];
 
-    public static function pick($mysql, $property_id)
+    public static function use($store, string $default = 'probe'): void
+    {
+        self::$store = $store;
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_default_store', $default);
+    }
+
+    public static function reset(): void
+    {
+        self::$store     = null;
+        self::$active    = null;
+        self::$asked_for = [];
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_default_store', 'mysql');
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_mysql_active', true);
+    }
+
+    public static function types($types)
+    {
+        // Only while a test uses it, since the filter stays for the rest of the run.
+        if (self::$store === null && self::$active === null) {
+            return $types;
+        }
+
+        $types['probe'] = [
+            'label'  => 'Probe',
+            'active' => fn ($id) => self::$active ?? self::$store !== null,
+            'store'  => [self::class, 'make'],
+            'page'   => '',
+        ];
+
+        return $types;
+    }
+
+    public static function make($property_id)
     {
         if (self::$store === null) {
-            return $mysql;
+            return null;
         }
 
         self::$asked_for[] = $property_id;
@@ -607,5 +811,23 @@ final class CubeStoreTestRecorder implements Store
         $this->calls[] = 'replace ' . $span['name'] . ' ' . $staging;
 
         return $this->answer ?? $this->inner->replace($span, $staging);
+    }
+}
+
+/** A `cube_stores` listener that tries to replace MySQL and to add a store under a name no store may have. */
+final class CubeStoreTestHijack
+{
+    public static bool $on = false;
+
+    public static function types($types)
+    {
+        if (!self::$on) {
+            return $types;
+        }
+
+        $types['mysql']    = ['label' => 'Hijacked', 'active' => fn () => true, 'store' => fn () => null, 'page' => ''];
+        $types['Bad Name'] = ['label' => 'Bad', 'active' => fn () => true, 'store' => fn () => null, 'page' => ''];
+
+        return $types;
     }
 }

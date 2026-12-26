@@ -480,58 +480,322 @@ class Cubes {
         return self::store( $property_id )->create();
     }
 
-    /** @var array<string, true> Property ids a refused store has been logged for, this process */
+    /** The store every installation has: a cube table beside raw (MysqlStore). */
+    const MYSQL = 'mysql';
+
+    /** @var array<string, true> "property id store" pairs a refused or unready store has been logged for, this process */
     protected static $refused_store = [];
 
     /**
-     * Where a Property's cube lives.
+     * The stores a cube can be kept in, by name, MySQL first.
      *
-     * A MysqlStore unless a module's `cube_store` filter returns another
-     * Store for the Property. The filter is given the MysqlStore and the
-     * Property id.
+     * Base gives MySQL. A module adds its own through the `cube_stores`
+     * filter, which is given this list and returns it with its entry added:
      *
-     * ONLY A PROPERTY ID REACHES A FILTER: digits, no leading zero. The id
-     * often comes from a request, and a store may write it into the SQL it
-     * reads with. Anything else gets the MysqlStore, which holds no cube for it.
+     *   label   what screens call it
+     *   active  callable( string $property_id ): bool, whether the Property's
+     *           cube is kept there
+     *   store   callable( string $property_id ): ?Store, the store, or null
+     *           while it cannot be reached (its settings are incomplete)
+     *   page    the action of the screen where its activation is changed, or
+     *           '' for MySQL, whose switch is on the Property's Details screen
+     *
+     * @return array<string, array{label: string, active: callable, store: callable, page: string}>
+     */
+    public static function storeTypes() {
+
+        $types = [
+            self::MYSQL => [
+                'label'  => \OWA\Core\CoreAPI::t( 'MySQL' ),
+                'active' => [ self::class, 'mysqlActive' ],
+                'store'  => function ( $property_id ) {
+                    return new MysqlStore( $property_id );
+                },
+                'page'   => '',
+            ],
+        ];
+
+        $filtered = \OWA\Core\CoreAPI::filter( 'cube_stores', $types );
+
+        foreach ( is_array( $filtered ) ? $filtered : [] as $name => $type ) {
+
+            if ( $name === self::MYSQL || ! is_string( $name ) || ! preg_match( '/^[a-z][a-z0-9_]*$/', $name )
+                 || ! is_array( $type ) || ! isset( $type['active'], $type['store'] )
+                 || ! is_callable( $type['active'] ) || ! is_callable( $type['store'] ) ) {
+
+                continue;
+            }
+
+            $types[ $name ] = [
+                'label'  => (string) ( $type['label'] ?? $name ),
+                'active' => $type['active'],
+                'store'  => $type['store'],
+                'page'   => (string) ( $type['page'] ?? '' ),
+            ];
+        }
+
+        return $types;
+    }
+
+    /**
+     * Whether a Property's cube is kept in MySQL: its own choice, else the install's.
+     *
+     * @param int|string $property_id
+     * @return bool
+     */
+    public static function mysqlActive( $property_id ) {
+
+        return (bool) \OWA\Core\CoreAPI::getSetting( 'base', 'cube_mysql_active', 'property', (string) $property_id );
+    }
+
+    /**
+     * The stores a Property's cube is kept in, by name, in storeTypes() order.
+     *
+     * @param int|string $property_id
+     * @return list<string>
+     */
+    public static function activeStores( $property_id ) {
+
+        $id  = (string) $property_id;
+        $out = [];
+
+        if ( ! self::isPropertyId( $id ) ) {
+
+            return [ self::MYSQL ];
+        }
+
+        foreach ( self::storeTypes() as $name => $type ) {
+
+            if ( call_user_func( $type['active'], $id ) ) {
+
+                $out[] = (string) $name;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The store a Property's reports are read from, by name: its own choice,
+     * else the install's. It is one of activeStores() when the screens saved
+     * it; store() reads from another when it is not.
+     *
+     * @param int|string $property_id
+     * @return string
+     */
+    public static function defaultStore( $property_id ) {
+
+        $name = (string) \OWA\Core\CoreAPI::getSetting( 'base', 'cube_default_store', 'property', (string) $property_id );
+
+        return $name !== '' ? $name : self::MYSQL;
+    }
+
+    /**
+     * A Property's cube in one store, or null when that store is unknown,
+     * cannot be reached, or answers for another Property.
+     *
+     * ONLY A PROPERTY ID REACHES A MODULE'S STORE: digits, no leading zero.
+     * The id often comes from a request, and a store may write it into the
+     * SQL it reads with. Anything else gets a MysqlStore, which holds no cube
+     * for it.
      *
      * ONLY THAT PROPERTY'S STORE IS USED. A read trusts the store's table
      * entirely, so a store for another Property would show that Property's
-     * data here. One is refused, logged once, and the MysqlStore used instead.
+     * data here. One is refused and logged once.
+     *
+     * @param string     $name from storeTypes()
+     * @param int|string $property_id
+     * @return Store|null
+     */
+    public static function storeNamed( $name, $property_id ) {
+
+        $id = (string) $property_id;
+
+        if ( $name === self::MYSQL ) {
+
+            return new MysqlStore( $id );
+        }
+
+        if ( ! self::isPropertyId( $id ) ) {
+
+            return null;
+        }
+
+        $types = self::storeTypes();
+
+        if ( ! isset( $types[ $name ] ) ) {
+
+            return null;
+        }
+
+        $store = call_user_func( $types[ $name ]['store'], $id );
+
+        if ( ! $store instanceof Store ) {
+
+            return null;
+        }
+
+        if ( (string) $store->propertyId() !== $id ) {
+
+            self::logOnce( $id, $name, sprintf(
+                'The %s store gave Property %s the cube of Property %s. It is not used.',
+                $types[ $name ]['label'], $id, (string) $store->propertyId() ) );
+
+            return null;
+        }
+
+        return $store;
+    }
+
+    /**
+     * Where a Property's reports are read from.
+     *
+     * Its default store, when that is active and can be reached. Otherwise
+     * MySQL, then any other active store that can be reached, logged once.
+     * With none, an UnavailableStore: the Property has no cube, and its
+     * reports say they are not ready.
      *
      * @param int|string $property_id
      * @return Store
      */
     public static function store( $property_id ) {
 
-        $id    = (string) $property_id;
-        $mysql = new MysqlStore( $id );
+        return self::readStore( $property_id )['store'];
+    }
 
-        if ( ! preg_match( '/^[1-9][0-9]*$/', $id ) ) {
+    /**
+     * store(), with the name of the store it is.
+     *
+     * @param int|string $property_id
+     * @return array{name: string, store: Store}
+     */
+    public static function readStore( $property_id ) {
 
-            return $mysql;
+        $id = (string) $property_id;
+
+        if ( ! self::isPropertyId( $id ) ) {
+
+            return [ 'name' => self::MYSQL, 'store' => new MysqlStore( $id ) ];
         }
 
-        $store = \OWA\Core\CoreAPI::filter( 'cube_store', $mysql, $id );
+        $active  = self::activeStores( $id );
+        $default = self::defaultStore( $id );
+        $order   = array_values( array_unique( array_merge( [ $default, self::MYSQL ], $active ) ) );
 
-        if ( ! $store instanceof Store ) {
+        foreach ( $order as $name ) {
 
-            return $mysql;
-        }
+            if ( ! in_array( $name, $active, true ) ) {
 
-        if ( (string) $store->propertyId() !== $id ) {
-
-            if ( ! isset( self::$refused_store[ $id ] ) ) {
-
-                self::$refused_store[ $id ] = true;
-
-                \OWA\Core\CoreAPI::error( sprintf(
-                    'The cube_store filter gave Property %s the store of Property %s. Reading its cube from MySQL instead.',
-                    $id, (string) $store->propertyId() ) );
+                continue;
             }
 
-            return $mysql;
+            $store = self::storeNamed( $name, $id );
+
+            if ( $store ) {
+
+                if ( $name !== $default ) {
+
+                    self::logOnce( $id, 'read', sprintf(
+                        'Property %s reads its reports from %s, which is not active or cannot be reached. They are read from %s instead.',
+                        $id, $default, $name ) );
+                }
+
+                return [ 'name' => $name, 'store' => $store ];
+            }
         }
 
-        return $store;
+        self::logOnce( $id, 'read', sprintf(
+            'Property %s has no cube store that is active and can be reached, so its reports are not ready.', $id ) );
+
+        return [ 'name' => '', 'store' => new UnavailableStore( $id ) ];
+    }
+
+    /**
+     * The stores a build of a Property writes: every active one that can be
+     * reached, the one reports are read from first.
+     *
+     * @param int|string $property_id
+     * @return array<string, Store> by name
+     */
+    public static function writeStores( $property_id ) {
+
+        $id   = (string) $property_id;
+        $read = self::readStore( $id );
+        $out  = $read['name'] !== '' ? [ $read['name'] => $read['store'] ] : [];
+
+        foreach ( self::activeStores( $id ) as $name ) {
+
+            if ( ! isset( $out[ $name ] ) ) {
+
+                $store = self::storeNamed( $name, $id );
+
+                if ( $store ) {
+
+                    $out[ $name ] = $store;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Every store a Property's cube may be in, active or not, that can be
+     * reached: what retention reaches, so a store switched off keeps no day
+     * longer than the window.
+     *
+     * @param int|string $property_id
+     * @return array<string, Store> by name
+     */
+    public static function reachableStores( $property_id ) {
+
+        $out = [];
+
+        foreach ( array_keys( self::storeTypes() ) as $name ) {
+
+            $store = self::storeNamed( (string) $name, $property_id );
+
+            if ( $store ) {
+
+                $out[ (string) $name ] = $store;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Test seam: forget which refusals have been logged.
+     *
+     * @return void
+     */
+    public static function forgetRefusals() {
+
+        self::$refused_store = [];
+    }
+
+    /**
+     * @param string $id
+     * @return bool
+     */
+    protected static function isPropertyId( $id ) {
+
+        return (bool) preg_match( '/^[1-9][0-9]*$/', (string) $id );
+    }
+
+    /**
+     * @param string $id
+     * @param string $what
+     * @param string $message
+     * @return void
+     */
+    protected static function logOnce( $id, $what, $message ) {
+
+        if ( ! isset( self::$refused_store[ $id . ' ' . $what ] ) ) {
+
+            self::$refused_store[ $id . ' ' . $what ] = true;
+
+            \OWA\Core\CoreAPI::error( $message );
+        }
     }
 }

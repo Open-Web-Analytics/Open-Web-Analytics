@@ -20,7 +20,7 @@ use OWA\Module\Redshift\Classes\RedshiftDialect;
  * The fixture cube is written in MySQL and copied, row for row, into a table
  * of the same name on Postgres, its columns typed by
  * RedshiftDialect::columnType(). Each query runs twice through
- * ResultSetManager: once on the MySQL cube, once through a `cube_store` filter
+ * ResultSetManager: once on the MySQL cube, once through a `cube_stores` filter
  * whose store reads the Postgres one, and the two answers must be the same.
  * RedshiftDataApiReadTest runs every test here again with the Postgres reads
  * made through DataApiDb.
@@ -48,7 +48,7 @@ class PostgresReadTest extends TestCase
 
     public static function setUpBeforeClass(): void
     {
-        \OWA\Core\CoreAPI::registerFilter('cube_store', [PostgresReadTestPicker::class, 'pick']);
+        \OWA\Core\CoreAPI::registerFilter('cube_stores', [PostgresReadTestPicker::class, 'types']);
 
         self::$postgres = PostgresReader::fromEnvironment();
 
@@ -81,7 +81,7 @@ class PostgresReadTest extends TestCase
 
     public static function tearDownAfterClass(): void
     {
-        PostgresReadTestPicker::$store = null;
+        PostgresReadTestPicker::use(null);
 
         if (owa_test_db_available()) {
             self::dropFixture();
@@ -94,7 +94,7 @@ class PostgresReadTest extends TestCase
 
     protected function setUp(): void
     {
-        PostgresReadTestPicker::$store = null;
+        PostgresReadTestPicker::use(null);
 
         if (self::$skip !== '') {
             if (getenv('OWA_TEST_PGSQL_REQUIRED')) {
@@ -107,7 +107,7 @@ class PostgresReadTest extends TestCase
 
     protected function tearDown(): void
     {
-        PostgresReadTestPicker::$store = null;
+        PostgresReadTestPicker::use(null);
     }
 
     // ---- the dialect, method by method ----------------------------------
@@ -299,7 +299,7 @@ class PostgresReadTest extends TestCase
     private function read(bool $postgres, array $metrics, array $dimensions, array $filters = [], array $sort = [],
             bool $ordered = false): array
     {
-        PostgresReadTestPicker::$store = $postgres ? new PostgresReadTestStore(self::$reader) : null;
+        PostgresReadTestPicker::use($postgres ? new PostgresReadTestStore(self::$reader) : null);
         Cubes::forgetExistence();
 
         $before  = self::$reader->queryErrorCount();
@@ -582,14 +582,27 @@ class PostgresReadTest extends TestCase
     }
 }
 
-/** The `cube_store` listener: the Postgres store while a read asks for it. */
+/**
+ * The `cube_stores` listener: a store named postgres, the Property's default,
+ * while a read asks for it.
+ */
 final class PostgresReadTestPicker
 {
     public static ?Store $store = null;
 
-    public static function pick($mysql, $property_id)
+    public static function use(?Store $store): void
     {
-        return self::$store ?? $mysql;
+        self::$store = $store;
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_default_store', $store ? 'postgres' : 'mysql');
+    }
+
+    public static function types($types)
+    {
+        if (self::$store !== null) {
+            $types['postgres'] = ['label' => 'Postgres', 'active' => fn () => true, 'store' => fn () => self::$store, 'page' => ''];
+        }
+
+        return $types;
     }
 }
 

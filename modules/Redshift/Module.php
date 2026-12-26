@@ -8,12 +8,10 @@ namespace OWA\Module\Redshift;
  * Shipped inactive. While active it has:
  *
  *   - its page, Redshift, with the connection, the two logins, the COPY role,
- *     the install's choice of store, the IAM policies and Check access
+ *     the Properties kept in Redshift, the IAM policies and Check access
  *     (cmd=redshift-check);
- *   - "Keep reports in Redshift" on each Property's screen, which overrides
- *     the install's choice;
- *   - a listener for Base's cube_store filter (Classes\Redshift::cubeStore()),
- *     which gives a Property that chose Redshift a Classes\RedshiftStore.
+ *   - a listener for Base's cube_stores filter (Classes\Redshift::cubeStores()),
+ *     which adds Redshift to the stores a Property's cube can be kept in.
  *
  * The build stays in the installation's database: each day is built there
  * and shipped to Redshift (Classes\RedshiftStore::replace()).
@@ -40,21 +38,9 @@ class Module extends \OWA\Core\Module {
         parent::__construct();
     }
 
-    /**
-     * The actions, and the Property screen's fieldset: registered here, as
-     * Base's scoped fieldsets are, so the Property's save controller finds it
-     * without building the admin nav.
-     */
     public function registerActions() {
 
         $this->registerActionsFromConfig();
-
-        $this->registerSettingsFieldSet( [
-            'id'       => 'redshift.propertyStore',
-            'group'    => 'property',
-            'legend'   => \OWA\Core\CoreAPI::t( 'Report storage' ),
-            'settings' => [ 'cube_store' ],
-        ] );
     }
 
     public function registerCliCommands() {
@@ -70,7 +56,7 @@ class Module extends \OWA\Core\Module {
             'title'     => \OWA\Core\CoreAPI::t( 'Amazon Redshift' ),
             'section'   => 'Instance',
             'order'     => 21,
-            'fieldsets' => [ 'redshift.connection', 'redshift.logins', 'redshift.loading', 'redshift.reports' ],
+            'fieldsets' => [ 'redshift.connection', 'redshift.logins', 'redshift.loading', 'redshift.properties' ],
         ] );
 
         $this->registerSettingsFieldSet( [
@@ -92,15 +78,15 @@ class Module extends \OWA\Core\Module {
         ] );
 
         $this->registerSettingsFieldSet( [
-            'id'       => 'redshift.reports',
-            'legend'   => \OWA\Core\CoreAPI::t( 'Reports' ),
-            'settings' => [ 'cube_store' ],
+            'id'       => 'redshift.properties',
+            'legend'   => \OWA\Core\CoreAPI::t( 'Properties' ),
+            'settings' => [ 'cube_active' ],
         ] );
     }
 
     /** A static callback, so a second registration of it is ignored. */
     public function registerFilters() {
 
-        $this->registerFilter( 'cube_store', Classes\Redshift::class . '::cubeStore' );
+        $this->registerFilter( 'cube_stores', Classes\Redshift::class . '::cubeStores' );
     }
 }

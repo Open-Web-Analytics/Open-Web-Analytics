@@ -89,6 +89,21 @@ class PropertyEdit extends \OWA\Core\AdminController {
             }
         }
 
+        // Where its reports are kept: a store to read from among those it is kept in.
+        if ( $this->choosesStores() ) {
+
+            $default = (string) $this->getParam( 'cubeDefaultStore' );
+            $problem = \OWA\Module\Base\Classes\Cube\StoreChoice::problem(
+                \OWA\Module\Base\Classes\Cube\StoreChoice::activeWith( (string) $this->getParam( 'propertyId' ),
+                    \OWA\Module\Base\Classes\Cube\Cubes::MYSQL, (bool) $this->getParam( 'cubeMysqlActive' ) ),
+                $default );
+
+            if ( $problem !== '' ) {
+
+                $this->addValidationError( 'cubeDefaultStore', $problem );
+            }
+        }
+
         /*
          * Only checked when editing. An absent id means create, so requiring
          * the row to exist would make adding a Property impossible.
@@ -172,6 +187,17 @@ class PropertyEdit extends \OWA\Core\AdminController {
                 (array) $this->getParam( 'config' ), (array) $this->getParam( 'override' ) );
         }
 
+        if ( $this->choosesStores() ) {
+
+            \OWA\Module\Base\Classes\Cube\StoreChoice::save( (string) $propertyId, 'base', 'cube_mysql_active',
+                (bool) $this->getParam( 'cubeMysqlActive' ),
+                \OWA\Module\Base\Classes\Cube\StoreChoice::inherited( 'base', 'cube_mysql_active', (string) $propertyId ) );
+
+            \OWA\Module\Base\Classes\Cube\StoreChoice::save( (string) $propertyId, 'base', 'cube_default_store',
+                (string) $this->getParam( 'cubeDefaultStore' ),
+                \OWA\Module\Base\Classes\Cube\StoreChoice::inherited( 'base', 'cube_default_store', (string) $propertyId ) );
+        }
+
         // Its tag settings reach every Profile under it: one queued publish.
         \OWA\Module\Base\Classes\TrackerBundle::scheduleFullPublish();
 
@@ -191,6 +217,18 @@ class PropertyEdit extends \OWA\Core\AdminController {
             $this->setRedirectAction( 'base.sitesProfile' );
             $this->setStatusCode( 3212 );
         }
+    }
+
+    /**
+     * Whether this post sets where the Property's reports are kept: the
+     * screen sent the choice, and its user may change it.
+     *
+     * @return bool
+     */
+    private function choosesStores() {
+
+        return $this->getParam( 'cubeDefaultStore' ) !== null
+            && \OWA\Module\Base\Classes\Cube\StoreChoice::mayChange();
     }
 
     /**

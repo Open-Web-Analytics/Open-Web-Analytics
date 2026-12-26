@@ -7,9 +7,51 @@
 <?php
 foreach ( $view->settings_fieldsets as $set ) {
 
-    echo \OWA\Module\Base\Classes\SettingsForm::fieldSet( $set, '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints
+    if ( ( $set['id'] ?? '' ) !== 'redshift.properties' ) {
+
+        echo \OWA\Module\Base\Classes\SettingsForm::fieldSet( $set, '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints
+    }
 }
 ?>
+<fieldset name="owa-options" class="options" id="redshift.properties" data-ui="redshift:properties">
+    <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Properties' ) ); ?></legend>
+    <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'cube_active', '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints ?>
+    <div class="setting" id="redshift_default" data-ui="redshift:default">
+        <label class="title" for="owa_redshift_default"><?php $view->out( \OWA\Core\CoreAPI::t( 'Read every Property\'s reports from Redshift' ) ); ?></label>
+        <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Makes Redshift the default store of every Property that does not choose its own on its Details screen. Each of them must be kept in Redshift.' ) ); ?></div>
+        <div class="field">
+            <select name="redshiftDefault" id="owa_redshift_default">
+                <option value="0"<?php if ( ! $view->default_all ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) ); ?></option>
+                <option value="1"<?php if ( $view->default_all ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) ); ?></option>
+            </select>
+        </div>
+    </div>
+    <?php if ( $view->properties ): ?>
+    <table class="management">
+        <thead><tr>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Property' ) ); ?></th>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Activate Redshift' ) ); ?></th>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Reports read from' ) ); ?></th>
+        </tr></thead>
+        <tbody>
+        <?php foreach ( $view->properties as $owa_p ): ?>
+        <tr data-ui="redshift:property-<?php $view->out( $owa_p['id'] ); ?>">
+            <td id="owa_redshift_property_<?php $view->out( $owa_p['id'] ); ?>"><?php $view->out( $owa_p['name'] ); ?><?php if ( $owa_p['domain'] !== '' ): ?> <span class="owa_siteControlDomain"><?php $view->out( $owa_p['domain'] ); ?></span><?php endif; ?></td>
+            <td>
+                <select name="redshiftProperty[<?php $view->out( $owa_p['id'] ); ?>]" aria-labelledby="owa_redshift_property_<?php $view->out( $owa_p['id'] ); ?>">
+                    <option value=""<?php echo $owa_p['own'] === '' ? ' selected' : ''; ?>><?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'As every Property (%s)' ),
+                        $view->every_property ? \OWA\Core\CoreAPI::t( 'On' ) : \OWA\Core\CoreAPI::t( 'Off' ) ) ); ?></option>
+                    <option value="1"<?php echo $owa_p['own'] === '1' ? ' selected' : ''; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) ); ?></option>
+                    <option value="0"<?php echo $owa_p['own'] === '0' ? ' selected' : ''; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) ); ?></option>
+                </select>
+            </td>
+            <td><a href="<?php echo $view->makeLink( [ 'do' => 'base.propertyProfile', 'propertyId' => $owa_p['id'] ] ); ?>"><?php $view->out( $owa_p['reads_from'] ); ?></a></td>
+        </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+    <?php endif; ?>
+</fieldset>
     <?php echo $view->createNonceFormField( 'redshift.optionsRedshiftUpdate' );?>
     <input type="hidden" name="module" value="redshift">
     <BUTTON class="owa-button" type="submit" name="action" value="redshift.optionsRedshiftUpdate"><?php $view->out( \OWA\Core\CoreAPI::t( 'Save' ) ); ?></BUTTON>
@@ -22,7 +64,7 @@ foreach ( $view->settings_fieldsets as $set ) {
     <div class="setting" id="redshift_problem" data-ui="redshift:problem">
         <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not ready' ) ); ?></div>
         <div class="description">
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Reports stay in MySQL: %s' ), $view->problem ) ); ?>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Nothing is written to or read from Redshift: %s' ), $view->problem ) ); ?>
         </div>
     </div>
     <?php endif; ?>
