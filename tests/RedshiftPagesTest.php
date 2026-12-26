@@ -352,6 +352,8 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringContainsString('Change on the Amazon Redshift page', $html);
         $this->assertStringContainsString('do=redshift.optionsRedshift', $html);
         $this->assertStringNotContainsString(' disabled>', $html);
+        $this->assertMatchesRegularExpression('/data-ui="property:state">Not created yet\. /', $html, 'MySQL: no cube yet');
+        $this->assertMatchesRegularExpression('/data-ui="property:state">Not kept here\.</', $html, 'Redshift');
 
         $user = CoreAPI::getCurrentUser();
         $role = $user->getRole();
@@ -378,6 +380,25 @@ final class RedshiftPagesTest extends TestCase
         }
 
         return (string) $template->fetch();
+    }
+
+    public function testTheCubeScreenListsEachStoreThePropertyIsKeptIn(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('reads scoped settings');
+        }
+
+        CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
+
+        $template = new \OWA\Core\Template('base');
+        $template->setTemplateFile('base', 'cube_status_detail.php');
+        $template->set('cube', \OWA\Module\Base\Classes\Cube\Status::detail(self::ALPHA));
+
+        $html = (string) $template->fetch();
+
+        $this->assertStringContainsString('data-ui="cube:stores"', $html);
+        $this->assertMatchesRegularExpression('/data-ui="cube:store-mysql">.*?MySQL \(default\)/s', $html);
+        $this->assertMatchesRegularExpression('/data-ui="cube:store-redshift">.*?Cannot be reached, so nothing is built here\./s', $html);
     }
 
     public function testThePropertyScreenStoresOnlyWhatDiffersFromTheInstall(): void

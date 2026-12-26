@@ -27,6 +27,7 @@ namespace OWA\Module\Base\Classes\Cube;
  * @phpstan-type DayRow array{day: int, raw: int, cube: int, partition: string, built_at: int|null, settled: bool, next_build: int|null}
  * @phpstan-type PartitionFacts array{count: int, first: int|null, lead_end: int|null, daily_through: int|null, today_daily: bool, catch_all: string, catch_all_rows: int}
  * @phpstan-type Readiness array{state: string, headline: string, message: string, cron: string, property_id: string}
+ * @phpstan-type StoreState array{name: string, label: string, default: bool, state: string, level: string, behind_from: int|null, built_through: int|null, detail: string}
  *
  * A Check's level is GREEN, YELLOW or RED.
  */
@@ -110,6 +111,8 @@ class Status {
                              . 'the cube and builds from that day.' ), self::day( $earliest ) )
                     : \OWA\Core\CoreAPI::t( 'Not created yet, and nothing has been collected.' ) );
 
+            $out = self::withOtherStores( $out, $property_id, $scheduler['level'] === self::RED );
+
             $out['level'] = self::worst( $out['checks'] );
 
             return $out;
@@ -129,16 +132,147 @@ class Status {
         $out['checks'][] = self::partitionsCheck( $property_id );
         $out['checks'][] = self::dimensionsCheck( $property_id );
 
+        $out = self::withOtherStores( $out, $property_id,
+            $scheduler['level'] === self::RED || $last['level'] === self::RED );
+
         $out['level'] = self::worst( $out['checks'] );
 
         return $out;
     }
 
     /**
+     * A summary with a check for each other store the Property is kept in.
+     *
+     * @param  array<string, mixed> $out
+     * @param  string $property_id
+     * @param  bool   $stuck the scheduler or the last build is red
+     * @return array<string, mixed>
+     */
+    protected static function withOtherStores( array $out, $property_id, $stuck ) {
+
+        $read = Cubes::readStore( $property_id )['name'];
+
+        foreach ( self::stores( $property_id, $stuck ) as $state ) {
+
+            if ( $state['name'] !== $read ) {
+
+                $out['checks'][] = self::check( 'store_' . $state['name'], $state['label'], $state['level'], $state['detail'] );
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Each store a Property is kept in: whether its cube is there and up to
+     * date, and the newest day it holds a build of.
+     *
+     * A store that cannot be reached is red when reports should be read from
+     * it, since they are read from another meanwhile; yellow otherwise.
+     *
+     * @param  string $property_id
+     * @param  bool   $stuck the scheduler or the last build is red
+     * @return list<StoreState> in Cubes::storeTypes() order
+     */
+    public static function stores( $property_id, $stuck = false ) {
+
+        $types     = Cubes::storeTypes();
+        $default   = Cubes::defaultStore( $property_id );
+        $yesterday = (int) date( 'Ymd', strtotime( '-1 day' ) );
+        $out       = [];
+
+        foreach ( Cubes::activeStores( $property_id ) as $name ) {
+
+            $row = [
+                'name'          => $name,
+                'label'         => $types[ $name ]['label'] ?? $name,
+                'default'       => $name === $default,
+                'state'         => '',
+                'level'         => self::GREEN,
+                'behind_from'   => null,
+                'built_through' => null,
+                'detail'        => '',
+            ];
+
+            $store = Cubes::storeNamed( $name, $property_id );
+
+            if ( ! $store ) {
+
+                $row['state']  = 'unreachable';
+                $row['level']  = $row['default'] ? self::RED : self::YELLOW;
+                $row['detail'] = $row['default']
+                    ? \OWA\Core\CoreAPI::t( 'Cannot be reached, so reports are read from another store and nothing is built here. Check its settings.' )
+                    : \OWA\Core\CoreAPI::t( 'Cannot be reached, so nothing is built here. Check its settings.' );
+
+            } elseif ( ! $store->exists() ) {
+
+                $row['state']  = 'missing';
+                $row['level']  = $stuck ? self::RED : self::YELLOW;
+                $row['detail'] = \OWA\Core\CoreAPI::t( 'Not created yet. The next scheduled build creates it and fills it from the first day of data.' );
+
+            } else {
+
+                $builder              = new Builder( $property_id, $store, $name );
+                $row['behind_from']   = $builder->catchUpFrom( $yesterday );
+                $row['built_through'] = self::builtThrough( $builder, $store->spans() );
+
+                if ( $row['behind_from'] === null ) {
+
+                    $row['state']  = 'current';
+                    $row['detail'] = $row['built_through']
+                        ? sprintf( \OWA\Core\CoreAPI::t( 'Up to date. Built through %s.' ), self::day( $row['built_through'] ) )
+                        : \OWA\Core\CoreAPI::t( 'Up to date.' );
+
+                } else {
+
+                    $row['state']  = 'behind';
+                    $row['level']  = $stuck ? self::RED : self::YELLOW;
+                    $row['detail'] = sprintf( \OWA\Core\CoreAPI::t( 'Behind from %s. The next scheduled build rebuilds from there.' ),
+                        self::day( $row['behind_from'] ) );
+                }
+            }
+
+            $out[] = $row;
+        }
+
+        return $out;
+    }
+
+    /**
+     * The newest day a store holds a build of: the last day of its newest
+     * span that has been built, no later than today.
+     *
+     * @param  Builder     $builder
+     * @param  list<Span>  $spans  oldest first
+     * @return int|null yyyymmdd
+     */
+    protected static function builtThrough( Builder $builder, array $spans ) {
+
+        $today = (int) date( 'Ymd' );
+
+        for ( $i = count( $spans ) - 1; $i >= 0; $i-- ) {
+
+            if ( (int) $spans[ $i ]['start'] > $today ) {
+
+                continue;
+            }
+
+            if ( $builder->builtAt( $spans[ $i ] ) !== null ) {
+
+                $last = (int) date( 'Ymd', (int) strtotime( (string) $spans[ $i ]['less_than'] . ' -1 day' ) );
+
+                return min( $last, $today );
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * summary(), plus what the detail screen tabulates.
      *
      * @param string $property_id
-     * @return array{property_id: string, name: string, table: string, exists: bool, checks: list<Check>, behind_from: int|null, scheduler: JobState, level: string, days: list<DayRow>, partitions: PartitionFacts|array{}, dimensions: list<Row>}  summary() plus the tables
+     * @return array{property_id: string, name: string, table: string, exists: bool, checks: list<Check>, behind_from: int|null, scheduler: JobState, level: string, days: list<DayRow>, partitions: PartitionFacts|array{}, dimensions: list<Row>, stores: list<StoreState>}  summary() plus the tables
      */
     public static function detail( $property_id ) {
 
@@ -147,6 +281,7 @@ class Status {
         $out['days']       = [];
         $out['partitions'] = [];
         $out['dimensions'] = Dimensions::forProperty( $property_id );
+        $out['stores']     = self::stores( $property_id );
 
         if ( ! $out['exists'] ) {
 

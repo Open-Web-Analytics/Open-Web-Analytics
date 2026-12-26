@@ -405,6 +405,53 @@ final class CubeStoreTest extends TestCase
         $this->assertSame(['pruneBefore ' . \OWA\Module\Base\Classes\Retention::cutoff(3)], $store->calls);
     }
 
+    /** Each store a Property is kept in says whether its cube is up to date, and the newest day it holds a build of. */
+    public function testEachStoreSaysWhetherItIsUpToDate(): void
+    {
+        $day = self::day(3);
+
+        self::seedRaw($day);
+        $this->assertTrue($this->rebuild($day)['ok']);
+
+        $missing = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $missing->exists = false;
+
+        CubeStoreTestPicker::use($missing, 'mysql');
+
+        $states = array_column(\OWA\Module\Base\Classes\Cube\Status::stores((string) self::PROPERTY), null, 'name');
+
+        $this->assertSame(['mysql', 'probe'], array_keys($states));
+        $this->assertSame('current', $states['mysql']['state']);
+        $this->assertTrue($states['mysql']['default']);
+        $this->assertSame($day, $states['mysql']['built_through']);
+        $this->assertSame('Up to date. Built through ' . \OWA\Module\Base\Classes\Cube\Status::day($day) . '.', $states['mysql']['detail']);
+        $this->assertSame(['missing', 'yellow'], [$states['probe']['state'], $states['probe']['level']]);
+
+        $summary = \OWA\Module\Base\Classes\Cube\Status::summary((string) self::PROPERTY);
+        $checks  = array_column($summary['checks'], null, 'key');
+
+        $this->assertSame('Probe', $checks['store_probe']['label'], 'the other store is one of the cube\'s checks');
+        $this->assertArrayNotHasKey('store_mysql', $checks, 'the default store has its own checks');
+        // Red, not yellow, when the scheduler is down, as it is where nothing runs cron.
+        $this->assertContains($checks['store_probe']['level'], ['yellow', 'red']);
+        $this->assertNotSame('green', $summary['level'], 'it counts towards the cube\'s level');
+    }
+
+    public function testAStoreThatCannotBeReachedIsRedWhenReportsShouldBeReadFromIt(): void
+    {
+        CubeStoreTestPicker::use(null, 'mysql');
+        CubeStoreTestPicker::$active = true;
+
+        $states = array_column(\OWA\Module\Base\Classes\Cube\Status::stores((string) self::PROPERTY), null, 'name');
+        $this->assertSame(['unreachable', 'yellow'], [$states['probe']['state'], $states['probe']['level']]);
+
+        \OWA\Core\CoreAPI::setSetting('base', 'cube_default_store', 'probe');
+
+        $states = array_column(\OWA\Module\Base\Classes\Cube\Status::stores((string) self::PROPERTY), null, 'name');
+        $this->assertSame(['unreachable', 'red'], [$states['probe']['state'], $states['probe']['level']]);
+        $this->assertStringContainsString('reports are read from another store', $states['probe']['detail']);
+    }
+
     public function testTheMysqlStoreDescribesItsCube(): void
     {
         $store = new MysqlStore(self::PROPERTY);
