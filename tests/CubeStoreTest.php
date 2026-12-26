@@ -96,6 +96,7 @@ final class CubeStoreTest extends TestCase
             $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'",
                 \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName(), self::SITE));
             $db->query(sprintf('DELETE FROM %s', Cubes::tableFor(self::PROPERTY)));
+            \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
         }
     }
 
@@ -319,7 +320,8 @@ final class CubeStoreTest extends TestCase
         $this->assertFalse($store->exists());
         $this->assertFalse(Cubes::exists(self::PROPERTY), 'its reports say they are not ready');
         $this->assertSame([], Cubes::writeStores(self::PROPERTY));
-        $this->assertNotSame(Store::REPLACED, $store->replace(['name' => 'p', 'start' => '20260101', 'less_than' => '20260102'], 'x'));
+        $this->assertNotSame(Store::REPLACED, $store->load(new \OWA\Module\Base\Classes\Cube\BuildOutput(self::PROPERTY,
+            ['start' => '20260101', 'less_than' => '20260102'], 1)));
     }
 
     public function testAStoreThatCannotBeReachedIsNotWritten(): void
@@ -371,16 +373,25 @@ final class CubeStoreTest extends TestCase
         $day   = self::day(3);
         $probe = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
 
+        // A store elsewhere, holding nothing yet: it reads the build's files, and loads by answering.
+        $probe->takes  = false;
+        $probe->files  = true;
+        $probe->answer = Store::REPLACED;
+        $probe->built  = null;
+
         CubeStoreTestPicker::use($probe, 'mysql');
 
         self::seedRaw($day);
 
         $out  = $this->runRebuild(['from' => (string) $day, 'to' => (string) $day]);
-        $span = $this->spanFor($probe, $day);
+        $span = $this->spanFor(new MysqlStore(self::PROPERTY), $day);
 
-        $this->assertContains('replace ' . $span['name'] . ' ' . Cubes::tableFor(self::PROPERTY) . '_rebuild', $probe->calls);
-        $this->assertStringContainsString(Cubes::tableFor(self::PROPERTY) . ' in Probe: ', $out, 'the second store is named');
-        $this->assertStringContainsString('2 batches across 1 cube rebuilt.', $out);
+        $this->assertCount(1, preg_grep('/^load ' . $span['name'] . ' owa_co_/', $probe->calls), 'the build is loaded into the other store');
+        $this->assertSame([$day => 1], (new MysqlStore(self::PROPERTY))->countsByDay($day, $day), 'and into MySQL');
+        $this->assertStringContainsString(Cubes::tableFor(self::PROPERTY) . ' in Probe: 1 batch loaded.', $out, 'the second store is named');
+        $this->assertStringContainsString('1 batch across 1 cube rebuilt.', $out, 'built once, for both');
+        $this->assertSame([], \OWA\Module\Base\Classes\Cube\Export::outputs((string) self::PROPERTY), 'its files, loaded everywhere, are gone');
+        $this->assertSame([], \OWA\Module\Base\Classes\Cube\Outputs::tables((string) self::PROPERTY), 'and its table, which MySQL took');
 
         $last = \OWA\Core\CoreAPI::getScopedSettingRow('property', (string) self::PROPERTY, 'base', Builder::LAST_BUILD_SETTING);
 
@@ -489,28 +500,30 @@ final class CubeStoreTest extends TestCase
         $this->assertFalse($store->holdsDaysBefore($span, $day));
         $this->assertTrue($store->holdsDaysBefore($span, $day + 1));
 
-        // An empty staging table, swapped in, empties the span.
-        $staging = Cubes::tableFor(self::PROPERTY) . '_store_probe';
-        $db      = \OWA\Core\CoreAPI::dbSingleton();
+        // An empty build output, loaded, empties the span, and is dropped: it now holds the span's old rows.
+        $output = new \OWA\Module\Base\Classes\Cube\BuildOutput(self::PROPERTY, $span, 1);
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
 
-        $db->query('DROP TABLE IF EXISTS ' . $staging);
+        $db->query('DROP TABLE IF EXISTS ' . $output->table());
 
         try {
-            $this->assertTrue($store->createStaging($staging));
-            $this->assertSame(Store::REPLACED, $store->replace($span, $staging));
+            $this->assertTrue($store->createStaging($output->table()));
+            $this->assertSame(Store::REPLACED, $store->load($output));
             $this->assertSame([], $store->countsByDay($day, $day));
             $this->assertNull($store->builtAt($span));
+            $this->assertFalse($db->tableExists($output->table()));
         } finally {
-            $db->query('DROP TABLE IF EXISTS ' . $staging);
+            $db->query('DROP TABLE IF EXISTS ' . $output->table());
         }
     }
 
-    public function testAFailedReplaceNamesWhatFailed(): void
+    public function testAFailedLoadNamesWhatFailed(): void
     {
         $store = new MysqlStore(self::PROPERTY);
 
+        // An output whose table is not there.
         $this->assertSame('EXCHANGE PARTITION failed',
-            $store->replace($this->spanFor($store, self::day(3)), 'owa_no_such_staging_table'));
+            $store->load(new \OWA\Module\Base\Classes\Cube\BuildOutput(self::PROPERTY, $this->spanFor($store, self::day(3)), 1)));
     }
 
     public function testAddingAndDroppingAColumnGoesThroughTheStore(): void
@@ -525,8 +538,9 @@ final class CubeStoreTest extends TestCase
 
     /**
      * THE BUILD PUBLISHES THROUGH THE STORE: it asks the Property's store for
-     * staging and hands the finished table to replace(). The working tables
-     * stay named after the Property, in the database the build runs on.
+     * staging, keeps the finished table as a build output, and the store
+     * loads it (load()). The working tables stay named after the Property, in
+     * the database the build runs on.
      */
     public function testABuildStagesAndReplacesThroughThePropertysStore(): void
     {
@@ -542,8 +556,7 @@ final class CubeStoreTest extends TestCase
 
         $this->assertTrue($result['ok'], (string) $result['error']);
         $this->assertContains('createStaging ' . $staging, $recording->calls);
-        $this->assertContains('replace ' . $this->spanFor($recording, $day)['name'] . ' ' . $staging,
-            $recording->calls);
+        $this->assertCount(1, preg_grep('/^load ' . $this->spanFor($recording, $day)['name'] . ' owa_co_' . self::PROPERTY . '_/', $recording->calls));
         $this->assertSame([$day => 1], $recording->countsByDay($day, $day));
     }
 
@@ -568,7 +581,8 @@ final class CubeStoreTest extends TestCase
         $result = $this->rebuild($day);
 
         $this->assertFalse($result['ok']);
-        $this->assertSame('the cube was in use; the next run swaps it', $result['error']);
+        $this->assertStringEndsWith('the cube was in use; the next load swaps it', $result['error']);
+        $this->assertCount(1, \OWA\Module\Base\Classes\Cube\Outputs::tables((string) self::PROPERTY), 'the build waits for the next load');
         $this->assertSame([$day => 1], $mysql->countsByDay($day, $day));
         $this->assertSame($before, $mysql->builtAt($this->spanFor($mysql, $day)));
         $this->assertFalse(\OWA\Core\CoreAPI::dbSingleton()->tableExists(Cubes::tableFor(self::PROPERTY) . '_rebuild'),
@@ -881,13 +895,13 @@ final class CubeStoreTestPicker
     }
 }
 
-/** A store that records each call and passes it to another, or answers replace() itself. */
+/** A store that records each call and passes it to another, or answers load() itself. */
 final class CubeStoreTestRecorder implements Store
 {
     /** @var list<string> */
     public array $calls = [];
 
-    /** @var string|null what replace() returns without replacing; null passes it on */
+    /** @var string|null what load() returns without loading; null passes it on */
     public ?string $answer = null;
 
     /** @var \OWA\Core\Db|null what reader() returns; null passes it on */
@@ -911,7 +925,10 @@ final class CubeStoreTestRecorder implements Store
     public function replaceRefusal() { return $this->inner->replaceRefusal(); }
     public function spans() { return $this->inner->spans(); }
     public function coverFrom($day) { return $this->inner->coverFrom($day); }
-    public function builtAt(array $span) { return $this->inner->builtAt($span); }
+    /** @var int|null|false what builtAt() answers; false passes it on */
+    public $built = false;
+
+    public function builtAt(array $span) { return $this->built !== false ? $this->built : $this->inner->builtAt($span); }
     public function holdsDaysBefore(array $span, $day) { return $this->inner->holdsDaysBefore($span, $day); }
     /** @var int|null what firstDay() answers; null passes it on */
     public ?int $first = null;
@@ -939,11 +956,20 @@ final class CubeStoreTestRecorder implements Store
         return $this->inner->createStaging($name);
     }
 
-    public function replace(array $span, $staging)
-    {
-        $this->calls[] = 'replace ' . $span['name'] . ' ' . $staging;
+    /** @var bool|null what takesTable() answers; null passes it on */
+    public ?bool $takes = null;
 
-        return $this->answer ?? $this->inner->replace($span, $staging);
+    /** @var bool|null what wantsFile() answers; null passes it on */
+    public ?bool $files = null;
+
+    public function takesTable() { return $this->takes ?? $this->inner->takesTable(); }
+    public function wantsFile() { return $this->files ?? $this->inner->wantsFile(); }
+
+    public function load(\OWA\Module\Base\Classes\Cube\BuildOutput $output)
+    {
+        $this->calls[] = 'load ' . $output->span['name'] . ' ' . $output->table();
+
+        return $this->answer ?? $this->inner->load($output);
     }
 
     public function finish()

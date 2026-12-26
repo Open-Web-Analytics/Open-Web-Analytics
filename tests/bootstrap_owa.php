@@ -64,6 +64,12 @@ if (!defined('OWA_TEST_BOOTSTRAPPED')) {
         register_shutdown_function(static function () {
             exec('rm -rf ' . escapeshellarg(sys_get_temp_dir() . '/owa-test-bundles-' . getmypid()));
         });
+
+        // And a cube build's files (Cube\Export) to one of its own, not the install's data directory.
+        \OWA\Module\Base\Classes\Cube\Export::$root = sys_get_temp_dir() . '/owa-test-exports-' . getmypid() . '/';
+        register_shutdown_function(static function () {
+            exec('rm -rf ' . escapeshellarg(sys_get_temp_dir() . '/owa-test-exports-' . getmypid()));
+        });
     }
 }
 

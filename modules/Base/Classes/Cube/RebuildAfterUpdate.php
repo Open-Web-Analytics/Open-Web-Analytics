@@ -38,7 +38,7 @@ class RebuildAfterUpdate {
             }
 
             $job = \OWA\Core\CoreAPI::enqueueJob( 'cube-rebuild',
-                [ 'property' => (string) $property, 'from' => (string) $from ], self::JOB_KEY . $property );
+                [ 'property' => (string) $property, 'from' => (string) $from, 'queue-loads' => true ], self::JOB_KEY . $property );
 
             if ( $job === false ) {
 

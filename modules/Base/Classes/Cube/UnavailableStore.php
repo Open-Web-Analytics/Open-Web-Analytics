@@ -91,7 +91,17 @@ class UnavailableStore implements Store {
         return false;
     }
 
-    public function replace( array $span, $staging ) {
+    public function takesTable() {
+
+        return false;
+    }
+
+    public function wantsFile() {
+
+        return false;
+    }
+
+    public function load( BuildOutput $output ) {
 
         return $this->replaceRefusal();
     }

@@ -115,6 +115,10 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                     'type'        => 'flag',
                     'description' => 'After each batch, print the time and row count of every build step.',
                 ],
+                '--queue-loads' => [
+                    'type'        => 'flag',
+                    'description' => 'Queue each store\'s load (cmd=cube-load) instead of loading the stores before the command returns. The scheduled rebuild-cube job runs with it.',
+                ],
             ],
         ];
     }
@@ -422,9 +426,9 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
         try {
 
             /*
-             * EACH STORE THE PROPERTY IS KEPT IN, the one its reports are read
-             * from first. Each is built on its own: its spans, and when each
-             * was built, are its own.
+             * EVERY STORE THE PROPERTY IS KEPT IN, the one its reports are
+             * read from first. Each batch is built once, for all of them, and
+             * each store then loads it in a job of its own (cmd=cube-load).
              */
             $stores = \OWA\Module\Base\Classes\Cube\Cubes::writeStores( $property_id );
 
@@ -438,51 +442,119 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 return [ 'built' => 0, 'failed' => 1, 'locked' => 0, 'stopped' => $stopped ] + self::noneSkipped();
             }
 
-            $read  = array_key_first( $stores );
-            $total = null;
-
-            foreach ( $stores as $name => $store ) {
-
-                $outcome = $this->buildUnderLock( $property_id, $table, $range, $dry_run, $lock, $routine,
-                    $store, (string) $name, $name === $read );
-
-                $total = $total === null ? $outcome : self::addOutcomes( $total, $outcome );
-            }
-
-            return $total;
+            $outcome = $this->buildUnderLock( $property_id, $table, $range, $dry_run, $lock, $routine, $stores );
 
         } finally {
 
             $lock->release();
         }
-    }
 
-    /**
-     * Two stores' outcomes as one.
-     *
-     * @param Outcome $a
-     * @param Outcome $b
-     * @return Outcome
-     */
-    private static function addOutcomes( array $a, array $b ): array {
+        /*
+         * THEN THE LOADS, each store on its own, with the build's lock let go.
+         * Queued for the scheduler's run, so that a slow store holds up
+         * neither the next build nor the other stores; run here when the
+         * command was run by hand, which expects its cubes loaded when it
+         * returns.
+         */
+        if ( ! $dry_run ) {
 
-        foreach ( $b as $key => $value ) {
+            if ( $this->param( 'queue-loads' ) ) {
 
-            if ( $key === 'stopped' ) {
-
-                $a['stopped'] = implode( '; ', array_filter( [ (string) ( $a['stopped'] ?? '' ), (string) $value ] ) );
+                $this->queueLoads( $property_id, $stores );
 
             } else {
 
-                $a[ $key ] = (int) ( $a[ $key ] ?? 0 ) + (int) $value;
+                $outcome = $this->runLoads( $property_id, $table, $stores, $outcome );
             }
         }
 
-        return $a;
+        return $outcome;
     }
 
     /**
-     * The build of one store, with this cube's lock already held.
+     * Load each store now, as cmd=cube-load would. A store already being
+     * loaded is left to that load; one that fails has its load queued, to be
+     * retried as a job, and stops the run's outcome.
+     *
+     * @param string  $property_id
+     * @param string  $table
+     * @param array<string, \OWA\Module\Base\Classes\Cube\Store> $stores
+     * @param Outcome $outcome
+     * @return Outcome
+     */
+    protected function runLoads( $property_id, $table, array $stores, array $outcome ) {
+
+        foreach ( $stores as $name => $store ) {
+
+            if ( ! \OWA\Module\Base\Classes\Cube\Outputs::pendingFor( $property_id, $store, (string) $name ) ) {
+
+                continue;
+            }
+
+            $lock = CubeLoadCli::lockFor( $property_id, (string) $name );
+
+            if ( ! $lock->acquire( CubeLoadCli::LOAD_LEASE ) ) {
+
+                $this->write( sprintf( '%s is being loaded by another run, which loads these batches too.',
+                    $this->label( $table, $store, (string) $name ) ), 'info' );
+
+                continue;
+            }
+
+            try {
+
+                $loaded = \OWA\Module\Base\Classes\Cube\Loads::run( $property_id, $store, (string) $name );
+
+            } finally {
+
+                $lock->release();
+            }
+
+            $this->write( sprintf( '%s: %d %s loaded.', $this->label( $table, $store, (string) $name ), $loaded['loaded'],
+                \OWA\Core\Lib::plural( $loaded['loaded'], 'batch', 'batches' ) ), 'info' );
+
+            if ( $loaded['error'] !== '' ) {
+
+                \OWA\Core\CoreAPI::error( $loaded['error'] . '. Its load is queued to try again.' );
+
+                $this->queueLoads( $property_id, [ $name => $store ] );
+
+                $outcome['failed']  = (int) $outcome['failed'] + 1;
+                $outcome['stopped'] = trim( $outcome['stopped'] . '; ' . $loaded['error'], '; ' );
+            }
+        }
+
+        return $outcome;
+    }
+
+    /**
+     * Queue a load (cmd=cube-load) for each store with an output still to
+     * load, once per store: a load already queued covers what this run built.
+     *
+     * @param string $property_id
+     * @param array<string, \OWA\Module\Base\Classes\Cube\Store> $stores
+     * @return void
+     */
+    protected function queueLoads( $property_id, array $stores ) {
+
+        foreach ( $stores as $name => $store ) {
+
+            if ( ! \OWA\Module\Base\Classes\Cube\Outputs::pendingFor( $property_id, $store, (string) $name ) ) {
+
+                continue;
+            }
+
+            if ( \OWA\Core\CoreAPI::enqueueJob( 'cube-load', [ 'property' => (string) $property_id, 'store' => (string) $name ],
+                    'cube-load:' . $property_id . ':' . $name ) === false ) {
+
+                \OWA\Core\CoreAPI::error( sprintf( 'Queuing the load of Property %s into %s failed; the next run queues it.', $property_id, $name ) );
+            }
+        }
+    }
+
+    /**
+     * The build of a Property's cube for its stores, with this cube's lock
+     * already held.
      *
      * @param string   $property_id
      * @param string   $table
@@ -490,157 +562,73 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      * @param bool     $dry_run
      * @param \OWA\Module\Base\Classes\JobLease $lock
      * @param bool     $routine  no dates were named: catch up if the cube is behind
-     * @param \OWA\Module\Base\Classes\Cube\Store|null $store which store, by default the one reports are read from
-     * @param string   $store_name its name in Cubes::storeTypes()
-     * @param bool     $is_read    whether reports are read from it
+     * @param array<string, \OWA\Module\Base\Classes\Cube\Store>|null $stores by name, the read store first;
+     *                 by default the one reports are read from
      * @return Outcome built, failed, locked, stopped, and a count per SKIPPED reason
      */
-    protected function buildUnderLock( $property_id, $table, array $range, $dry_run, $lock, $routine = false,
-                                       $store = null, $store_name = '', $is_read = true ) {
+    protected function buildUnderLock( $property_id, $table, array $range, $dry_run, $lock, $routine = false, $stores = null ) {
 
-        if ( ! $store instanceof \OWA\Module\Base\Classes\Cube\Store ) {
+        if ( ! $stores ) {
 
-            $read       = \OWA\Module\Base\Classes\Cube\Cubes::readStore( $property_id );
-            $store      = $read['store'];
-            $store_name = $read['name'];
+            $read   = \OWA\Module\Base\Classes\Cube\Cubes::readStore( $property_id );
+            $stores = [ $read['name'] !== '' ? $read['name'] : \OWA\Module\Base\Classes\Cube\Cubes::MYSQL => $read['store'] ];
         }
-
-        // Messages name a cube outside MySQL with its store.
-        $types = \OWA\Module\Base\Classes\Cube\Cubes::storeTypes();
-        $table = $store_name === '' || $store_name === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL
-            ? $table : sprintf( '%s in %s', $store->table(), $types[ $store_name ]['label'] ?? $store_name );
 
         $none    = [ 'built' => 0, 'failed' => 0, 'locked' => 0, 'stopped' => '' ] + self::noneSkipped();
-        $bad     = [ 'built' => 0, 'failed' => 1, 'locked' => 0,
-                          'stopped' => sprintf( '%s could not be prepared', $table ) ] + self::noneSkipped();
         $created = false;
+        $ready   = [];
+        $wanted  = $range;
 
-        if ( ! $store->exists() ) {
+        $taker = '';
 
-            $earliest = \OWA\Module\Base\Classes\Cube\Cubes::earliestDay( $property_id );
-
-            // No further back than the cube's retention window: the next rotate
-            // would only drop what was built before it.
-            $window = \OWA\Module\Base\Classes\Retention::cutoff(
-                \OWA\Module\Base\Classes\Retention::cubeMonths( $property_id ) );
-
-            if ( $earliest && $window && $earliest < $window ) {
-
-                $earliest = $window;
-            }
-
-            if ( $dry_run ) {
-
-                $this->write( sprintf(
-                    '%s does not exist yet and would be created%s.', $table,
-                    $earliest && $earliest < $range['from']
-                        ? sprintf( ', then built from %d, its first day in raw', $earliest ) : '' ) );
-
-                return $none;
-            }
+        foreach ( $stores as $name => $store ) {
 
             /*
-             * THE BUILD CREATES THE CUBE, not ingest and not the Property
-             * form. A cube is seventy-odd partitions and about 2.7 seconds, so
-             * creating one for every Property that might collect something
-             * spends all of it on Properties that never will -- and putting the
-             * creation on the beacon path would put that CREATE TABLE inside a
-             * request, with every concurrent first event of the Property racing
-             * to do it. A build already runs on a schedule and already holds
-             * this cube's lock.
+             * ONE STORE TAKES A BUILD'S TABLE: its EXCHANGE PARTITION consumes
+             * it. A second would find it gone, so it is not built for.
              */
-            if ( ! \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property_id ) || ! $store->create() ) {
+            if ( $store->takesTable() && $taker !== '' ) {
 
-                \OWA\Core\CoreAPI::error( sprintf(
-                    'Could not create %s. Nothing was built for Property %s.',
-                    $table, $property_id ) );
+                \OWA\Core\CoreAPI::error( sprintf( '%s reads a build\'s table in this database, as %s does, and only one store can. Nothing is built for it.',
+                    $this->label( $table, $store, (string) $name ), $taker ) );
 
-                return $bad;
+                continue;
             }
 
-            $this->write( sprintf(
-                '%s created for Property %s.', $table, $property_id ), 'notice' );
+            if ( $store->takesTable() ) {
 
-            $created = true;
-
-            /*
-             * A NEW CUBE STARTS FROM THE PROPERTY'S FIRST DAY IN RAW, not from
-             * the window a routine rebuild covers. Everything collected before
-             * the cube existed -- typically before cron was installed, since
-             * the scheduler is what creates cubes -- belongs in it, and nothing
-             * else would ever put it there: later rebuilds cover yesterday and
-             * today.
-             *
-             * A MySQL cube is created with its lead only, so its first
-             * partition starts this month; older days need dated partitions
-             * first, or nothing would hold them.
-             */
-            if ( $earliest && $earliest < $range['from'] ) {
-
-                $range = $this->reachBackForFirstBuild( $store, $earliest, $range );
+                $taker = (string) $name;
             }
-        }
 
-        /*
-         * NAMED DATES REACH BACK TOO. A MySQL cube has dated partitions only as
-         * far as something gave it them -- its lead, or a first build's
-         * reach-back to the first day in raw -- and a batch no partition holds
-         * cannot be published. So the store is given room back to the start of
-         * what was asked for, or the first day raw holds, whichever is later;
-         * nothing is added where it exists.
-         */
-        if ( ! $dry_run && ! $routine ) {
+            $prepared = $this->prepareStore( $property_id, $this->label( $table, $store, (string) $name ), $store, (string) $name,
+                $range, $dry_run, $routine, $name === array_key_first( $stores ) );
 
-            $first = isset( $earliest ) ? $earliest : \OWA\Module\Base\Classes\Cube\Cubes::earliestDay( $property_id );
+            if ( $prepared === null ) {
 
-            if ( $first ) {
-
-                $want   = max( (int) $range['from'], (int) $first );
-                $result = $store->coverFrom( $want );
-
-                if ( ! $result['covered'] && ! $result['added'] ) {
-
-                    \OWA\Core\CoreAPI::error( sprintf(
-                        '%s: could not add partitions back to %d, so days before its oldest partition are not built.',
-                        $table, $want ) );
-                }
+                continue;
             }
+
+            if ( $prepared === false ) {
+
+                return [ 'built' => 0, 'failed' => 1, 'locked' => 0,
+                         'stopped' => sprintf( '%s could not be prepared', $this->label( $table, $store, (string) $name ) ) ] + self::noneSkipped();
+            }
+
+            $ready[ $name ] = $store;
+            $created        = $created || $prepared['created'];
+            $wanted['from'] = min( $wanted['from'], $prepared['from'] );
         }
 
-        $refusal = $store->replaceRefusal();
+        if ( ! $ready ) {
 
-        if ( $refusal !== '' ) {
-
-            \OWA\Core\CoreAPI::error( $refusal );
-
-            return $bad;
+            return $none;
         }
 
-        /*
-         * BRING THE REGISTERED COLUMNS UP TO DATE FIRST, under the lock this
-         * run already holds.
-         *
-         * Registering a custom dimension records a row and nothing else -- the
-         * ALTER is a full table rebuild and cannot happen inside the request
-         * that asked for it. Doing it here means it can never be forgotten:
-         * whatever else is or is not scheduled, a cube that gets built gets its
-         * columns. And it MUST be under this lock rather than beside it, since
-         * an ALTER landing between the staging copy and the swap makes
-         * EXCHANGE PARTITION refuse the pair.
-         *
-         * A dry run reports and changes nothing, so it is skipped -- which
-         * means a dry run of a Property with a pending registration shows the
-         * statement without that column, correctly.
-         */
-        if ( ! $dry_run ) {
+        $range   = $wanted;
+        $builder = \OWA\Module\Base\Classes\Cube\Builder::forStores( $property_id, $ready );
 
-            $this->reconcileDimensions( $property_id, $table, $store, $is_read );
-        }
-
-        $builder = new \OWA\Module\Base\Classes\Cube\Builder( $property_id, $store, $store_name );
-
-        // Batches inside a larger MySQL partition are published together, by finish() below.
-        $builder->holdUntilFinish();
+        // Each store loads in a job of its own, queued once the batches are built.
+        $builder->loadLater();
 
         /*
          * CATCH UP AFTER A GAP. A routine run covers yesterday and today, so
@@ -694,8 +682,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
              * had older partitions and one whose older partitions were dropped
              * look the same; only what the cube holds tells them apart.
              */
-            if ( $raw_from && (int) $span['start'] < $raw_from
-                 && $store->holdsDaysBefore( $span, $raw_from ) ) {
+            if ( $raw_from && (int) $span['start'] < $raw_from && $this->anyHoldsDaysBefore( $ready, $span, $raw_from ) ) {
 
                 $this->write( sprintf(
                     '%s %s: kept as built. It holds days before %d, which raw no longer has, so a rebuild would lose them.',
@@ -805,28 +792,211 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             $this->heartbeat();
         }
 
-        /*
-         * WHAT THE STORE KEPT IS PUBLISHED, whether the run finished or
-         * stopped: a MySQL partition holding several batches is exchanged once
-         * the last of them is built, with the days no batch named as they were.
-         */
-        if ( ! $dry_run ) {
+        return $outcome;
+    }
 
-            $finished = $builder->finish();
+    /**
+     * A store's cube as a build needs it: created on the Property's first
+     * data, with room back to the dates named, its registered columns
+     * applied, and nothing about it refusing a load.
+     *
+     * @param string   $property_id
+     * @param string   $table    as messages name it
+     * @param \OWA\Module\Base\Classes\Cube\Store $store
+     * @param string   $name     its name in Cubes::storeTypes()
+     * @param DayRange $range
+     * @param bool     $dry_run
+     * @param bool     $routine
+     * @param bool     $is_read  whether reports are read from it
+     * @return array{created: bool, from: int}|false|null where its build has to start; false when it
+     *         cannot be built; null when a dry run finds it not created yet
+     */
+    protected function prepareStore( $property_id, $table, $store, $name, array $range, $dry_run, $routine, $is_read ) {
 
-            if ( $finished !== \OWA\Module\Base\Classes\Cube\Store::REPLACED ) {
+        $created = false;
+        $from    = (int) $range['from'];
 
-                $why = sprintf( '%s: publishing what was built failed: %s', $table,
-                    $finished === \OWA\Module\Base\Classes\Cube\Store::BUSY ? 'the cube was in use' : $finished );
+        if ( ! $store->exists() ) {
 
-                \OWA\Core\CoreAPI::error( $why . '.' );
+            $earliest = \OWA\Module\Base\Classes\Cube\Cubes::earliestDay( $property_id );
 
-                $outcome['failed']  = max( 1, (int) $outcome['failed'] );
-                $outcome['stopped'] = $outcome['stopped'] !== '' ? $outcome['stopped'] . '; ' . $why : $why;
+            // No further back than the cube's retention window: the next rotate
+            // would only drop what was built before it.
+            $window = \OWA\Module\Base\Classes\Retention::cutoff(
+                \OWA\Module\Base\Classes\Retention::cubeMonths( $property_id ) );
+
+            if ( $earliest && $window && $earliest < $window ) {
+
+                $earliest = $window;
+            }
+
+            if ( $dry_run ) {
+
+                $this->write( sprintf(
+                    '%s does not exist yet and would be created%s.', $table,
+                    $earliest && $earliest < $range['from']
+                        ? sprintf( ', then built from %d, its first day in raw', $earliest ) : '' ) );
+
+                return null;
+            }
+
+            /*
+             * THE BUILD CREATES THE CUBE, not ingest and not the Property
+             * form. A cube is seventy-odd partitions and about 2.7 seconds, so
+             * creating one for every Property that might collect something
+             * spends all of it on Properties that never will -- and putting the
+             * creation on the beacon path would put that CREATE TABLE inside a
+             * request, with every concurrent first event of the Property racing
+             * to do it. A build already runs on a schedule and already holds
+             * this cube's lock.
+             */
+            if ( ! \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property_id ) || ! $store->create() ) {
+
+                \OWA\Core\CoreAPI::error( sprintf(
+                    'Could not create %s. Nothing was built for Property %s.',
+                    $table, $property_id ) );
+
+                return false;
+            }
+
+            $this->write( sprintf(
+                '%s created for Property %s.', $table, $property_id ), 'notice' );
+
+            $created = true;
+
+            /*
+             * A NEW CUBE STARTS FROM THE PROPERTY'S FIRST DAY IN RAW, not from
+             * the window a routine rebuild covers. Everything collected before
+             * the cube existed -- typically before cron was installed, since
+             * the scheduler is what creates cubes -- belongs in it, and nothing
+             * else would ever put it there: later rebuilds cover yesterday and
+             * today.
+             *
+             * A MySQL cube is created with its lead only, so its first
+             * partition starts this month; older days need dated partitions
+             * first, or nothing would hold them.
+             */
+            if ( $earliest && $earliest < $range['from'] ) {
+
+                $from = (int) $this->reachBackForFirstBuild( $store, $earliest, $range )['from'];
             }
         }
 
-        return $outcome;
+        /*
+         * NAMED DATES REACH BACK TOO. A MySQL cube has dated partitions only as
+         * far as something gave it them -- its lead, or a first build's
+         * reach-back to the first day in raw -- and a batch no partition holds
+         * cannot be published. So the store is given room back to the start of
+         * what was asked for, or the first day raw holds, whichever is later;
+         * nothing is added where it exists.
+         */
+        if ( ! $dry_run && ! $routine ) {
+
+            $first = isset( $earliest ) ? $earliest : \OWA\Module\Base\Classes\Cube\Cubes::earliestDay( $property_id );
+
+            if ( $first ) {
+
+                $want   = max( (int) $range['from'], (int) $first );
+                $result = $store->coverFrom( $want );
+
+                if ( ! $result['covered'] && ! $result['added'] ) {
+
+                    \OWA\Core\CoreAPI::error( sprintf(
+                        '%s: could not add partitions back to %d, so days before its oldest partition are not built.',
+                        $table, $want ) );
+                }
+            }
+        }
+
+        $refusal = $store->replaceRefusal();
+
+        if ( $refusal !== '' ) {
+
+            \OWA\Core\CoreAPI::error( $refusal );
+
+            return false;
+        }
+
+        /*
+         * BRING THE REGISTERED COLUMNS UP TO DATE FIRST, under the lock this
+         * run already holds.
+         *
+         * Registering a custom dimension records a row and nothing else -- the
+         * ALTER is a full table rebuild and cannot happen inside the request
+         * that asked for it. Doing it here means it can never be forgotten:
+         * whatever else is or is not scheduled, a cube that gets built gets its
+         * columns. And it MUST be under this lock rather than beside it, since
+         * an ALTER landing between the staging copy and the swap makes
+         * EXCHANGE PARTITION refuse the pair.
+         *
+         * A dry run reports and changes nothing, so it is skipped -- which
+         * means a dry run of a Property with a pending registration shows the
+         * statement without that column, correctly.
+         */
+        if ( ! $dry_run ) {
+
+            // Under the store's load lock too: an ALTER landing between an output's copy of the cube and its exchange makes MySQL refuse the pair.
+            $load = CubeLoadCli::lockFor( $property_id, $name );
+
+            if ( $load->acquire( CubeLoadCli::LOAD_LEASE ) ) {
+
+                try {
+
+                    $this->reconcileDimensions( $property_id, $table, $store, $is_read );
+
+                } finally {
+
+                    $load->release();
+                }
+
+            } else {
+
+                $this->write( sprintf( '%s is being loaded, so its custom dimensions are applied by the next run.', $table ), 'info' );
+            }
+        }
+
+        return [ 'created' => $created, 'from' => $from ];
+    }
+
+    /**
+     * Whether any of the stores holds days of a batch before $day.
+     *
+     * @param array<string, \OWA\Module\Base\Classes\Cube\Store> $stores
+     * @param Span $span
+     * @param int  $day
+     * @return bool
+     */
+    protected function anyHoldsDaysBefore( array $stores, array $span, $day ) {
+
+        foreach ( $stores as $store ) {
+
+            if ( $store->holdsDaysBefore( $span, $day ) ) {
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A cube as messages name it: a store outside MySQL with its label.
+     *
+     * @param string $table
+     * @param \OWA\Module\Base\Classes\Cube\Store $store
+     * @param string $name
+     * @return string
+     */
+    protected function label( $table, $store, $name ) {
+
+        if ( $name === '' || $name === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL ) {
+
+            return $table;
+        }
+
+        $types = \OWA\Module\Base\Classes\Cube\Cubes::storeTypes();
+
+        return sprintf( '%s in %s', $store->table(), $types[ $name ]['label'] ?? $name );
     }
 
     /**
@@ -903,6 +1073,20 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
         $result = \OWA\Module\Base\Classes\Cube\Dimensions::reconcile( $property_id, $store, $is_read );
 
         if ( $result['added'] || $result['dropped'] ) {
+
+            /*
+             * An output waiting for this store was copied from the cube before
+             * its columns changed, and EXCHANGE PARTITION refuses a table of
+             * another shape. Dropped, the store is behind for those days, and
+             * this run builds them again.
+             */
+            if ( $store && $store->takesTable() ) {
+
+                foreach ( \OWA\Module\Base\Classes\Cube\Outputs::tables( (string) $property_id ) as $output ) {
+
+                    \OWA\Module\Base\Classes\Cube\Outputs::dropTable( $output );
+                }
+            }
 
             $this->write( sprintf( '%s: custom dimensions applied -- %s%s%s.',
                 $table,

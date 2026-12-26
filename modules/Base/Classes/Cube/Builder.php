@@ -163,17 +163,29 @@ class Builder {
     /** @var string the Property this build is for */
     protected $property_id;
 
-    /** @var Store where the cube lives; the build itself runs on $db */
+    /** @var Store the first of $stores: the one messages name; the build itself runs on $db */
     protected $store;
 
-    /** @var string the store's name in Cubes::storeTypes() */
+    /** @var string its name in Cubes::storeTypes() */
     protected $store_name;
+
+    /** @var array<string, Store> every store the build is for, by name: what it judges and records */
+    protected $stores = [];
+
+    /** @var Store the store whose staging table an output is made of (shape()) */
+    protected $shape;
 
     /** @var string[] the site ids whose raw rows belong in it */
     protected $site_ids;
 
-    /** @var bool the caller calls finish() after its last batch (holdUntilFinish()) */
-    protected $hold = false;
+    /** @var bool the caller queues the loads (loadLater()); rebuild() does not load */
+    protected $load_later = false;
+
+    /** @var array<string, list<BuildOutput>>|null each store's outputs still to load, once read */
+    protected $pending;
+
+    /** @var bool builtAt() counts outputs a store has still to load (forStores()); a store's status does not */
+    protected $count_pending = false;
 
     /**
      * @param int|string $property_id  whose cube this builds
@@ -183,20 +195,63 @@ class Builder {
      */
     public function __construct( $property_id, $store = null, $store_name = '' ) {
 
-        $this->db          = \OWA\Core\CoreAPI::dbSingleton();
-        $this->property_id = (string) $property_id;
-        $this->site_ids    = Cubes::siteIds( $this->property_id );
-
         if ( $store instanceof Store ) {
 
-            $this->store      = $store;
-            $this->store_name = $store_name !== '' ? (string) $store_name : Cubes::MYSQL;
+            $stores = [ $store_name !== '' ? (string) $store_name : Cubes::MYSQL => $store ];
 
         } else {
 
-            $read             = Cubes::readStore( $this->property_id );
-            $this->store      = $read['store'];
-            $this->store_name = $read['name'] !== '' ? $read['name'] : Cubes::MYSQL;
+            $read   = Cubes::readStore( $property_id );
+            $stores = [ $read['name'] !== '' ? $read['name'] : Cubes::MYSQL => $read['store'] ];
+        }
+
+        $this->setUp( $property_id, $stores );
+    }
+
+    /**
+     * A build for several stores at once: each batch built once, judged by
+     * whichever store's copy of it is oldest, and recorded for all of them.
+     *
+     * @param int|string           $property_id
+     * @param array<string, Store> $stores by name, as Cubes::writeStores() gives them
+     * @return self
+     */
+    public static function forStores( $property_id, array $stores ) {
+
+        $builder = ( new \ReflectionClass( static::class ) )->newInstanceWithoutConstructor();
+
+        $builder->setUp( $property_id, $stores ?: [ Cubes::MYSQL => Cubes::store( $property_id ) ] );
+
+        $builder->count_pending = true;
+
+        return $builder;
+    }
+
+    /**
+     * @param int|string           $property_id
+     * @param array<string, Store> $stores
+     * @return void
+     */
+    protected function setUp( $property_id, array $stores ) {
+
+        $this->db          = \OWA\Core\CoreAPI::dbSingleton();
+        $this->property_id = (string) $property_id;
+        $this->site_ids    = Cubes::siteIds( $this->property_id );
+        $this->stores      = $stores;
+        $this->store_name  = (string) array_key_first( $stores );
+        $this->store       = $stores[ $this->store_name ];
+        $this->shape       = $this->store;
+
+        // The store that reads the output's table gives it its shape, so its
+        // EXCHANGE PARTITION accepts it.
+        foreach ( $stores as $candidate ) {
+
+            if ( $candidate->takesTable() ) {
+
+                $this->shape = $candidate;
+
+                break;
+            }
         }
 
         $this->tables['target'] = $this->store->table();
@@ -257,7 +312,7 @@ class Builder {
          * only the intersection is built. A pending dimension is simply not
          * filled yet.
          */
-        $present = array_flip( Dimensions::registeredColumnsOf( $this->property_id, $this->store ) );
+        $present = array_flip( Dimensions::registeredColumnsOf( $this->property_id, $this->shape ) );
 
         foreach ( Dimensions::forProperty( $this->property_id ) as $row ) {
 
@@ -347,7 +402,7 @@ class Builder {
     /**
      * The batches a build of a date range works through, oldest first
      * (Batches::covering()): the same whichever store it builds, since the
-     * store fits them to its own layout (Store::replace()).
+     * store fits them to its own layout (Store::load()).
      *
      * @param int $from yyyymmdd
      * @param int $to   yyyymmdd, inclusive
@@ -359,15 +414,46 @@ class Builder {
     }
 
     /**
-     * When the oldest build of a batch's days ran in this store, or null if
-     * it holds none of them (Store::builtAt()).
+     * When the build a batch's days were last given came, in the store that
+     * is furthest behind: per store, its own built_at for them
+     * (Store::builtAt()), or for a build of several stores (forStores()) an
+     * output it has still to load that holds them all, whichever is newer.
+     * Null if a store has neither.
+     *
+     * The oldest decides, since every later test of a batch -- current,
+     * settled, due -- only holds of a build that came late enough, so a
+     * batch is built whenever any store needs it.
      *
      * @param Span $span from batches()
      * @return int|null microseconds
      */
     public function builtAt( array $span ) {
 
-        return $this->store->builtAt( $span );
+        if ( $this->pending === null ) {
+
+            $this->pending = [];
+
+            foreach ( $this->stores as $name => $store ) {
+
+                $this->pending[ $name ] = $this->count_pending ? Outputs::pendingFor( $this->property_id, $store, $name ) : [];
+            }
+        }
+
+        $oldest = false;
+
+        foreach ( $this->stores as $name => $store ) {
+
+            $newest = Outputs::newest( $this->pending[ $name ], $span, $store->builtAt( $span ) );
+
+            if ( $newest === null ) {
+
+                return null;
+            }
+
+            $oldest = $oldest === false ? $newest : min( $oldest, $newest );
+        }
+
+        return $oldest === false ? null : $oldest;
     }
 
     /**
@@ -675,19 +761,20 @@ class Builder {
      */
     public function buildMsec( array $span, $built_at ) {
 
-        $last = $this->lastBuilds()[ $this->store_name ] ?? null;
+        $records = $this->lastBuilds();
 
-        if ( ! is_array( $last ) || ! isset( $last['partition'], $last['built_at'], $last['msec'] ) ) {
+        foreach ( array_keys( $this->stores ) as $name ) {
 
-            return null;
+            $last = $records[ $name ] ?? null;
+
+            if ( is_array( $last ) && isset( $last['partition'], $last['built_at'], $last['msec'] )
+                 && (string) $last['partition'] === (string) $span['name'] && (int) $last['built_at'] === (int) $built_at ) {
+
+                return (int) $last['msec'];
+            }
         }
 
-        if ( (string) $last['partition'] !== (string) $span['name'] || (int) $last['built_at'] !== (int) $built_at ) {
-
-            return null;
-        }
-
-        return (int) $last['msec'];
+        return null;
     }
 
     /**
@@ -715,14 +802,18 @@ class Builder {
         $row = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING );
         $row = is_array( $row ) ? $row : [];
 
-        if ( $this->store_name === Cubes::MYSQL ) {
+        // One build for every store it was for, so the same record for each.
+        foreach ( array_keys( $this->stores ) as $name ) {
 
-            $row = array_merge( $row, $record );
+            if ( $name === Cubes::MYSQL ) {
 
-        } else {
+                $row = array_merge( $row, $record );
 
-            $row['stores'] = ( isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [] );
-            $row['stores'][ $this->store_name ] = $record;
+            } else {
+
+                $row['stores'] = ( isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [] );
+                $row['stores'][ $name ] = $record;
+            }
         }
 
         \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING, $row );
@@ -765,25 +856,25 @@ class Builder {
     }
 
     /**
-     * Let the store keep batches to publish together, for a caller that builds
-     * a run of them oldest first and then calls finish(). Without it, each
-     * rebuild() publishes what it built before it returns.
+     * The stores this builds, by name.
      *
-     * @return void
+     * @return array<string, Store>
      */
-    public function holdUntilFinish() {
+    public function stores() {
 
-        $this->hold = true;
+        return $this->stores;
     }
 
     /**
-     * Publish whatever the store kept (Store::finish()).
+     * Leave the loads to the caller, which queues them (cmd=cube-load) once
+     * its batches are built. Without it, each rebuild() loads every store
+     * before it returns (Loads::run()).
      *
-     * @return string Store::REPLACED, Store::BUSY, or what failed
+     * @return void
      */
-    public function finish() {
+    public function loadLater() {
 
-        return $this->store->finish();
+        $this->load_later = true;
     }
 
     /**
@@ -817,7 +908,8 @@ class Builder {
     }
 
     /**
-     * Rebuild one partition, reading raw at READ COMMITTED.
+     * Build one batch, reading raw at READ COMMITTED, then load it into
+     * every store unless the caller loads them (loadLater()).
      *
      * At REPEATABLE READ, InnoDB's default, the SELECT of an INSERT ... SELECT
      * and the JOIN of an UPDATE are LOCKING reads: shared next-key locks on
@@ -842,14 +934,19 @@ class Builder {
 
             $result = $this->build( $span, $dry_run );
 
-            if ( $result['ok'] && ! $dry_run && ! $this->hold ) {
+            if ( $result['ok'] && ! $dry_run && ! $this->load_later ) {
 
-                $finished = $this->store->finish();
+                foreach ( $this->stores as $name => $store ) {
 
-                if ( $finished !== Store::REPLACED ) {
+                    $loaded = Loads::run( $this->property_id, $store, $name );
 
-                    $result['ok']    = false;
-                    $result['error'] = $finished === Store::BUSY ? 'the cube was in use; the next run swaps it' : $finished;
+                    if ( $loaded['error'] !== '' ) {
+
+                        $result['ok']    = false;
+                        $result['error'] = $loaded['error'];
+
+                        break;
+                    }
                 }
             }
 
@@ -932,7 +1029,8 @@ class Builder {
     }
 
     /**
-     * Build one partition and swap it in.
+     * Build one batch into a build output (BuildOutput): its table, and its
+     * files when a store reads files (Export).
      *
      * @param Span $span    from partitions()
      * @param bool $dry_run compose the statement, run nothing
@@ -1113,21 +1211,49 @@ class Builder {
             return $result;
         }
 
-        $replaced = $this->store->replace( $span, $this->tables['staging'] );
+        $output = new BuildOutput( $this->property_id, $span, $built_at );
 
-        if ( $replaced !== Store::REPLACED && $replaced !== Store::HELD ) {
+        if ( ! $this->db->renameTable( $this->tables['staging'], $output->table() ) ) {
 
-            $result['error'] = $replaced === Store::BUSY
-                ? 'the cube was in use; the next run swaps it' : $replaced;
+            \OWA\Core\CoreAPI::error( sprintf( 'Cube build: keeping %s as %s failed; %s is unchanged.',
+                $span['name'], $output->table(), $this->tables['target'] ) );
+
+            $result['error'] = 'keeping the build failed';
 
             $this->dropWorkingTables();
 
             return $result;
         }
 
-        // Staging now holds nothing the cube needs: on MySQL, the partition's previous
-        // contents, or rows the store has copied to publish with the rest of their partition.
+        $takes = false;
+        $files = false;
+
+        foreach ( $this->stores as $store ) {
+
+            $takes = $takes || $store->takesTable();
+            $files = $files || $store->wantsFile();
+        }
+
+        // The files first: a store that takes the table consumes it.
+        if ( $files && ! Export::write( $output, $output->table() ) ) {
+
+            $result['error'] = 'writing the files of the build failed';
+
+            Outputs::dropTable( $output );
+            $this->dropWorkingTables();
+
+            return $result;
+        }
+
+        if ( ! $takes ) {
+
+            Outputs::dropTable( $output );
+        }
+
         $this->dropWorkingTables();
+
+        // Its outputs are read again: this one is now among them.
+        $this->pending = null;
 
         $this->advanceLastSeen( $span );
 
@@ -2074,8 +2200,8 @@ class Builder {
         $this->dropWorkingTables();
 
         // Built fresh every run rather than kept and emptied, in the shape the
-        // store's replace() accepts (MysqlStore::createStaging()).
-        if ( ! $this->store->createStaging( $this->tables['staging'] ) ) {
+        // store taking the output's table accepts (MysqlStore::createStaging()).
+        if ( ! $this->shape->createStaging( $this->tables['staging'] ) ) {
 
             \OWA\Core\CoreAPI::error( sprintf(
                 'Cube build: could not create %s.', $this->tables['staging'] ) );

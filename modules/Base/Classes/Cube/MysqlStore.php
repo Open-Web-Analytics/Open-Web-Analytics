@@ -28,8 +28,14 @@ class MysqlStore implements Store {
     /** @var string */
     protected $table;
 
-    /** @var array<string, Held> partition name => what replace() has kept for it this run */
+    /** @var array<string, Held> partition name => what load() has kept for it this run */
     protected $held = [];
+
+    /** @var list<BuildOutput> outputs whose rows are kept, to drop once finish() publishes them */
+    protected $copied = [];
+
+    /** @var bool the last replaceWith() exchanged its staging table in, which then holds the old rows */
+    protected $swapped_in = false;
 
     /**
      * @param int|string $property_id
@@ -196,12 +202,54 @@ class MysqlStore implements Store {
         return $this->db()->createUnpartitionedCopy( $name, $this->table );
     }
 
-    public function replace( array $span, $staging ) {
+    /** The output's table, in this database: EXCHANGE PARTITION takes it in. */
+    public function takesTable() {
+
+        return true;
+    }
+
+    public function wantsFile() {
+
+        return false;
+    }
+
+    /**
+     * The output's table: exchanged straight in when it is one partition,
+     * then dropped, since it holds the partition's previous rows; otherwise
+     * copied into that partition's held table, and dropped once finish()
+     * has published it, so a failed publish can be loaded again.
+     */
+    public function load( BuildOutput $output ) {
+
+        $answer = $this->replaceWith( $output->span, $output->table() );
+
+        if ( $this->swapped_in ) {
+
+            Outputs::dropTable( $output );
+
+        } elseif ( $answer === self::REPLACED || $answer === self::HELD ) {
+
+            $this->copied[] = $output;
+        }
+
+        return $answer;
+    }
+
+    /**
+     * Make a table's rows the contents of a span's days.
+     *
+     * @param Span   $span
+     * @param string $staging
+     * @return string REPLACED, HELD, BUSY, or what failed
+     */
+    protected function replaceWith( array $span, $staging ) {
+
+        $this->swapped_in = false;
 
         $start = (int) $span['start'];
         $end   = (int) $span['less_than'];
 
-        // What is kept for a partition this batch has moved past can gain nothing more.
+        // What is kept for a partition this output has moved past can gain nothing more.
         foreach ( array_keys( $this->held ) as $name ) {
 
             if ( $this->held[ $name ]['less_than'] <= $start ) {
@@ -241,7 +289,11 @@ class MysqlStore implements Store {
         if ( count( $parts ) === 1 && ! isset( $this->held[ $parts[0]['name'] ] )
              && $start <= (int) $parts[0]['start'] && $end >= (int) $parts[0]['less_than'] ) {
 
-            return $this->exchange( $parts[0]['name'], $staging );
+            $answer = $this->exchange( $parts[0]['name'], $staging );
+
+            $this->swapped_in = $answer === self::REPLACED;
+
+            return $answer;
         }
 
         $kept = false;
@@ -272,8 +324,8 @@ class MysqlStore implements Store {
     }
 
     /**
-     * Publish every partition replace() kept rows for, then drop any held
-     * table an earlier run left behind.
+     * Publish every partition load() kept rows for, then drop any held
+     * table an earlier run left behind, and the outputs it published.
      *
      * Each is still published after one fails: what was built is kept
      * wherever it can be.
@@ -299,6 +351,16 @@ class MysqlStore implements Store {
                 $this->db()->query( sprintf( OWA_SQL_DROP_TABLE, $left ) );
             }
         }
+
+        if ( $result === self::REPLACED ) {
+
+            foreach ( $this->copied as $output ) {
+
+                Outputs::dropTable( $output );
+            }
+        }
+
+        $this->copied = [];
 
         return $result;
     }

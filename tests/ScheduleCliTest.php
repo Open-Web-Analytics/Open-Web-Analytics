@@ -567,12 +567,12 @@ final class ScheduleCliTest extends CliControllerTestCase
      * rather than of the installation. Spread within the five minutes because
      * a rebuild ends in an EXCHANGE PARTITION on a server installs may share.
      */
-    public function testTheCubeBuildShipsWithNoArgumentsEveryFiveMinutesAndSpread()
+    public function testTheCubeBuildShipsWithNoDatesEveryFiveMinutesAndSpread()
     {
         $jobs = $this->callProtected($this->runner(), 'jobs');
 
         $this->assertArrayHasKey('rebuild-cube', $jobs);
-        $this->assertSame([], $jobs['rebuild-cube']['params']);
+        $this->assertSame(['queue-loads' => true], $jobs['rebuild-cube']['params'], 'no dates; each store\'s load a job of its own');
         $this->assertSame('code', $jobs['rebuild-cube']['source']);
 
         $schedule = $jobs['rebuild-cube']['schedule'];

@@ -16,7 +16,8 @@ use Psr\Http\Message\RequestInterface;
  * DISTSTYLE and SORTKEY are dropped, and a COPY ... FORMAT AS JSON 'auto'
  * GZIP reads its file from the S3Memory given (fixtures/DataApiScript.php),
  * each line loaded with json_populate_record, so a key left out is NULL as
- * AWS documents for COPY.
+ * AWS documents for COPY, and a key with no column is passed over. With
+ * TRUNCATECOLUMNS, text longer than its column is cut to fit first.
  *
  * It holds a request to what the Data API documents: named parameters only,
  * each a non-empty string, at most MAX_SQL_BYTES of SQL; and answers as it
@@ -190,7 +191,7 @@ final class DataApiOnPostgres
     /** One statement of a batch, Redshift's spellings made Postgres's. */
     private function run(string $sql): void
     {
-        $copy = '~^COPY (\w+) \(([\w, ]+)\) FROM \'s3://([^/\']+)/([^\']+)\' IAM_ROLE \'arn:aws:iam::\d{12}:role/[\w+=,.@-]+\' FORMAT AS JSON \'auto\' GZIP$~';
+        $copy = '~^COPY (\w+) \(([\w, ]+)\) FROM \'s3://([^/\']+)/([^\']+)\' IAM_ROLE \'arn:aws:iam::\d{12}:role/[\w+=,.@-]+\' FORMAT AS JSON \'auto\' GZIP( TRUNCATECOLUMNS)?$~';
 
         if (preg_match($copy, $sql, $m)) {
             $path = $m[3] . '/' . $m[4];
@@ -200,15 +201,46 @@ final class DataApiOnPostgres
             }
 
             $insert = $this->pdo->prepare(sprintf('INSERT INTO %1$s (%2$s) SELECT %2$s FROM json_populate_record(NULL::%1$s, ?)', $m[1], $m[2]));
+            $widths = !empty($m[5]) ? $this->widths($m[1]) : [];
 
             foreach (explode("\n", rtrim((string) gzdecode($this->s3->objects[$path]), "\n")) as $line) {
+                if ($widths && is_array($row = json_decode($line, true))) {
+                    foreach ($row as $column => $value) {
+                        if (isset($widths[$column]) && is_string($value) && mb_strlen($value) > $widths[$column]) {
+                            $row[$column] = mb_substr($value, 0, $widths[$column]);
+                        }
+                    }
+
+                    $line = (string) json_encode($row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                }
+
                 $insert->execute([$line]);
             }
 
             return;
         }
 
-        $this->pdo->exec((string) preg_replace('/\) DISTSTYLE AUTO SORTKEY \(\w+\)$/', ')', $sql));
+        $this->pdo->exec((string) preg_replace('/\) DISTSTYLE (AUTO|ALL) SORTKEY \(\w+\)$/', ')', $sql));
+    }
+
+    /**
+     * A table's text columns and their widths.
+     *
+     * @return array<string, int>
+     */
+    private function widths(string $table): array
+    {
+        $query = $this->pdo->prepare('SELECT column_name, character_maximum_length FROM information_schema.columns '
+            . 'WHERE table_name = ? AND character_maximum_length IS NOT NULL');
+        $query->execute([strtolower($table)]);
+
+        $out = [];
+
+        foreach ($query->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $out[(string) $row['column_name']] = (int) $row['character_maximum_length'];
+        }
+
+        return $out;
     }
 
     /** @return array{status: string, error: string, columns: list<array{name: string, type: string}>, rows: list<list<mixed>>, affected: int} */

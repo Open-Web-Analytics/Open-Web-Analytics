@@ -6,7 +6,9 @@ require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/fixtures/DataApiScript.php';
 
 use OWA\Core\CoreAPI;
+use OWA\Module\Base\Classes\Cube\BuildOutput;
 use OWA\Module\Base\Classes\Cube\Cubes;
+use OWA\Module\Base\Classes\Cube\Export;
 use OWA\Module\Base\Classes\Cube\Store;
 use OWA\Module\Redshift\Classes\DataApiDb;
 use OWA\Module\Redshift\Classes\RedshiftDialect;
@@ -14,8 +16,8 @@ use OWA\Module\Redshift\Classes\RedshiftStore;
 
 /**
  * RedshiftStore against a scripted Data API and an S3 bucket in memory: the
- * spans it computes, what it sends to replace a span, and the staging table it
- * makes in MySQL. What those statements do on a server is
+ * spans it computes, what it sends to load a build output's files, and the
+ * staging table it makes in MySQL. What those statements do on a server is
  * RedshiftStorePostgresTest's.
  */
 final class RedshiftStoreTest extends TestCase
@@ -68,6 +70,7 @@ final class RedshiftStoreTest extends TestCase
 
         if (owa_test_db_available()) {
             CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s', $this->staging()));
+            \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
         }
     }
 
@@ -138,7 +141,7 @@ final class RedshiftStoreTest extends TestCase
         $this->assertCount(1, array_filter($this->api->sql, fn ($sql) => str_contains($sql, 'GROUP BY yyyymmdd')));
     }
 
-    // ---- replace ------------------------------------------------------------
+    // ---- load ---------------------------------------------------------------
 
     public function testASpanIsReplacedByDeleteAndCopyInOneTransactionAndTheFileIsDeleted(): void
     {
@@ -150,19 +153,124 @@ final class RedshiftStoreTest extends TestCase
             ['id' => 2, 'built_at' => 1600, 'page_title' => null],
         ]);
 
-        $this->assertSame(Store::REPLACED, $store->replace($this->day(), $this->staging()));
+        $this->assertSame(Store::REPLACED, $store->load($this->exported()));
 
         $batch = $this->api->batches[0];
         $this->assertCount(2, $batch);
         $this->assertSame(sprintf('DELETE FROM %s WHERE yyyymmdd >= 20261224 AND yyyymmdd < 20261225', $this->table()), $batch[0]);
         $this->assertMatchesRegularExpression(sprintf(
-            "~^COPY %s \\(id, event_type, .*, is_deepest_scroll\\) FROM 's3://owa-example-bucket/owa/redshift/%s/p20261224-[0-9a-f]{16}\\.json\\.gz' "
-          . "IAM_ROLE '%s' FORMAT AS JSON 'auto' GZIP$~", $this->table(), $this->table(), preg_quote(self::ROLE, '~')), $batch[1]);
+            "~^COPY %s \\(id, event_type, .*, is_deepest_scroll\\) FROM 's3://owa-example-bucket/owa/redshift/%s/20261224_20261225_[0-9a-z]+-cube\\.json\\.gz' "
+          . "IAM_ROLE '%s' FORMAT AS JSON 'auto' GZIP TRUNCATECOLUMNS$~", $this->table(), $this->table(), preg_quote(self::ROLE, '~')), $batch[1]);
 
         [$put, $delete] = $this->s3->log;
         $this->assertStringStartsWith('PutObject owa-example-bucket/owa/redshift/', $put);
         $this->assertSame(str_replace('PutObject', 'DeleteObject', $put), $delete);
         $this->assertSame([], $this->s3->objects, 'deleted once loaded');
+    }
+
+    /**
+     * A load brings the rows of the tables its queries also read, for its days
+     * and the lookback before them -- the exchange rates -- in the same
+     * transaction as the cube's rows.
+     */
+    public function testALoadBringsTheRatesItsDaysAreConvertedWith(): void
+    {
+        $this->needsDb();
+        $this->withRates(function () {
+            $this->s3->fail = 'DeleteObject';   // keeps the files to read
+            $this->stage([['id' => 1, 'built_at' => 1700]]);
+
+            $this->assertSame(Store::REPLACED, $this->store()->load($this->exported()));
+
+            $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+
+            $this->assertCount(1, array_filter($this->api->sql, fn ($sql) => $sql === sprintf(
+                'CREATE TABLE IF NOT EXISTS %s (day INTEGER NOT NULL, currency VARCHAR(12) NOT NULL, rate DECIMAL(20,10) NOT NULL, '
+              . 'source VARCHAR(64) NOT NULL, fetched_at BIGINT NOT NULL) DISTSTYLE ALL SORTKEY (day)', $rates)));
+
+            $batch = $this->api->batches[0];
+
+            $this->assertCount(4, $batch, 'the cube and the rates, one transaction');
+            $this->assertSame(sprintf('DELETE FROM %s WHERE day >= 20261214 AND day < 20261225', $rates), $batch[2],
+                'the day and the ten days before it');
+            $this->assertMatchesRegularExpression(sprintf("~^COPY %s \\(day, currency, rate, source, fetched_at\\) FROM '.*-lookup-%s\\.json\\.gz' "
+              . "IAM_ROLE '.*' FORMAT AS JSON 'auto' GZIP$~", $rates, preg_quote(\OWA\Module\CurrencyConversion\Classes\Rates::ENTITY, '~')), $batch[3]);
+
+            $file = '';
+
+            foreach ($this->s3->objects as $key => $body) {
+                $file = str_contains($key, '-lookup-') ? (string) gzdecode((string) $body) : $file;
+            }
+
+            $this->assertSame([20261220, 20261223], array_map(fn ($line) => (int) json_decode($line, true)['day'],
+                explode("\n", rtrim($file, "\n"))), 'not 20261201, before the lookback, nor 20261225, after the day');
+        });
+    }
+
+    /** Without a bucket, the rates are inserted once the cube's rows are in. */
+    public function testWithoutABucketTheRatesAreInsertedAfterTheCube(): void
+    {
+        $this->needsDb();
+        $this->withRates(function () {
+            CoreAPI::setSetting('base', 'aws_s3_bucket', '');
+            $this->stage([['id' => 1, 'built_at' => 1700]]);
+
+            $this->assertSame(Store::REPLACED, $this->store()->load($this->exported()));
+
+            $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+
+            $this->assertSame([
+                sprintf('DELETE FROM %s WHERE day >= 20261214 AND day < 20261225', $rates),
+                sprintf("INSERT INTO %s (day, currency, rate, source, fetched_at) VALUES "
+                  . "(20261220, 'USD', 1.0817000000, 'ecb', 1), (20261223, 'USD', 1.0901000000, 'ecb', 1)", $rates),
+            ], $this->api->batches[1]);
+        });
+    }
+
+    public function testRatesThatCannotBeInsertedLeaveTheCubeLoadedAndAreLogged(): void
+    {
+        $this->needsDb();
+        $this->withRates(function () {
+            CoreAPI::setSetting('base', 'aws_s3_bucket', '');
+
+            $rates = \OWA\Module\CurrencyConversion\Classes\Rates::table();
+
+            $this->failing = ['DELETE FROM ' . $rates => 'permission denied for relation ' . $rates];
+            $this->stage([['id' => 1, 'built_at' => 1700]]);
+
+            $this->assertSame(Store::REPLACED, $this->store()->load($this->exported()));
+        });
+    }
+
+    /**
+     * Runs $fn with owa_exchange_rate holding a few rates and the conversion
+     * module's lookup table listed; skipped where the table already exists.
+     */
+    private function withRates(callable $fn): void
+    {
+        $entity = CoreAPI::entityFactory(\OWA\Module\CurrencyConversion\Classes\Rates::ENTITY);
+        $db     = CoreAPI::dbSingleton();
+
+        if ($db->tableExists($entity->getTableName())) {
+            $this->markTestSkipped('owa_exchange_rate already exists; this test creates and drops its own.');
+        }
+
+        $this->assertTrue((bool) $entity->createTable());
+
+        $listeners = CoreAPI::getEventDispatch()->listenersByFilterType;
+        CoreAPI::registerFilter('cube_lookup_tables', \OWA\Module\CurrencyConversion\Classes\Conversion::class . '::lookupTables');
+
+        try {
+            foreach ([[20261201, '1.0500'], [20261220, '1.0817'], [20261223, '1.0901'], [20261225, '1.1000']] as [$day, $rate]) {
+                $db->query(sprintf("INSERT INTO %s (day, currency, rate, source, fetched_at) VALUES (%d, 'USD', %s, 'ecb', 1)",
+                    $entity->getTableName(), $day, $rate));
+            }
+
+            $fn();
+        } finally {
+            CoreAPI::getEventDispatch()->listenersByFilterType = $listeners;
+            $db->query(sprintf('DROP TABLE IF EXISTS %s', $entity->getTableName()));
+        }
     }
 
     public function testEachRowIsAJsonObjectOfStringsWithANullLeftOut(): void
@@ -175,7 +283,7 @@ final class RedshiftStoreTest extends TestCase
             ['id' => 2, 'built_at' => 1600, 'page_title' => null],
         ]);
 
-        $this->assertSame(Store::REPLACED, $this->store()->replace($this->day(), $this->staging()));
+        $this->assertSame(Store::REPLACED, $this->store()->load($this->exported()));
 
         $lines = explode("\n", rtrim((string) gzdecode((string) reset($this->s3->objects)), "\n"));
         $this->assertCount(2, $lines);
@@ -191,7 +299,7 @@ final class RedshiftStoreTest extends TestCase
         $this->assertStringContainsString("Caf\u{e9}", $lines[0], 'UTF-8 as it is');
     }
 
-    public function testTheSpansBuiltAtComesFromTheRowsLoaded(): void
+    public function testAfterALoadTheDaysAreReadAgain(): void
     {
         $this->needsDb();
 
@@ -200,11 +308,13 @@ final class RedshiftStoreTest extends TestCase
         $store = $this->store();
         $this->assertSame(10, $store->builtAt($this->day()));
 
-        $this->stage([['id' => 1, 'built_at' => 1700], ['id' => 2, 'built_at' => 1600]]);
-        $store->replace($this->day(), $this->staging());
+        $this->stage([['id' => 1, 'built_at' => 1700]]);
+        $store->load($this->exported());
 
-        $this->assertSame(1600, $store->builtAt($this->day()));
-        $this->assertCount(1, array_filter($this->api->sql, fn ($sql) => str_contains($sql, 'GROUP BY yyyymmdd')));
+        $this->days = [['yyyymmdd' => 20261224, 'built_at' => 1700]];
+
+        $this->assertSame(1700, $store->builtAt($this->day()));
+        $this->assertCount(2, array_filter($this->api->sql, fn ($sql) => str_contains($sql, 'GROUP BY yyyymmdd')));
     }
 
     public function testAnEmptySpanIsOnlyDeleted(): void
@@ -213,7 +323,7 @@ final class RedshiftStoreTest extends TestCase
 
         $this->stage([]);
 
-        $this->assertSame(Store::REPLACED, $this->store()->replace($this->day(), $this->staging()));
+        $this->assertSame(Store::REPLACED, $this->store()->load($this->exported()));
         $this->assertSame([[sprintf('DELETE FROM %s WHERE yyyymmdd >= 20261224 AND yyyymmdd < 20261225', $this->table())]],
             $this->api->batches);
         $this->assertSame([], $this->s3->log);
@@ -226,7 +336,7 @@ final class RedshiftStoreTest extends TestCase
         $this->failing['COPY'] = 'ERROR: 1023 DETAIL: Serializable isolation violation on table - 100123';
         $this->stage([['id' => 1, 'built_at' => 1700]]);
 
-        $this->assertSame(Store::BUSY, $this->store()->replace($this->day(), $this->staging()));
+        $this->assertSame(Store::BUSY, $this->store()->load($this->exported()));
         $this->assertSame([], $this->s3->objects);
     }
 
@@ -237,7 +347,7 @@ final class RedshiftStoreTest extends TestCase
         $this->failing['COPY'] = "ERROR: Load into table failed. Check 'sys_load_error_detail'";
         $this->stage([['id' => 1, 'built_at' => 1700]]);
 
-        $error = $this->store()->replace($this->day(), $this->staging());
+        $error = $this->store()->load($this->exported());
 
         $this->assertStringContainsString('loading Redshift failed: ERROR: Load into table failed', $error);
         $this->assertSame([], $this->s3->objects);
@@ -251,34 +361,37 @@ final class RedshiftStoreTest extends TestCase
         $this->stage([['id' => 1, 'built_at' => 1700]]);
 
         $this->assertStringContainsString('uploading s3://owa-example-bucket/owa/redshift/',
-            $this->store()->replace($this->day(), $this->staging()));
+            $this->store()->load($this->exported()));
         $this->assertSame([], $this->api->batches);
     }
 
-    public function testARowOutsideTheSpanIsRefused(): void
+    /** Read row by row only by INSERT: COPY takes the file whole. */
+    public function testARowOutsideTheOutputsDaysIsRefusedWhenInserting(): void
     {
         $this->needsDb();
 
+        CoreAPI::setSetting('base', 'aws_s3_bucket', '');
         $this->stage([['id' => 1, 'built_at' => 1700, 'yyyymmdd' => 20261223]]);
 
-        $this->assertStringContainsString('holds 20261223, outside the span',
-            $this->store()->replace($this->day(), $this->staging()));
+        $this->assertStringContainsString('holds 20261223, outside its days',
+            $this->store()->load($this->exported()));
         $this->assertSame([], $this->api->batches);
-        $this->assertSame([], $this->s3->log);
     }
 
-    public function testTextLongerThanItsColumnIsCutAtACharacterBoundary(): void
+    /** COPY cuts it (TRUNCATECOLUMNS); an INSERT is cut here, at a character boundary. */
+    public function testTextLongerThanItsColumnIsCutAtACharacterBoundaryWhenInserting(): void
     {
         $this->needsDb();
 
-        $this->s3->fail = 'DeleteObject';
-        $this->narrow   = ['page_title' => 5];
+        CoreAPI::setSetting('base', 'aws_s3_bucket', '');
+        $this->narrow = ['page_title' => 5];
         $this->stage([['id' => 1, 'built_at' => 1700, 'page_title' => "ab\u{e9}\u{e9}"]]);
 
-        $this->store()->replace($this->day(), $this->staging());
+        $this->assertSame(Store::REPLACED, $this->store()->load($this->exported()));
 
-        $row = json_decode(rtrim((string) gzdecode((string) reset($this->s3->objects))), true);
-        $this->assertSame("ab\u{e9}", $row['page_title'], 'the second é would be the 6th and 7th bytes');
+        $inserts = array_values(array_filter($this->api->sql, fn ($sql) => str_starts_with($sql, 'INSERT INTO ' . $this->table() . '_load ')));
+        $this->assertStringContainsString("'ab\u{e9}'", $inserts[0], 'the second é would be the 6th and 7th bytes');
+        $this->assertStringNotContainsString("'ab\u{e9}\u{e9}'", $inserts[0]);
     }
 
     public function testWithoutABucketTheRowsAreInsertedIntoALoadTableAndSwappedInOneTransaction(): void
@@ -298,7 +411,7 @@ final class RedshiftStoreTest extends TestCase
 
         $this->stage($rows);
 
-        $this->assertSame(Store::REPLACED, $this->store()->replace($this->day(), $this->staging()));
+        $this->assertSame(Store::REPLACED, $this->store()->load($this->exported()));
 
         $load    = $this->table() . '_load';
         $inserts = array_values(array_filter($this->api->sql, fn ($sql) => str_starts_with($sql, "INSERT INTO $load ")));
@@ -332,7 +445,7 @@ final class RedshiftStoreTest extends TestCase
 
         $this->stage([['id' => 1, 'built_at' => 1700]]);
 
-        $this->assertSame(Store::REPLACED, $this->store('20261225', '')->replace($this->day(), $this->staging()));
+        $this->assertSame(Store::REPLACED, $this->store('20261225', '')->load($this->exported()));
         $this->assertSame([], $this->s3->log);
         $this->assertStringStartsWith('INSERT INTO ' . $this->table() . ' (', $this->api->batches[0][1]);
     }
@@ -346,7 +459,7 @@ final class RedshiftStoreTest extends TestCase
         $this->failing['INSERT INTO ' . $this->table() . '_load'] = 'ERROR: value too long';
         $this->stage([['id' => 1, 'built_at' => 1700]]);
 
-        $this->assertStringContainsString('value too long', $this->store()->replace($this->day(), $this->staging()));
+        $this->assertStringContainsString('value too long', $this->store()->load($this->exported()));
         $this->assertSame([], $this->api->batches);
         $this->assertSame('DROP TABLE IF EXISTS ' . $this->table() . '_load', end($this->api->sql));
     }
@@ -553,6 +666,17 @@ final class RedshiftStoreTest extends TestCase
     private function staging(): string
     {
         return $this->table() . '_rebuild';
+    }
+
+    /** The staged rows as a build output's files, as a build writes them. */
+    private function exported(int $built_at = 1700): BuildOutput
+    {
+        $output = new BuildOutput(self::PROPERTY, $this->day(), $built_at);
+
+        Export::remove($output->dir());
+        $this->assertTrue(Export::write($output, $this->staging()), 'the files are written');
+
+        return $output;
     }
 
     private function needsDb(): void

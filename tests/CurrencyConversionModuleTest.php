@@ -5,6 +5,7 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/bootstrap_owa.php';
 
 use OWA\Module\CurrencyConversion\Classes\Conversion;
+use OWA\Module\CurrencyConversion\Classes\Rates;
 use OWA\Module\CurrencyConversion\Classes\RatesHealth;
 use OWA\Module\CurrencyConversion\Module;
 
@@ -128,6 +129,44 @@ final class CurrencyConversionModuleTest extends TestCase
         return $out;
     }
 
+    /** A cube kept outside OWA's database gets a copy of the rates its revenue is converted with. */
+    public function testTheRatesAreACubesLookupTable(): void
+    {
+        $this->assertSame([['entity' => Rates::ENTITY, 'day_column' => 'day', 'lookback_days' => 10]],
+            Conversion::lookupTables([]));
+        $this->assertCount(2, Conversion::lookupTables([['entity' => 'other.table', 'day_column' => 'day']]), 'another module\'s kept');
+        $this->assertCount(1, Conversion::lookupTables('not a list'));
+    }
+
+    public function testOnlyAWellFormedLookupTableIsListed(): void
+    {
+        $listeners = \OWA\Core\CoreAPI::getEventDispatch()->listenersByFilterType;
+
+        try {
+            \OWA\Core\CoreAPI::registerFilter('cube_lookup_tables', [self::class, 'lookups']);
+
+            $this->assertSame([
+                ['entity' => 'currency_conversion.exchange_rate', 'day_column' => 'day', 'lookback_days' => 10],
+                ['entity' => 'other.rows', 'day_column' => 'yyyymmdd', 'lookback_days' => 0],
+            ], \OWA\Module\Base\Classes\Cube\Cubes::lookupTables());
+        } finally {
+            \OWA\Core\CoreAPI::getEventDispatch()->listenersByFilterType = $listeners;
+        }
+    }
+
+    /** @return list<mixed> */
+    public static function lookups($tables): array
+    {
+        return [
+            ['entity' => 'currency_conversion.exchange_rate', 'day_column' => 'day', 'lookback_days' => 10],
+            ['entity' => 'other.rows', 'day_column' => 'yyyymmdd', 'lookback_days' => -3],
+            ['entity' => 'no_dot', 'day_column' => 'day'],
+            ['entity' => 'a.b; DROP', 'day_column' => 'day'],
+            ['entity' => 'a.b', 'day_column' => 'day; x'],
+            'not an array',
+        ];
+    }
+
     /** Building the module registers nothing on Base's filters; only registerFilters() does, which boot calls for an active module. */
     public function testTheListenersAreRegisteredOnlyForALoadedModule(): void
     {
@@ -135,6 +174,7 @@ final class CurrencyConversionModuleTest extends TestCase
             'currency_amount_sql'        => Conversion::class . '::amountSql',
             'currency_conversion_status' => Conversion::class . '::status',
             'system_health_sections'     => RatesHealth::class . '::sections',
+            'cube_lookup_tables'         => Conversion::class . '::lookupTables',
         ];
 
         $module = self::module();
