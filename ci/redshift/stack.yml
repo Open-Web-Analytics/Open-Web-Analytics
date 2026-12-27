@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  A Redshift Serverless workgroup for one run of OWA's live Redshift test
+  (.github/workflows/redshift.yml, tests/RedshiftLiveTest.php), with the
+  bucket and role its COPY reads with. The workflow creates it under the
+  name owa-ci-redshift-run-<run id> and deletes it when the run ends.
+
+  No name in it says whose account it is in. The bucket's name is left
+  to CloudFormation, which ends it in random characters: a bucket whose
+  name can be guessed can be traced to the account that owns it.
+
+Parameters:
+  Capacity:
+    Type: Number
+    Default: 4
+    Description: The workgroup's base and maximum capacity, in RPUs. 4 is the least Redshift Serverless offers.
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire
+            Status: Enabled
+            ExpirationInDays: 1
+
+  CopyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-copy'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: [ redshift.amazonaws.com, redshift-serverless.amazonaws.com ]
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: read-the-bucket
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ s3:GetObject, s3:ListBucket ]
+                Resource:
+                  - !GetAtt Bucket.Arn
+                  - !Sub '${Bucket.Arn}/*'
+
+  Namespace:
+    Type: AWS::RedshiftServerless::Namespace
+    Properties:
+      NamespaceName: !Ref AWS::StackName
+      DbName: dev
+      AdminUsername: owaci
+      ManageAdminPassword: true
+      IamRoles: [ !GetAtt CopyRole.Arn ]
+      DefaultIamRoleArn: !GetAtt CopyRole.Arn
+
+  Workgroup:
+    Type: AWS::RedshiftServerless::Workgroup
+    Properties:
+      WorkgroupName: !Ref AWS::StackName
+      NamespaceName: !Ref Namespace
+      BaseCapacity: !Ref Capacity
+      MaxCapacity: !Ref Capacity
+      PubliclyAccessible: false
+
+Outputs:
+  Workgroup:
+    Value: !Ref AWS::StackName
+  WorkgroupArn:
+    Value: !GetAtt Workgroup.Workgroup.WorkgroupArn
+  Bucket:
+    Value: !Ref Bucket
+  CopyRoleArn:
+    Value: !GetAtt CopyRole.Arn
+  AdminSecretArn:
+    Value: !GetAtt Namespace.Namespace.AdminPasswordSecretArn

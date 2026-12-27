@@ -31,6 +31,7 @@ final class ReleaseTarballExcludesTest extends TestCase {
         'composer.lock',
         'package.json',
         'package-lock.json',
+        'ci',
     ];
 
     private function root(): string {
