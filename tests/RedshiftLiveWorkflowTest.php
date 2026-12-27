@@ -179,6 +179,25 @@ final class RedshiftLiveWorkflowTest extends TestCase
             ['AWS::EC2::InternetGateway', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::EIP'], true)), 'nothing reaches it from outside');
     }
 
+    /**
+     * CloudFormation refuses to return the admin secret's ARN from a namespace, and
+     * fails the whole stack: the script reads it from the namespace instead. A failed
+     * stack's summary names the stack's own reason for rolling back.
+     */
+    public function testTheAdminSecretIsReadFromTheNamespace(): void
+    {
+        $outputs = self::template('stack.yml')['Outputs'];
+        $script  = (string) file_get_contents(self::root() . '/ci/redshift/run.sh');
+
+        foreach ($outputs as $name => $output) {
+            $value = $output['Value'];
+            $this->assertFalse(is_object($value) && str_contains(implode('.', (array) $value->getValue()), 'AdminPasswordSecretArn'), $name);
+        }
+
+        $this->assertStringContainsString('get-namespace --namespace-name "$STACK"', $script);
+        $this->assertStringContainsString('ROLLBACK_IN_PROGRESS', $script);
+    }
+
     /** EC2 refuses a security group whose description has a character outside its set, an apostrophe among them. */
     public function testEverySecurityGroupDescriptionUsesOnlyWhatEc2Accepts(): void
     {
@@ -192,14 +211,14 @@ final class RedshiftLiveWorkflowTest extends TestCase
         }
     }
 
-    /** Every value the script reads from the stack is masked before anything uses it. */
+    /** Every value the script reads from the stack or the namespace is masked before anything uses it. */
     public function testEveryStackOutputIsMaskedBeforeUse(): void
     {
         $script = (string) file_get_contents(self::root() . '/ci/redshift/run.sh');
 
-        preg_match_all('/^\s*(\w+)=\$\(output /m', $script, $read);
+        preg_match_all('/^\s*(\w+)=\$\((?:output |aws redshift-serverless get-)/m', $script, $read);
 
-        $this->assertNotEmpty($read[1]);
+        $this->assertContains('secret', $read[1]);
 
         foreach ($read[1] as $variable) {
             $this->assertMatchesRegularExpression(sprintf('/mask "\$%1$s"|for value in [^;]*"\$%1$s"/', $variable), $script,

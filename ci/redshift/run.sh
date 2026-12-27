@@ -28,10 +28,11 @@ output() {
         --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text
 }
 
-# Why a stack failed, by resource: the account id in any ARN is already masked.
+# Why a stack failed, by resource, and the stack's own reason for rolling back:
+# the account id in any ARN is already masked.
 failures() {
     aws cloudformation describe-stack-events --stack-name "$1" \
-        --query 'StackEvents[?contains(ResourceStatus, `FAILED`)].[LogicalResourceId, ResourceStatusReason]' \
+        --query 'StackEvents[?contains(ResourceStatus, `FAILED`) || ResourceStatus == `ROLLBACK_IN_PROGRESS`].[LogicalResourceId, ResourceStatusReason]' \
         --output text | head -20 || true
 }
 
@@ -105,7 +106,9 @@ case "${1:-}" in
         workgroup=$(output "$STACK" Workgroup)
         bucket=$(output "$STACK" Bucket)
         role=$(output "$STACK" CopyRoleArn)
-        secret=$(output "$STACK" AdminSecretArn)
+        # CloudFormation does not return the admin secret Redshift made; the namespace does.
+        secret=$(aws redshift-serverless get-namespace --namespace-name "$STACK" \
+            --query namespace.adminPasswordSecretArn --output text)
 
         for value in "$workgroup" "$bucket" "$role" "$secret"; do
             mask "$value"
