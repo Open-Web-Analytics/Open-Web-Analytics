@@ -105,7 +105,10 @@ jobs:
 
       - name: Run the probe
         if: ${{ inputs.probe }}
-        run: php ci/redshift/probe.php
+        run: |
+          php ci/redshift/probe.php > probe.md
+          cat probe.md
+          sed -n '/^## Redshift probe/,$p' probe.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Delete the workgroup
         if: always()

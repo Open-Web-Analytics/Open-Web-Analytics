@@ -12,7 +12,8 @@
  *      COPY with its own credentials), read and drop a table?
  *
  * It prints findings only: never a statement's text, a credential, a user
- * name or an ARN. Any 12-digit number in an error is masked.
+ * name or an ARN. Any 12-digit number in an error is masked. It ends with
+ * the findings as a table, which the workflow adds to the step summary.
  */
 
 require __DIR__ . '/../../vendor/autoload.php';
@@ -215,9 +216,4 @@ $run( 'DROP TABLE IF EXISTS probe_copy' );
 $run( 'DROP TABLE IF EXISTS probe_iam' );
 $s3->deleteObject( [ 'Bucket' => $env['BUCKET'], 'Key' => $key ] );
 
-$summary = (string) getenv( 'GITHUB_STEP_SUMMARY' );
-
-if ( $summary !== '' ) {
-
-    file_put_contents( $summary, "## Redshift probe\n\n| Question | Answer |\n|---|---|\n" . implode( "\n", $lines ) . "\n", FILE_APPEND );
-}
+echo "\n## Redshift probe\n\n| Question | Answer |\n|---|---|\n" . implode( "\n", $lines ) . "\n";
