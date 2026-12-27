@@ -21,6 +21,12 @@
         "base.cubeLoadCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\CubeLoadCli"
         },
+        "base.reportingOptimizeCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\ReportingOptimizeCli"
+        },
+        "base.reportingPruneCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\ReportingPruneCli"
+        },
         "base.v1DropCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\V1DropCli"
         },
@@ -455,6 +461,8 @@
         "aws-check": "base.awsCheckCli",
         "storage-reporting-build": "base.cubeRebuildCli",
         "storage-reporting-load": "base.cubeLoadCli",
+        "storage-reporting-optimize": "base.reportingOptimizeCli",
+        "storage-reporting-prune": "base.reportingPruneCli",
         "jobs": "base.jobsCli",
         "jobs-retry": "base.jobsRetryCli",
         "jobs-forget": "base.jobsForgetCli",
@@ -541,7 +549,27 @@
             "command": "storage-events-rotate",
             "schedule": "6 22 * * *",
             "params": [],
-            "description": "Keeps the event and reporting tables partitioned ahead of the calendar, and merges old periods into larger partitions. Deletes nothing unless told to keep less history (raw_retention_months, and cube_retention_months per Property).",
+            "description": "Keeps the event data's tables partitioned ahead of the calendar, and merges old periods into larger partitions. Deletes nothing unless told to keep less history (raw_retention_months).",
+            "module": "base",
+            "source": "code",
+            "while_updates_pending": false
+        },
+        "optimize-reporting": {
+            "name": "optimize-reporting",
+            "command": "storage-reporting-optimize",
+            "schedule": "42 20 * * *",
+            "params": [],
+            "description": "Keeps each Property's reporting cube in shape in every store it is kept in: for a cube in MySQL, its partitions ahead of the calendar and old periods merged.",
+            "module": "base",
+            "source": "code",
+            "while_updates_pending": false
+        },
+        "prune-reporting": {
+            "name": "prune-reporting",
+            "command": "storage-reporting-prune",
+            "schedule": "1 12 * * *",
+            "params": [],
+            "description": "Deletes from each Property's reporting cube the days its window does not keep (cube_retention_months), in every store. Deletes nothing unless told to keep less history.",
             "module": "base",
             "source": "code",
             "while_updates_pending": false

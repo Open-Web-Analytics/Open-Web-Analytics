@@ -19,16 +19,16 @@ namespace OWA\Module\Base\Classes;
  * A CUBE'S WINDOW IS CAPPED AT RAW'S. A cube is built from raw, so a window
  * longer than raw's names months there is nothing to build from; not set means
  * "the same as raw". A cube can still hold months raw has lost to a manual prune
- * (storage-events-prune only=raw): a rebuild leaves those as built (CubeRebuildCli).
+ * (storage-events-prune): a rebuild leaves those as built (CubeRebuildCli).
  *
  * ONLY SHORTENING RAW DESTROYS ANYTHING. A shorter cube window drops cube
  * partitions that raw can rebuild; a longer one is filled back by queueing a
  * rebuild of the months it now covers (backfills()); a longer raw window keeps
  * more from then on and brings nothing back.
  *
- * THE SETTINGS ARE THE ROUTINE POLICY. The scheduled storage-events-rotate reads
- * them and takes no keep=. storage-events-prune is the manual prune, for raw or a
- * cube on its own, and is not bound by them.
+ * THE SETTINGS ARE THE ROUTINE POLICY. The scheduled storage-events-rotate and
+ * storage-reporting-prune read them. storage-events-prune and
+ * storage-reporting-prune older-than= are the manual prunes, not bound by them.
  *
  * @phpstan-type Drops array{table: string, months: int, cutoff: int|null, effective: int|null, partitions: list<string>, rows: int}
  * @phpstan-type Backfill array{property_id: string, table: string, from: int, to: int, held_from: int, events: int, minutes: list<int>}

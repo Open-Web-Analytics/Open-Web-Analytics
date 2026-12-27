@@ -341,7 +341,7 @@ class PartitionStatusCli extends PartitionsCli {
         }
 
         $lines = [ sprintf(
-            '%d of %d fact tables and cubes partitioned, %d partitions in total%s.',
+            '%d of %d event tables partitioned, %d partitions in total%s.',
             count( $layouts ) - count( $unpartitioned ),
             count( $layouts ),
             $total,

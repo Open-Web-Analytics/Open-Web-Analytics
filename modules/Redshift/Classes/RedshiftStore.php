@@ -18,7 +18,7 @@ use OWA\Module\Base\Classes\Cube\Store;
  * their own names.
  *
  * SPANS ARE COMPUTED, because Redshift has no partitions. They follow the
- * layout storage-events-rotate gives a MySQL cube: a day each for every month the
+ * layout storage-reporting-optimize gives a MySQL cube: a day each for every month the
  * rebuild window (cube_rebuild_window_days) reaches and the month after, and
  * a month each before that, back to the cube's first day. Each span is named
  * as a partition is, p<yyyymmdd> for its first day.
@@ -430,6 +430,12 @@ class RedshiftStore implements Store {
     public function finish() {
 
         return self::REPLACED;
+    }
+
+    /** Redshift sorts and vacuums on its own: nothing to do yet. */
+    public function optimize( array $options, callable $report ) {
+
+        return true;
     }
 
     /** One DELETE; the days it removed leave what builtAt() knows. */

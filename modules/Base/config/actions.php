@@ -16,6 +16,8 @@ return [
     'base.corsPreflight'                => 'OWA\\Module\\Base\\Controller\\CorsPreflight',
     'base.cubeRebuildCli'               => 'OWA\\Module\\Base\\Controller\\CubeRebuildCli',
     'base.cubeLoadCli'                  => 'OWA\\Module\\Base\\Controller\\CubeLoadCli',
+    'base.reportingOptimizeCli'         => 'OWA\\Module\\Base\\Controller\\ReportingOptimizeCli',
+    'base.reportingPruneCli'            => 'OWA\\Module\\Base\\Controller\\ReportingPruneCli',
     'base.v1DropCli'                    => 'OWA\\Module\\Base\\Controller\\V1DropCli',
     'base.stringsExtractCli'            => 'OWA\\Module\\Base\\Controller\\StringsExtractCli',
     'base.installBase'                  => 'OWA\\Module\\Base\\Controller\\InstallBase',

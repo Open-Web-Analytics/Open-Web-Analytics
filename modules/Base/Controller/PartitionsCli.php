@@ -1,7 +1,9 @@
 <?php
 namespace OWA\Module\Base\Controller;
 /**
- * Shared behaviour for the partition commands.
+ * Shared behaviour for the storage commands: the event data's partitioned
+ * tables (storage-events-*), and the reporting cubes' retention in every
+ * store (storage-reporting-prune).
  *
  * The partitioned tables come from the module's entity registry rather than a
  * list here, so the set stays correct as entities are added.
@@ -57,6 +59,82 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
     protected function partitionLimit( $table_count = 0 ) {
 
         return $this->upkeep()->partitionLimit( $table_count );
+    }
+
+    /**
+     * A job lease long enough for the partition upkeep of these tables
+     * (PartitionRotateCli::getJobLease() says why): a statement per lead
+     * extension and per merge, and the rows each rewrites, from
+     * information_schema's estimates.
+     *
+     * @param string[] $tables
+     * @return int seconds
+     */
+    protected function leaseForTables( array $tables ) {
+
+        $statements = 0;
+        $rows       = 0;
+
+        try {
+
+            $db      = \OWA\Core\CoreAPI::dbSingleton();
+            $through = \OWA\Core\Db::partitionLeadBoundary();
+            $budget  = $this->factTableBudget();
+
+            foreach ( $tables as $table ) {
+
+                if ( ! $db->isPartitioned( $table ) ) {
+
+                    continue;
+                }
+
+                $granularity = $db->inferPartitionGranularity( $table ) ?: 'monthly';
+                $sizes       = [];
+                $catch_all   = 0;
+
+                foreach ( $db->listPartitions( $table ) as $p ) {
+
+                    $sizes[ $p['name'] ] = (int) $p['rows'];
+
+                    if ( strtoupper( $p['less_than'] ) === OWA_DTD_PARTITION_MAXVALUE ) {
+
+                        $catch_all = (int) $p['rows'];
+                    }
+                }
+
+                // One statement, rewriting whatever has collected in the
+                // catch-all -- which is nothing on a maintained installation and
+                // everything on a neglected one.
+                $extend = $db->extendPartitions( $table, $granularity, $through, true );
+
+                if ( ! empty( $extend['planned'] ) ) {
+
+                    $statements++;
+                    $rows += $catch_all;
+                }
+
+                // One statement per merge, over the partitions it combines.
+                $compact = $db->planPartitionCompaction( $table, $budget['limit'] );
+
+                foreach ( (array) ( $compact['merges'] ?? [] ) as $merge ) {
+
+                    $statements++;
+
+                    foreach ( (array) ( $merge['names'] ?? [] ) as $name ) {
+
+                        $rows += isset( $sizes[ $name ] ) ? $sizes[ $name ] : 0;
+                    }
+                }
+            }
+
+        } catch ( \Throwable $t ) {
+
+            // An estimate that cannot be made must not stop the job running.
+            // The base default errs long by design.
+            return parent::getJobLease();
+        }
+
+        return PartitionRotateCli::leaseFor( $statements, $rows );
     }
 
     /**
@@ -116,29 +194,11 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
             }
         }
 
-        /*
-         * And the reporting cubes, which are not in the registry: there is one
-         * per Property, so Entity\Event is a shape and the tables are named
-         * after Properties. Read from the database rather than from the
-         * Property list -- what these commands maintain is the tables that
-         * exist, which after a Property is deleted is not the same set.
-         */
-        foreach ( \OWA\Module\Base\Classes\Cube\Cubes::existing() as $cube ) {
-
-            if ( $only && $cube !== $only ) {
-
-                continue;
-            }
-
-            $tables[] = $cube;
-        }
-
         if ( $only && ! $tables ) {
 
-            $this->usageError( sprintf(
-                '"%s" is not a partitioned table. Partitioning applies to: %s.',
-                $only, implode( ', ', $this->factTables() )
-            ) );
+            $this->usageError( \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $only ) !== ''
+                ? sprintf( '%s is a reporting cube: its partitions are kept by cmd=storage-reporting-optimize, and its retention by cmd=storage-reporting-prune.', $only )
+                : sprintf( '"%s" is not a partitioned event table. These commands apply to: %s.', $only, implode( ', ', $this->factTables() ) ) );
         }
 
         return $tables;
@@ -179,49 +239,30 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
 
     /**
-     * Delete the days before a cutoff from each of a Property's cubes kept
-     * outside this database (pruneStoreBefore()). Its MySQL cube is pruned the
-     * same way, by pruneMysqlCube(), at its place in the table's partition
-     * upkeep.
+     * Delete the days before a cutoff from a Property's cube in each store
+     * that can be reached, whether or not the Property is still kept there
+     * (pruneStoreBefore()).
      *
-     * Every store that can be reached, whether or not the Property is still
-     * kept there.
-     *
-     * @param string $property_id
-     * @param int    $cutoff yyyymmdd
-     * @param bool   $dry_run
+     * @param string      $property_id
+     * @param int         $cutoff yyyymmdd
+     * @param bool        $dry_run
+     * @param string|null $only   just this store
      * @return int stores pruned, or that would be
      */
-    protected function pruneOtherStoresBefore( $property_id, $cutoff, $dry_run ) {
+    protected function pruneStoresBefore( $property_id, $cutoff, $dry_run, $only = null ) {
 
         $pruned = 0;
 
         foreach ( \OWA\Module\Base\Classes\Cube\Cubes::reachableStores( $property_id ) as $name => $store ) {
 
-            if ( $name !== \OWA\Module\Base\Classes\Cube\Cubes::MYSQL && $this->pruneStoreBefore( $property_id, (string) $name, $store, $cutoff, $dry_run ) !== null ) {
+            if ( ( $only === null || $only === (string) $name )
+                 && $this->pruneStoreBefore( $property_id, (string) $name, $store, $cutoff, $dry_run ) !== null ) {
 
                 $pruned++;
             }
         }
 
         return $pruned;
-    }
-
-    /**
-     * Delete the days before a cutoff from a Property's MySQL cube: the
-     * partitions that hold only days before it (MysqlStore::pruneBefore()).
-     *
-     * @param string $table the cube
-     * @param string $cutoff yyyymmdd
-     * @param bool   $dry_run
-     * @return int rows deleted, or 0
-     */
-    protected function pruneMysqlCube( $table, $cutoff, $dry_run ) {
-
-        $property_id = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table );
-
-        return (int) $this->pruneStoreBefore( $property_id, \OWA\Module\Base\Classes\Cube\Cubes::MYSQL,
-            new \OWA\Module\Base\Classes\Cube\MysqlStore( $property_id ), (int) $cutoff, $dry_run );
     }
 
     /**

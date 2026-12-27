@@ -132,7 +132,10 @@ final class PartitionCliTest extends CliControllerTestCase
         );
     }
 
-    /** The commands act on fact tables, and on one when asked. */
+    /**
+     * The commands act on the event data's tables, and on one when asked. A
+     * reporting cube is not one of them: storage-reporting-* keep it.
+     */
     public function testTableSelection()
     {
         $c = $this->rotate();
@@ -142,7 +145,11 @@ final class PartitionCliTest extends CliControllerTestCase
         $this->assertNotEmpty($all);
         $this->assertContains('owa_event_raw', $all);
         foreach (\OWA\Module\Base\Classes\Cube\Cubes::existing() as $cube) {
-            $this->assertContains($cube, $all, 'every cube is maintained');
+            $this->assertNotContains($cube, $all, 'a cube is the reporting commands\'');
+
+            $log = $this->logDuring(fn () => $this->callProtected($this->rotate(), 'factTables', [$cube]));
+            $this->assertStringContainsString('cmd=storage-reporting-optimize', $log, 'named, it says which command keeps it');
+            break;
         }
 
         foreach ($all as $t) {
@@ -162,16 +169,16 @@ final class PartitionCliTest extends CliControllerTestCase
     /**
      * Retention is the settings, so the command line cannot set it.
      *
-     * keep= is refused whatever it says, and a what-if (raw-months, cube-months,
-     * property) is refused without --dry-run: run for real, it would delete what
-     * the settings say to keep. An unreadable what-if is refused even dry.
+     * keep= and cube-months= are refused whatever they say, and the raw-months
+     * what-if is refused without --dry-run: run for real, it would delete what
+     * the setting says to keep. An unreadable what-if is refused even dry.
      */
     public function testTheCommandLineCannotSetRetention()
     {
         $before = $this->partitionCount('owa_event_raw');
 
         foreach ([['keep' => '24'], ['keep' => 'lots'], ['raw-months' => '12'], ['cube-months' => '6'],
-                  ['property' => '1'], ['raw-months' => 'lots', 'dry-run' => 1], ['raw-months' => '-4', 'dry-run' => 1]]
+                  ['raw-months' => 'lots', 'dry-run' => 1], ['raw-months' => '-4', 'dry-run' => 1]]
                  as $params) {
             $cli = $this->rotate($params + ['table' => 'owa_event_raw']);
             $cli->doAction();
@@ -184,37 +191,25 @@ final class PartitionCliTest extends CliControllerTestCase
     }
 
     /**
-     * storage-events-prune prunes raw and cubes independently: only=raw leaves every
-     * cube, only=cubes leaves raw, property= is one cube, and anything it
-     * cannot read is refused rather than widened to every table.
+     * storage-events-prune prunes the event data only: no cube is among its
+     * tables, and only= and property=, which once reached the cubes, are
+     * refused with where a cube's prune went.
      */
-    public function testDropSelectsRawOrCubesIndependently()
+    public function testDropIsTheEventDataOnly()
     {
         $isCube = fn ($t) => \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor($t) !== '';
 
-        $raw = $this->callProtected($this->drop(['only' => 'raw']), 'selectTables');
-        $this->assertContains('owa_event_raw', $raw);
-        $this->assertSame([], array_values(array_filter($raw, $isCube)), 'only=raw takes no cube');
-
-        $cubes = $this->callProtected($this->drop(['only' => 'cubes']), 'selectTables');
-        $this->assertNotContains('owa_event_raw', $cubes);
-        $this->assertSame($cubes, array_values(array_filter($cubes, $isCube)), 'only=cubes takes nothing else');
-
         $all = $this->callProtected($this->drop([]), 'selectTables');
-        $this->assertEqualsCanonicalizing(array_merge($raw, $cubes), $all, 'neither, and it is every table as before');
+        $this->assertContains('owa_event_raw', $all);
+        $this->assertSame([], array_values(array_filter($all, $isCube)));
 
-        if ($cubes) {
-            $pid = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor($cubes[0]);
-            $this->assertSame([$cubes[0]], $this->callProtected($this->drop(['property' => $pid]), 'selectTables'));
-        }
-
-        // An unreadable only= and a Property that does not exist are usage errors, before anything is dropped.
-        foreach ([['only' => 'everything'], ['property' => '999999999999']] as $bad) {
+        foreach ([['only' => 'cubes'], ['property' => '1']] as $retired) {
             \OWA\Core\Controller\Cli::$exit_code = 0;
-            $cli = $this->drop($bad + ['older-than' => '20years', 'dry-run' => true]);
+            $cli = $this->drop($retired + ['older-than' => '20years', 'dry-run' => true]);
             $cli->doAction();
-            $this->assertSame('failed', $cli->getCliOutcome()['outcome'], json_encode($bad));
-            $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code, json_encode($bad));
+
+            $this->assertSame('failed', $cli->getCliOutcome()['outcome'], json_encode($retired));
+            $this->assertStringContainsString('storage-reporting-prune', (string) $cli->getCliOutcome()['message']);
         }
 
         \OWA\Core\Controller\Cli::$exit_code = 0;
@@ -276,20 +271,18 @@ final class PartitionCliTest extends CliControllerTestCase
 
     /**
      * A cube's cutoff is its own window, capped at raw's: months dropped from
-     * raw by hand (storage-events-prune only=raw) stay in the cube.
+     * raw by hand (storage-events-prune) stay in the cube.
      */
-    public function testACubeIsRotatedToItsOwnWindowOnly()
+    public function testACubesWindowIsItsOwnCappedAtRaws()
     {
-        $cli  = new \OWA\Module\Base\Controller\PartitionRotateCli([]);
-        $cube = \OWA\Core\Entity::TABLE_PREFIX . \OWA\Module\Base\Classes\Cube\Cubes::PREFIX . '9990000000000000001';
-        $raw  = \OWA\Module\Base\Classes\Retention::rawTable();
+        $pid = '9990000000000000001';
 
-        $this->assertNull($this->callProtected($cli, 'cutoffFor', [$cube, [], 0]), 'no window: the cube keeps everything');
-        $this->assertNull($this->callProtected($cli, 'cutoffFor', [$raw, [], 0]));
+        $this->assertNull(\OWA\Module\Base\Classes\Retention::cutoff(\OWA\Module\Base\Classes\Retention::cubeMonths($pid, 0, 0)),
+            'no window: the cube keeps everything');
         $this->assertSame(\OWA\Module\Base\Classes\Retention::cutoff(6),
-            $this->callProtected($cli, 'cutoffFor', [$cube, ['cube' => 6], 0]), 'its own window');
+            \OWA\Module\Base\Classes\Retention::cutoff(\OWA\Module\Base\Classes\Retention::cubeMonths($pid, 0, 6)), 'its own window');
         $this->assertSame(\OWA\Module\Base\Classes\Retention::cutoff(12),
-            $this->callProtected($cli, 'cutoffFor', [$cube, ['cube' => 24], 12]), 'capped at raw\'s');
+            \OWA\Module\Base\Classes\Retention::cutoff(\OWA\Module\Base\Classes\Retention::cubeMonths($pid, 12, 24)), 'capped at raw\'s');
     }
 
     /**
@@ -917,7 +910,7 @@ final class PartitionCliTest extends CliControllerTestCase
             ['limit' => 200, 'reason' => 'x'],
         ]));
 
-        $this->assertStringContainsString('2 of 3 fact tables and cubes partitioned', $out);
+        $this->assertStringContainsString('2 of 3 event tables partitioned', $out);
         $this->assertStringContainsString('Not partitioned: owa_c', $out);
         $this->assertStringContainsString('ACTION: owa_b has run out of lead', $out);
         $this->assertStringNotContainsString('shortest lead runs out', $out,
@@ -935,7 +928,7 @@ final class PartitionCliTest extends CliControllerTestCase
             ['limit' => 200, 'reason' => 'x'],
         ]));
 
-        $this->assertStringContainsString('2 of 2 fact tables and cubes partitioned, 42 partitions in total', $out);
+        $this->assertStringContainsString('2 of 2 event tables partitioned, 42 partitions in total', $out);
         $this->assertStringContainsString('covering 2020-01-01 to 2027-01-01', $out,
             'the overall range spans the widest of the tables');
         $this->assertStringContainsString('31 days from now', $out, 'the shortest lead sets the deadline');
@@ -960,7 +953,7 @@ final class PartitionCliTest extends CliControllerTestCase
             ['limit' => 200, 'reason' => 'x'],
         ]));
 
-        $this->assertStringContainsString('0 of 2 fact tables and cubes partitioned, 0 partitions in total.', $out);
+        $this->assertStringContainsString('0 of 2 event tables partitioned, 0 partitions in total.', $out);
         $this->assertStringContainsString('Not partitioned: owa_a, owa_b.', $out);
         $this->assertStringNotContainsString('covering', $out, 'no range to report');
         $this->assertStringNotContainsString('deadline', $out);
@@ -1040,7 +1033,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $summary = implode("\n", $this->callProtected($ctrl, 'summarise', [$layouts, $budget]));
 
         $this->assertStringContainsString(
-            sprintf('of %d fact tables and cubes partitioned', count($tables)),
+            sprintf('of %d event tables partitioned', count($tables)),
             $summary
         );
     }
@@ -1065,7 +1058,7 @@ final class PartitionCliTest extends CliControllerTestCase
 
         $this->assertSame(\OWA\Core\Controller\Cli::EXIT_USAGE, \OWA\Core\Controller\Cli::$exit_code);
         $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
-        $this->assertStringContainsString('"owa_user" is not a partitioned table. Partitioning applies to: ', $log);
+        $this->assertStringContainsString('"owa_user" is not a partitioned event table. These commands apply to: ', $log);
         $this->assertStringNotContainsString('Partition status,', $log);
     }
 

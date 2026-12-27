@@ -122,6 +122,12 @@ class UnavailableStore implements Store {
         return false;
     }
 
+    /** Nothing to keep in shape. */
+    public function optimize( array $options, callable $report ) {
+
+        return true;
+    }
+
     public function pruneBefore( $day ) {
 
         return 0;

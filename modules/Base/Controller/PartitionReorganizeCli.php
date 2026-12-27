@@ -27,13 +27,13 @@ class PartitionReorganizeCli extends PartitionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Changes the partition granularity of the event tables, one month at a time. On a reporting cube the daily front is left to storage-events-rotate.',
+            'description' => 'Changes the partition granularity of the event tables, one month at a time.',
             'arguments'   => [
                 'granularity' => [
                     'type'        => 'select',
                     'options'     => [ 'monthly', 'half-month', 'quarter-month', 'daily' ],
                     'required'    => true,
-                    'description' => 'The new partition size. daily is refused for a cube.',
+                    'description' => 'The new partition size.',
                 ],
                 'from' => [
                     'type'        => 'date',

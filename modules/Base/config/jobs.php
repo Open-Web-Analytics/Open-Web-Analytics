@@ -33,10 +33,9 @@ return [
 
     /*
      * Registered with EMPTY params. storage-events-rotate takes no retention
-     * argument: it applies raw_retention_months and each Property's
-     * cube_retention_months, both 0 (keep everything) by default, so an
-     * installation deletes history only once an administrator sets one.
-     * ScheduleCliTest pins the empty array.
+     * argument: it applies raw_retention_months, 0 (keep everything) by
+     * default, so an installation deletes history only once an administrator
+     * sets one. ScheduleCliTest pins the empty array.
      *
      * DAILY, NOT MONTHLY. Every piece of work this job does is triggered by a
      * period AGEING -- a lead running short, a month passing out of the detail
@@ -57,9 +56,35 @@ return [
         'command'     => 'storage-events-rotate',
         'schedule'    => [ 'spread' => 'daily' ],
         'params'      => [],
-        'description' => 'Keeps the event and reporting tables partitioned ahead of the calendar, and merges old periods '
+        'description' => 'Keeps the event data\'s tables partitioned ahead of the calendar, and merges old periods '
           . 'into larger partitions. Deletes nothing unless told to keep '
-          . 'less history (raw_retention_months, and cube_retention_months per Property).',
+          . 'less history (raw_retention_months).',
+    ],
+
+    /*
+     * The reporting cubes' upkeep, in every store: for a cube in MySQL, the
+     * lead, the rebuild window's days, and old periods merged. Daily, for the
+     * reasons rotate-partitions is.
+     */
+    'optimize-reporting' => [
+        'command'     => 'storage-reporting-optimize',
+        'schedule'    => [ 'spread' => 'daily' ],
+        'params'      => [],
+        'description' => 'Keeps each Property\'s reporting cube in shape in every store it is kept in: for a cube in MySQL, '
+          . 'its partitions ahead of the calendar and old periods merged.',
+    ],
+
+    /*
+     * The reporting cubes' retention, in every store. Each store deletes at
+     * its own grain, so the order against optimize-reporting does not matter:
+     * a block of years split by one run is dropped by the next prune.
+     */
+    'prune-reporting' => [
+        'command'     => 'storage-reporting-prune',
+        'schedule'    => [ 'spread' => 'daily' ],
+        'params'      => [],
+        'description' => 'Deletes from each Property\'s reporting cube the days its window does not keep '
+          . '(cube_retention_months), in every store. Deletes nothing unless told to keep less history.',
     ],
 
     /*

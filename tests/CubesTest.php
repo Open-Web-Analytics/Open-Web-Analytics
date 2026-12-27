@@ -147,13 +147,12 @@ final class CubesTest extends TestCase
     }
 
     /**
-     * The partition commands recognise a cube BY NAME.
+     * The partition upkeep recognises a cube BY NAME.
      *
-     * This is what makes cmd=storage-events-rotate keep the daily front on it and
-     * cmd=storage-events-reorganize leave that front alone. Both ask entityFor(),
-     * and the cubes are not in the entity registry -- so if the name does not
-     * resolve, every cube silently becomes an ordinary fact table and the next
-     * rotate merges two months of daily partitions away.
+     * This is what makes a MySQL cube's optimize() keep the daily front on it.
+     * It asks entityFor(), and the cubes are not in the entity registry -- so
+     * if the name does not resolve, every cube silently becomes an ordinary
+     * fact table and the next run merges two months of daily partitions away.
      */
     public function testAPartitionCommandResolvesACubeFromItsName(): void
     {
@@ -180,15 +179,10 @@ final class CubesTest extends TestCase
         $this->assertNull($this->resolve('owa_not_a_table'));
     }
 
-    /** PartitionsCli::entityFor(), which every partition command inherits. */
+    /** PartitionUpkeep::entityFor(), which every table's upkeep asks. */
     private function resolve(string $table)
     {
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionStatusCli::class);
-        $cli   = $class->newInstanceWithoutConstructor();
-
-        $m = new ReflectionMethod($cli, 'entityFor');
-
-        return $m->invoke($cli, $table);
+        return (new \OWA\Module\Base\Classes\PartitionUpkeep(fn () => null, fn () => null))->entityFor($table);
     }
 
     public function testExistingReadsTheDatabaseRatherThanThePropertyList(): void
@@ -211,31 +205,34 @@ final class CubesTest extends TestCase
     }
 
     /**
-     * And every one of them is a table the partition commands maintain.
-     *
-     * A cube has a lead like any other partitioned table -- it just has a daily
-     * front as well -- so leaving them out of factTables() would leave them
-     * with no lead to write into once the year ran out.
+     * And every one of them is kept by cmd=storage-reporting-optimize, a
+     * deleted Property's included: a cube has a lead like any other
+     * partitioned table, so leaving one out would leave it with no lead to
+     * write into once the year ran out. The event commands keep the event
+     * tables, and not owa_event, which update 041 removes.
      */
-    public function testEveryCubeIsAPartitionedTableTheCommandsMaintain(): void
+    public function testEveryCubeIsKeptByTheReportingCommands(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('OWA database not reachable; this lists tables.');
         }
 
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionStatusCli::class);
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\ReportingOptimizeCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
+        $class->getProperty('params')->setValue($cli, []);
 
-        $m = new ReflectionMethod($cli, 'factTables');
+        $covered = (array) (new ReflectionMethod($cli, 'properties'))->invoke($cli);
 
-        $tables = (array) $m->invoke($cli, null);
-
-        foreach (Cubes::existing() as $table) {
-            $this->assertContains($table, $tables);
+        foreach (array_keys(Cubes::existing()) as $property_id) {
+            $this->assertContains((string) $property_id, $covered);
         }
 
-        $this->assertContains('owa_event_raw', $tables, 'raw is still one of them');
-        $this->assertNotContains(Cubes::preSplitTable(), $tables,
-            'and owa_event is not, so nothing maintains a lead on a table 041 removes');
+        $events = new ReflectionClass(\OWA\Module\Base\Controller\PartitionStatusCli::class);
+        $status = $events->newInstanceWithoutConstructor();
+        $tables = (array) (new ReflectionMethod($status, 'factTables'))->invoke($status, null);
+
+        $this->assertContains('owa_event_raw', $tables, 'raw is the event commands\'');
+        $this->assertSame([], array_values(array_intersect(Cubes::existing(), $tables)), 'a cube is not');
+        $this->assertNotContains(Cubes::preSplitTable(), $tables);
     }
 }

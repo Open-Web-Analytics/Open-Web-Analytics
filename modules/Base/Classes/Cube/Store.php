@@ -182,13 +182,27 @@ interface Store {
     public function finish();
 
     /**
-     * Delete every row before $day: the cube's retention window, applied by
-     * the daily storage-events-rotate and by storage-events-prune.
+     * The store's own upkeep of the cube, as cmd=storage-reporting-optimize
+     * runs it daily: whatever keeps it in shape for builds and reports.
+     * MysqlStore keeps its partitions: the lead ahead of the calendar, the
+     * rebuild window's days, old periods merged under the partition ceiling
+     * and split at the retention cutoff. A store with nothing to do returns
+     * true.
      *
-     * A store that deletes by whole partitions deletes those wholly before
-     * $day, and splits one that holds days on both sides of it first, so
-     * that no day before it is left. MysqlStore's is split by storage-events-rotate,
-     * with the rest of its partition upkeep.
+     * @param array{dry_run?: bool, months_ahead?: int, force?: bool} $options
+     * @param callable(string|string[], string|null=): void $report says what it does, or would
+     * @return bool false when something failed, said through $report
+     */
+    public function optimize( array $options, callable $report );
+
+    /**
+     * Delete every row before $day: the cube's retention window, applied by
+     * cmd=storage-reporting-prune.
+     *
+     * At the store's own grain: a store that deletes by whole partitions
+     * drops those wholly before $day and keeps one that holds days on both
+     * sides of it until it lies wholly before. MysqlStore's partitions in the
+     * old tier are split at the cutoff by its optimize().
      *
      * @param int $day yyyymmdd, the first day kept
      * @return int|false rows deleted; false on a failure, logged

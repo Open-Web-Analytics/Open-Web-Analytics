@@ -41,6 +41,8 @@ return [
     'aws-check'                   => 'base.awsCheckCli',
     'storage-reporting-build'     => 'base.cubeRebuildCli',
     'storage-reporting-load'      => 'base.cubeLoadCli',
+    'storage-reporting-optimize'  => 'base.reportingOptimizeCli',
+    'storage-reporting-prune'     => 'base.reportingPruneCli',
     'jobs'                        => 'base.jobsCli',
     'jobs-retry'                  => 'base.jobsRetryCli',
     'jobs-forget'                 => 'base.jobsForgetCli',
