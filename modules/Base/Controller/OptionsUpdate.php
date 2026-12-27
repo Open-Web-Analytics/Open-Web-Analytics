@@ -112,29 +112,19 @@ class OptionsUpdate extends \OWA\Core\AdminController {
                         continue;
                     }
 
-                    if ( self::isSensitiveSettingKey( $module, $name ) ) {
-
-                        \OWA\Core\CoreAPI::notice( sprintf( 'Refusing to persist restricted setting %s.%s via options form.', $module, $name ) );
-                        continue;
-                    }
-
                     /*
-                     * THE REGISTRY DECIDES. A form may only write a setting the
-                     * module declared storable.
-                     *
-                     * A posted field names its own key, so without this the
-                     * form's reach is whatever a browser chooses to send. The
-                     * checks above are specific refusals -- a module it may not
-                     * write, a constant that governs it, a key on the denylist
-                     * -- and each had to be thought of in advance. This one is
-                     * the opposite shape: nothing is writable unless something
-                     * said it was.
+                     * THE REGISTRY DECIDES (SettingChange::refusal()), as it
+                     * does for cmd=settings-set: only a setting its module
+                     * declared storable at the install, and never one OWA keeps
+                     * itself, such as schema_version. A posted field names its
+                     * own key, so without this the form's reach is whatever a
+                     * browser chooses to send.
                      */
-                    if ( ! $c->mayPersistInstallWide( $module, $name ) ) {
+                    $why = \OWA\Module\Base\Classes\SettingChange::refusal( $module, $name );
 
-                        \OWA\Core\CoreAPI::notice( sprintf(
-                            'Refusing to persist %s.%s: %s does not declare it as a setting '
-                          . 'that can be stored.', $module, $name, $module ) );
+                    if ( $why !== null ) {
+
+                        \OWA\Core\CoreAPI::notice( sprintf( 'Refusing to persist %s.%s: %s.', $module, $name, $why ) );
                         continue;
                     }
 
@@ -149,19 +139,10 @@ class OptionsUpdate extends \OWA\Core\AdminController {
             \OWA\Core\CoreAPI::notice("Configuration changes saved to database.");
             $this->setStatusCode(2500);
 
-            /*
-             * Each module whose install-level settings were saved hears which
-             *: the SQS module creates its queues when its region
-             * is saved. After save(), so a handler reads what was stored.
-             */
-            $d = \OWA\Core\CoreAPI::getEventDispatch();
-
+            // After save(), so each module's follow-up reads what was stored.
             foreach ( $saved as $module => $keys ) {
 
-                $event = $d->makeEvent( 'base.install_settings_saved' );
-                $event->set( 'module', $module );
-                $event->set( 'keys', $keys );
-                $d->notify( $event );
+                \OWA\Module\Base\Classes\SettingChange::followUp( 'install', '', $module, $keys );
             }
         }
 
@@ -183,7 +164,7 @@ class OptionsUpdate extends \OWA\Core\AdminController {
      * worse than the looseness. A page that subclasses this opts in by naming
      * its module.
      *
-     * This is a narrowing, not the protection itself -- isSensitiveSettingKey()
+     * This is a narrowing, not the protection itself -- SettingChange::refusal()
      * still guards the settings that must never be written from a form at all,
      * whichever page is asking.
      *
@@ -224,52 +205,4 @@ class OptionsUpdate extends \OWA\Core\AdminController {
 
         return 'base.optionsGeneral';
     }
-
-    /**
-     * Restrict which settings the web options form is allowed to persist.
-     *
-     * These keys either name filesystem paths / stream targets that feed the
-     * error logger and template loader, or hold credentials and directory
-     * roots that must only ever be set via the config file or the installer.
-     * Allowing them to be overwritten by an authenticated web request is an
-     * RCE primitive (see error_log_file + report_wrapper chain).
-     *
-     * @param  string $module
-     * @param  string $key
-     * @return bool
-     */
-    private static function isSensitiveSettingKey( $module, $key ) {
-
-        // Composed from Settings so there is a single source of truth, and so
-        // the REASON a key is denylisted stays visible:
-        //
-        //   databaseStateSettings()  - legitimate database state that the form
-        //                              simply must not edit (schema_version,
-        //                              install_complete, ...). Code writes
-        //                              these; a person must not, and the
-        //                              registry cannot yet say that -- it says
-        //                              whether a value can be STORED, not who
-        //                              may store it. When fieldsets drive the
-        //                              screens, "listed in a fieldset of this
-        //                              page" becomes that test and this goes.
-        //
-        // Config-file-only settings are declared static, so the registry check
-        // above refuses them.
-        static $denylist = null;
-
-        if ( $denylist === null ) {
-
-            $denylist = [];
-
-            foreach ( \OWA\Module\Base\Classes\Settings::databaseStateSettings() as $m => $keys ) {
-
-                $denylist[ $m ] = isset( $denylist[ $m ] )
-                    ? array_merge( $denylist[ $m ], $keys )
-                    : $keys;
-            }
-        }
-
-        return isset( $denylist[ $module ][ $key ] );
-    }
-
 }

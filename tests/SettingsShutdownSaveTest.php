@@ -33,10 +33,11 @@ final class SettingsShutdownSaveTest extends TestCase
      * the shutdown save would succeed, the read-back would see nothing, and
      * this test would report the wrong failure.
      *
-     * spam_detection is storable, has a code default to restore to, and is not on
-     * the boot path for anything this test disturbs.
+     * excluded_ips is storable and autoloaded, so the read-back process fetches
+     * it at boot; it takes any text, has a code default to restore to, and is
+     * not on the boot path for anything this test disturbs.
      */
-    private const KEY   = 'spam_detection';
+    private const KEY   = 'excluded_ips';
 
     protected function setUp(): void
     {

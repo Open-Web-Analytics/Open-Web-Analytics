@@ -1645,6 +1645,28 @@ namespace OWA\Module\Base\Classes;
                        $label, implode( ', ', (array) $args['keys'] ) );
          }
 
+         // One of its options, by value: what the screen's control offers.
+         if ( ( $args['type'] ?? '' ) === 'select' && ! empty( $args['options'] ) ) {
+
+             $options = (array) $args['options'];
+             $values  = array_keys( $options ) === range( 0, count( $options ) - 1 ) ? $options : array_keys( $options );
+
+             return is_scalar( $value ) && in_array( (string) $value, array_map( 'strval', $values ), true )
+                 ? null
+                 : sprintf( \OWA\Core\CoreAPI::t( '%1$s is one of %2$s.' ),
+                       isset( $args['label'] ) && $args['label'] !== '' ? $args['label'] : $key,
+                       implode( ', ', array_map( 'strval', $values ) ) );
+         }
+
+         if ( ( $args['type'] ?? '' ) === 'timezone' ) {
+
+             return is_scalar( $value )
+                    && in_array( trim( (string) $value ), \DateTimeZone::listIdentifiers( \DateTimeZone::ALL_WITH_BC ), true )
+                 ? null
+                 : sprintf( \OWA\Core\CoreAPI::t( '%s is a timezone, such as America/New_York.' ),
+                       isset( $args['label'] ) && $args['label'] !== '' ? $args['label'] : $key );
+         }
+
          if ( ( $args['type'] ?? '' ) !== 'integer' ) {
 
              return null;
@@ -2351,6 +2373,17 @@ namespace OWA\Module\Base\Classes;
       */
      public function declarationProblems() {
 
+         return array_column( $this->ignoredRows(), 'problem' );
+     }
+
+     /**
+      * declarationProblems() with the setting each names, for a caller that
+      * says how to remove the row (cmd=instance-info, cmd=settings-unset).
+      *
+      * @return list<array{module: string, name: string, problem: string}>
+      */
+     public function ignoredRows() {
+
          if ( ! $this->declared_modules ) {
 
              return [];
@@ -2374,18 +2407,18 @@ namespace OWA\Module\Base\Classes;
 
              if ( ! $args ) {
 
-                 $problems[] = sprintf(
+                 $problems[] = [ 'module' => (string) $row['module'], 'name' => (string) $row['name'], 'problem' => sprintf(
                      '%s stores %s but does not declare it, so the stored value is ignored',
-                     $row['module'], $row['name'] );
+                     $row['module'], $row['name'] ) ];
 
                  continue;
              }
 
              if ( ! self::isStorable( $args ) ) {
 
-                 $problems[] = sprintf(
+                 $problems[] = [ 'module' => (string) $row['module'], 'name' => (string) $row['name'], 'problem' => sprintf(
                      '%s stores %s but declares it static, so the stored value is ignored',
-                     $row['module'], $row['name'] );
+                     $row['module'], $row['name'] ) ];
              }
          }
 
