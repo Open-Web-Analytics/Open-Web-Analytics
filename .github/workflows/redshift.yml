@@ -19,6 +19,11 @@ name: Redshift (live)
 
 on:
   workflow_dispatch:
+    inputs:
+      probe:
+        description: Run ci/redshift/probe.php in place of the live test (one-off)
+        type: boolean
+        default: false
   schedule:
     - cron: '23 7 * * *'
 
@@ -93,9 +98,14 @@ jobs:
         run: bash ci/redshift/run.sh up
 
       - name: Run the live test
+        if: ${{ !inputs.probe }}
         env:
           OWA_TEST_REDSHIFT_REQUIRED: '1'
         run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/RedshiftLiveTest.php
+
+      - name: Run the probe
+        if: ${{ inputs.probe }}
+        run: php ci/redshift/probe.php
 
       - name: Delete the workgroup
         if: always()
