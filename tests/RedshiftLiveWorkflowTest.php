@@ -1,0 +1,135 @@
+<?php
+
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * The live Redshift workflow (.github/workflows/redshift.yml) and the
+ * templates and script it runs (ci/redshift/): it never runs for a pull
+ * request, it always deletes what it made, and nothing in the repository
+ * or its log says whose AWS account it runs in.
+ */
+final class RedshiftLiveWorkflowTest extends TestCase
+{
+    private static function root(): string
+    {
+        return dirname(__DIR__);
+    }
+
+    /** @return array<string, mixed> */
+    private static function workflow(): array
+    {
+        return Yaml::parseFile(self::root() . '/.github/workflows/redshift.yml');
+    }
+
+    /** @return array<string, mixed> */
+    private static function template(string $name): array
+    {
+        return Yaml::parseFile(self::root() . '/ci/redshift/' . $name, Yaml::PARSE_CUSTOM_TAGS);
+    }
+
+    /** @return array<string, string> file => contents, for every file the workflow brings in */
+    public static function files(): array
+    {
+        $files = [];
+
+        foreach (array_merge([self::root() . '/.github/workflows/redshift.yml'], glob(self::root() . '/ci/redshift/*')) as $path) {
+            $files[basename($path)] = [$path];
+        }
+
+        return $files;
+    }
+
+    public function testItRunsByHandOrOnTheScheduleOnly(): void
+    {
+        // The YAML key "on" reads as true.
+        $on = self::workflow()[true] ?? self::workflow()['on'] ?? [];
+
+        $this->assertSame(['workflow_dispatch', 'schedule'], array_keys($on));
+    }
+
+    public function testTheScheduleRunsOnlyWhenTurnedOnAndOnlyInTheProjectsRepository(): void
+    {
+        $if = (string) self::workflow()['jobs']['live']['if'];
+
+        $this->assertStringContainsString("github.repository == 'Open-Web-Analytics/Open-Web-Analytics'", $if);
+        $this->assertStringContainsString("vars.OWA_CI_REDSHIFT_NIGHTLY == 'true'", $if);
+    }
+
+    public function testOnlyTheWorkflowsEnvironmentMayAssumeTheRole(): void
+    {
+        $job       = self::workflow()['jobs']['live'];
+        $bootstrap = self::template('bootstrap.yml');
+        $trust     = $bootstrap['Resources']['Role']['Properties']['AssumeRolePolicyDocument']['Statement'][0];
+        $sub       = $trust['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'];
+
+        $this->assertSame($bootstrap['Parameters']['Environment']['Default'], $job['environment']);
+        $this->assertSame('repo:${Repository}:environment:${Environment}', $sub->getValue());
+        $this->assertSame('sts.amazonaws.com', $trust['Condition']['StringEquals']['token.actions.githubusercontent.com:aud']);
+    }
+
+    public function testTheAccountIdIsMaskedAndTheRoleIsASecret(): void
+    {
+        $login = array_values(array_filter(self::workflow()['jobs']['live']['steps'],
+            fn ($step) => str_starts_with((string) ($step['uses'] ?? ''), 'aws-actions/configure-aws-credentials@')));
+
+        $this->assertCount(1, $login);
+        $this->assertTrue($login[0]['with']['mask-aws-account-id']);
+        $this->assertSame('${{ secrets.OWA_CI_REDSHIFT_ROLE }}', $login[0]['with']['role-to-assume']);
+    }
+
+    public function testWhatTheRunMadeIsDeletedWhetherItPassedOrNot(): void
+    {
+        $steps = self::workflow()['jobs']['live']['steps'];
+        $names = array_column($steps, 'name');
+        $down  = array_search('Delete the workgroup', $names, true);
+
+        $this->assertNotFalse($down);
+        $this->assertSame('always()', $steps[$down]['if']);
+        $this->assertSame('bash ci/redshift/run.sh down', $steps[$down]['run']);
+        $this->assertLessThan(array_search('Create the workgroup', $names, true),
+            array_search('Delete what an earlier run left behind', $names, true));
+    }
+
+    public function testTheBucketsNameIsLeftToCloudFormation(): void
+    {
+        $bucket = self::template('stack.yml')['Resources']['Bucket']['Properties'];
+
+        $this->assertArrayNotHasKey('BucketName', $bucket, 'a guessable bucket name can be traced to its account');
+        $this->assertTrue($bucket['PublicAccessBlockConfiguration']['RestrictPublicBuckets']);
+    }
+
+    public function testTheWorkgroupStaysAtItsBaseCapacity(): void
+    {
+        $workgroup = self::template('stack.yml')['Resources']['Workgroup']['Properties'];
+
+        $this->assertSame($workgroup['BaseCapacity']->getValue(), $workgroup['MaxCapacity']->getValue());
+        $this->assertFalse($workgroup['PubliclyAccessible']);
+    }
+
+    /** Every value the script reads from the stack is masked before anything uses it. */
+    public function testEveryStackOutputIsMaskedBeforeUse(): void
+    {
+        $script = (string) file_get_contents(self::root() . '/ci/redshift/run.sh');
+
+        preg_match_all('/^\s*(\w+)=\$\(output /m', $script, $read);
+
+        $this->assertNotEmpty($read[1]);
+
+        foreach ($read[1] as $variable) {
+            $this->assertMatchesRegularExpression(sprintf('/mask "\$%1$s"|for value in [^;]*"\$%1$s"/', $variable), $script,
+                "\$$variable is masked");
+        }
+
+        $this->assertStringNotContainsString('set -x', $script);
+    }
+
+    /** @dataProvider files */
+    public function testNoAccountIdOrArnIsWrittenDown(string $path): void
+    {
+        $text = (string) file_get_contents($path);
+
+        $this->assertDoesNotMatchRegularExpression('/(?<![\d.])\d{12}(?![\d.])/', $text, 'an account id');
+        $this->assertDoesNotMatchRegularExpression('/arn:aws:[a-z0-9-]+:[a-z0-9-]*:\d/', $text, 'an ARN with an account in it');
+    }
+}

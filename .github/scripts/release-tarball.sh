@@ -50,6 +50,7 @@ EXCLUDES=(
     --exclude='./.github'
     --exclude='./.git'
     --exclude='./tests'
+    --exclude='./ci'
     --exclude='./phpunit.xml'
     --exclude='./phpstan.neon'
     --exclude='./.php-cs-fixer.dist.php'

@@ -1,0 +1,104 @@
+name: Redshift (live)
+
+# OWA's Redshift store against a real Redshift Serverless workgroup:
+# tests/RedshiftLiveTest.php. Never on a pull request -- each run costs a
+# few cents of Redshift compute. By hand, and nightly once the repository
+# variable OWA_CI_REDSHIFT_NIGHTLY is 'true'.
+#
+# Each run creates its own workgroup, bucket and COPY role from
+# ci/redshift/stack.yml, and deletes them when it ends, failed or not. The
+# AWS role it assumes comes from ci/redshift/bootstrap.yml, deployed once:
+#
+#   secret   OWA_CI_REDSHIFT_ROLE    the bootstrap stack's RoleArn
+#   variable OWA_CI_REDSHIFT_REGION  the region to run in
+#   variable OWA_CI_REDSHIFT_NIGHTLY 'true' to run on the schedule
+#
+# Nothing it prints names the account: the account id is masked as the
+# role is assumed, and every name and ARN the stack gives back is masked
+# before it is used.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 7 * * *'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: redshift-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Redshift store, live
+    if: >-
+      github.repository == 'Open-Web-Analytics/Open-Web-Analytics'
+      && (github.event_name == 'workflow_dispatch' || vars.OWA_CI_REDSHIFT_NIGHTLY == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: redshift
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      OWA_E2E_DB_HOST: 127.0.0.1
+      OWA_E2E_DB_PORT: '3306'
+      OWA_E2E_DB_USER: root
+      OWA_E2E_DB_PASSWORD: ''
+      OWA_E2E_DB_NAME: owa_redshift_live
+      OWA_E2E_DB_TYPE: mysql
+      STACK: owa-ci-redshift-run-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, json, mysqli, pdo_mysql, gd
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
+
+      - name: Provision a scratch install
+        run: php tests/e2e/selfhost_harness.php up
+
+      - name: Assume the CI role
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.OWA_CI_REDSHIFT_ROLE }}
+          aws-region: ${{ vars.OWA_CI_REDSHIFT_REGION }}
+          mask-aws-account-id: true
+          role-session-name: owa-ci-redshift
+
+      - name: Delete what an earlier run left behind
+        run: bash ci/redshift/run.sh sweep
+
+      - name: Create the workgroup
+        run: bash ci/redshift/run.sh up
+
+      - name: Run the live test
+        env:
+          OWA_TEST_REDSHIFT_REQUIRED: '1'
+        run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/RedshiftLiveTest.php
+
+      - name: Delete the workgroup
+        if: always()
+        run: bash ci/redshift/run.sh down
+
+      - name: Tear down the scratch install
+        if: always()
+        run: php tests/e2e/selfhost_harness.php down
