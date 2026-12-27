@@ -128,9 +128,12 @@ final class OwaLibTest extends TestCase
         } finally {
             umask($umask);
             @unlink($root . '/file');
-            @rmdir($root . '/a/b');
-            @rmdir($root . '/a');
-            @rmdir($root);
+
+            // makeSharedDir() puts an index.php in each directory it makes.
+            foreach ([$root . '/a/b', $root . '/a', $root] as $dir) {
+                @unlink($dir . '/index.php');
+                @rmdir($dir);
+            }
         }
     }
 }
