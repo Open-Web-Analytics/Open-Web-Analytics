@@ -16,6 +16,42 @@ Parameters:
     Description: The workgroup's base and maximum capacity, in RPUs. 4 is the least Redshift Serverless offers.
 
 Resources:
+  # The workgroup's own network, deleted with the stack: the account need
+  # not have a default VPC. Redshift Serverless wants subnets in three
+  # availability zones. Nothing reaches it from outside -- no internet
+  # gateway, no inbound rule; statements arrive through the Data API.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.81.0.0/16
+
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.81.0.0/24
+      AvailabilityZone: !Select [ 0, !GetAZs '' ]
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.81.1.0/24
+      AvailabilityZone: !Select [ 1, !GetAZs '' ]
+
+  SubnetC:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.81.2.0/24
+      AvailabilityZone: !Select [ 2, !GetAZs '' ]
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The CI workgroup's; no inbound rule.
+      VpcId: !Ref Vpc
+
   Bucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Delete
@@ -78,6 +114,8 @@ Resources:
       BaseCapacity: !Ref Capacity
       MaxCapacity: !Ref Capacity
       PubliclyAccessible: false
+      SubnetIds: [ !Ref SubnetA, !Ref SubnetB, !Ref SubnetC ]
+      SecurityGroupIds: [ !Ref SecurityGroup ]
 
 Outputs:
   Workgroup:

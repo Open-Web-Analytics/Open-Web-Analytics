@@ -9,9 +9,14 @@ Description: >-
   assume it, and only for the stacks, buckets, roles and secrets named
   owa-ci-redshift-*, which the workflow creates and deletes in each run.
 
+  An account holds one GitHub OIDC provider. When it has one already, pass
+  it in, or the deploy fails its ResourceExistenceCheck:
+
+  P=$(aws iam list-open-id-connect-providers --query \
+    "OpenIDConnectProviderList[?ends_with(Arn, 'token.actions.githubusercontent.com')].Arn" --output text)
   aws cloudformation deploy --stack-name owa-ci-redshift-bootstrap \
     --template-file ci/redshift/bootstrap.yml --capabilities CAPABILITY_IAM \
-    [--parameter-overrides ExistingProviderArn=<arn>]
+    ${P:+--parameter-overrides ExistingProviderArn=$P}
 
 Parameters:
   Repository:
@@ -25,7 +30,7 @@ Parameters:
   ExistingProviderArn:
     Type: String
     Default: ''
-    Description: The account's GitHub OIDC provider, when it has one already. Blank creates it.
+    Description: The account's GitHub OIDC provider, when it has one already; an account can hold only one. Blank creates it.
 
 Conditions:
   CreateProvider: !Equals [ !Ref ExistingProviderArn, '' ]
@@ -118,6 +123,28 @@ Resources:
                   - ec2:ModifyNetworkInterfaceAttribute
                   - ec2:CreateTags
                 Resource: '*'
+              # The run's network (stack.yml: Vpc, Subnet*, SecurityGroup). A
+              # delete only of what a run's stack made: CloudFormation tags
+              # each with its stack's name.
+              - Effect: Allow
+                Action:
+                  - ec2:CreateVpc
+                  - ec2:CreateSubnet
+                  - ec2:CreateSecurityGroup
+                  - ec2:ModifyVpcAttribute
+                  - ec2:DescribeVpcAttribute
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:RevokeSecurityGroupEgress
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ec2:DeleteVpc
+                  - ec2:DeleteSubnet
+                  - ec2:DeleteSecurityGroup
+                Resource: '*'
+                Condition:
+                  StringLike:
+                    aws:ResourceTag/aws:cloudformation:stack-name: owa-ci-redshift-run-*
               - Effect: Allow
                 Action: iam:CreateServiceLinkedRole
                 Resource: '*'
