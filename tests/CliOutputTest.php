@@ -36,10 +36,10 @@ final class CliOutputTest extends CliControllerTestCase
     /** A value the argument does not take is named, with what it takes, and nothing is done. */
     public function testAValueAnArgumentDoesNotTakeSaysWhatItTakesAndExits2(): void
     {
-        $r = $this->cli('cmd=partition-rotate', 'months-ahead=abc');
+        $r = $this->cli('cmd=storage-events-rotate', 'months-ahead=abc');
 
         $this->assertSame(2, $r['code'], $r['out']);
-        $this->assertStringContainsString('cmd=partition-rotate: months-ahead=abc: Must be a whole number of at least 1. Nothing was done.', $r['out']);
+        $this->assertStringContainsString('cmd=storage-events-rotate: months-ahead=abc: Must be a whole number of at least 1. Nothing was done.', $r['out']);
     }
 
     public function testAddSiteWithoutANameSaysWhyAndExits2(): void
@@ -59,6 +59,31 @@ final class CliOutputTest extends CliControllerTestCase
         $this->assertSame(2, $r['code'], $r['out']);
         $this->assertStringContainsString('cmd=install is now cmd=core-install.', $r['out']);
         $this->assertStringNotContainsString('Schema:', $r['out']);
+    }
+
+    /**
+     * An earlier name of a renamed command runs it, as a crontab written for
+     * it expects, and the log says the new name.
+     */
+    public function testAnEarlierNameRunsTheCommandAndSaysItsNewName(): void
+    {
+        $r = $this->cli('cmd=partition-status');
+
+        $this->assertSame(0, $r['code'], $r['out']);
+        $this->assertStringContainsString('cmd=partition-status is now cmd=storage-events-status; the old name still works.', $r['out']);
+        $this->assertStringContainsString('owa_event_raw', $r['out'], 'it ran');
+    }
+
+    /** The scheduler and the queue find a command by an earlier name too. */
+    public function testAnEarlierNameIsFoundWhereverItIsGiven(): void
+    {
+        foreach (\OWA\Core\Controller\Cli::ALIASES as $old => $new) {
+            $this->assertNotEmpty(\OWA\Core\CoreAPI::getCliCommandClass($new), "$new is a command");
+            $this->assertSame(\OWA\Core\CoreAPI::getCliCommandClass($new), \OWA\Core\CoreAPI::getCliCommandClass($old), "$old runs $new");
+            $this->assertArrayNotHasKey($old, \OWA\Core\Controller\Cli::RENAMED, "$old is not refused");
+        }
+
+        $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueueable('cube-rebuild'), 'a queued row naming the old command still runs');
     }
 
     /** A password on the command line is refused, naming the two ways to give one, before anything is done. */

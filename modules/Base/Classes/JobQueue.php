@@ -148,7 +148,7 @@ class JobQueue {
      * `const QUEUEABLE = true;`. The web side writes the queue's table, and
      * the drain runs what a row names as the cron user, so only the commands
      * that opt in are run from it: OWA's own are publish-trackers,
-     * cube-rebuild, core-update and core-install, and a module can opt its
+     * storage-reporting-build, core-update and core-install, and a module can opt its
      * own in the same way.
      *
      * @param  string $command

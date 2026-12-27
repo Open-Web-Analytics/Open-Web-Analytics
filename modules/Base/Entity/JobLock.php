@@ -11,7 +11,7 @@ namespace OWA\Module\Base\Entity;
  * works on one driver only.
  *
  * Per job rather than one global scheduler lock, so a long queue drain cannot
- * starve partition-rotate while still guaranteeing no drain overlaps another.
+ * starve storage-events-rotate while still guaranteeing no drain overlaps another.
  *
  * NOTHING PRUNES THIS TABLE, because nothing accumulates: job_name is the
  * primary key, so there is at most one row per job and the table is bounded by

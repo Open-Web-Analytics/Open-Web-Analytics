@@ -19,7 +19,7 @@ use OWA\Module\Base\Entity\CustomDimension;
  * rather than on every read.
  *
  * NO BACKFILL, BY DEFAULT. A new column is NULL for rows that already exist and
- * the next build fills it going forward. Backfilling is cmd=cube-rebuild over
+ * the next build fills it going forward. Backfilling is cmd=storage-reporting-build over
  * whatever range is wanted, and it is the operator's decision rather than a
  * side effect of registering. v2 keeps `params` on every raw row, so a
  * registration made today can be backfilled across the whole of retained

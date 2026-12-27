@@ -9,8 +9,8 @@ namespace OWA\Module\Base\Controller;
  * of the ceiling is spent, whether anything has collected in the catch-all,
  * and how long the lead lasts before a rotate is due.
  *
- *   php cli.php cmd=partition-status
- *   php cli.php cmd=partition-status table=owa_event_raw
+ *   php cli.php cmd=storage-events-status
+ *   php cli.php cmd=storage-events-status table=owa_event_raw
  *
  * Nothing here writes, so it is safe to run on a busy installation. It reads
  * metadata for the layout, and touches table data only to count the catch-all --
@@ -131,7 +131,7 @@ class PartitionStatusCli extends PartitionsCli {
             $layout['granularity']
                 ? $layout['granularity'] . ' -- what new periods will be cut at'
                 : 'not recognised; new periods will be cut monthly. '
-                . 'cmd=partition-reorganize sets it deliberately.'
+                . 'cmd=storage-events-reorganize sets it deliberately.'
         );
 
         $lines = array_merge( $lines, $this->describeTiers( $table, $layout ) );
@@ -174,7 +174,7 @@ class PartitionStatusCli extends PartitionsCli {
         /*
          * A CUBE'S DAILY FRONT IS NOT COMPACTION. It is the front of its lead,
          * cut fine so a rebuild rewrites a day instead of a month, and
-         * cmd=partition-rotate puts it there on purpose -- so the line below
+         * cmd=storage-events-rotate puts it there on purpose -- so the line below
          * would tell an operator that the normal, intended shape of the table
          * was something the ceiling had forced. Set aside before counting, and
          * named for what it is.
@@ -186,7 +186,7 @@ class PartitionStatusCli extends PartitionsCli {
 
             $lines[] =
                 '                The daily part is the front of its lead, kept fine so a '
-              . 'rebuild rewrites a day rather than a month; cmd=partition-rotate maintains it.';
+              . 'rebuild rewrites a day rather than a month; cmd=storage-events-rotate maintains it.';
         }
 
         if ( count( $tiers ) > 1 ) {
@@ -222,7 +222,7 @@ class PartitionStatusCli extends PartitionsCli {
             // not fall back anywhere -- MySQL rejects the row.
             return [
                 '  catch-all     NONE -- rows dated past the last boundary will be REJECTED, not '
-              . 'stored. Run cmd=partition-rotate to restore it.'
+              . 'stored. Run cmd=storage-events-rotate to restore it.'
             ];
         }
 
@@ -251,7 +251,7 @@ class PartitionStatusCli extends PartitionsCli {
             ),
             '                Those rows are queryable and are not at risk. They are outside the '
           . 'dated partitions, so reports covering them cannot prune and retention cannot drop '
-          . 'them. The next cmd=partition-rotate moves them into dated partitions.',
+          . 'them. The next cmd=storage-events-rotate moves them into dated partitions.',
         ];
     }
 
@@ -364,7 +364,7 @@ class PartitionStatusCli extends PartitionsCli {
 
             $lines[] = sprintf(
                 'ACTION: %s %s out of lead and %s logging into the catch-all. Run '
-              . 'cmd=partition-rotate.',
+              . 'cmd=storage-events-rotate.',
                 implode( ', ', $overdue ),
                 count( $overdue ) === 1 ? 'has run' : 'have run',
                 count( $overdue ) === 1 ? 'is' : 'are'
@@ -377,7 +377,7 @@ class PartitionStatusCli extends PartitionsCli {
 
             $lines[] = sprintf(
                 'The shortest lead runs out on %s, %d day%s from now -- that is the deadline for '
-              . 'the next cmd=partition-rotate. The scheduler\'s rotate-partitions job runs it daily.',
+              . 'the next cmd=storage-events-rotate. The scheduler\'s rotate-partitions job runs it daily.',
                 $this->readable( date( 'Ymd', strtotime( '+' . $soonest . ' days' ) ) ),
                 $soonest,
                 $soonest === 1 ? '' : 's'

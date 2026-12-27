@@ -938,13 +938,13 @@ final class PartitionOperationsTest extends TestCase
 
     /** Build a table with $months of monthly history plus the standard lead. */
     // -----------------------------------------------------------------------
-    // Describing a layout -- what partition-status reads
+    // Describing a layout -- what storage-events-status reads
     // -----------------------------------------------------------------------
 
     /**
      * A period is named in the vocabulary the commands use.
      *
-     * partition-status has to describe a tiered table, where the tail holds
+     * storage-events-status has to describe a tiered table, where the tail holds
      * years per partition and the head holds fractions of a month. Naming a
      * sub-month period after the granularity that cuts it there keeps the report
      * in the same words as the reorganize command's argument.
@@ -1319,7 +1319,7 @@ final class PartitionOperationsTest extends TestCase
     }
 
     /**
-     * partition-rotate's compaction plans with partition_detail_months: a
+     * storage-events-rotate's compaction plans with partition_detail_months: a
      * dry run at 12 months leaves fewer partitions than at 72, and 0 plans as
      * the default window does.
      *
@@ -1617,7 +1617,7 @@ final class PartitionOperationsTest extends TestCase
      *
      * Those are ordinary one-day partitions, so every filter in
      * repartitionTable() admits them: without this, changing granularity merges
-     * them away and rewrites live rows, and the next partition-rotate rewrites
+     * them away and rewrites live rows, and the next storage-events-rotate rewrites
      * them again putting them back.
      */
     public function testASkipRangeKeepsItsPartitionsAtTheirOwnGranularity()
@@ -1763,8 +1763,8 @@ final class PartitionOperationsTest extends TestCase
      *
      * The failure this guards against is a table created in one shape and kept
      * in another: it happened twice, once in createTable() and once in
-     * partition-reorganize, because each had its own idea of what a fact table
-     * looks like. If these two ever disagree, the first partition-rotate after
+     * storage-events-reorganize, because each had its own idea of what a fact table
+     * looks like. If these two ever disagree, the first storage-events-rotate after
      * a fresh install starts rewriting partitions that were correct.
      */
     public function testCreationAndMaintenanceAgreeOnTheLeadsShape()
@@ -1800,9 +1800,9 @@ final class PartitionOperationsTest extends TestCase
      * Only half the lead's shape is declared: how much of it is daily, which is
      * the entity's and fixed. The granularity of the rest is the operator's and
      * is recorded nowhere but the shape of the table -- inferPartitionGranularity()
-     * reads it back off the last span. So after partition-reorganize the daily
+     * reads it back off the last span. So after storage-events-reorganize the daily
      * front is still daily, the table now reads as the new granularity, and
-     * partition-rotate has nothing to correct.
+     * storage-events-rotate has nothing to correct.
      */
     public function testAChangeOfGranularityIsPickedUpFromTheTableItself()
     {
@@ -1824,7 +1824,7 @@ final class PartitionOperationsTest extends TestCase
             if ((strtotime($span['less_than']) - strtotime($span['start'])) / 86400 <= 1) { $before++; }
         }
 
-        // What cmd=partition-reorganize does for a table with a daily front.
+        // What cmd=storage-events-reorganize does for a table with a daily front.
         $skip = [
             'start'     => date('Ym01'),
             'less_than' => date('Ym01', strtotime('first day of +' . \OWA\Core\Db::CUBE_DAILY_MONTHS . ' month')),
@@ -2060,7 +2060,7 @@ final class PartitionOperationsTest extends TestCase
         ));
     }
 
-    /** What partition-rotate does: extend the lead, then converge the tail. */
+    /** What storage-events-rotate does: extend the lead, then converge the tail. */
     private function runRotate($table, $limit = 200)
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();

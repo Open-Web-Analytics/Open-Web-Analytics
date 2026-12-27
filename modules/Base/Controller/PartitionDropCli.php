@@ -13,19 +13,19 @@ namespace OWA\Module\Base\Controller;
  * is therefore usually earlier than the one requested, and the command reports
  * it: the date before which data no longer exists.
  *
- *   cmd=partition-drop older-than=20260101    a date
- *   cmd=partition-drop older-than=12months    a period back from today
- *   cmd=partition-drop older-than=18m --dry-run
- *   cmd=partition-drop older-than=2years only=raw         event data only
- *   cmd=partition-drop older-than=12months only=cubes     every reporting cube only
- *   cmd=partition-drop older-than=12months property=<id>  one Property's cube
+ *   cmd=storage-events-prune older-than=20260101    a date
+ *   cmd=storage-events-prune older-than=12months    a period back from today
+ *   cmd=storage-events-prune older-than=18m --dry-run
+ *   cmd=storage-events-prune older-than=2years only=raw         event data only
+ *   cmd=storage-events-prune older-than=12months only=cubes     every reporting cube only
+ *   cmd=storage-events-prune older-than=12months property=<id>  one Property's cube
  *
  * A cube kept outside this database, such as in Redshift, has the days before
  * the cutoff deleted (PartitionsCli::pruneOtherStoresBefore()), unless table=
  * or only=raw narrows the run.
  *
  * THE MANUAL PRUNE, not bound by the retention settings (Classes\Retention),
- * which govern the scheduled partition-rotate. Raw and cubes are independent:
+ * which govern the scheduled storage-events-rotate. Raw and cubes are independent:
  * a cube keeps months dropped from raw, and a rebuild leaves those months as
  * built rather than emptying them (CubeRebuildCli). Months dropped from a cube
  * are rebuilt from raw when its window is lengthened, as far back as raw holds.
@@ -139,7 +139,7 @@ class PartitionDropCli extends PartitionsCli {
             $touched += $this->pruneOtherStoresBefore( $property_id, (int) $cutoff, $dry_run );
         }
 
-        // Skipping everything is not success -- see partition-rotate.
+        // Skipping everything is not success -- see storage-events-rotate.
         if ( ! $touched && ! $unread ) {
 
             $this->refuse( 'Nothing to drop: no fact table is partitioned.' );

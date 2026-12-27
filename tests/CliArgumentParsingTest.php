@@ -29,8 +29,8 @@ final class CliArgumentParsingTest extends TestCase
     public function testSwitchesAreTrue()
     {
         $this->assertSame(
-            ['cmd' => 'partition-rotate', 'dry-run' => true],
-            $this->parse(['cmd=partition-rotate', '--dry-run'])
+            ['cmd' => 'storage-events-rotate', 'dry-run' => true],
+            $this->parse(['cmd=storage-events-rotate', '--dry-run'])
         );
 
         $this->assertSame(
@@ -43,13 +43,13 @@ final class CliArgumentParsingTest extends TestCase
     public function testValuesInBothSpellings()
     {
         $this->assertSame(
-            ['cmd' => 'partition-rotate', 'raw-months' => '24'],
-            $this->parse(['cmd=partition-rotate', 'raw-months=24'])
+            ['cmd' => 'storage-events-rotate', 'raw-months' => '24'],
+            $this->parse(['cmd=storage-events-rotate', 'raw-months=24'])
         );
 
         $this->assertSame(
-            ['cmd' => 'partition-rotate', 'raw-months' => '24'],
-            $this->parse(['cmd=partition-rotate', '--raw-months=24'])
+            ['cmd' => 'storage-events-rotate', 'raw-months' => '24'],
+            $this->parse(['cmd=storage-events-rotate', '--raw-months=24'])
         );
     }
 

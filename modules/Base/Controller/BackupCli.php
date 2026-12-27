@@ -11,7 +11,7 @@ use OWA\Module\Base\Classes\Backup;
  *   php cli.php cmd=backup scope=all            both, and every table no entity owns
  *   ... dir=/var/backups/owa                    in place of OWA_BACKUP_DIR
  *
- * The cubes are never dumped: cmd=cube-rebuild makes them from owa_event_raw.
+ * The cubes are never dumped: cmd=storage-reporting-build makes them from owa_event_raw.
  * Nor are the 1.x tracking tables, which cmd=v1-drop removes. The summary
  * lists both, and the tables no entity owns. The directory must be outside
  * OWA's directory (Backup::dirProblem()). OWA never applies the file; its
@@ -29,7 +29,7 @@ class BackupCli extends \OWA\Core\Controller\Cli {
     public static function usage() {
 
         return [
-            'description' => 'Writes OWA\'s tables to a gzipped SQL file, mode 0600, for restoring outside OWA. The cubes are never included (cmd=cube-rebuild rebuilds them), nor are the 1.x tracking tables (cmd=v1-drop removes them); the summary lists both, and the tables no entity owns. Refused before the 1.x migration has run.',
+            'description' => 'Writes OWA\'s tables to a gzipped SQL file, mode 0600, for restoring outside OWA. The cubes are never included (cmd=storage-reporting-build rebuilds them), nor are the 1.x tracking tables (cmd=v1-drop removes them); the summary lists both, and the tables no entity owns. Refused before the 1.x migration has run.',
             'arguments'   => [
                 'scope' => [
                     'type'        => 'select',
@@ -147,7 +147,7 @@ class BackupCli extends \OWA\Core\Controller\Cli {
 
         if ( $skipped[ Backup::CUBE ] ) {
 
-            $lines[] = sprintf( \OWA\Core\CoreAPI::t( 'Not included, the cubes, which cmd=cube-rebuild rebuilds from events: %s' ),
+            $lines[] = sprintf( \OWA\Core\CoreAPI::t( 'Not included, the cubes, which cmd=storage-reporting-build rebuilds from events: %s' ),
                 implode( ', ', $skipped[ Backup::CUBE ] ) );
         }
 

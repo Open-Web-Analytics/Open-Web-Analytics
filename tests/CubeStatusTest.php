@@ -398,6 +398,6 @@ final class CubeStatusTest extends TestCase
 
         $this->assertStringContainsString('differs from raw', $html);
         $this->assertStringContainsString('No data', $html, 'an empty day has nothing to settle');
-        $this->assertStringContainsString('cmd=cube-rebuild property=1', $html);
+        $this->assertStringContainsString('cmd=storage-reporting-build property=1', $html);
     }
 }

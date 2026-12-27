@@ -8,7 +8,7 @@ namespace OWA\Module\Base\Classes\Cube;
  * THE BUILD STAYS IN THE DATABASE OWA RUNS ON. Each batch of days (Batches)
  * is built there once, whichever stores the Property is kept in, into a build
  * output (BuildOutput). Each store then loads it in its own job
- * (cmd=cube-load), the way it does that natively: load() takes the output
+ * (cmd=storage-reporting-load), the way it does that natively: load() takes the output
  * and makes it those days' contents. MysqlStore exchanges partitions; a
  * column store loads the files and replaces the range.
  *
@@ -183,11 +183,11 @@ interface Store {
 
     /**
      * Delete every row before $day: the cube's retention window, applied by
-     * the daily partition-rotate and by partition-drop.
+     * the daily storage-events-rotate and by storage-events-prune.
      *
      * A store that deletes by whole partitions deletes those wholly before
      * $day, and splits one that holds days on both sides of it first, so
-     * that no day before it is left. MysqlStore's is split by partition-rotate,
+     * that no day before it is left. MysqlStore's is split by storage-events-rotate,
      * with the rest of its partition upkeep.
      *
      * @param int $day yyyymmdd, the first day kept

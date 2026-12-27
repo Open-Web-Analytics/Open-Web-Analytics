@@ -4,7 +4,7 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
 
-/** A database that records what partition-reorganize asked of it. */
+/** A database that records what storage-events-reorganize asked of it. */
 class ReorganizeRecordingDb
 {
     public array $spans = [];
@@ -75,9 +75,9 @@ class ReorganizeAsCube extends \OWA\Module\Base\Controller\PartitionReorganizeCl
 }
 
 /**
- * What cmd=partition-reorganize does to the reporting cube.
+ * What cmd=storage-events-reorganize does to the reporting cube.
  *
- * The cube's lead is part daily and cmd=partition-rotate owns that part. Those
+ * The cube's lead is part daily and cmd=storage-events-rotate owns that part. Those
  * are ordinary one-day partitions, so left to itself this command merges them
  * away -- rewriting live rows, which the next rotate rewrites again putting
  * them back.

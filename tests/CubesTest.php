@@ -149,8 +149,8 @@ final class CubesTest extends TestCase
     /**
      * The partition commands recognise a cube BY NAME.
      *
-     * This is what makes cmd=partition-rotate keep the daily front on it and
-     * cmd=partition-reorganize leave that front alone. Both ask entityFor(),
+     * This is what makes cmd=storage-events-rotate keep the daily front on it and
+     * cmd=storage-events-reorganize leave that front alone. Both ask entityFor(),
      * and the cubes are not in the entity registry -- so if the name does not
      * resolve, every cube silently becomes an ordinary fact table and the next
      * rotate merges two months of daily partitions away.

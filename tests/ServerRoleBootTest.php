@@ -115,10 +115,10 @@ final class ServerRoleBootTest extends TestCase
 
     public function testACommandNotMarkedForTheRoleIsRefused(): void
     {
-        $r = $this->cli(['OWA_SERVER_ROLE' => 'api'], 'cmd=partition-status');
+        $r = $this->cli(['OWA_SERVER_ROLE' => 'api'], 'cmd=storage-events-status');
 
         $this->assertSame(1, $r['code']);
-        $this->assertStringContainsString('cmd=partition-status does not run on this server: its role is api',
+        $this->assertStringContainsString('cmd=storage-events-status does not run on this server: its role is api',
             $r['stderr']);
     }
 

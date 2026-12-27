@@ -209,7 +209,7 @@ class Update extends \OWA\Core\Base {
      * (Module::registerUpdateFollowUp()).
      *
      * For example, an update after which cube rows built before it are
-     * stale: [ 'cube-rebuild' => 'Previous Page Path is empty on events
+     * stale: [ 'storage-reporting-build' => 'Previous Page Path is empty on events
      * other than page views' ].
      *
      * Declared as a default, as $manual_install is.

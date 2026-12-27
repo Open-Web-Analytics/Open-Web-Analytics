@@ -15,7 +15,7 @@ namespace OWA\Module\Base\Update;
  *
  * NOTHING IS LOST. Every row of owa_event was derived from owa_event_raw by a
  * build, and this does not touch raw. The per-Property cubes are created by
- * cmd=cube-rebuild on a Property's first data, and the same build refills them.
+ * cmd=storage-reporting-build on a Property's first data, and the same build refills them.
  * So this drops a derived table, not a record of anything observed -- which is
  * also why it can drop it rather than migrate it: rebuilding is cheaper than a
  * copy, and it re-applies the current classifier while it is at it.
@@ -50,7 +50,7 @@ class Update041 extends \OWA\Core\Update {
         }
 
         $this->e->notice( sprintf(
-            '%s dropped. Each Property gets its own cube, created by cmd=cube-rebuild '
+            '%s dropped. Each Property gets its own cube, created by cmd=storage-reporting-build '
           . 'on its first data.', $table ) );
 
         return true;
@@ -62,7 +62,7 @@ class Update041 extends \OWA\Core\Update {
      * The exact inverse: empty and partitioned in the shape Update035 created
      * it in, because that is what a rollback lands on. It comes back with no
      * rows for the same reason this could drop it -- everything in it was
-     * derived, and cmd=cube-rebuild is what fills it.
+     * derived, and cmd=storage-reporting-build is what fills it.
      *
      * The per-Property cubes are deliberately NOT dropped here. They are not
      * this update's to remove: nothing created them but a build, one can exist

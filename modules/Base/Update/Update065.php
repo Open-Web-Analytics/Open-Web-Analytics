@@ -17,7 +17,7 @@ namespace OWA\Module\Base\Update;
  * an installation that already has cubes rebuilds them to read one vocabulary
  * across its history:
  *
- *   php cli.php cmd=cube-rebuild from=<first day> to=<today>
+ *   php cli.php cmd=storage-reporting-build from=<first day> to=<today>
  *
  * An installation upgrading from 1.x has no cubes yet; its first build is the
  * whole of its history.

@@ -229,7 +229,7 @@ final class BackupTest extends CliControllerTestCase
         [$cli, $out] = $this->commandOutput(['scope' => 'all', 'dir' => $this->dir]);
 
         $this->assertSame('ok', $cli->getCliOutcome()['outcome'], $cli->getCliOutcome()['message']);
-        $this->assertStringContainsString("Not included, the cubes, which cmd=cube-rebuild rebuilds from events: {$p}event_7, {$p}event_7_rebuild, {$p}event_8", $out);
+        $this->assertStringContainsString("Not included, the cubes, which cmd=storage-reporting-build rebuilds from events: {$p}event_7, {$p}event_7_rebuild, {$p}event_8", $out);
         $this->assertStringContainsString("Not included, the 1.x tracking tables, which cmd=v1-drop removes: {$p}request", $out);
         $this->assertStringContainsString("Included, owned by no entity: {$p}goal_event, {$p}gone, {$p}nokey", $out);
 

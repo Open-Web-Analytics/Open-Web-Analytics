@@ -12,12 +12,12 @@ namespace OWA\Module\Base\Controller;
  * be run against part of the range, which is how an installation ends up coarse
  * for old data and fine for recent:
  *
- *   cmd=partition-reorganize granularity=half-month
- *   cmd=partition-reorganize granularity=quarter-month from=20260801 to=20260901
- *   cmd=partition-reorganize granularity=monthly --dry-run
+ *   cmd=storage-events-reorganize granularity=half-month
+ *   cmd=storage-events-reorganize granularity=quarter-month from=20260801 to=20260901
+ *   cmd=storage-events-reorganize granularity=monthly --dry-run
  *
  * The reporting cube is partly exempt. The front of its lead is daily and
- * cmd=partition-rotate maintains it, so this leaves that part alone and changes
+ * cmd=storage-events-rotate maintains it, so this leaves that part alone and changes
  * the granularity of the rest; `daily` is refused for it outright. An explicit
  * from=/to= covering the front is still honoured.
  */
@@ -27,7 +27,7 @@ class PartitionReorganizeCli extends PartitionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Changes the partition granularity of the event tables, one month at a time. On a reporting cube the daily front is left to partition-rotate.',
+            'description' => 'Changes the partition granularity of the event tables, one month at a time. On a reporting cube the daily front is left to storage-events-rotate.',
             'arguments'   => [
                 'granularity' => [
                     'type'        => 'select',
@@ -95,9 +95,9 @@ class PartitionReorganizeCli extends PartitionsCli {
              *
              * Granularity is never stored: inferPartitionGranularity() reads
              * the LAST span. Take the cube wholly daily and the next
-             * partition-rotate infers `daily` and extends twelve months of lead
+             * storage-events-rotate infers `daily` and extends twelve months of lead
              * at daily -- some 365 partitions, with no warning. The front two
-             * months are daily already and partition-rotate owns them
+             * months are daily already and storage-events-rotate owns them
              * (Db::CUBE_DAILY_MONTHS); what this command sets is the
              * granularity of the rest.
              */
@@ -105,7 +105,7 @@ class PartitionReorganizeCli extends PartitionsCli {
 
                 $this->refuse( sprintf(
                     '%s: refusing daily. The front of its lead is daily already and '
-                  . 'cmd=partition-rotate maintains it; taking the whole table daily would make '
+                  . 'cmd=storage-events-rotate maintains it; taking the whole table daily would make '
                   . 'the next rotate extend a year of lead at daily. Choose quarter-month, '
                   . 'half-month or monthly for the rest of the lead.', $table ) );
 
@@ -133,7 +133,7 @@ class PartitionReorganizeCli extends PartitionsCli {
 
                 $this->write( sprintf(
                     '%s: leaving %s to %s daily -- that is the front of its lead, which '
-                  . 'cmd=partition-rotate maintains.', $table, $protect['start'], $protect['less_than'] ) );
+                  . 'cmd=storage-events-rotate maintains.', $table, $protect['start'], $protect['less_than'] ) );
             }
 
             // Plan first so the count can be judged before anything is rewritten.
@@ -214,7 +214,7 @@ class PartitionReorganizeCli extends PartitionsCli {
             }
         }
 
-        // Same reasoning as partition-rotate: having skipped everything is not
+        // Same reasoning as storage-events-rotate: having skipped everything is not
         // success, and a caller -- including the scheduler, since any command
         // can be scheduled -- must be able to tell the difference.
         if ( ! $touched ) {

@@ -12,7 +12,7 @@ namespace OWA\Module\Base\Classes;
  * that partition -- a first build of a new cube, or a reprocess over old
  * history. A row can go only once no rebuild can read one of its events.
  *
- * So it has a fixed rule rather than a retention setting. partition-rotate
+ * So it has a fixed rule rather than a retention setting. storage-events-rotate
  * calls this on every run that rotates raw; while raw keeps everything
  * (raw_retention_months unset) no visitor is without an event, and nothing is
  * deleted here.

@@ -4,13 +4,13 @@ namespace OWA\Module\Base\Controller;
 /**
  * Rebuild the reporting cubes from owa_event_raw, a batch of days at a time.
  *
- *   cmd=cube-rebuild                     yesterday and today
- *   cmd=cube-rebuild from=20260901       that date through to today
- *   cmd=cube-rebuild from=20260901 to=20260930
- *   cmd=cube-rebuild days=3              the last 3 days, today included
- *   cmd=cube-rebuild property=<id>       just that Property's cube
- *   cmd=cube-rebuild days=3 --dry-run    print the statements, run nothing
- *   cmd=cube-rebuild steps=1             per-step timings and counts
+ *   cmd=storage-reporting-build                     yesterday and today
+ *   cmd=storage-reporting-build from=20260901       that date through to today
+ *   cmd=storage-reporting-build from=20260901 to=20260930
+ *   cmd=storage-reporting-build days=3              the last 3 days, today included
+ *   cmd=storage-reporting-build property=<id>       just that Property's cube
+ *   cmd=storage-reporting-build days=3 --dry-run    print the statements, run nothing
+ *   cmd=storage-reporting-build steps=1             per-step timings and counts
  *
  * ONE CUBE PER PROPERTY. Raw is shared; owa_event_<property id> is not. With no
  * property= this covers every cube that exists plus every Property that has raw
@@ -51,9 +51,9 @@ namespace OWA\Module\Base\Controller;
  * installation that wants them states them in owa-config.php:
  *
  *   define( 'OWA_SCHEDULED_JOBS', array(
- *       'rebuild-cube-current' => array( 'command' => 'cube-rebuild',
+ *       'rebuild-cube-current' => array( 'command' => 'storage-reporting-build',
  *           'schedule' => '0,15,30,45 * * * *' ),
- *       'rebuild-cube-window'  => array( 'command' => 'cube-rebuild',
+ *       'rebuild-cube-window'  => array( 'command' => 'storage-reporting-build',
  *           'schedule' => '@hourly', 'params' => array( 'days' => 3 ) ),
  *   ) );
  *
@@ -117,7 +117,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 ],
                 '--queue-loads' => [
                     'type'        => 'flag',
-                    'description' => 'Queue each store\'s load (cmd=cube-load) instead of loading the stores before the command returns. The scheduled rebuild-cube job runs with it.',
+                    'description' => 'Queue each store\'s load (cmd=storage-reporting-load) instead of loading the stores before the command returns. The scheduled rebuild-cube job runs with it.',
                 ],
             ],
         ];
@@ -428,7 +428,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
             /*
              * EVERY STORE THE PROPERTY IS KEPT IN, the one its reports are
              * read from first. Each batch is built once, for all of them, and
-             * each store then loads it in a job of its own (cmd=cube-load).
+             * each store then loads it in a job of its own (cmd=storage-reporting-load).
              */
             $stores = \OWA\Module\Base\Classes\Cube\Cubes::writeStores( $property_id );
 
@@ -472,7 +472,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
-     * Load each store now, as cmd=cube-load would. A store already being
+     * Load each store now, as cmd=storage-reporting-load would. A store already being
      * loaded is left to that load; one that fails has its load queued, to be
      * retried as a job, and stops the run's outcome.
      *
@@ -528,7 +528,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
-     * Queue a load (cmd=cube-load) for each store with an output still to
+     * Queue a load (cmd=storage-reporting-load) for each store with an output still to
      * load, once per store: a load already queued covers what this run built.
      *
      * @param string $property_id
@@ -544,8 +544,8 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 continue;
             }
 
-            if ( \OWA\Core\CoreAPI::enqueueJob( 'cube-load', [ 'property' => (string) $property_id, 'store' => (string) $name ],
-                    'cube-load:' . $property_id . ':' . $name ) === false ) {
+            if ( \OWA\Core\CoreAPI::enqueueJob( 'storage-reporting-load', [ 'property' => (string) $property_id, 'store' => (string) $name ],
+                    'storage-reporting-load:' . $property_id . ':' . $name ) === false ) {
 
                 \OWA\Core\CoreAPI::error( sprintf( 'Queuing the load of Property %s into %s failed; the next run queues it.', $property_id, $name ) );
             }
@@ -672,7 +672,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
             /*
              * THE CUBE HOLDS DAYS RAW NO LONGER HAS: raw's partitions were
-             * dropped (partition-drop only=raw) and the next rotate has not
+             * dropped (storage-events-prune only=raw) and the next rotate has not
              * yet dropped the cube's (PartitionRotateCli::cutoffFor()). A
              * rebuild replaces the batch's days with what raw has, which would
              * lose them, so the batch is left as built.
@@ -1040,7 +1040,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
             \OWA\Core\CoreAPI::error( sprintf(
                 '%s: could not add partitions back to %d, so only %d to %d is built. '
-              . 'Run cmd=cube-rebuild from=%d once the partitions exist.',
+              . 'Run cmd=storage-reporting-build from=%d once the partitions exist.',
                 $table, $earliest, $range['from'], $range['to'], $earliest ) );
 
             return $range;

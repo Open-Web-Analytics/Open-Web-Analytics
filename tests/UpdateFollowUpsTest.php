@@ -202,7 +202,7 @@ final class UpdateFollowUpsTest extends TestCase
         $this->assertSame(['owatest-d' => ['Applied update']], UpdateFollowUps::pending());
     }
 
-    /** Base carries out cube-rebuild, the follow-up Update112 to Update115 name. */
+    /** Base carries out storage-reporting-build, the follow-up Update112 to Update115 name. */
     public function testBaseCarriesOutTheCubeRebuild(): void
     {
         $base = \OWA\Core\CoreAPI::serviceSingleton()->getModule('base');

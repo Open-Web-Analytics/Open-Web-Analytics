@@ -29,7 +29,7 @@ namespace OWA\Module\Base\Controller;
  * goes on in one statement.
  *
  * NOTHING IS BACKFILLED. The column is NULL for rows that already exist and the
- * next build fills it going forward. To reach back, run cmd=cube-rebuild over
+ * next build fills it going forward. To reach back, run cmd=storage-reporting-build over
  * the range wanted -- which is possible at all because `params` is kept on
  * every raw row.
  */
@@ -39,7 +39,7 @@ class CustomDimensionRegisterCli extends CustomDimensionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Registers a collected key as a custom dimension, adding a column to the Property\'s reporting cube. Existing rows are not backfilled; rebuild the range with cube-rebuild to fill them.',
+            'description' => 'Registers a collected key as a custom dimension, adding a column to the Property\'s reporting cube. Existing rows are not backfilled; rebuild the range with storage-reporting-build to fill them.',
             'arguments'   => [
                 'property' => [
                     'type'        => 'property',
@@ -143,7 +143,7 @@ class CustomDimensionRegisterCli extends CustomDimensionsCli {
         $this->apply( $property_id );
 
         $this->write( sprintf(
-            'Nothing is backfilled -- run cmd=cube-rebuild property=%s from=<date> to fill '
+            'Nothing is backfilled -- run cmd=storage-reporting-build property=%s from=<date> to fill '
           . 'it over history.', $property_id ) );
     }
 

@@ -366,8 +366,8 @@ class Event extends EventRaw {
      * How much of this table's lead has to be daily.
      *
      * THE ONE PLACE THIS IS DECLARED. Three things shape a table's partitions --
-     * Db::createTable() at creation, partition-rotate as it maintains the lead,
-     * partition-reorganize when an operator changes granularity -- and each of
+     * Db::createTable() at creation, storage-events-rotate as it maintains the lead,
+     * storage-events-reorganize when an operator changes granularity -- and each of
      * them asks here, so none of them treats every fact table as alike.
      *
      * It lives on the ENTITY because Db::createTable() sits below the

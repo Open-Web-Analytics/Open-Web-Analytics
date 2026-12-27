@@ -9,7 +9,7 @@ require_once __DIR__ . '/CapturesLog.php';
 use OWA\Module\Base\Classes\Cube\RebuildAfterUpdate;
 
 /**
- * Cube\RebuildAfterUpdate: the cube-rebuild update follow-up, one queued
+ * Cube\RebuildAfterUpdate: the storage-reporting-build update follow-up, one queued
  * rebuild per cube from its Property's first day.
  */
 final class CubeRebuildAfterUpdateTest extends TestCase
@@ -76,7 +76,7 @@ final class CubeRebuildAfterUpdateTest extends TestCase
         $jobs = $this->queued();
 
         $this->assertCount(1, $jobs, 'one rebuild for the fixture cube, after two calls: the dedupe key holds until it is claimed');
-        $this->assertSame('cube-rebuild', $jobs[0]['command']);
+        $this->assertSame('storage-reporting-build', $jobs[0]['command']);
         $this->assertSame(['property' => (string) self::FIXTURE_PROPERTY, 'from' => date('Ymd', $first), 'queue-loads' => true],
             json_decode($jobs[0]['params'], true), 'its loads queued after it, as the scheduled build\'s are');
         $this->assertMatchesRegularExpression(

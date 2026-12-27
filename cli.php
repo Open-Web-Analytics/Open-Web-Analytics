@@ -145,6 +145,13 @@ if ( $owa->isEndpointEnabled( basename( __FILE__ ) ) ) {
 
     $cmd = $s->getCliCommandClass($params['cmd']);
 
+    // An earlier name of a renamed command runs it, and says so on stderr, as a refused one does.
+    if ($cmd && isset(\OWA\Core\Controller\Cli::ALIASES[$params['cmd']])) {
+        fwrite(STDERR, sprintf("cmd=%s is now cmd=%s; the old name still works.\n",
+            $params['cmd'], \OWA\Core\Controller\Cli::ALIASES[$params['cmd']]));
+        $params['cmd'] = \OWA\Core\Controller\Cli::ALIASES[$params['cmd']];
+    }
+
     // A command runs only on the roles it names (Controller\Cli::serverRoles()).
     $refused = $cmd ? \OWA\Core\ServerRole::current()->commandProblem($params['cmd'], $cmd) : null;
 

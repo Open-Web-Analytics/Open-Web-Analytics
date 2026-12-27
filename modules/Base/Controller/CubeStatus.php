@@ -15,7 +15,7 @@ class CubeStatus extends \OWA\Core\AdminController {
 
     public function __construct( $params ) {
 
-        // The same reach as cmd=cube-rebuild and the Modules screen.
+        // The same reach as cmd=storage-reporting-build and the Modules screen.
         $this->setRequiredCapability( 'edit_modules' );
 
         parent::__construct( $params );

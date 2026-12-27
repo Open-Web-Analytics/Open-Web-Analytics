@@ -74,7 +74,7 @@ class MysqlStore implements Store {
     }
 
     /**
-     * Partitioned in the shape cmd=partition-rotate maintains, because
+     * Partitioned in the shape cmd=storage-events-rotate maintains, because
      * Db::createTable() reads the entity: the front of the lead daily, the rest
      * at the default granularity. A cube created monthly would rewrite a whole
      * month on every build until the first rotate ran.
@@ -104,7 +104,7 @@ class MysqlStore implements Store {
 
     public function coverFrom( $day ) {
 
-        // As partition-rotate reads them, so the next rotation finds the table in shape.
+        // As storage-events-rotate reads them, so the next rotation finds the table in shape.
         $detail_months = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'partition_detail_months' )
             ?: \OWA\Core\Db::PARTITION_DETAIL_MONTHS;
         $limit         = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'partition_max_partitions' )
@@ -116,7 +116,7 @@ class MysqlStore implements Store {
 
     /**
      * built_at is stamped on every row a build writes. A span's days can come
-     * from several builds -- a partition merged by partition-rotate, or put
+     * from several builds -- a partition merged by storage-events-rotate, or put
      * together from batches -- so the oldest answers for them: one older
      * build makes them look unsettled, never settled too soon.
      */
@@ -268,7 +268,7 @@ class MysqlStore implements Store {
         if ( ! $parts ) {
 
             \OWA\Core\CoreAPI::error( sprintf(
-                'Cube build: no dated partition of %s holds %d to %d. Run cmd=partition-rotate to extend the lead.',
+                'Cube build: no dated partition of %s holds %d to %d. Run cmd=storage-events-rotate to extend the lead.',
                 $this->table, $start, $this->lastDay( $end ) ) );
 
             return 'no dated partition holds those days';
@@ -279,7 +279,7 @@ class MysqlStore implements Store {
         if ( (int) $last['less_than'] < $end ) {
 
             \OWA\Core\CoreAPI::error( sprintf(
-                'Cube build: no dated partition of %s holds %d to %d. Run cmd=partition-rotate to extend the lead.',
+                'Cube build: no dated partition of %s holds %d to %d. Run cmd=storage-events-rotate to extend the lead.',
                 $this->table, (int) $last['less_than'], $this->lastDay( $end ) ) );
 
             return 'no dated partition holds those days';
@@ -579,7 +579,7 @@ class MysqlStore implements Store {
     /**
      * Drop the partitions that hold only days before $day: never the current
      * period, the lead or the catch-all (Db::getDroppablePartitions()). A
-     * partition holding days on both sides of $day is kept; partition-rotate
+     * partition holding days on both sides of $day is kept; storage-events-rotate
      * splits one at its cutoff before it prunes (Db::planPartitionCompaction()).
      */
     public function pruneBefore( $day ) {

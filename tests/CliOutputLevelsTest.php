@@ -131,9 +131,9 @@ final class CliOutputLevelsTest extends CliControllerTestCase
         };
 
         $ok = 'owa_test_quiet_' . bin2hex(random_bytes(3));
-        [$out, $log] = $run($ok, 'partition-status', []);
+        [$out, $log] = $run($ok, 'storage-events-status', []);
 
-        $this->assertSame('', $out, 'partition-status prints a table by hand, nothing as a job');
+        $this->assertSame('', $out, 'storage-events-status prints a table by hand, nothing as a job');
         $this->assertStringContainsString(sprintf('[INFO] Running "%s".', $ok), $log);
         $this->assertStringContainsString(sprintf('[INFO] Job "%s" finished: ok', $ok), $log);
 

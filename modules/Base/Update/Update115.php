@@ -7,7 +7,7 @@ namespace OWA\Module\Base\Update;
  *
  * No schema. The channel is worked out when a cube partition is built, so
  * sessions built before this keep Paid Other or Unassigned until rebuilt: the
- * update names the cube-rebuild follow-up (Cube\RebuildAfterUpdate).
+ * update names the storage-reporting-build follow-up (Cube\RebuildAfterUpdate).
  *
  * ttclid, read as tiktok / cpc from now on (TrackingEventHelpers::CLICK_IDS),
  * is not back-filled: the session's tags are stored on its raw landing rows

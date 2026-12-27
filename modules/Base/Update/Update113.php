@@ -8,7 +8,7 @@ namespace OWA\Module\Base\Update;
  *
  * No schema: the column is there since Update072. Cube rows built before this
  * hold NULL on every event but a page view until their partitions are
- * rebuilt: the update names the cube-rebuild follow-up
+ * rebuilt: the update names the storage-reporting-build follow-up
  * (Cube\RebuildAfterUpdate), which queues it at the end of the run.
  *
  * down() changes nothing: there is no schema to put back, and a cube rebuilt

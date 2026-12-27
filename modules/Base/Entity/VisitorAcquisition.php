@@ -34,7 +34,7 @@ namespace OWA\Module\Base\Entity;
  * enforceable. Partitioning on first-seen would fix the cost objections and buy
  * nothing, because expiry is by INACTIVITY and a first-seen partition holds a
  * mix of long-dead and still-active visitors. So expiry is a plain DELETE
- * against an index, which partition-rotate runs under keep= once raw holds
+ * against an index, which storage-events-rotate runs under keep= once raw holds
  * none of a visitor's events (Classes\VisitorExpiry).
  */
 class VisitorAcquisition extends \OWA\Core\Entity {

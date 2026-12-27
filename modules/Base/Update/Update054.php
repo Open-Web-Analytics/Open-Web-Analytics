@@ -28,7 +28,7 @@ namespace OWA\Module\Base\Update;
  * where the values sit in JSON. What would recover them is an UPDATE reading
  * params, which is a data migration over every retained partition and is the
  * operator's decision, not a side effect of a schema bump. Stated rather than
- * attempted: `cmd=cube-rebuild` will not do it, and thinking it might is the
+ * attempted: `cmd=storage-reporting-build` will not do it, and thinking it might is the
  * trap.
  *
  * NO CUSTOM REGISTRATION IS CLEANED UP: custom dimensions never shipped in a

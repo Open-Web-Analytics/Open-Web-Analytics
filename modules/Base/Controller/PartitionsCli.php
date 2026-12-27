@@ -277,7 +277,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
 
     /**
      * Whether dropOlderThan() refuses, without --force, a drop of every
-     * historical partition. Only partition-drop's: partition-rotate drops
+     * historical partition. Only storage-events-prune's: storage-events-rotate drops
      * to the retention windows, which are set as settings.
      *
      * @return bool
@@ -290,7 +290,7 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
     /**
      * Drop one table's partitions that hold only data older than a cutoff.
      *
-     * Shared by partition-drop and partition-rotate.
+     * Shared by storage-events-prune and storage-events-rotate.
      *
      * @param string $table
      * @param string $cutoff
@@ -618,8 +618,8 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
      * How much of this table's lead has to be daily, as the ENTITY declares it.
      *
      * Asked here rather than decided here. The three things that shape a
-     * table's partitions -- Db::createTable(), partition-rotate's lead
-     * maintenance, and partition-reorganize -- all read the same declaration,
+     * table's partitions -- Db::createTable(), storage-events-rotate's lead
+     * maintenance, and storage-events-reorganize -- all read the same declaration,
      * so a table cannot be created in one shape and maintained in another.
      *
      * Table NAME in, because that is what the partition commands work in; the
@@ -941,9 +941,9 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
      * dangerous. Granularity is never stored: inferPartitionGranularity()
      * reads the LAST span's month and matches its day boundaries against
      * PARTITION_CUTS. The furthest-future partitions have to stay monthly lead
-     * so the cube infers `monthly` and partition-rotate extends its lead a
+     * so the cube infers `monthly` and storage-events-rotate extends its lead a
      * month at a time. Let the carve reach the end of the lead and the
-     * inference flips to `daily` -- at which point partition-rotate would
+     * inference flips to `daily` -- at which point storage-events-rotate would
      * extend twelve months of lead AT DAILY, ~365 partitions, with no warning.
      *
      * @param list<Span> $spans

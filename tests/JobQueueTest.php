@@ -25,7 +25,7 @@ final class JobQueueTest extends TestCase
     private const TABLE = 'owa_job_queue_phpunit';
 
     /** A registered command that is harmless if it ever did run. */
-    private const CMD = 'partition-status';
+    private const CMD = 'storage-events-status';
 
     protected function setUp(): void
     {
@@ -62,7 +62,7 @@ final class JobQueueTest extends TestCase
     {
         JobQueue::$also_queueable = [];
 
-        foreach (['publish-trackers', 'cube-rebuild', 'core-update', 'core-install'] as $command) {
+        foreach (['publish-trackers', 'storage-reporting-build', 'core-update', 'core-install'] as $command) {
             $this->assertTrue(JobQueue::isQueueable($command), $command);
         }
 

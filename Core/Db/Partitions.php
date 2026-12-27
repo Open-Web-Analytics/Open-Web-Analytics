@@ -173,7 +173,7 @@ class Partitions {
      * A twelve-month lead, with the first months daily where asked for.
      *
      * The shape Db::createTable() gives a new table and the shape
-     * partition-rotate maintains, built in one place so a table is created in
+     * storage-events-rotate maintains, built in one place so a table is created in
      * the layout it will be kept in rather than one the first rotate has to
      * reshape.
      *
@@ -1810,7 +1810,7 @@ class Partitions {
      * A SKIP RANGE is left exactly as it is, and is how the reporting cube keeps
      * the daily part of its lead. Those are ordinary one-day partitions, so
      * every filter here would admit them and a change of granularity would
-     * merge them away -- rewriting live rows, which partition-rotate would then
+     * merge them away -- rewriting live rows, which storage-events-rotate would then
      * rewrite a second time putting them back. Skipping splits the selection
      * into more than one run, and each run is planned on its own; planning
      * across the hole would try to merge partitions from either side of it into

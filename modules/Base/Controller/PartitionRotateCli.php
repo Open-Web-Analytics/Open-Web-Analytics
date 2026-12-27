@@ -27,19 +27,19 @@ namespace OWA\Module\Base\Controller;
  *
  * There is no keep=. A command-line window that differed from the settings
  * would delete what they say to keep, or name data already gone. A what-if is
- * a dry run, and a one-off prune is partition-drop:
+ * a dry run, and a one-off prune is storage-events-prune:
  *
- *   cmd=partition-rotate                          apply the settings
- *   cmd=partition-rotate --dry-run                what the settings would do now
- *   cmd=partition-rotate --dry-run raw-months=12 cube-months=6 property=<id>
+ *   cmd=storage-events-rotate                          apply the settings
+ *   cmd=storage-events-rotate --dry-run                what the settings would do now
+ *   cmd=storage-events-rotate --dry-run raw-months=12 cube-months=6 property=<id>
  *                                                 what those values would do
- *   cmd=partition-rotate months-ahead=6           a shorter lead
+ *   cmd=storage-events-rotate months-ahead=6           a shorter lead
  *
  * Scheduled daily as rotate-partitions; nothing has to be added to cron.
  * After the drops it queues a rebuild for any cube whose window reaches
  * further back than it holds (Retention::backfills()).
  *
- * partition-drop and partition-reorganize remain for the one-off jobs: a
+ * storage-events-prune and storage-events-reorganize remain for the one-off jobs: a
  * single ad-hoc prune, changing granularity. Rotation is the routine.
  */
 class PartitionRotateCli extends PartitionsCli {
@@ -91,7 +91,7 @@ class PartitionRotateCli extends PartitionsCli {
                 'keep' => [
                     'retired' => 'keep= is gone: retention is the raw_retention_months setting, and '
                         . 'cube_retention_months per Property. To try a window, --dry-run raw-months=N; '
-                        . 'to prune now, cmd=partition-drop.',
+                        . 'to prune now, cmd=storage-events-prune.',
                 ],
             ],
         ];
@@ -118,7 +118,7 @@ class PartitionRotateCli extends PartitionsCli {
      * catch-all before every rotate would cost more than it informs.
      *
      * Read-only, and taken before the lock, so two dispatchers estimating at
-     * once is harmless. partition-rotate cannot call heartbeat() to extend as it
+     * once is harmless. storage-events-rotate cannot call heartbeat() to extend as it
      * goes -- it sits inside one blocking ALTER TABLE and never returns to PHP
      * mid-statement -- so this estimate has to stand on its own.
      *

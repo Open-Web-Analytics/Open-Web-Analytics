@@ -17,7 +17,7 @@ namespace OWA\Module\Base\Update;
  * CUBES: the column, in one rebuild per cube (CubeColumn::addCubeColumns()).
  * Existing cube rows hold NULL, and hour, minute and date-hour report them as
  * (not set), until their partitions are rebuilt: the update names the
- * cube-rebuild follow-up (Cube\RebuildAfterUpdate), which queues it at the
+ * storage-reporting-build follow-up (Cube\RebuildAfterUpdate), which queues it at the
  * end of the run.
  *
  * down() drops the column from every cube and from raw. up() computes the

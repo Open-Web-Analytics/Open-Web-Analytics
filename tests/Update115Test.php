@@ -7,7 +7,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
 use OWA\Module\Base\Update\Update115;
 
 /**
- * Update115: no schema, only the cube-rebuild follow-up, so rows built before
+ * Update115: no schema, only the storage-reporting-build follow-up, so rows built before
  * Meta's fb became a social source get their channel.
  */
 final class Update115Test extends TestCase

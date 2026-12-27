@@ -21,7 +21,7 @@ namespace OWA\Module\Base\Update;
  * (CubeColumn::addCubeColumns()). Existing rows hold NULL, and 0, until
  * their partitions are rebuilt:
  *
- *   php cli.php cmd=cube-rebuild from=<first day> to=<today>
+ *   php cli.php cmd=storage-reporting-build from=<first day> to=<today>
  *
  * Idempotent: a column already there is left alone, so a table created from
  * the current entity is unchanged. down() drops them, with what they hold,

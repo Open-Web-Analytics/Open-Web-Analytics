@@ -2,8 +2,8 @@
 namespace OWA\Module\Base\Classes\Cube;
 
 /**
- * The update follow-up cube-rebuild (Update::$follow_ups), for an update
- * after which cube rows built before it are stale: one cube-rebuild job per
+ * The update follow-up storage-reporting-build (Update::$follow_ups), for an update
+ * after which cube rows built before it are stale: one storage-reporting-build job per
  * cube, from the first day raw holds for its Property's Profiles.
  *
  * One dedupe key per Property, so a cube is queued once even when a run
@@ -12,7 +12,7 @@ namespace OWA\Module\Base\Classes\Cube;
 class RebuildAfterUpdate {
 
     /** The follow-up's name, for Update::$follow_ups. */
-    const FOLLOW_UP = 'cube-rebuild';
+    const FOLLOW_UP = 'storage-reporting-build';
 
     /** The queued rebuild's dedupe key, per Property. */
     const JOB_KEY = 'cube-update:';
@@ -37,13 +37,13 @@ class RebuildAfterUpdate {
                 continue;
             }
 
-            $job = \OWA\Core\CoreAPI::enqueueJob( 'cube-rebuild',
+            $job = \OWA\Core\CoreAPI::enqueueJob( 'storage-reporting-build',
                 [ 'property' => (string) $property, 'from' => (string) $from, 'queue-loads' => true ], self::JOB_KEY . $property );
 
             if ( $job === false ) {
 
                 \OWA\Core\CoreAPI::warning( sprintf( 'Queueing a rebuild of %s failed. Until it is rebuilt: %s.'
-                  . ' To rebuild it: php cli.php cmd=cube-rebuild property=%s from=%d', $table, $stale, $property, $from ) );
+                  . ' To rebuild it: php cli.php cmd=storage-reporting-build property=%s from=%d', $table, $stale, $property, $from ) );
 
                 continue;
             }

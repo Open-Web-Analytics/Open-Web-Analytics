@@ -5,7 +5,7 @@
  *   cli             every command but the deprecated ones (usage()'s
  *                   `deprecated`): an index, then each command's section
  *   cli-<command>   one command's arguments table, for a page about what the
- *                   command does, e.g. cli-cube-rebuild
+ *                   command does, e.g. cli-storage-reporting-build
  */
 
 require_once __DIR__ . '/../lib/cli.php';

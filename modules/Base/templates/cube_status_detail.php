@@ -134,9 +134,9 @@ $owa_c = (array) $view->cube;
     <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Commands' ) ); ?></legend>
     <div class="owa_panelIntro"><?php $view->out( \OWA\Core\CoreAPI::t( 'A build cannot run from this screen; it is longer than any request may take. From the OWA directory:' ) ); ?></div>
     <pre class="owa_cubeStatusCommands">php cli.php cmd=schedule-status
-php cli.php cmd=cube-rebuild property=<?php $view->out( $owa_c['property_id'] ); ?>
+php cli.php cmd=storage-reporting-build property=<?php $view->out( $owa_c['property_id'] ); ?>
 
-php cli.php cmd=cube-rebuild property=<?php $view->out( $owa_c['property_id'] ); ?> from=yyyymmdd</pre>
+php cli.php cmd=storage-reporting-build property=<?php $view->out( $owa_c['property_id'] ); ?> from=yyyymmdd</pre>
 </fieldset>
 
 <?php endif; ?>

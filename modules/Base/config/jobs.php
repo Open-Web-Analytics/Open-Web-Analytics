@@ -32,7 +32,7 @@
 return [
 
     /*
-     * Registered with EMPTY params. partition-rotate takes no retention
+     * Registered with EMPTY params. storage-events-rotate takes no retention
      * argument: it applies raw_retention_months and each Property's
      * cube_retention_months, both 0 (keep everything) by default, so an
      * installation deletes history only once an administrator sets one.
@@ -54,7 +54,7 @@ return [
      * remote one.
      */
     'rotate-partitions' => [
-        'command'     => 'partition-rotate',
+        'command'     => 'storage-events-rotate',
         'schedule'    => [ 'spread' => 'daily' ],
         'params'      => [],
         'description' => 'Keeps the event and reporting tables partitioned ahead of the calendar, and merges old periods '
@@ -136,9 +136,9 @@ return [
      * takes the cube's lock and a second skips it.
      */
     'rebuild-cube' => [
-        'command'     => 'cube-rebuild',
+        'command'     => 'storage-reporting-build',
         'schedule'    => [ 'spread' => 'minutely', 'interval' => 5 ],
-        // Each store loads in a job of its own (cmd=cube-load), so a slow one holds up neither the next run nor the others.
+        // Each store loads in a job of its own (cmd=storage-reporting-load), so a slow one holds up neither the next run nor the others.
         'params'      => [ 'queue-loads' => true ],
         'description' => 'Builds each Property\'s reporting cube from new events, every 5 minutes. Skips the days that '
           . 'have not changed.',

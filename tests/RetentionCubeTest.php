@@ -181,7 +181,7 @@ final class RetentionCubeTest extends TestCase
         $this->assertSame(1, $owed['events']);
 
         $this->assertSame(1, Retention::enqueueBackfills([$owed]));
-        $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', 'cube-backfill:' . self::PROPERTY));
+        $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('storage-reporting-build', 'cube-backfill:' . self::PROPERTY));
 
         // Gone at once: on an install whose scheduler shares this database, a
         // job left pending is claimed and run, and fills the cube under the
@@ -230,7 +230,7 @@ final class RetentionCubeTest extends TestCase
             $this->assertSame('base.propertyRetention', $data['do'] ?? null);
             $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
             $this->assertSame(24, (int) \OWA\Core\CoreAPI::getSetting('base', Retention::CUBE, 'property', (string) self::PROPERTY, false));
-            $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', 'cube-backfill:' . self::PROPERTY),
+            $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('storage-reporting-build', 'cube-backfill:' . self::PROPERTY),
                 'the months between are owed');
 
             self::forgetJobs();
@@ -239,7 +239,7 @@ final class RetentionCubeTest extends TestCase
 
             $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
             $this->assertSame(1, (int) \OWA\Core\CoreAPI::getSetting('base', Retention::CUBE, 'property', (string) self::PROPERTY, false));
-            $this->assertFalse(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', 'cube-backfill:' . self::PROPERTY),
+            $this->assertFalse(\OWA\Module\Base\Classes\JobQueue::isQueued('storage-reporting-build', 'cube-backfill:' . self::PROPERTY),
                 'a shorter window is owed nothing');
         } finally {
             \OWA\Core\CoreAPI::setSetting('base', Retention::RAW, $rawWas);
@@ -288,7 +288,7 @@ final class RetentionCubeTest extends TestCase
 
         $this->assertSame(1, $this->rowsOn(self::$old), 'the fixture: the cube holds the old day');
 
-        // Raw loses the old day, as partition-drop only=raw would leave it. The
+        // Raw loses the old day, as storage-events-prune only=raw would leave it. The
         // fixture's own row only: the shared table is not touched beyond it.
         \OWA\Core\CoreAPI::dbSingleton()->query(sprintf("DELETE FROM %s WHERE site_id = '%s' AND yyyymmdd = %d",
             \OWA\Core\CoreAPI::entityFactory('base.event_raw')->getTableName(), self::SITE, self::$old));
