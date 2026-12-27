@@ -7,7 +7,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
 use OWA\Module\Base\Controller\CubeRebuildCli;
 
 /**
- * cmd=cube-rebuild's last line names why each partition it did not build was
+ * cmd=storage-reporting-build's last line names why each partition it did not build was
  * skipped: a first build's empty years are "with no data", not "unchanged
  * since their last build".
  */

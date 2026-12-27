@@ -439,7 +439,7 @@ final class ScheduleCliTest extends CliControllerTestCase
     {
         $jobs = $this->jobsWith([
             'rotate-partitions' => ['description' => 'Our own words for it.'],
-            'owa-test-described' => ['command' => 'partition-status', 'schedule' => '@daily', 'description' => 'A job of ours.'],
+            'owa-test-described' => ['command' => 'storage-events-status', 'schedule' => '@daily', 'description' => 'A job of ours.'],
         ]);
 
         $this->assertSame('Our own words for it.', $jobs['rotate-partitions']['description']);
@@ -711,7 +711,7 @@ final class ScheduleCliTest extends CliControllerTestCase
 
         $this->assertSame('0 4 1 * *', $jobs['rotate-partitions']['schedule']);
         $this->assertSame(['months-ahead' => 6], $jobs['rotate-partitions']['params']);
-        $this->assertSame('partition-rotate', $jobs['rotate-partitions']['command'],
+        $this->assertSame('storage-events-rotate', $jobs['rotate-partitions']['command'],
             'the registered command survives: config never has to restate it');
         $this->assertSame('config-override', $jobs['rotate-partitions']['source']);
         $this->assertNotNull(\OWA\Core\Cron::parse('0 4 1 * *'), 'the documented expression must parse');
@@ -737,7 +737,7 @@ final class ScheduleCliTest extends CliControllerTestCase
      * The configuration key is the JOB NAME, never the command name.
      *
      * The shipped job now demonstrates this itself -- rotate-partitions runs
-     * partition-rotate -- but this keeps its own fixture so the rule is pinned
+     * storage-events-rotate -- but this keeps its own fixture so the rule is pinned
      * independently of how the shipped job happens to be registered: the name
      * reaches a job, and the command does not.
      */
@@ -779,14 +779,14 @@ final class ScheduleCliTest extends CliControllerTestCase
     {
         $jobs = $this->jobsWith([
             'rotate-one-table' => [
-                'command'  => 'partition-rotate',
+                'command'  => 'storage-events-rotate',
                 'params'   => ['table' => 'owa_click'],
                 'schedule' => '@weekly',
             ],
         ]);
 
-        $this->assertSame('partition-rotate', $jobs['rotate-partitions']['command']);
-        $this->assertSame('partition-rotate', $jobs['rotate-one-table']['command']);
+        $this->assertSame('storage-events-rotate', $jobs['rotate-partitions']['command']);
+        $this->assertSame('storage-events-rotate', $jobs['rotate-one-table']['command']);
         $this->assertSame([], $jobs['rotate-partitions']['params']);
         $this->assertSame(['table' => 'owa_click'], $jobs['rotate-one-table']['params']);
         $this->assertNotSame($jobs['rotate-partitions']['schedule'], $jobs['rotate-one-table']['schedule']);
@@ -919,7 +919,7 @@ final class ScheduleCliTest extends CliControllerTestCase
     }
 
     /**
-     * partition-rotate reports arguments it will not act on rather than
+     * storage-events-rotate reports arguments it will not act on rather than
      * looking like a success: a usage error, exit code 2.
      */
     public function testRotateReportsItsRefusals()
@@ -1469,7 +1469,7 @@ final class ScheduleCliTest extends CliControllerTestCase
     {
         $jobs = $this->jobsWith([
             'rotate-partitions' => ['schedul' => 'off'],
-            'owa-test-misspelt' => ['command' => 'partition-status', 'schedule' => '@daily', 'param' => ['table' => 'x']],
+            'owa-test-misspelt' => ['command' => 'storage-events-status', 'schedule' => '@daily', 'param' => ['table' => 'x']],
         ]);
 
         $this->assertSame('code', $jobs['rotate-partitions']['source'], 'the override is not applied');
@@ -1617,11 +1617,11 @@ final class ScheduleCliTest extends CliControllerTestCase
             );
         }
 
-        // partition-rotate refuses keep=: retention is a setting.
+        // storage-events-rotate refuses keep=: retention is a setting.
         $this->assertDoesNotMatchRegularExpression("/'keep'|keep=/", $body,
-            'the template shows keep=, which partition-rotate refuses');
+            'the template shows keep=, which storage-events-rotate refuses');
 
-        // Every argument the example gives a rotate is one partition-rotate takes.
+        // Every argument the example gives a rotate is one storage-events-rotate takes.
         preg_match_all("/'params'\s*=>\s*array\(([^)]*)\)/", $body, $p);
         preg_match_all("/'([a-z-]+)'\s*=>/", implode(' ', $p[1]), $k);
         $takes = array_map(static function ($a) {
@@ -1629,7 +1629,7 @@ final class ScheduleCliTest extends CliControllerTestCase
         }, array_keys(\OWA\Module\Base\Controller\PartitionRotateCli::usage()['arguments']));
 
         $this->assertNotEmpty($k[1]);
-        $this->assertSame([], array_values(array_diff($k[1], $takes)), 'arguments partition-rotate does not take');
+        $this->assertSame([], array_values(array_diff($k[1], $takes)), 'arguments storage-events-rotate does not take');
     }
 
     /**
@@ -1891,7 +1891,7 @@ final class ScheduleCliTest extends CliControllerTestCase
 
     /**
      * The lock is taken with the COMMAND's lease, not a fixed default -- which
-     * is what lets partition-rotate ask for longer when it has more to do.
+     * is what lets storage-events-rotate ask for longer when it has more to do.
      *
      * Goes through the dispatcher on purpose. Constructing a JobLease directly
      * and handing it a number only proves the lease object honours what it is

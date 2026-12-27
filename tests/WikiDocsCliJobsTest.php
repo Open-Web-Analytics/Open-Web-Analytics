@@ -57,7 +57,7 @@ final class WikiDocsCliJobsTest extends CliControllerTestCase
         \OWA\Core\CoreAPI::serviceSingleton()->loadCliCommands();
         $active = array_keys((array) \OWA\Core\CoreAPI::serviceSingleton()->getMap('cli_commands'));
 
-        $this->assertContains('cube-rebuild', $active);
+        $this->assertContains('storage-reporting-build', $active);
         $this->assertArrayHasKey('geoip-update-db', $commands, 'a command of a module a configless boot leaves inactive');
 
         foreach (array_unique(array_merge($active, array_keys($commands))) as $command) {
@@ -161,7 +161,7 @@ final class WikiDocsCliJobsTest extends CliControllerTestCase
     /** Each argument's row gives the value it takes, its default or that it is required, and its description. */
     public function testEachArgumentsRowIsReadFromItsDeclaration(): void
     {
-        $rotate = (require self::WIKI . '/sections/cli.php')('partition-rotate');
+        $rotate = (require self::WIKI . '/sections/cli.php')('storage-events-rotate');
 
         $this->assertStringContainsString("| `months-ahead=<n>` | A whole number of at least 1. | `12` | How many months of future partitions to keep. |\n", $rotate);
         $this->assertStringContainsString("| `--dry-run` | A switch. |  | ", $rotate);
@@ -171,11 +171,11 @@ final class WikiDocsCliJobsTest extends CliControllerTestCase
         $this->assertStringContainsString("| `module=<name>` | A module's name. | Required | The module's name. |\n",
             (require self::WIKI . '/sections/cli.php')('activate'));
         $this->assertStringContainsString("| `older-than=<cutoff>` | A date, yyyymmdd, or a period back from today, such as `90days`, `18m` or `2years`. | Required | ",
-            (require self::WIKI . '/sections/cli.php')('partition-drop'));
+            (require self::WIKI . '/sections/cli.php')('storage-events-prune'));
         $this->assertStringContainsString("| `site=<id>` | An existing live web Profile's site id. |  | ",
             (require self::WIKI . '/sections/cli.php')('publish-trackers'));
         $this->assertStringContainsString("| `to=<yyyymmdd>` | A date, yyyymmdd. Not before `from=`. |  | ",
-            (require self::WIKI . '/sections/cli.php')('cube-rebuild'));
+            (require self::WIKI . '/sections/cli.php')('storage-reporting-build'));
     }
 
     public function testACommandWithNoArgumentsSaysSo(): void
@@ -273,14 +273,14 @@ final class WikiDocsCliJobsTest extends CliControllerTestCase
     public function testTheTableShowsTheCommandLineAJobRuns(): void
     {
         $lines = \OWA\Module\Base\Controller\ScheduleStatusCli::markdownTable(
-            ['a-job' => ['command' => 'cube-rebuild', 'params' => ['days' => 3, 'property' => 'p1'], 'description' => 'x|y']],
+            ['a-job' => ['command' => 'storage-reporting-build', 'params' => ['days' => 3, 'property' => 'p1'], 'description' => 'x|y']],
             fn ($job) => 'sometimes'
         );
 
-        $this->assertSame('| `a-job` | `cube-rebuild days=3 property=p1` | sometimes | x\\|y | until the next run, waiting 1 minute and doubling to 1 hour, then every 1 hour |', $lines[2]);
+        $this->assertSame('| `a-job` | `storage-reporting-build days=3 property=p1` | sometimes | x\\|y | until the next run, waiting 1 minute and doubling to 1 hour, then every 1 hour |', $lines[2]);
 
         $lines = \OWA\Module\Base\Controller\ScheduleStatusCli::markdownTable(
-            ['b-job' => ['command' => 'cube-rebuild', 'params' => [], 'description' => '', 'retry' => ['max_attempts' => 2, 'backoff' => [300]]]],
+            ['b-job' => ['command' => 'storage-reporting-build', 'params' => [], 'description' => '', 'retry' => ['max_attempts' => 2, 'backoff' => [300]]]],
             fn ($job) => 'sometimes'
         );
 

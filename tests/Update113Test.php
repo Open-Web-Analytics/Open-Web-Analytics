@@ -7,7 +7,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
 use OWA\Module\Base\Update\Update113;
 
 /**
- * Update113: no schema, only the cube-rebuild follow-up, so rows built before
+ * Update113: no schema, only the storage-reporting-build follow-up, so rows built before
  * previous_page_path reached every event of a page get it.
  */
 final class Update113Test extends TestCase

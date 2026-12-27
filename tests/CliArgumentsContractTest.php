@@ -24,7 +24,7 @@ final class CliArgumentsContractTest extends TestCase
 
     /** Read in code these commands never reach: PartitionsCli's budget checks, and the JobsCli modes other than their own. */
     private const UNREACHED = [
-        'partition-status' => ['force'],
+        'storage-events-status' => ['force'],
         'jobs'             => ['id'],
         'jobs-retry'       => ['status', 'limit'],
         'jobs-forget'      => ['status', 'limit'],

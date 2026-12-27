@@ -23,7 +23,7 @@ namespace OWA\Module\Base\Update;
  *
  * The conversion rows' created_at is now, but a routine cube build only looks
  * back to where it is still catching up, so the days they land in are rebuilt
- * by `cmd=cube-rebuild from=<the first one>`, which the notice names.
+ * by `cmd=storage-reporting-build from=<the first one>`, which the notice names.
  *
  * NOT CLI-ONLY. It touches the rows that were flagged, in batches.
  *
@@ -225,7 +225,7 @@ class Update075 extends \OWA\Core\Update {
 
         if ( $first !== null ) {
 
-            $this->e->notice( sprintf( 'Rebuild the cube for the days they are on: php cli.php cmd=cube-rebuild from=%d', $first ) );
+            $this->e->notice( sprintf( 'Rebuild the cube for the days they are on: php cli.php cmd=storage-reporting-build from=%d', $first ) );
         }
 
         return true;

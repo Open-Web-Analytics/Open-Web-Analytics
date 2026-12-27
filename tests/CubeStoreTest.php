@@ -636,7 +636,7 @@ final class CubeStoreTest extends TestCase
             'a MySQL cube is pruned with its table\'s partition upkeep, not with the other stores');
     }
 
-    /** cmd=partition-drop deletes the days before its cutoff from a cube in another store. */
+    /** cmd=storage-events-prune deletes the days before its cutoff from a cube in another store. */
     public function testPartitionDropReachesACubeInAnotherStore(): void
     {
         $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
@@ -748,7 +748,7 @@ final class CubeStoreTest extends TestCase
         return implode("\n", $lines);
     }
 
-    /** cmd=cube-rebuild for the fixture Property, and what it wrote. */
+    /** cmd=storage-reporting-build for the fixture Property, and what it wrote. */
     private function runRebuild(array $params): string
     {
         $class = new ReflectionClass(\OWA\Module\Base\Controller\CubeRebuildCli::class);

@@ -2093,7 +2093,7 @@ abstract class Module {
      *
      * A SCHEDULED JOB MUST BE CONVERGENT, NOT INCREMENTAL. The scheduler does not
      * backfill: a job missed for three days runs once, not three times. That is
-     * safe for partition-rotate, which extends *to* a boundary computed from
+     * safe for storage-events-rotate, which extends *to* a boundary computed from
      * today. A job that processes "yesterday's data" is incremental and will
      * quietly skip days -- make it convergent before registering it.
      *

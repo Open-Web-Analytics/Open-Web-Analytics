@@ -81,7 +81,7 @@ class RotateAtDate extends PartitionRotateCli
 
 /**
  * The carve-and-merge arithmetic that keeps the front of the cube's lead daily.
- * cmd=partition-rotate runs it as part of maintaining that one lead -- there is
+ * cmd=storage-events-rotate runs it as part of maintaining that one lead -- there is
  * no second lead and no second budget.
  *
  * Two of these pin bugs that were in the first working version and that the
@@ -439,11 +439,11 @@ final class CubeRotateTest extends TestCase
     public function testItNeverCarvesTheFurthestFutureMonth(): void
     {
         /*
-         * Not about the budget -- about partition-rotate staying correct.
+         * Not about the budget -- about storage-events-rotate staying correct.
          * Granularity is never stored: inferPartitionGranularity() reads the
          * LAST span's month. The cube infers `monthly` only because the
          * furthest-future partitions are still monthly lead. Carve those and
-         * the inference flips to `daily`, and partition-rotate would then
+         * the inference flips to `daily`, and storage-events-rotate would then
          * extend twelve months of lead at daily -- ~365 partitions, silently.
          */
         $lead = $this->monthlyLead(12);
@@ -759,7 +759,7 @@ final class CubeRotateTest extends TestCase
      * THE LEAD IS EXHAUSTED: rows are landing in a coarse partition.
      *
      * The case a missed run or an upgrade leaves behind. Nothing is daily, the
-     * partition holding today has rows, and every cube-rebuild until that
+     * partition holding today has rows, and every storage-reporting-build until that
      * period ends is rewriting a whole month. One run has to get the whole
      * daily part back, not just make a start on it.
      */

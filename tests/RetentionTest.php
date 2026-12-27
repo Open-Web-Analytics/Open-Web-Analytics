@@ -105,7 +105,7 @@ final class RetentionTest extends TestCase
         $this->assertSame('Save and delete', $ask['proceed']);
         $this->assertStringContainsString('cannot be recovered', $text);
         $this->assertStringContainsString('changing this setting back in the meantime keeps everything', $text);
-        $this->assertStringContainsString('cmd=partition-drop', $text);
+        $this->assertStringContainsString('cmd=storage-events-prune', $text);
         $this->assertStringNotContainsString('visitor', $text, 'the visitor store is not raw\'s to expire');
         $this->assertMatchesRegularExpression('/^(At the next|Nothing is old enough to delete yet\. From the next)/',
             $ask['paragraphs'][0], 'when it happens, said as a sentence');

@@ -580,7 +580,7 @@ class Update062 extends \OWA\Core\Update {
             [ \OWA\Core\CoreAPI::entityFactory( 'base.event_raw' )->getTableName() ],
             array_values( \OWA\Module\Base\Classes\Cube\Cubes::existing() ) );
 
-        // As partition-rotate reads them, so it finds the result already in shape.
+        // As storage-events-rotate reads them, so it finds the result already in shape.
         $detail_months = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'partition_detail_months' )
             ?: \OWA\Core\Db::PARTITION_DETAIL_MONTHS;
         $limit         = (int) \OWA\Core\CoreAPI::getSetting( 'base', 'partition_max_partitions' )

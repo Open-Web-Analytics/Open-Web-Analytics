@@ -63,7 +63,7 @@ class CustomDimensionDeregisterCli extends CustomDimensionsCli {
 
         $this->write( sprintf(
             '%s de-registered. %s will be dropped from %s; the values go with the column, '
-          . 'and a later registration plus cmd=cube-rebuild reproduces them from '
+          . 'and a later registration plus cmd=storage-reporting-build reproduces them from '
           . 'owa_event_raw.',
             $key, implode( ', ', $result['columns'] ), $table ), 'notice' );
 

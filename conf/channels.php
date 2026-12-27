@@ -11,7 +11,7 @@
  * TO CHANGE THEM, put a file of the same name in the data directory. It
  * REPLACES this one rather than merging with it, because order is the point:
  * a merged list would append a new rule after every existing one. A changed
- * rule reaches history when the cube is rebuilt (cmd=cube-rebuild).
+ * rule reaches history when the cube is rebuilt (cmd=storage-reporting-build).
  *
  * A rule is [ 'channel' => name, 'any' | 'all' => conditions ]. A condition is
  * [ field, operator, value ] -- or a nested [ 'any' | 'all' => conditions ].

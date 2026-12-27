@@ -439,10 +439,10 @@
         "add-site": "base.sitesAddCli",
         "property": "base.propertyCli",
         "prune-event-queue-archives": "base.pruneEventQueueArchivesCli",
-        "partition-status": "base.partitionStatusCli",
-        "partition-drop": "base.partitionDropCli",
-        "partition-reorganize": "base.partitionReorganizeCli",
-        "partition-rotate": "base.partitionRotateCli",
+        "storage-events-status": "base.partitionStatusCli",
+        "storage-events-prune": "base.partitionDropCli",
+        "storage-events-reorganize": "base.partitionReorganizeCli",
+        "storage-events-rotate": "base.partitionRotateCli",
         "change-password": "base.changeUserPasswordCli",
         "app-password-create": "base.appPasswordCreateCli",
         "app-password-list": "base.appPasswordListCli",
@@ -453,8 +453,8 @@
         "instance-info": "base.instanceInfoCli",
         "server-check": "base.serverCheckCli",
         "aws-check": "base.awsCheckCli",
-        "cube-rebuild": "base.cubeRebuildCli",
-        "cube-load": "base.cubeLoadCli",
+        "storage-reporting-build": "base.cubeRebuildCli",
+        "storage-reporting-load": "base.cubeLoadCli",
         "jobs": "base.jobsCli",
         "jobs-retry": "base.jobsRetryCli",
         "jobs-forget": "base.jobsForgetCli",
@@ -538,7 +538,7 @@
     "jobs": {
         "rotate-partitions": {
             "name": "rotate-partitions",
-            "command": "partition-rotate",
+            "command": "storage-events-rotate",
             "schedule": "6 22 * * *",
             "params": [],
             "description": "Keeps the event and reporting tables partitioned ahead of the calendar, and merges old periods into larger partitions. Deletes nothing unless told to keep less history (raw_retention_months, and cube_retention_months per Property).",
@@ -594,7 +594,7 @@
         },
         "rebuild-cube": {
             "name": "rebuild-cube",
-            "command": "cube-rebuild",
+            "command": "storage-reporting-build",
             "schedule": "1,6,11,16,21,26,31,36,41,46,51,56 * * * *",
             "params": {
                 "queue-loads": true

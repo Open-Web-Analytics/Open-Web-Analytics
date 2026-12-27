@@ -19,7 +19,7 @@ namespace OWA\Module\Base\Update;
  * STRICT_ALL_TABLES, ADD COLUMN ... NOT NULL with no default backfills '' on a
  * populated table rather than refusing -- sql_mode governs what DML may store,
  * not what an ALTER writes. So the column is present and empty until
- * cmd=cube-rebuild runs. Nothing is lost by that: every row of a cube came
+ * cmd=storage-reporting-build runs. Nothing is lost by that: every row of a cube came
  * from a build.
  *
  * NOT CLI-ONLY. The trait pins ALGORITHM=INPLACE, which is a full rebuild of

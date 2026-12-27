@@ -12,7 +12,7 @@ namespace OWA\Module\Base\Update;
  * what has to take it away again. A fresh installation pays one CREATE and one
  * DROP of an empty table on its way through.
  *
- * Empty, and written only by cmd=cube-rebuild, so this adds storage and
+ * Empty, and written only by cmd=storage-reporting-build, so this adds storage and
  * changes no behaviour -- the same shape as Update034, which created the two
  * tables it reads.
  *
@@ -23,12 +23,12 @@ namespace OWA\Module\Base\Update;
  *
  * And already partitioned IN THE RIGHT SHAPE. Event::getDailyLeadMonths()
  * asks for the front of the lead daily, so this creates the layout
- * partition-rotate maintains rather than a monthly one that the first rotate has
+ * storage-events-rotate maintains rather than a monthly one that the first rotate has
  * to reshape. A cube created monthly would rewrite a whole month on every
- * cube-rebuild until that rotate ran, and on an installation whose scheduler was
+ * storage-reporting-build until that rotate ran, and on an installation whose scheduler was
  * never set up, for as long as the month lasted.
  *
- * A monthly cube is carved by the next partition-rotate in one run -- including
+ * A monthly cube is carved by the next storage-events-rotate in one run -- including
  * the current partition, despite its rows, because leaving it costs the same
  * rewrite on every rebuild.
  */

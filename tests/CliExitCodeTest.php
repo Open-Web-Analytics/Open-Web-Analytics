@@ -49,7 +49,7 @@ final class CliExitCodeTest extends CliControllerTestCase
 
     public function testAnUndeclaredArgumentExits2AndIsNamed(): void
     {
-        $r = $this->cli('cmd=partition-status', '--dryrun');
+        $r = $this->cli('cmd=storage-events-status', '--dryrun');
 
         $this->assertSame(2, $r['code']);
         $this->assertStringContainsString('dryrun', $r['stderr']);
@@ -57,7 +57,7 @@ final class CliExitCodeTest extends CliControllerTestCase
 
     public function testACommandThatSucceedsExits0(): void
     {
-        $this->assertSame(0, $this->cli('cmd=partition-status')['code']);
+        $this->assertSame(0, $this->cli('cmd=storage-events-status')['code']);
     }
 
     public function testACommandThatFailsExits1(): void
@@ -79,8 +79,8 @@ final class CliExitCodeTest extends CliControllerTestCase
     {
         $drop = \OWA\Module\Base\Controller\PartitionDropCli::class;
 
-        $this->assertSame(['dryrun'], Cli::undeclaredArguments($drop, ['cmd' => 'partition-drop', 'dryrun' => true]));
-        $this->assertSame([], Cli::undeclaredArguments($drop, ['cmd' => 'partition-drop', 'dry-run' => true, 'older-than' => '2years']));
+        $this->assertSame(['dryrun'], Cli::undeclaredArguments($drop, ['cmd' => 'storage-events-prune', 'dryrun' => true]));
+        $this->assertSame([], Cli::undeclaredArguments($drop, ['cmd' => 'storage-events-prune', 'dry-run' => true, 'older-than' => '2years']));
 
         // Read only to say what replaced it.
         $this->assertSame([], Cli::undeclaredArguments(\OWA\Module\Base\Controller\PartitionRotateCli::class, ['keep' => '24']));
@@ -104,13 +104,13 @@ final class CliExitCodeTest extends CliControllerTestCase
         yield 'rotate, months-ahead=abc'    => [$C . 'PartitionRotateCli', ['months-ahead' => 'abc']];
         yield 'rotate, months-ahead=-3'     => [$C . 'PartitionRotateCli', ['months-ahead' => '-3']];
         yield 'rotate, keep='               => [$C . 'PartitionRotateCli', ['keep' => '24']];
-        yield 'cube-rebuild, no Property'   => [$C . 'CubeRebuildCli', ['property' => '999999999']];
+        yield 'storage-reporting-build, no Property'   => [$C . 'CubeRebuildCli', ['property' => '999999999']];
         yield 'publish-trackers, no Profile'=> [$C . 'TrackerPublishCli', ['site' => 'owa-no-such-site']];
         yield 'add-site, stream-type=App'    => [$C . 'SitesAddCli', ['stream-type' => 'App', 'name' => 'x', 'domain' => 'https://owa-no-site.example.com']];
         yield 'revoke, --all=maybe'         => [$C . 'AppPasswordRevokeCli', ['user' => 'owa-no-such-user', 'all' => 'maybe']];
         yield 'jobs, limit=abc'             => [$C . 'JobsCli', ['limit' => 'abc']];
         yield 'reorganize, from after to'   => [$C . 'PartitionReorganizeCli', ['granularity' => 'monthly', 'from' => '20260301', 'to' => '20260201']];
-        yield 'partition-drop, only=x'      => [$C . 'PartitionDropCli', ['older-than' => '20years', 'only' => 'x']];
+        yield 'storage-events-prune, only=x'      => [$C . 'PartitionDropCli', ['older-than' => '20years', 'only' => 'x']];
         yield 'register, scope=visit'       => [$C . 'CustomDimensionRegisterCli', ['property' => '999999999', 'key' => 'k', 'scope' => 'visit']];
         yield 'jobs-retry, no id'           => [$C . 'JobsRetryCli', []];
         yield 'jobs-forget, no id'          => [$C . 'JobsForgetCli', []];
@@ -120,11 +120,11 @@ final class CliExitCodeTest extends CliControllerTestCase
         yield 'jobs-retry, id=0'            => [$C . 'JobsRetryCli', ['id' => '0']];
         yield 'schedule-run, unknown job'   => [$C . 'ScheduleRunCli', ['job' => 'owa-no-such-job']];
         yield 'custom-dimension-list'       => [$C . 'CustomDimensionListCli', ['property' => 'abc']];
-        yield 'cube-rebuild, bad range'     => [$C . 'CubeRebuildCli', ['from' => 'garbage']];
-        yield 'partition-drop, no cutoff'   => [$C . 'PartitionDropCli', []];
-        yield 'partition-drop, bad table'   => [$C . 'PartitionDropCli', ['older-than' => '20years', 'table' => 'owa_no_such_table']];
-        yield 'partition-reorganize, none'  => [$C . 'PartitionReorganizeCli', []];
-        yield 'partition-reorganize, 31 Feb'=> [$C . 'PartitionReorganizeCli', ['granularity' => 'monthly', 'from' => '20260231']];
+        yield 'storage-reporting-build, bad range'     => [$C . 'CubeRebuildCli', ['from' => 'garbage']];
+        yield 'storage-events-prune, no cutoff'   => [$C . 'PartitionDropCli', []];
+        yield 'storage-events-prune, bad table'   => [$C . 'PartitionDropCli', ['older-than' => '20years', 'table' => 'owa_no_such_table']];
+        yield 'storage-events-reorganize, none'  => [$C . 'PartitionReorganizeCli', []];
+        yield 'storage-events-reorganize, 31 Feb'=> [$C . 'PartitionReorganizeCli', ['granularity' => 'monthly', 'from' => '20260231']];
         yield 'prune interval 7days'        => [$C . 'PruneEventQueueArchivesCli', ['interval' => '7days', 'queues' => 'owa-no-such-queue']];
         yield 'prune, unknown queue'        => [$C . 'PruneEventQueueArchivesCli', ['queues' => 'owa-no-such-queue']];
     }
@@ -182,7 +182,7 @@ final class CliExitCodeTest extends CliControllerTestCase
         $cli = new \OWA\Module\Base\Controller\CubeRebuildCli(['property' => '999999999']);
         $cli->doAction();
 
-        $this->assertSame('cmd=cube-rebuild: property=999999999: There is no Property 999999999. Nothing was done.', $cli->getCliOutcome()['message']);
+        $this->assertSame('cmd=storage-reporting-build: property=999999999: There is no Property 999999999. Nothing was done.', $cli->getCliOutcome()['message']);
         $this->assertSame(Cli::EXIT_USAGE, Cli::$exit_code);
     }
 

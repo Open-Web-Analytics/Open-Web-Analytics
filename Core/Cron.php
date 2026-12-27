@@ -20,7 +20,7 @@ namespace OWA\Core;
  *
  *   A SCHEDULED JOB MUST BE CONVERGENT, NOT INCREMENTAL.
  *
- * partition-rotate extends *to* a boundary computed from today, so one run after
+ * storage-events-rotate extends *to* a boundary computed from today, so one run after
  * a gap leaves the same state as three would have. A job that processes
  * "yesterday's data" is incremental and must not be registered without being
  * made convergent first.

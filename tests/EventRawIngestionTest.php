@@ -680,10 +680,10 @@ final class EventRawIngestionTest extends IngestionTestCase
                 ['cube-late:' . $property . ':%']);
 
             $this->assertCount(1, $jobs, 'one job for the late day, none for today');
-            $this->assertSame('cube-rebuild', $jobs[0]['command']);
+            $this->assertSame('storage-reporting-build', $jobs[0]['command']);
             $this->assertSame(['property' => $property, 'from' => (string) $late, 'to' => (string) $late],
                 json_decode($jobs[0]['params'], true));
-            $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('cube-rebuild', $key));
+            $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('storage-reporting-build', $key));
         } finally {
             $db->query("DELETE FROM $table WHERE dedupe_key LIKE ?", ['cube-late:' . $property . ':%']);
         }

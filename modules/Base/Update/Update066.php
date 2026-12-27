@@ -23,7 +23,7 @@ namespace OWA\Module\Base\Update;
  * updates historical raw rows, so this is CLI-only. Cube rows hold '' until
  * their partition is rebuilt:
  *
- *   php cli.php cmd=cube-rebuild from=<first day> to=<today>
+ *   php cli.php cmd=storage-reporting-build from=<first day> to=<today>
  */
 class Update066 extends \OWA\Core\Update {
 

@@ -847,7 +847,7 @@ class Builder {
     }
 
     /**
-     * Leave the loads to the caller, which queues them (cmd=cube-load) once
+     * Leave the loads to the caller, which queues them (cmd=storage-reporting-load) once
      * its batches are built. Without it, each rebuild() loads every store
      * before it returns (Loads::run()).
      *

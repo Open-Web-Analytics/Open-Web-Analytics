@@ -2625,7 +2625,7 @@ class Db extends \OWA\Core\Base {
              * AN ENTITY MAY ASK FOR A DIFFERENT SHAPE, and the reporting cube
              * does: the front of its lead has to be daily or every rebuild
              * rewrites a whole month. Built here rather than left to the first
-             * partition-rotate, because until that runs the table is in the
+             * storage-events-rotate, because until that runs the table is in the
              * state the daily part exists to avoid -- and a rotate that is not
              * scheduled never comes.
              */
@@ -2635,7 +2635,7 @@ class Db extends \OWA\Core\Base {
 
             // An entity cannot spend more than the hard ceiling on its own
             // say-so. Falling back to a lead of one granularity leaves a correct
-            // table that rebuilds a period at a time, which partition-rotate
+            // table that rebuilds a period at a time, which storage-events-rotate
             // reports.
             if ( $daily && count( $ranges ) > self::PARTITION_COUNT_LIMIT ) {
 

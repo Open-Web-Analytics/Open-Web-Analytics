@@ -53,6 +53,6 @@ test.describe('reporting cube status', () => {
         }
 
         await expect(page.getByText(/Last \d+ days/)).toBeVisible();
-        await expect(page.locator('pre.owa_cubeStatusCommands')).toContainText('cmd=cube-rebuild property=');
+        await expect(page.locator('pre.owa_cubeStatusCommands')).toContainText('cmd=storage-reporting-build property=');
     });
 });

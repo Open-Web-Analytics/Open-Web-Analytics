@@ -183,7 +183,7 @@ final class PartitionCliTest extends CliControllerTestCase
     }
 
     /**
-     * partition-drop prunes raw and cubes independently: only=raw leaves every
+     * storage-events-prune prunes raw and cubes independently: only=raw leaves every
      * cube, only=cubes leaves raw, property= is one cube, and anything it
      * cannot read is refused rather than widened to every table.
      */
@@ -275,7 +275,7 @@ final class PartitionCliTest extends CliControllerTestCase
 
     /**
      * A cube's cutoff is its own window, capped at raw's: months dropped from
-     * raw by hand (partition-drop only=raw) stay in the cube.
+     * raw by hand (storage-events-prune only=raw) stay in the cube.
      */
     public function testACubeIsRotatedToItsOwnWindowOnly()
     {
@@ -516,7 +516,7 @@ final class PartitionCliTest extends CliControllerTestCase
         }
     }
 
-    /** partition-rotate drops to its retention windows: no --force, which the scheduled job cannot pass. */
+    /** storage-events-rotate drops to its retention windows: no --force, which the scheduled job cannot pass. */
     public function testARotateWhoseRetentionDropsEveryHistoricalPartitionDropsThem()
     {
         $t = $this->rotatedTable();
@@ -688,7 +688,7 @@ final class PartitionCliTest extends CliControllerTestCase
     }
 
     // -----------------------------------------------------------------------
-    // partition-status
+    // storage-events-status
     // -----------------------------------------------------------------------
 
     private function statusCli(array $params = []): object
@@ -837,7 +837,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $this->assertStringContainsString('queryable', $out);
         $this->assertStringContainsString('not at risk', $out);
         $this->assertStringContainsString('cannot prune', $out);
-        $this->assertStringContainsString('partition-rotate', $out);
+        $this->assertStringContainsString('storage-events-rotate', $out);
     }
 
     /**
@@ -850,7 +850,7 @@ final class PartitionCliTest extends CliControllerTestCase
         $out = $this->report($this->layout(['catch_all' => null, 'contents' => null]));
 
         $this->assertStringContainsString('REJECTED', $out);
-        $this->assertStringContainsString('partition-rotate', $out);
+        $this->assertStringContainsString('storage-events-rotate', $out);
     }
 
     /** An unreadable catch-all is said to be unreadable, not reported as empty. */
@@ -882,7 +882,7 @@ final class PartitionCliTest extends CliControllerTestCase
 
         $this->assertStringContainsString('not recognised', $out);
         $this->assertStringContainsString('cut monthly', $out, 'say what will happen by default');
-        $this->assertStringContainsString('partition-reorganize', $out);
+        $this->assertStringContainsString('storage-events-reorganize', $out);
     }
 
     /** The percentage is of the budget, and survives a nonsense budget. */
@@ -939,7 +939,7 @@ final class PartitionCliTest extends CliControllerTestCase
             'the overall range spans the widest of the tables');
         $this->assertStringContainsString('31 days from now', $out, 'the shortest lead sets the deadline');
         $this->assertStringContainsString('rotate-partitions job runs it daily', $out,
-            'the scheduler runs partition-rotate; nothing is to be added to cron');
+            'the scheduler runs storage-events-rotate; nothing is to be added to cron');
         $this->assertStringContainsString(
             (new DateTimeImmutable('+31 days'))->format('Y-m-d'), $out
         );

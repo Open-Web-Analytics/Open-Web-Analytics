@@ -321,6 +321,21 @@ class Cli extends \OWA\Core\AdminController {
     /** Arguments every command accepts, beside those its usage() declares. */
     const GLOBAL_ARGUMENTS = [ 'cmd' ];
 
+    /**
+     * Earlier names of commands that were renamed, and their names now. An
+     * earlier name still runs the command, wherever it is given: cli.php, a
+     * scheduled job, a queued job (Service::getCliCommandClass()). cli.php
+     * says the new name on stderr.
+     */
+    const ALIASES = [
+        'partition-rotate'     => 'storage-events-rotate',
+        'partition-drop'       => 'storage-events-prune',
+        'partition-reorganize' => 'storage-events-reorganize',
+        'partition-status'     => 'storage-events-status',
+        'cube-rebuild'         => 'storage-reporting-build',
+        'cube-load'            => 'storage-reporting-load',
+    ];
+
     /** 1.x's names for commands 2.0 renamed, and their names now: cli.php says which, and runs nothing. */
     const RENAMED = [
         'update'            => 'core-update-schema',
@@ -639,7 +654,7 @@ class Cli extends \OWA\Core\AdminController {
      * hand-run one behave identically.
      *
      * Loop-shaped jobs should call this every N iterations. A command that is
-     * one long blocking statement -- partition-rotate is -- cannot, which is
+     * one long blocking statement -- storage-events-rotate is -- cannot, which is
      * exactly why it wants a long lease instead.
      *
      * A lease that is no longer this run's -- it ran out, and another run took

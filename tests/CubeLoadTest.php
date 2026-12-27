@@ -22,7 +22,7 @@ use OWA\Module\Base\Controller\CubeRebuildCli;
  *
  * A build leaves a build output: a table in this database for the store that
  * takes it (MySQL), files for a store elsewhere. The scheduled build queues
- * a load (cmd=cube-load) per store; a build run by hand loads them before it
+ * a load (cmd=storage-reporting-load) per store; a build run by hand loads them before it
  * returns. A store never loads an older build over a newer one.
  */
 final class CubeLoadTest extends TestCase
@@ -30,7 +30,7 @@ final class CubeLoadTest extends TestCase
     use CapturesLog;
 
     const PROPERTY = 7799200000000001;
-    const SITE     = 'cube-load-fixture';
+    const SITE     = 'storage-reporting-load-fixture';
     const VISITOR  = 8899700000000001;
 
     private static int $day;
@@ -112,8 +112,8 @@ final class CubeLoadTest extends TestCase
     private static function forgetJobs(): void
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
-        $db->query(sprintf("DELETE FROM %s WHERE command = 'cube-load' AND dedupe_key LIKE ?",
-            \OWA\Core\CoreAPI::entityFactory('base.job_queue')->getTableName()), ['cube-load:' . self::PROPERTY . ':%']);
+        $db->query(sprintf("DELETE FROM %s WHERE command = 'storage-reporting-load' AND dedupe_key LIKE ?",
+            \OWA\Core\CoreAPI::entityFactory('base.job_queue')->getTableName()), ['storage-reporting-load:' . self::PROPERTY . ':%']);
     }
 
     private static function seedRaw(int $yyyymmdd, int $n): void
@@ -186,18 +186,18 @@ final class CubeLoadTest extends TestCase
         return (new MysqlStore(self::PROPERTY))->builtAt(Batches::covering(self::$day, self::$day)[0]);
     }
 
-    /** @return list<array<string, mixed>> the cube-load jobs queued for the fixture */
+    /** @return list<array<string, mixed>> the storage-reporting-load jobs queued for the fixture */
     private function queued(): array
     {
         $db = \OWA\Core\CoreAPI::dbSingleton();
 
-        return (array) $db->get_results(sprintf("SELECT params FROM %s WHERE command = 'cube-load' AND dedupe_key LIKE ?",
-            \OWA\Core\CoreAPI::entityFactory('base.job_queue')->getTableName()), ['cube-load:' . self::PROPERTY . ':%']);
+        return (array) $db->get_results(sprintf("SELECT params FROM %s WHERE command = 'storage-reporting-load' AND dedupe_key LIKE ?",
+            \OWA\Core\CoreAPI::entityFactory('base.job_queue')->getTableName()), ['storage-reporting-load:' . self::PROPERTY . ':%']);
     }
 
     /**
      * THE SCHEDULED BUILD LEAVES THE LOAD TO ITS OWN JOB: the cube is as it
-     * was until cmd=cube-load runs, which takes the build's table in.
+     * was until cmd=storage-reporting-load runs, which takes the build's table in.
      */
     public function testAQueuedLoadPublishesTheBuildAndABuildByHandLoadsBeforeItReturns(): void
     {

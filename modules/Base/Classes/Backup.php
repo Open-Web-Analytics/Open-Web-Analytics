@@ -16,7 +16,7 @@ namespace OWA\Module\Base\Classes;
  * cmd=v1-drop does not drop. scope=all includes it.
  *
  * Not dumped, and listed by skipped(): the cubes and their build tables,
- * rebuilt from owa_event_raw (cmd=cube-rebuild), whether or not their Property
+ * rebuilt from owa_event_raw (cmd=storage-reporting-build), whether or not their Property
  * still exists; the 1.x tracking tables (Migration\V1Tables), which
  * cmd=v1-drop removes.
  *
@@ -416,7 +416,7 @@ class Backup {
         $lines[] = '     Application or data only: move its tables into OWA\'s database in one statement,';
         $lines[] = '     RENAME TABLE scratch.owa_x TO owa.owa_x, ... (rename OWA\'s own away first).';
         $lines[] = '  2. Run the OWA release this backup came from (above): the schema in it is that release\'s.';
-        $lines[] = '  3. php cli.php cmd=cube-rebuild from=<first day of data>';
+        $lines[] = '  3. php cli.php cmd=storage-reporting-build from=<first day of data>';
         $lines[] = '  4. php cli.php cmd=publish-trackers';
 
         return '-- ' . implode( "\n-- ", $lines ) . "\n\n";

@@ -243,8 +243,8 @@ final class ParamsTest extends TestCase
 
     public function testTheUsageErrorNamesTheCommandAndEachProblem(): void
     {
-        $this->assertSame('cmd=partition-rotate: months-ahead=abc: Must be a whole number of at least 1. --force=maybe: no. Nothing was done.',
-            Cli::usageMessage('partition-rotate', ['months-ahead' => 'months-ahead=abc: Must be a whole number of at least 1.', 'force' => '--force=maybe: no']));
+        $this->assertSame('cmd=storage-events-rotate: months-ahead=abc: Must be a whole number of at least 1. --force=maybe: no. Nothing was done.',
+            Cli::usageMessage('storage-events-rotate', ['months-ahead' => 'months-ahead=abc: Must be a whole number of at least 1.', 'force' => '--force=maybe: no']));
     }
 
     /** A controller refuses a declared parameter before action(), and reads the rest as their types. */

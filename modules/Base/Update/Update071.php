@@ -10,7 +10,7 @@ namespace OWA\Module\Base\Update;
  *
  * Existing rows hold NULL until their partitions are rebuilt:
  *
- *   php cli.php cmd=cube-rebuild from=<first day> to=<today>
+ *   php cli.php cmd=storage-reporting-build from=<first day> to=<today>
  *
  * NOT CLI-ONLY. Each cube is rebuilt in place (see the CubeColumn trait), which
  * is online.

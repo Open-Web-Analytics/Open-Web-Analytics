@@ -94,8 +94,8 @@ final class EventEntityTest extends TestCase
     /**
      * The cube is CREATED with the daily front of its lead, not given it later.
      *
-     * Relying on the first partition-rotate leaves the table in exactly the
-     * state the daily front exists to avoid -- every cube-rebuild rewriting a
+     * Relying on the first storage-events-rotate leaves the table in exactly the
+     * state the daily front exists to avoid -- every storage-reporting-build rewriting a
      * whole month -- and on an installation whose scheduler was never set up,
      * permanently.
      */
@@ -152,7 +152,7 @@ final class EventEntityTest extends TestCase
     }
 
     /**
-     * Created in the shape partition-rotate maintains, so the first run is a
+     * Created in the shape storage-events-rotate maintains, so the first run is a
      * no-op rather than a month to rewrite.
      */
     public function testTheFirstRotateHasNothingToDoOnAFreshCube(): void

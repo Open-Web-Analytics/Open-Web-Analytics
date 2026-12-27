@@ -355,7 +355,7 @@ final class CubeBatchLoadTest extends TestCase
         });
 
         $this->assertSame('no dated partition holds those days', $answer);
-        $this->assertStringContainsString('partition-rotate', $log);
+        $this->assertStringContainsString('storage-events-rotate', $log);
         $this->assertSame($before, $this->builtAtByDay());
     }
 
@@ -390,7 +390,7 @@ final class CubeBatchLoadTest extends TestCase
 
         $this->assertArrayHasKey(self::$older, $before);
 
-        // Through partition-drop, as the daily rotate does: a dry run first.
+        // Through storage-events-prune, as the daily rotate does: a dry run first.
         $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionDropCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
         $class->getProperty('params')->setValue($cli, []);

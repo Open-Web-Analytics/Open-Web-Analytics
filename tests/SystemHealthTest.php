@@ -30,7 +30,7 @@ final class SystemHealthTest extends TestCase
         $db->query('CREATE TABLE ' . self::JOBS . ' LIKE owa_job_queue');
         JobQueue::$table          = self::JOBS;
         JobQueue::$frozen_at      = time();
-        JobQueue::$also_queueable = ['partition-status', 'jobs-prune'];
+        JobQueue::$also_queueable = ['storage-events-status', 'jobs-prune'];
 
         $this->intakeDir = sys_get_temp_dir() . '/owa-health-' . bin2hex(random_bytes(4)) . '/';
         TrackerIngest::$queue = new \OWA\Module\Base\Classes\FileEventQueue(['path' => $this->intakeDir]);
@@ -86,7 +86,7 @@ final class SystemHealthTest extends TestCase
     /** The plan's counts and age; a job due five minutes and not started means nothing is draining the queue. */
     public function testAJobDueTooLongIsRedAndAFailedOneYellow(): void
     {
-        JobQueue::enqueue('partition-status');
+        JobQueue::enqueue('storage-events-status');
         JobQueue::$frozen_at += SystemHealth::QUEUE_DUE_TOO_LONG + 60;
 
         $queue = SystemHealth::queue();

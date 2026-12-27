@@ -7,7 +7,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
 use OWA\Module\Base\Controller\CubeRebuildCli;
 
 /**
- * Which dates cmd=cube-rebuild resolves to.
+ * Which dates cmd=storage-reporting-build resolves to.
  *
  * Built without the constructor: Core\Controller\Cli exits unless the request
  * mode is cli, and these assert the date arithmetic rather than the dispatch.

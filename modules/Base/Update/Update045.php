@@ -27,7 +27,7 @@ namespace OWA\Module\Base\Update;
  *
  * A REBUILD IS WHAT APPLIES IT. The column only changes an answer once a build
  * has re-derived is_exit over rows that carry it, so an install wanting the
- * correction on existing data runs cmd=cube-rebuild. New data gets it on the
+ * correction on existing data runs cmd=storage-reporting-build. New data gets it on the
  * next scheduled build.
  *
  * NOT CLI-ONLY. The trait pins ALGORITHM=INPLACE, which is the same online

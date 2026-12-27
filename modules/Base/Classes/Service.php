@@ -783,7 +783,15 @@ class Service extends \OWA\Core\Base {
      */
     public function getCliCommandClass($command) {
 
-        return $this->getMapValue('cli_commands', $command);
+        $found = $this->getMapValue('cli_commands', $command);
+
+        // A renamed command's earlier name runs it (Controller\Cli::ALIASES).
+        if (!$found && isset(\OWA\Core\Controller\Cli::ALIASES[(string) $command])) {
+
+            $found = $this->getMapValue('cli_commands', \OWA\Core\Controller\Cli::ALIASES[(string) $command]);
+        }
+
+        return $found;
     }
 
 }

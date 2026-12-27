@@ -19,15 +19,15 @@ namespace OWA\Module\Base\Classes;
  * A CUBE'S WINDOW IS CAPPED AT RAW'S. A cube is built from raw, so a window
  * longer than raw's names months there is nothing to build from; not set means
  * "the same as raw". A cube can still hold months raw has lost to a manual prune
- * (partition-drop only=raw): a rebuild leaves those as built (CubeRebuildCli).
+ * (storage-events-prune only=raw): a rebuild leaves those as built (CubeRebuildCli).
  *
  * ONLY SHORTENING RAW DESTROYS ANYTHING. A shorter cube window drops cube
  * partitions that raw can rebuild; a longer one is filled back by queueing a
  * rebuild of the months it now covers (backfills()); a longer raw window keeps
  * more from then on and brings nothing back.
  *
- * THE SETTINGS ARE THE ROUTINE POLICY. The scheduled partition-rotate reads
- * them and takes no keep=. partition-drop is the manual prune, for raw or a
+ * THE SETTINGS ARE THE ROUTINE POLICY. The scheduled storage-events-rotate reads
+ * them and takes no keep=. storage-events-prune is the manual prune, for raw or a
  * cube on its own, and is not bound by them.
  *
  * @phpstan-type Drops array{table: string, months: int, cutoff: int|null, effective: int|null, partitions: list<string>, rows: int}
@@ -268,7 +268,7 @@ class Retention {
 
         foreach ( $backfills as $b ) {
 
-            $ok = \OWA\Core\CoreAPI::enqueueJob( 'cube-rebuild',
+            $ok = \OWA\Core\CoreAPI::enqueueJob( 'storage-reporting-build',
                 [ 'property' => $b['property_id'], 'from' => (string) $b['from'], 'to' => (string) $b['to'], 'queue-loads' => true ],
                 'cube-backfill:' . $b['property_id'] );
 
@@ -468,7 +468,7 @@ class Retention {
         $out[] = \OWA\Core\CoreAPI::t( 'Deleted event data cannot be recovered. Reports for every Property are limited to the same window.' );
 
         $out[] = \OWA\Core\CoreAPI::t( 'Nothing is deleted before that run: changing this setting back in the meantime keeps everything. '
-               . 'To delete sooner, run cmd=partition-drop.' );
+               . 'To delete sooner, run cmd=storage-events-prune.' );
 
         return $out;
     }

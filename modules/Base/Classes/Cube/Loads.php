@@ -9,7 +9,7 @@ namespace OWA\Module\Base\Classes\Cube;
  * Stops at the first output that fails: the outputs after it wait for the
  * next load, which starts there again.
  *
- * cmd=cube-load runs it for one store under that store's lock; a lone
+ * cmd=storage-reporting-load runs it for one store under that store's lock; a lone
  * Builder::rebuild() runs it for every store straight after its build.
  */
 final class Loads {

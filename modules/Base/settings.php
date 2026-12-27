@@ -242,7 +242,7 @@ return [
         'cookie_persistence' => [ 'config_constant' => 'OWA_COOKIE_PERSISTENCE', 'default' => true, 'description' => 'Whether the cookies OWA\'s server sets, such as the login cookie, outlast the browser session. Off makes them session cookies.' ],
         // A Property's last cube build: partition, built_at and milliseconds (Cube\Builder::recordBuild()). No screen edits it.
         'cube_last_build' => [ 'default' => [], 'storable' => true, 'internal' => true, 'scopes' => [ 'property' ] ],
-        'cube_rebuild_window_days' => [ 'config_constant' => 'OWA_CUBE_REBUILD_WINDOW_DAYS', 'default' => 7, 'description' => 'How many recent days of the reporting cube partition-rotate keeps in daily partitions. Default 7.' ],
+        'cube_rebuild_window_days' => [ 'config_constant' => 'OWA_CUBE_REBUILD_WINDOW_DAYS', 'default' => 7, 'description' => 'How many recent days of the reporting cube storage-events-rotate keeps in daily partitions. Default 7.' ],
         'data_dir' => [ 'description' => 'The directory OWA keeps its own files in: logs and the file event queue (logs/, the one folder the web server writes), downloads for automatic updates, GeoIP data, and overrides of conf/ files with the user-agent patterns (conf/). Set by OWA_DATA_DIR; defaults to owa-data/ in the OWA directory.' ],
         'attribution_lookback_days' => [
             'default'  => 90,
@@ -257,7 +257,7 @@ return [
             'description' =>
                 \OWA\Core\CoreAPI::t( 'How far back a session that arrives directly takes the visitor&rsquo;s last '
                 . 'campaign, search or referral visit as its attributed source. A change reaches '
-                . 'past reports when their days are rebuilt (cube-rebuild).' ),
+                . 'past reports when their days are rebuilt (storage-reporting-build).' ),
         ],
         'currencyISO3' => [
             'default'  => 'USD',
@@ -277,7 +277,7 @@ return [
             'note'     => [ \OWA\Module\Base\Classes\Currency::class, 'conversionStatus' ],
         ],
         // RETENTION (Classes\Retention). Months; not set keeps everything. Read by
-        // partition-rotate, which drops whole partitions outside the window.
+        // storage-events-rotate, which drops whole partitions outside the window.
         'raw_retention_months' => [
             // No value keeps everything; blank on the screen says so.
             'default'  => null,
@@ -476,8 +476,8 @@ return [
                 . 'by commas, such as source=src, medium=channel. The roles are source, medium, campaign, '
                 . 'search_terms and ad; a role not named keeps its ns-prefixed name, such as owa_source.' ),
         ],
-        'partition_detail_months' => [ 'config_constant' => 'OWA_PARTITION_DETAIL_MONTHS', 'default' => 36, 'description' => 'How many recent months of a partitioned table keep their fine-grained partitions before partition-rotate may merge older ones. Default 36.' ],
-        'partition_max_partitions' => [ 'config_constant' => 'OWA_PARTITION_MAX_PARTITIONS', 'default' => 0, 'description' => 'The most partitions partition-rotate lets one table hold. 0 uses the built-in ceiling of 400.' ],
+        'partition_detail_months' => [ 'config_constant' => 'OWA_PARTITION_DETAIL_MONTHS', 'default' => 36, 'description' => 'How many recent months of a partitioned table keep their fine-grained partitions before storage-events-rotate may merge older ones. Default 36.' ],
+        'partition_max_partitions' => [ 'config_constant' => 'OWA_PARTITION_MAX_PARTITIONS', 'default' => 0, 'description' => 'The most partitions storage-events-rotate lets one table hold. 0 uses the built-in ceiling of 400.' ],
         'public_path' => [ 'default' => '', 'description' => 'The filesystem path of OWA\'s public/ directory. Empty uses public/ inside the OWA directory.' ],
         'public_url' => [ 'default' => '', 'description' => 'The URL of the OWA directory, ending in a slash. Links, assets and tracker URLs are built from it.' ],
         'query_string_filters' => [
