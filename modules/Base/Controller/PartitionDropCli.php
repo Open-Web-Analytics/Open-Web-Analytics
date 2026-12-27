@@ -130,7 +130,7 @@ class PartitionDropCli extends PartitionsCli {
 
             } else {
 
-                $this->dropOlderThan( $table, $cutoff, $dry_run );
+                $this->upkeep()->dropOlderThan( $table, $cutoff, $dry_run );
             }
         }
 

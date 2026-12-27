@@ -284,12 +284,12 @@ class PartitionRotateCli extends PartitionsCli {
              * near its starting count and a run that dies part way leaves the
              * table below where it started rather than over budget.
              */
-            $this->mergeExpiredCubeDays( $table, $dry_run );
+            $this->upkeep()->mergeExpiredCubeDays( $table, $dry_run );
 
             $table_granularity = $granularity ?: ( $db->inferPartitionGranularity( $table ) ?: 'monthly' );
 
             // Ahead first: see the class comment.
-            $extended = $this->extendTableLead( $table, $table_granularity, $through, $budget, $dry_run );
+            $extended = $this->upkeep()->extendTableLead( $table, $table_granularity, $through, $budget, $dry_run );
 
             $cutoff = $this->cutoffFor( $table, $whatif, $raw_months );
 
@@ -297,7 +297,7 @@ class PartitionRotateCli extends PartitionsCli {
             // without deleting anything. This is what allows a table to hold
             // decades of history within a modest open-file allowance. No merge
             // crosses the cutoff, so the drop below can reach it.
-            $this->compactTable( $table, $budget, $dry_run, $cutoff ? (string) $cutoff : null );
+            $this->upkeep()->compactTable( $table, $budget, $dry_run, $cutoff ? (string) $cutoff : null );
 
             /*
              * A cube is pruned as every store is (Store::pruneBefore()), here
@@ -305,7 +305,7 @@ class PartitionRotateCli extends PartitionsCli {
              */
             $dropped = ! $cutoff ? 0 : ( \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table ) !== ''
                 ? $this->pruneMysqlCube( $table, (string) $cutoff, $dry_run )
-                : $this->dropOlderThan( $table, (string) $cutoff, $dry_run ) );
+                : $this->upkeep()->dropOlderThan( $table, (string) $cutoff, $dry_run ) );
 
             // Dropping frees the open files the lead was refused for, so a
             // refusal is worth revisiting once the old periods have gone.
@@ -320,7 +320,7 @@ class PartitionRotateCli extends PartitionsCli {
                     $dropped === 1 ? ' has' : 's have'
                 ) );
 
-                $this->extendTableLead( $table, $table_granularity, $through, $budget, $dry_run );
+                $this->upkeep()->extendTableLead( $table, $table_granularity, $through, $budget, $dry_run );
             }
 
             /*
@@ -328,7 +328,7 @@ class PartitionRotateCli extends PartitionsCli {
              * without freeing any -- and after the lead exists, so the month it
              * carves is one that extendTableLead() has already created.
              */
-            $this->carveCubeMonths( $table, $budget, $dry_run );
+            $this->upkeep()->carveCubeMonths( $table, $budget, $dry_run );
         }
 
         if ( $rotated ) {

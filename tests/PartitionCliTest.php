@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__ . '/PartitionMethod.php';
 require_once __DIR__ . '/CliControllerTestCase.php';
 require_once __DIR__ . '/PartitionFixtures.php';
 require_once __DIR__ . '/CapturesLog.php';
@@ -25,7 +26,7 @@ final class PartitionCliTest extends CliControllerTestCase
     /** @return mixed */
     private function callProtected(object $ctrl, string $method, array $args = [])
     {
-        $m = new ReflectionMethod($ctrl, $method);
+        $m = new PartitionMethod($ctrl, $method);
 
         return $m->invokeArgs($ctrl, $args);
     }
