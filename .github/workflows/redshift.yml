@@ -26,8 +26,10 @@ permissions:
   contents: read
   id-token: write
 
+# One run at a time across this workflow and redshift-bench.yml: each run's
+# sweep deletes every other run's stack.
 concurrency:
-  group: redshift-live
+  group: redshift
   cancel-in-progress: false
 
 jobs:

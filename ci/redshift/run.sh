@@ -8,6 +8,10 @@
 #
 # $STACK names this run's stack. Every name and ARN AWS gives back is masked
 # (::add-mask::) before anything can print it; nothing here echoes a command.
+#
+# OWA_CI_REDSHIFT_CAPACITY     the workgroup's RPUs, 4 by default
+# OWA_CI_REDSHIFT_LIMIT_HOURS  the RPU-hours a day after which Redshift
+#                              switches the workgroup off, 1 by default
 
 set -euo pipefail
 
@@ -91,7 +95,8 @@ case "${1:-}" in
 
     up)
         if ! aws cloudformation deploy --stack-name "$STACK" --template-file ci/redshift/stack.yml \
-                --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset > /dev/null; then
+                --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
+                --parameter-overrides "Capacity=${OWA_CI_REDSHIFT_CAPACITY:-4}" > /dev/null; then
             echo "Creating $STACK failed:"
             failures "$STACK"
             exit 1
@@ -109,9 +114,9 @@ case "${1:-}" in
         arn=$(output "$STACK" WorkgroupArn)
         mask "$arn"
 
-        # The run's ceiling: an RPU-hour a day, after which the workgroup is switched off.
+        # The run's ceiling: RPU-hours a day, after which the workgroup is switched off.
         aws redshift-serverless create-usage-limit --resource-arn "$arn" --usage-type serverless-compute \
-            --amount 1 --period daily --breach-action deactivate > /dev/null
+            --amount "${OWA_CI_REDSHIFT_LIMIT_HOURS:-1}" --period daily --breach-action deactivate > /dev/null
 
         # As the Redshift page asks a database to be made: text compared as MySQL compares it.
         sql "$workgroup" dev "$secret" 'CREATE DATABASE owa COLLATE CASE_INSENSITIVE'

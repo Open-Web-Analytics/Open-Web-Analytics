@@ -4,10 +4,11 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * The live Redshift workflow (.github/workflows/redshift.yml) and the
- * templates and script it runs (ci/redshift/): it never runs for a pull
- * request, it always deletes what it made, and nothing in the repository
- * or its log says whose AWS account it runs in.
+ * The Redshift workflows (.github/workflows/redshift.yml, the live test, and
+ * redshift-bench.yml, the store comparison) and the templates and script
+ * they run (ci/redshift/): neither runs for a pull request, each always
+ * deletes what it made, and nothing in the repository or their logs says
+ * whose AWS account they run in.
  */
 final class RedshiftLiveWorkflowTest extends TestCase
 {
@@ -17,9 +18,21 @@ final class RedshiftLiveWorkflowTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private static function workflow(): array
+    private static function workflow(string $file = 'redshift.yml'): array
     {
-        return Yaml::parseFile(self::root() . '/.github/workflows/redshift.yml');
+        return Yaml::parseFile(self::root() . '/.github/workflows/' . $file);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> workflow => [file, job] */
+    public static function workflows(): array
+    {
+        return ['live' => ['redshift.yml', 'live'], 'bench' => ['redshift-bench.yml', 'bench']];
+    }
+
+    /** @return array<string, mixed> */
+    private static function job(string $file, string $job): array
+    {
+        return self::workflow($file)['jobs'][$job];
     }
 
     /** @return array<string, mixed> */
@@ -33,7 +46,7 @@ final class RedshiftLiveWorkflowTest extends TestCase
     {
         $files = [];
 
-        foreach (array_merge([self::root() . '/.github/workflows/redshift.yml'], glob(self::root() . '/ci/redshift/*')) as $path) {
+        foreach (array_merge(glob(self::root() . '/.github/workflows/redshift*.yml'), glob(self::root() . '/ci/redshift/*')) as $path) {
             $files[basename($path)] = [$path];
         }
 
@@ -56,9 +69,27 @@ final class RedshiftLiveWorkflowTest extends TestCase
         $this->assertStringContainsString("vars.OWA_CI_REDSHIFT_NIGHTLY == 'true'", $if);
     }
 
-    public function testOnlyTheWorkflowsEnvironmentMayAssumeTheRole(): void
+    public function testTheBenchRunsByHandOnlyAndOnlyInTheProjectsRepository(): void
     {
-        $job       = self::workflow()['jobs']['live'];
+        $on = self::workflow('redshift-bench.yml')[true] ?? self::workflow('redshift-bench.yml')['on'] ?? [];
+
+        $this->assertSame(['workflow_dispatch'], array_keys($on));
+        $this->assertSame(['4', '8'], $on['workflow_dispatch']['inputs']['capacity']['options'], 'the stack allows these');
+        $this->assertSame("github.repository == 'Open-Web-Analytics/Open-Web-Analytics'", self::job('redshift-bench.yml', 'bench')['if']);
+    }
+
+    /** Each run's sweep deletes every other run's stack: one run at a time, across both. */
+    public function testTheWorkflowsNeverRunAtOnce(): void
+    {
+        foreach (self::workflows() as [$file]) {
+            $this->assertSame(['group' => 'redshift', 'cancel-in-progress' => false], self::workflow($file)['concurrency'], $file);
+        }
+    }
+
+    /** @dataProvider workflows */
+    public function testOnlyTheWorkflowsEnvironmentMayAssumeTheRole(string $file, string $name): void
+    {
+        $job       = self::job($file, $name);
         $bootstrap = self::template('bootstrap.yml');
         $trust     = $bootstrap['Resources']['Role']['Properties']['AssumeRolePolicyDocument']['Statement'][0];
         $sub       = $trust['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'];
@@ -68,19 +99,36 @@ final class RedshiftLiveWorkflowTest extends TestCase
         $this->assertSame('sts.amazonaws.com', $trust['Condition']['StringEquals']['token.actions.githubusercontent.com:aud']);
     }
 
-    public function testTheAccountIdIsMaskedAndTheRoleIsASecret(): void
+    /** @dataProvider workflows */
+    public function testTheAccountIdIsMaskedAndTheRoleIsASecret(string $file, string $name): void
     {
-        $login = array_values(array_filter(self::workflow()['jobs']['live']['steps'],
+        $login = array_values(array_filter(self::job($file, $name)['steps'],
             fn ($step) => str_starts_with((string) ($step['uses'] ?? ''), 'aws-actions/configure-aws-credentials@')));
 
-        $this->assertCount(1, $login);
-        $this->assertTrue($login[0]['with']['mask-aws-account-id']);
-        $this->assertSame('${{ secrets.OWA_CI_REDSHIFT_ROLE }}', $login[0]['with']['role-to-assume']);
+        $this->assertNotEmpty($login);
+
+        foreach ($login as $step) {
+            $this->assertTrue($step['with']['mask-aws-account-id']);
+            $this->assertSame('${{ secrets.OWA_CI_REDSHIFT_ROLE }}', $step['with']['role-to-assume']);
+        }
     }
 
-    public function testWhatTheRunMadeIsDeletedWhetherItPassedOrNot(): void
+    /**
+     * The bench's MySQL phase runs before the role is assumed, and the role
+     * is assumed again for the delete: its credentials last an hour.
+     */
+    public function testTheBenchAssumesTheRoleAfterMysqlAndAgainToDelete(): void
     {
-        $steps = self::workflow()['jobs']['live']['steps'];
+        $names = array_column(self::job('redshift-bench.yml', 'bench')['steps'], 'name');
+
+        $this->assertLessThan(array_search('Assume the CI role', $names, true), array_search('Time the reads on MySQL', $names, true));
+        $this->assertLessThan(array_search('Delete the workgroup', $names, true), array_search('Assume the CI role again', $names, true));
+    }
+
+    /** @dataProvider workflows */
+    public function testWhatTheRunMadeIsDeletedWhetherItPassedOrNot(string $file, string $name): void
+    {
+        $steps = self::job($file, $name)['steps'];
         $names = array_column($steps, 'name');
         $down  = array_search('Delete the workgroup', $names, true);
 
