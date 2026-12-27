@@ -576,10 +576,33 @@ class MysqlStore implements Store {
         return Batches::dayBefore( (int) $end );
     }
 
-    /** partition-rotate drops the partitions before the cutoff itself. */
+    /**
+     * Drop the partitions that hold only days before $day: never the current
+     * period, the lead or the catch-all (Db::getDroppablePartitions()). A
+     * partition holding days on both sides of $day is kept; partition-rotate
+     * splits one at its cutoff before it prunes (Db::planPartitionCompaction()).
+     */
     public function pruneBefore( $day ) {
 
-        return null;
+        $db   = $this->db();
+        $plan = $db->getDroppablePartitions( $this->table, (string) (int) $day );
+        $rows = 0;
+
+        foreach ( $plan['drop'] as $partition ) {
+
+            $row = $db->get_row( sprintf( 'SELECT COUNT(*) AS n FROM %s PARTITION (%s)', $this->table, $partition ) );
+
+            if ( ! $db->dropPartition( $this->table, $partition ) ) {
+
+                \OWA\Core\CoreAPI::error( sprintf( 'Dropping %s of %s failed.', $partition, $this->table ) );
+
+                return false;
+            }
+
+            $rows += is_array( $row ) ? (int) $row['n'] : 0;
+        }
+
+        return $rows;
     }
 
     public function columns( $prefix = '' ) {

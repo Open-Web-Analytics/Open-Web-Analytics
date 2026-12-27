@@ -299,7 +299,13 @@ class PartitionRotateCli extends PartitionsCli {
             // crosses the cutoff, so the drop below can reach it.
             $this->compactTable( $table, $budget, $dry_run, $cutoff ? (string) $cutoff : null );
 
-            $dropped = $cutoff ? $this->dropOlderThan( $table, (string) $cutoff, $dry_run ) : 0;
+            /*
+             * A cube is pruned as every store is (Store::pruneBefore()), here
+             * because its lead may be waiting for the open files a drop frees.
+             */
+            $dropped = ! $cutoff ? 0 : ( \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table ) !== ''
+                ? $this->pruneMysqlCube( $table, (string) $cutoff, $dry_run )
+                : $this->dropOlderThan( $table, (string) $cutoff, $dry_run ) );
 
             // Dropping frees the open files the lead was refused for, so a
             // refusal is worth revisiting once the old periods have gone.
@@ -436,8 +442,8 @@ class PartitionRotateCli extends PartitionsCli {
 
     /**
      * Apply each cube's retention window to the cubes kept outside this
-     * database (PartitionsCli::pruneOtherStoresBefore()). A MySQL cube's
-     * partitions were dropped above.
+     * database (PartitionsCli::pruneOtherStoresBefore()). A MySQL cube was
+     * pruned the same way above, with its table's partition upkeep.
      *
      * @param array<string, int|string> $whatif from whatIf()
      * @param int  $raw_months the raw window in force for this run

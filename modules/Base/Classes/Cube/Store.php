@@ -183,13 +183,15 @@ interface Store {
 
     /**
      * Delete every row before $day: the cube's retention window, applied by
-     * the daily partition-rotate.
+     * the daily partition-rotate and by partition-drop.
      *
-     * Null from a store whose retention partition-rotate applies itself, by
-     * dropping partitions: MysqlStore.
+     * A store that deletes by whole partitions deletes those wholly before
+     * $day, and splits one that holds days on both sides of it first, so
+     * that no day before it is left. MysqlStore's is split by partition-rotate,
+     * with the rest of its partition upkeep.
      *
      * @param int $day yyyymmdd, the first day kept
-     * @return int|null|false rows deleted; null when partition-rotate applies it; false on a failure, logged
+     * @return int|false rows deleted; false on a failure, logged
      */
     public function pruneBefore( $day );
 

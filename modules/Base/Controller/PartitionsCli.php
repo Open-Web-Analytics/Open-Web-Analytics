@@ -385,17 +385,13 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
-     * Delete the days before a cutoff from a Property's cubes outside this
-     * database (Cube\Store::pruneBefore()). A MySQL cube's partitions are
-     * dropped by dropOlderThan().
+     * Delete the days before a cutoff from each of a Property's cubes kept
+     * outside this database (pruneStoreBefore()). Its MySQL cube is pruned the
+     * same way, by pruneMysqlCube(), at its place in the table's partition
+     * upkeep.
      *
      * Every store that can be reached, whether or not the Property is still
-     * kept there. Days, not partitions: such a store deletes exactly the days
-     * before the cutoff. Today is never deleted, so a cutoff in the future is
-     * taken as today.
-     *
-     * Where guardsAllHistory(), a cutoff that would leave a store's cube
-     * nothing from it on needs --force.
+     * kept there.
      *
      * @param string $property_id
      * @param int    $cutoff yyyymmdd
@@ -404,63 +400,106 @@ abstract class PartitionsCli extends \OWA\Core\Controller\Cli {
      */
     protected function pruneOtherStoresBefore( $property_id, $cutoff, $dry_run ) {
 
-        $types  = \OWA\Module\Base\Classes\Cube\Cubes::storeTypes();
-        $today  = (int) $this->today();
-        $cutoff = min( (int) $cutoff, $today );
         $pruned = 0;
-
-        // Batches built but not loaded yet would put the days back.
-        if ( ! $dry_run ) {
-
-            \OWA\Module\Base\Classes\Cube\Outputs::dropBefore( (string) $property_id, $cutoff );
-        }
 
         foreach ( \OWA\Module\Base\Classes\Cube\Cubes::reachableStores( $property_id ) as $name => $store ) {
 
-            if ( $name === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL || ! $store->exists() ) {
+            if ( $name !== \OWA\Module\Base\Classes\Cube\Cubes::MYSQL && $this->pruneStoreBefore( $property_id, (string) $name, $store, $cutoff, $dry_run ) !== null ) {
 
-                continue;
-            }
-
-            $label = sprintf( '%s in %s', $store->table(), $types[ $name ]['label'] ?? $name );
-
-            if ( $this->guardsAllHistory() && ! $this->param( 'force' )
-                 && ! $store->countsByDay( $cutoff, $today )
-                 && $store->firstDay( \OWA\Module\Base\Classes\Cube\Cubes::siteIds( $property_id ) ) !== null ) {
-
-                $this->write( sprintf(
-                    '%s: %d would delete every day it holds. If that is intended, re-run with --force.', $label, $cutoff ) );
-
-                continue;
-            }
-
-            $pruned++;
-
-            if ( $dry_run ) {
-
-                $this->write( sprintf( '%s: would delete every day before %d.', $label, $cutoff ) );
-
-                continue;
-            }
-
-            $deleted = $store->pruneBefore( $cutoff );
-
-            if ( $deleted === false ) {
-
-                $this->fail( sprintf( '%s: deleting the days before %d failed.', $label, $cutoff ) );
-
-            } elseif ( $deleted ) {
-
-                $this->write( sprintf( '%s: deleted %d row%s before %d.', $label, $deleted,
-                    \OWA\Core\Lib::plural( (int) $deleted, '', 's' ), $cutoff ), 'notice' );
-
-            } else {
-
-                $this->write( sprintf( '%s: nothing before %d.', $label, $cutoff ), 'info' );
+                $pruned++;
             }
         }
 
         return $pruned;
+    }
+
+    /**
+     * Delete the days before a cutoff from a Property's MySQL cube: the
+     * partitions that hold only days before it (MysqlStore::pruneBefore()).
+     *
+     * @param string $table the cube
+     * @param string $cutoff yyyymmdd
+     * @param bool   $dry_run
+     * @return int rows deleted, or 0
+     */
+    protected function pruneMysqlCube( $table, $cutoff, $dry_run ) {
+
+        $property_id = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table );
+
+        return (int) $this->pruneStoreBefore( $property_id, \OWA\Module\Base\Classes\Cube\Cubes::MYSQL,
+            new \OWA\Module\Base\Classes\Cube\MysqlStore( $property_id ), (int) $cutoff, $dry_run );
+    }
+
+    /**
+     * Delete the days before a cutoff from one store's cube
+     * (Cube\Store::pruneBefore()), and the build outputs before it that it
+     * has not loaded. Today is never deleted, so a cutoff in the future is
+     * taken as today.
+     *
+     * Where guardsAllHistory(), a cutoff that would leave the cube nothing
+     * from it on needs --force.
+     *
+     * @param string $property_id
+     * @param string $name  the store's name in Cubes::storeTypes()
+     * @param \OWA\Module\Base\Classes\Cube\Store $store
+     * @param int    $cutoff yyyymmdd
+     * @param bool   $dry_run
+     * @return int|null rows deleted (0 for a dry run, or on a failure); null when the store was left alone
+     */
+    protected function pruneStoreBefore( $property_id, $name, $store, $cutoff, $dry_run ) {
+
+        $types  = \OWA\Module\Base\Classes\Cube\Cubes::storeTypes();
+        $today  = (int) $this->today();
+        $cutoff = min( (int) $cutoff, $today );
+
+        if ( ! $store->exists() ) {
+
+            return null;
+        }
+
+        $label = $name === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL
+            ? $store->table() : sprintf( '%s in %s', $store->table(), $types[ $name ]['label'] ?? $name );
+
+        if ( $this->guardsAllHistory() && ! $this->param( 'force' )
+             && ! $store->countsByDay( $cutoff, $today )
+             && $store->firstDay( \OWA\Module\Base\Classes\Cube\Cubes::siteIds( $property_id ) ) !== null ) {
+
+            $this->write( sprintf(
+                '%s: %d would delete every day it holds. If that is intended, re-run with --force.', $label, $cutoff ) );
+
+            return null;
+        }
+
+        if ( $dry_run ) {
+
+            $this->write( sprintf( '%s: would delete every day before %d.', $label, $cutoff ) );
+
+            return 0;
+        }
+
+        // Batches built but not loaded yet would put the days back.
+        \OWA\Module\Base\Classes\Cube\Outputs::dropBefore( (string) $property_id, $cutoff );
+
+        $deleted = $store->pruneBefore( $cutoff );
+
+        if ( $deleted === false ) {
+
+            $this->fail( sprintf( '%s: deleting the days before %d failed.', $label, $cutoff ) );
+
+            return 0;
+        }
+
+        if ( $deleted ) {
+
+            $this->write( sprintf( '%s: deleted %d row%s before %d.', $label, $deleted,
+                \OWA\Core\Lib::plural( (int) $deleted, '', 's' ), $cutoff ), 'notice' );
+
+        } else {
+
+            $this->write( sprintf( '%s: nothing before %d.', $label, $cutoff ), 'info' );
+        }
+
+        return (int) $deleted;
     }
 
     /**

@@ -778,13 +778,17 @@ class Builder {
     }
 
     /**
-     * Record a published build: its partition, built_at, and how long it took
-     * from built_at to the swap. One row per Property: MySQL's record at its
-     * top level, another store's under `stores`, each replaced by its next
-     * build.
+     * Record a build: its batch, built_at, and how long it took. One row per
+     * Property, holding each store's record under `stores`, by its name in
+     * Cubes::storeTypes(). One build is for every store it builds, so each
+     * gets the same record, replacing that store's last.
      *
-     * A failure is not the build's: the partition is published, and the next
-     * routine run sees an unknown duration and waits the floor.
+     * A record kept at the row's top level, where MySQL's was before every
+     * store had its own, is dropped on the next write: it only spaces today's
+     * builds, so an unknown duration waits the floor once.
+     *
+     * A failure is not the build's: the next routine run sees an unknown
+     * duration and waits the floor.
      *
      * @param Span $span
      * @param int  $built_at microseconds
@@ -799,24 +803,15 @@ class Builder {
             'msec'      => (int) round( max( 0, (int) $usec ) / 1000 ),
         ];
 
-        $row = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING );
-        $row = is_array( $row ) ? $row : [];
+        $row    = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING );
+        $stores = is_array( $row ) && isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [];
 
-        // One build for every store it was for, so the same record for each.
         foreach ( array_keys( $this->stores ) as $name ) {
 
-            if ( $name === Cubes::MYSQL ) {
-
-                $row = array_merge( $row, $record );
-
-            } else {
-
-                $row['stores'] = ( isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [] );
-                $row['stores'][ $name ] = $record;
-            }
+            $stores[ $name ] = $record;
         }
 
-        \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING, $row );
+        \OWA\Core\CoreAPI::setScopedSetting( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING, [ 'stores' => $stores ] );
     }
 
     /**
@@ -828,21 +823,7 @@ class Builder {
 
         $row = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $this->property_id, 'base', self::LAST_BUILD_SETTING );
 
-        if ( ! is_array( $row ) ) {
-
-            return [];
-        }
-
-        $out = isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [];
-
-        unset( $out[ Cubes::MYSQL ] );
-
-        if ( isset( $row['partition'] ) ) {
-
-            $out[ Cubes::MYSQL ] = $row;
-        }
-
-        return $out;
+        return is_array( $row ) && isset( $row['stores'] ) && is_array( $row['stores'] ) ? $row['stores'] : [];
     }
 
     /**
