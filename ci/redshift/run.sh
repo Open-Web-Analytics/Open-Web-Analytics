@@ -60,7 +60,7 @@ sql() {
     local workgroup="$1" database="$2" secret="$3" statement="$4" id status
 
     id=$(aws redshift-data execute-statement --workgroup-name "$workgroup" --database "$database" \
-        --secret-arn "$secret" --sql "$statement" --query Id --output text)
+        --secret-arn "$secret" --sql "$statement" --query Id --output text) || return 1
 
     for _ in $(seq 1 120); do
         status=$(aws redshift-data describe-statement --id "$id" --query Status --output text)
@@ -124,6 +124,25 @@ case "${1:-}" in
         # As the Redshift page asks a database to be made: text compared as MySQL compares it.
         sql "$workgroup" dev "$secret" 'CREATE DATABASE owa COLLATE CASE_INSENSITIVE'
 
+        # The tests start once the workgroup is available and answers in the new database.
+        ready=
+        for _ in $(seq 1 30); do
+            status=$(aws redshift-serverless get-workgroup --workgroup-name "$workgroup" \
+                --query workgroup.status --output text)
+
+            if [ "$status" = AVAILABLE ] && sql "$workgroup" owa "$secret" 'SELECT 1' > /dev/null 2>&1; then
+                ready=1
+                break
+            fi
+
+            sleep 10
+        done
+
+        if [ -z "$ready" ]; then
+            echo "The workgroup did not answer in five minutes: $status."
+            exit 1
+        fi
+
         {
             echo "OWA_TEST_REDSHIFT_WORKGROUP=$workgroup"
             echo "OWA_TEST_REDSHIFT_DATABASE=owa"
@@ -136,6 +155,8 @@ case "${1:-}" in
 
     down)
         if aws cloudformation describe-stacks --stack-name "$STACK" > /dev/null 2>&1; then
+            echo "Workgroup status: $(aws redshift-serverless get-workgroup --workgroup-name "$STACK" \
+                --query workgroup.status --output text 2>/dev/null || echo none)"
             delete_stack "$STACK"
         fi
         ;;
