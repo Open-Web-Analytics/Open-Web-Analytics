@@ -158,7 +158,8 @@ final class RedshiftLiveTest extends TestCase
         }
 
         $this->assertNotFalse($db->query(sprintf("UPDATE %s SET cd_live_absent = 'not in redshift', cd_live_narrow = 'abcdefgh'", $this->staging())));
-        $this->assertTrue($store->alterColumns(['cd_live_narrow' => 'VARCHAR(4) NULL'], []), $this->loader()->lastQueryError());
+        // VARCHAR(1) is 1 character in MySQL and 4 bytes in Redshift (RedshiftDialect::columnType()).
+        $this->assertTrue($store->alterColumns(['cd_live_narrow' => 'VARCHAR(1) NULL'], []), $this->loader()->lastQueryError());
 
         $store = $this->store();
 
