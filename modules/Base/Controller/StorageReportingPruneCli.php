@@ -25,7 +25,7 @@ namespace OWA\Module\Base\Controller;
  * or not the Property is still kept there, so a store switched off is pruned
  * too.
  */
-class ReportingPruneCli extends PartitionsCli {
+class StorageReportingPruneCli extends PartitionsCli {
 
     /** See \OWA\Core\Controller\Cli::usage(). */
     public static function usage() {

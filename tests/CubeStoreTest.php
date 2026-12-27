@@ -664,7 +664,7 @@ final class CubeStoreTest extends TestCase
     public function testThePruneRefusesAWhatIfRunForRealOrBesideACutoff(): void
     {
         foreach ([['cube-months' => 6], ['cube-months' => 6, 'older-than' => '20250101', 'dry-run' => true]] as $params) {
-            $class = new ReflectionClass(\OWA\Module\Base\Controller\ReportingPruneCli::class);
+            $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingPruneCli::class);
             $cli   = $class->newInstanceWithoutConstructor();
             $class->getProperty('params')->setValue($cli, $params + ['property' => (string) self::PROPERTY]);
 
@@ -753,7 +753,7 @@ final class CubeStoreTest extends TestCase
     /** cmd=storage-reporting-optimize for the fixture Property, and what it wrote. */
     private function runOptimize(array $params): string
     {
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\ReportingOptimizeCli::class);
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingOptimizeCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
         $class->getProperty('params')->setValue($cli, $params + ['property' => (string) self::PROPERTY, 'months-ahead' => \OWA\Core\Db::PARTITION_MONTHS_AHEAD]);
 
@@ -775,7 +775,7 @@ final class CubeStoreTest extends TestCase
     /** cmd=storage-reporting-prune for the fixture Property, and what it wrote; any rebuild it queued is forgotten. */
     private function runPrune(array $params): string
     {
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\ReportingPruneCli::class);
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingPruneCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
         $class->getProperty('params')->setValue($cli, $params + ['property' => (string) self::PROPERTY]);
 

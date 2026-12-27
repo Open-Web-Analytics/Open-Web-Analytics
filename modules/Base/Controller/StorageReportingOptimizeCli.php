@@ -21,7 +21,7 @@ namespace OWA\Module\Base\Controller;
  *
  * @phpstan-import-type Budget from \OWA\Module\Base\Classes\PartitionUpkeep
  */
-class ReportingOptimizeCli extends PartitionsCli {
+class StorageReportingOptimizeCli extends PartitionsCli {
 
     /** See \OWA\Core\Controller\Cli::usage(). */
     public static function usage() {

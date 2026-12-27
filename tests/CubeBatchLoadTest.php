@@ -391,7 +391,7 @@ final class CubeBatchLoadTest extends TestCase
         $this->assertArrayHasKey(self::$older, $before);
 
         // Through cmd=storage-reporting-prune's routine, as every store is: a dry run first.
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\ReportingPruneCli::class);
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingPruneCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
         $class->getProperty('params')->setValue($cli, []);
         $prune = new ReflectionMethod($cli, 'pruneStoresBefore');

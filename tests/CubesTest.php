@@ -217,7 +217,7 @@ final class CubesTest extends TestCase
             $this->markTestSkipped('OWA database not reachable; this lists tables.');
         }
 
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\ReportingOptimizeCli::class);
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingOptimizeCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
         $class->getProperty('params')->setValue($cli, []);
 

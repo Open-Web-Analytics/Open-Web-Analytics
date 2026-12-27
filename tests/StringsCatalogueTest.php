@@ -101,6 +101,7 @@ final class StringsCatalogueTest extends TestCase
     private const NOT_USER_FACING = [
         'modules/Domstream/Classes/Chunk.php' => 'refuse() records why a recording chunk was dropped, for the log',
         'Core/ServerRole.php'                 => 'bootProblem() messages go to the error log and the CLI; a web request is answered through t()',
+        'modules/Base/Classes/PartitionUpkeep.php' => 'its write() and refuse() are the storage commands\' CLI output, said through the command that runs it',
     ];
 
     public static function messageSites(): array
