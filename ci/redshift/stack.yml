@@ -13,6 +13,7 @@ Parameters:
   Capacity:
     Type: Number
     Default: 4
+    AllowedValues: [ 4, 8 ]
     Description: The workgroup's base and maximum capacity, in RPUs. 4 is the least Redshift Serverless offers.
 
 Resources:

@@ -1,0 +1,145 @@
+name: Redshift (bench)
+
+# Report reads timed on MySQL and on Redshift, on the same manufactured rows
+# at growing sizes: tests/tools/redshift_bench.php. By hand only -- a run
+# costs one to two dollars of Redshift compute at 4 RPUs.
+#
+# MySQL 8.4 runs on the runner, its data on the runner's largest disk, and
+# is timed first. Then the workgroup comes from ci/redshift/stack.yml as in
+# redshift.yml, with a daily limit of 3 RPU-hours, is timed on the sizes
+# MySQL reached, and is deleted when the run ends, failed or not. The results are the step summary and the artifact bench-results.
+# Nothing printed names the AWS account (see redshift.yml).
+
+on:
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: Rows at each step, ascending, multiples of a million
+        default: '1000000,10000000,100000000'
+      capacity:
+        description: The workgroup's RPUs
+        type: choice
+        options: [ '4', '8' ]
+        default: '4'
+
+permissions:
+  contents: read
+  id-token: write
+
+# One run at a time across this workflow and redshift.yml: each run's sweep
+# deletes every other run's stack.
+concurrency:
+  group: redshift
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    name: MySQL and Redshift, report reads
+    if: github.repository == 'Open-Web-Analytics/Open-Web-Analytics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    environment: redshift
+    env:
+      OWA_E2E_DB_HOST: 127.0.0.1
+      OWA_E2E_DB_PORT: '3306'
+      OWA_E2E_DB_USER: root
+      OWA_E2E_DB_PASSWORD: ''
+      OWA_E2E_DB_NAME: owa_redshift_bench
+      OWA_E2E_DB_TYPE: mysql
+      STACK: owa-ci-redshift-run-${{ github.run_id }}-${{ github.run_attempt }}
+      OWA_CI_REDSHIFT_CAPACITY: ${{ inputs.capacity }}
+      OWA_CI_REDSHIFT_LIMIT_HOURS: '3'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Make room on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h / /mnt 2>/dev/null || df -h /
+
+      - name: Start MySQL on the largest disk
+        run: |
+          dir=/var/lib/owa-bench-mysql
+          if [ -d /mnt ] && [ "$(df --output=avail /mnt | tail -1)" -gt "$(df --output=avail / | tail -1)" ]; then
+            dir=/mnt/owa-bench-mysql
+          fi
+          sudo mkdir -p "$dir"
+          echo "OWA_BENCH_MYSQL_DIR=$dir" >> "$GITHUB_ENV"
+          docker run -d --name mysql -p 3306:3306 -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -v "$dir:/var/lib/mysql" mysql:8.4 \
+            --innodb-buffer-pool-size=8G --innodb-redo-log-capacity=4G --innodb-flush-log-at-trx-commit=2 \
+            --disable-log-bin --max-allowed-packet=256M
+          for _ in $(seq 1 60); do
+            docker exec mysql mysqladmin ping -h 127.0.0.1 --silent && exit 0
+            sleep 2
+          done
+          echo "MySQL did not start."
+          docker logs mysql | tail -20
+          exit 1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, json, mysqli, pdo_mysql, gd
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-plugins --no-interaction --no-progress --prefer-dist
+
+      - name: Provision a scratch install
+        run: php tests/e2e/selfhost_harness.php up
+
+      # Before the AWS role is assumed: its credentials last an hour.
+      - name: Time the reads on MySQL
+        env:
+          OWA_BENCH_PHASE: mysql
+          OWA_BENCH_SIZES: ${{ inputs.sizes }}
+          OWA_BENCH_OUT: bench-results.json
+        run: php tests/tools/redshift_bench.php
+
+      - name: Assume the CI role
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.OWA_CI_REDSHIFT_ROLE }}
+          aws-region: ${{ vars.OWA_CI_REDSHIFT_REGION }}
+          mask-aws-account-id: true
+          role-session-name: owa-ci-redshift
+          role-duration-seconds: 3600
+
+      - name: Delete what an earlier run left behind
+        run: bash ci/redshift/run.sh sweep
+
+      - name: Create the workgroup
+        run: bash ci/redshift/run.sh up
+
+      - name: Time the reads on Redshift
+        env:
+          OWA_BENCH_PHASE: redshift
+          OWA_BENCH_OUT: bench-results.json
+        run: php tests/tools/redshift_bench.php
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: bench-results
+          path: bench-results.json
+          if-no-files-found: ignore
+
+      - name: Assume the CI role again
+        if: always()
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.OWA_CI_REDSHIFT_ROLE }}
+          aws-region: ${{ vars.OWA_CI_REDSHIFT_REGION }}
+          mask-aws-account-id: true
+          role-session-name: owa-ci-redshift
+
+      - name: Delete the workgroup
+        if: always()
+        run: bash ci/redshift/run.sh down
+
+      - name: Tear down the scratch install
+        if: always()
+        run: php tests/e2e/selfhost_harness.php down
