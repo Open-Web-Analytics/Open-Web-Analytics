@@ -173,9 +173,11 @@ final class BenchDataset
         // Integer division: MySQL's / gives a decimal, and FLOOR() of an integer is a float in Postgres.
         $div = fn (string $x, int $by) => $mysql ? "($x DIV $by)" : "($x / $by)";
 
-        // A hash of x: a multiplier and a prime per salt, so no two attributes move together.
+        // A hash of x: a multiplier and a prime per salt, so no two attributes move together. Every
+        // multiplier is past 2^31: Postgres and Redshift read a smaller literal as a 32-bit integer,
+        // and the product would overflow it.
         $h = function (string $x, int $salt) {
-            $multipliers = [2654435761, 2246822519, 3266489917, 668265263, 374761393, 1181783497, 2869860233];
+            $multipliers = [2654435761, 2246822519, 3266489917, 4294967291, 3735928559, 2971215073, 2869860233];
             $primes      = [1000003, 999983, 1000033, 999979, 1000037, 999961, 1000039];
 
             return sprintf('(((%s) + %d) * %d %% %d)', $x, $salt, $multipliers[$salt % 7], $primes[intdiv($salt, 7) % 7]);
