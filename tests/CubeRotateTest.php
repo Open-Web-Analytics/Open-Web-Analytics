@@ -2,6 +2,7 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PartitionMethod.php';
 require_once __DIR__ . '/bootstrap_owa.php';
 
 use OWA\Module\Base\Controller\PartitionRotateCli;
@@ -107,7 +108,7 @@ final class CubeRotateTest extends TestCase
 
     private function call(string $method, array $args)
     {
-        $m = new ReflectionMethod(RotateAtDate::class, $method);
+        $m = new PartitionMethod(RotateAtDate::class, $method);
 
         return $m->invokeArgs($this->cli(), $args);
     }

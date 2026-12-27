@@ -672,7 +672,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
 
             /*
              * THE CUBE HOLDS DAYS RAW NO LONGER HAS: raw's partitions were
-             * dropped (storage-events-prune only=raw) and the next rotate has not
+             * dropped (storage-events-prune) and the next prune has not
              * yet dropped the cube's (PartitionRotateCli::cutoffFor()). A
              * rebuild replaces the batch's days with what raw has, which would
              * lose them, so the batch is left as built.

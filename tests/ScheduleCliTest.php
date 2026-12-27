@@ -486,7 +486,7 @@ final class ScheduleCliTest extends CliControllerTestCase
         // prune-tracker-ingest-archive holds the intake's archived batches to
         // raw_retention_months, and deletes nothing while that is unset.
         $this->assertSame(
-            ['rotate-partitions', 'drain-tracker-ingest', 'replay-tracker-ingest', 'prune-tracker-ingest-archive', 'prune-job-queue', 'rebuild-cube', 'apply-custom-dimensions', 'core-update'],
+            ['rotate-partitions', 'optimize-reporting', 'prune-reporting', 'drain-tracker-ingest', 'replay-tracker-ingest', 'prune-tracker-ingest-archive', 'prune-job-queue', 'rebuild-cube', 'apply-custom-dimensions', 'core-update'],
             array_keys($jobs)
         );
     }
@@ -924,7 +924,7 @@ final class ScheduleCliTest extends CliControllerTestCase
      */
     public function testRotateReportsItsRefusals()
     {
-        foreach ([['keep' => '24'], ['raw-months' => 'abc'], ['raw-months' => '12'], ['property' => '1'],
+        foreach ([['keep' => '24'], ['raw-months' => 'abc'], ['raw-months' => '12'], ['cube-months' => '6'],
                   ['granularity' => 'fortnightly']] as $bad) {
             \OWA\Core\Controller\Cli::$exit_code = 0;
 
@@ -1660,7 +1660,12 @@ final class ScheduleCliTest extends CliControllerTestCase
             $db->query("ALTER TABLE $table REMOVE PARTITIONING");
             $this->assertFalse($db->isPartitioned($table), 'the fixture should be unpartitioned now');
 
-            $ctrl = new \OWA\Module\Base\Controller\PartitionRotateCli(['table' => $table]);
+            // Rotate keeps the event tables: this one stands in for an unpartitioned one.
+            $ctrl = new class(['table' => $table]) extends \OWA\Module\Base\Controller\PartitionRotateCli {
+                public static string $only = '';
+                protected function factTables($only = null) { return [self::$only]; }
+            };
+            $ctrl::$only = $table;
             $ctrl->action();
 
             $out = $ctrl->getCliOutcome();

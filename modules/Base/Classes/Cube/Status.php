@@ -627,8 +627,8 @@ class Status {
 
             return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::RED, sprintf(
                 \OWA\Core\CoreAPI::tn( '%s row is in the catch-all partition %s, which no build can rebuild. The dated '
-              . 'partitions have run out: run cmd=storage-events-rotate.', '%s rows are in the catch-all partition %s, which no build can rebuild. The dated '
-              . 'partitions have run out: run cmd=storage-events-rotate.', $facts['catch_all_rows'] ),
+              . 'partitions have run out: run cmd=storage-reporting-optimize.', '%s rows are in the catch-all partition %s, which no build can rebuild. The dated '
+              . 'partitions have run out: run cmd=storage-reporting-optimize.', $facts['catch_all_rows'] ),
                 \OWA\Core\Strings::formatNumber( $facts['catch_all_rows'] ), $facts['catch_all'] ) );
         }
 
@@ -640,17 +640,17 @@ class Status {
 
             return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::RED, sprintf(
                 \OWA\Core\CoreAPI::tn( 'Dated partitions end %s, %d day away; after that rows land in the catch-all. '
-              . 'Run cmd=storage-events-rotate, which the rotate-partitions job does daily.',
+              . 'Run cmd=storage-reporting-optimize, which the optimize-reporting job does daily.',
                 'Dated partitions end %s, %d days away; after that rows land in the catch-all. '
-              . 'Run cmd=storage-events-rotate, which the rotate-partitions job does daily.', $lead_days ),
+              . 'Run cmd=storage-reporting-optimize, which the optimize-reporting job does daily.', $lead_days ),
                 $facts['lead_end'] ? self::day( $facts['lead_end'] ) : \OWA\Core\CoreAPI::t( 'now' ), $lead_days ) );
         }
 
         if ( $lead_days < self::LEAD_YELLOW_DAYS ) {
 
             return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::YELLOW, sprintf(
-                \OWA\Core\CoreAPI::tn( 'Dated partitions end %s, %d day away. The rotate-partitions job normally keeps a year '
-              . 'ahead; check that it is running.', 'Dated partitions end %s, %d days away. The rotate-partitions job normally keeps a year '
+                \OWA\Core\CoreAPI::tn( 'Dated partitions end %s, %d day away. The optimize-reporting job normally keeps a year '
+              . 'ahead; check that it is running.', 'Dated partitions end %s, %d days away. The optimize-reporting job normally keeps a year '
               . 'ahead; check that it is running.', $lead_days ), self::day( $facts['lead_end'] ), $lead_days ) );
         }
 
@@ -658,7 +658,7 @@ class Status {
 
             return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::YELLOW,
                 \OWA\Core\CoreAPI::t( 'Today is not in a daily partition, so every build of today copies the rest of its period. '
-              . 'cmd=storage-events-rotate carves the daily front back.' ) );
+              . 'cmd=storage-reporting-optimize carves the daily front back.' ) );
         }
 
         return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::GREEN, sprintf(

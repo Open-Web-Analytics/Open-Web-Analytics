@@ -355,7 +355,7 @@ final class CubeBatchLoadTest extends TestCase
         });
 
         $this->assertSame('no dated partition holds those days', $answer);
-        $this->assertStringContainsString('storage-events-rotate', $log);
+        $this->assertStringContainsString('storage-reporting-optimize', $log);
         $this->assertSame($before, $this->builtAtByDay());
     }
 
@@ -390,25 +390,25 @@ final class CubeBatchLoadTest extends TestCase
 
         $this->assertArrayHasKey(self::$older, $before);
 
-        // Through storage-events-prune, as the daily rotate does: a dry run first.
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionDropCli::class);
+        // Through cmd=storage-reporting-prune's routine, as every store is: a dry run first.
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingPruneCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
         $class->getProperty('params')->setValue($cli, []);
-        $prune = new ReflectionMethod($cli, 'pruneMysqlCube');
+        $prune = new ReflectionMethod($cli, 'pruneStoresBefore');
 
-        $said = $this->outputDuring(fn () => $prune->invoke($cli, $this->cube(), (string) $cutoff, true));
+        $said = $this->outputDuring(fn () => $prune->invoke($cli, (string) self::PROPERTY, $cutoff, true, 'mysql'));
 
         $this->assertStringContainsString(sprintf('%s: would delete every day before %d.', $this->cube(), $cutoff), $said);
         $this->assertSame($before, $this->builtAtByDay(), 'a dry run deletes nothing');
 
         $deleted = null;
         $said    = $this->outputDuring(function () use ($prune, $cli, $cutoff, &$deleted) {
-            $deleted = $prune->invoke($cli, $this->cube(), (string) $cutoff, false);
+            $deleted = $prune->invoke($cli, (string) self::PROPERTY, $cutoff, false, 'mysql');
         });
 
         $after = $this->builtAtByDay();
 
-        $this->assertSame(1, $deleted, 'the older month\'s one row');
+        $this->assertSame(1, $deleted, 'one store pruned');
         $this->assertStringContainsString(sprintf('%s: deleted 1 row before %d.', $this->cube(), $cutoff), $said);
         $this->assertArrayNotHasKey(self::$older, $after, 'a month wholly before the cutoff is dropped');
         $this->assertArrayHasKey(self::$d1, $after, 'the month holding the cutoff is kept whole, so its days before it stay');

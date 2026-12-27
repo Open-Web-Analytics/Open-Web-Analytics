@@ -1,7 +1,7 @@
 <?php
 namespace OWA\Module\Base\Controller;
 /**
- * Drop fact-table partitions holding only data older than a cutoff.
+ * Drop the event data's partitions holding only data older than a cutoff.
  *
  * Dropping a partition is a metadata operation, so this removes old data in
  * milliseconds where a DELETE would rewrite millions of rows and return no
@@ -16,19 +16,13 @@ namespace OWA\Module\Base\Controller;
  *   cmd=storage-events-prune older-than=20260101    a date
  *   cmd=storage-events-prune older-than=12months    a period back from today
  *   cmd=storage-events-prune older-than=18m --dry-run
- *   cmd=storage-events-prune older-than=2years only=raw         event data only
- *   cmd=storage-events-prune older-than=12months only=cubes     every reporting cube only
- *   cmd=storage-events-prune older-than=12months property=<id>  one Property's cube
+ *   cmd=storage-events-prune older-than=2years table=owa_event_raw
  *
- * A cube kept outside this database, such as in Redshift, has the days before
- * the cutoff deleted (PartitionsCli::pruneOtherStoresBefore()), unless table=
- * or only=raw narrows the run.
- *
- * THE MANUAL PRUNE, not bound by the retention settings (Classes\Retention),
- * which govern the scheduled storage-events-rotate. Raw and cubes are independent:
- * a cube keeps months dropped from raw, and a rebuild leaves those months as
- * built rather than emptying them (CubeRebuildCli). Months dropped from a cube
- * are rebuilt from raw when its window is lengthened, as far back as raw holds.
+ * THE MANUAL PRUNE, not bound by raw_retention_months (Classes\Retention),
+ * which governs the scheduled storage-events-rotate. The reporting cubes are
+ * pruned by cmd=storage-reporting-prune. The two tiers are independent: a cube
+ * keeps months dropped from raw, and a rebuild leaves those months as built
+ * rather than emptying them (CubeRebuildCli).
  */
 class PartitionDropCli extends PartitionsCli {
 
@@ -36,7 +30,7 @@ class PartitionDropCli extends PartitionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Drops partitions holding only data older than a cutoff. A partition that straddles the cutoff is kept: for the event tables the command reports the date before which data no longer exists, and for a reporting cube how many rows it deleted. Not bound by the retention settings.',
+            'description' => 'Drops the event data\'s partitions holding only data older than a cutoff. A partition that straddles the cutoff is kept, and the command reports the date before which data no longer exists. Not bound by the retention settings. The reporting cubes are pruned by cmd=storage-reporting-prune.',
             'arguments'   => [
                 'older-than' => [
                     'type'        => 'date',
@@ -45,22 +39,19 @@ class PartitionDropCli extends PartitionsCli {
                     'description' => 'A date (yyyymmdd) or a period back from today, such as 12months, 18m or 2years.',
                 ],
                 'only' => [
-                    'type'        => 'select',
-                    'options'     => [ 'raw', 'cubes' ],
-                    'description' => 'Drop from the raw event tables only, or from every reporting cube only, wherever it is kept.',
+                    'retired' => 'only= is gone: this command prunes the event data only. A cube is pruned with cmd=storage-reporting-prune cutoff=<date>.',
                 ],
                 'property' => [
-                    'type'        => 'property',
-                    'description' => 'Drop only from this Property\'s cube, in every store it is kept in.',
+                    'retired' => 'property= moved: a Property\'s cube is pruned with cmd=storage-reporting-prune property=<id> cutoff=<date>.',
                 ],
                 'table' => [
                     'type'        => 'string',
                     'value'       => '<name>',
-                    'description' => 'Drop only from this table in OWA\'s database.',
+                    'description' => 'Drop only from this event table.',
                 ],
                 '--force' => [
                     'type'        => 'flag',
-                    'description' => 'Proceed when every historical partition of a table, or every day of a cube kept elsewhere, would be dropped.',
+                    'description' => 'Proceed when every historical partition of a table would be dropped.',
                 ],
                 '--dry-run' => [
                     'type'        => 'flag',
@@ -123,20 +114,7 @@ class PartitionDropCli extends PartitionsCli {
 
             $touched++;
 
-            // A cube is pruned as every store is (Store::pruneBefore()); raw by its partitions.
-            if ( \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table ) !== '' ) {
-
-                $this->pruneMysqlCube( $table, $cutoff, $dry_run );
-
-            } else {
-
-                $this->dropOlderThan( $table, $cutoff, $dry_run );
-            }
-        }
-
-        foreach ( $this->otherStoreProperties() as $property_id ) {
-
-            $touched += $this->pruneOtherStoresBefore( $property_id, (int) $cutoff, $dry_run );
+            $this->upkeep()->dropOlderThan( $table, $cutoff, $dry_run );
         }
 
         // Skipping everything is not success -- see storage-events-rotate.
@@ -147,72 +125,12 @@ class PartitionDropCli extends PartitionsCli {
     }
 
     /**
-     * The tables this prune covers: table=, only=raw or only=cubes, or property=.
+     * The tables this prune covers: table=, or every partitioned event table.
      *
      * @return string[]|false false when the arguments were refused
      */
     protected function selectTables() {
 
-        $only     = (string) $this->param( 'only' );
-        $property = (string) $this->param( 'property' );
-        $tables   = $this->factTables( $this->param( 'table' ) );
-
-        if ( $property !== '' ) {
-
-            $cube  = \OWA\Module\Base\Classes\Cube\Cubes::tableFor( $property );
-            $here  = $cube && in_array( $cube, $tables, true );
-            $other = false;
-
-            foreach ( \OWA\Module\Base\Classes\Cube\Cubes::reachableStores( $property ) as $name => $store ) {
-
-                $other = $other || ( $name !== \OWA\Module\Base\Classes\Cube\Cubes::MYSQL && $store->exists() );
-            }
-
-            if ( ! $here && ! $other ) {
-
-                $this->refuse( sprintf( 'Property %s has no reporting cube.', $property ) );
-
-                return false;
-            }
-
-            return $here ? [ $cube ] : [];
-        }
-
-        if ( $only === '' ) {
-
-            return $tables;
-        }
-
-        $keep = [];
-
-        foreach ( $tables as $table ) {
-
-            $is_cube = \OWA\Module\Base\Classes\Cube\Cubes::propertyIdFor( $table ) !== '';
-
-            if ( ( $only === 'cubes' ) === $is_cube ) {
-
-                $keep[] = $table;
-            }
-        }
-
-        return $keep;
-    }
-
-    /**
-     * The Properties whose cubes outside this database this run reaches:
-     * property=, or every Property unless table= or only=raw narrows it.
-     *
-     * @return list<string>
-     */
-    protected function otherStoreProperties() {
-
-        if ( (string) $this->param( 'table' ) !== '' || (string) $this->param( 'only' ) === 'raw' ) {
-
-            return [];
-        }
-
-        $property = (string) $this->param( 'property' );
-
-        return $property !== '' ? [ $property ] : \OWA\Module\Base\Classes\Cube\Cubes::propertyIds();
+        return $this->factTables( $this->param( 'table' ) );
     }
 }

@@ -402,7 +402,7 @@ final class CubeStoreTest extends TestCase
     }
 
     /** A store the Property is no longer kept in still has its retention window applied. */
-    public function testTheRotatePrunesAStoreThePropertyIsNoLongerKeptIn(): void
+    public function testThePrunePrunesAStoreThePropertyIsNoLongerKeptIn(): void
     {
         $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
         $store->exists = true;
@@ -589,8 +589,8 @@ final class CubeStoreTest extends TestCase
             'the staging table is dropped');
     }
 
-    /** The daily rotate gives a cube kept outside MySQL its retention window through its store. */
-    public function testTheRotateAppliesACubesWindowThroughAStoreOutsideMysql(): void
+    /** The daily prune gives a cube its retention window through each store it is in. */
+    public function testThePruneAppliesACubesWindowThroughEachStore(): void
     {
         $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
         $store->exists = true;
@@ -632,12 +632,51 @@ final class CubeStoreTest extends TestCase
         CubeStoreTestPicker::reset();
 
         $this->assertSame(0, (new MysqlStore(self::PROPERTY))->pruneBefore(20200101), 'no partition holds only days before 2020');
-        $this->assertSame('', $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false),
-            'a MySQL cube is pruned with its table\'s partition upkeep, not with the other stores');
+        $this->assertStringContainsString(sprintf('%s: nothing before %d.', Cubes::tableFor(self::PROPERTY), \OWA\Module\Base\Classes\Retention::cutoff(3)),
+            $this->prune(['cube' => 3, 'property' => (string) self::PROPERTY], false), 'a MySQL cube is pruned as every store is');
     }
 
-    /** cmd=storage-events-prune deletes the days before its cutoff from a cube in another store. */
-    public function testPartitionDropReachesACubeInAnotherStore(): void
+    /**
+     * cmd=storage-reporting-optimize asks every store the Property's cube is
+     * in to keep it in shape: MySQL keeps its partitions, and another store
+     * does its own. store= narrows it to one.
+     */
+    public function testOptimizeReachesEveryStoreTheCubeIsIn(): void
+    {
+        $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
+        $store->exists = true;
+
+        CubeStoreTestPicker::use($store);
+
+        $out = $this->runOptimize(['dry-run' => true]);
+
+        $this->assertContains('optimize', $store->calls, 'the other store');
+        $this->assertStringContainsString(Cubes::tableFor(self::PROPERTY) . ':', $out, 'and MySQL, whose partitions it keeps');
+        $this->assertStringContainsString('checked; nothing was changed', $out);
+
+        $store->calls = [];
+        $this->runOptimize(['dry-run' => true, 'store' => 'mysql']);
+
+        $this->assertSame([], $store->calls, 'store=mysql leaves the other alone');
+    }
+
+    /** A what-if needs --dry-run, and is one way to give a cutoff, not two. */
+    public function testThePruneRefusesAWhatIfRunForRealOrBesideACutoff(): void
+    {
+        foreach ([['cube-months' => 6], ['cube-months' => 6, 'older-than' => '20250101', 'dry-run' => true]] as $params) {
+            $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingPruneCli::class);
+            $cli   = $class->newInstanceWithoutConstructor();
+            $class->getProperty('params')->setValue($cli, $params + ['property' => (string) self::PROPERTY]);
+
+            $cli->action();
+
+            $this->assertSame('failed', $cli->getCliOutcome()['outcome'], json_encode($params));
+            \OWA\Core\Controller\Cli::$exit_code = 0;
+        }
+    }
+
+    /** cmd=storage-reporting-prune older-than= deletes the days before its cutoff from a cube in another store. */
+    public function testAOneOffPruneReachesACubeInAnotherStore(): void
     {
         $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
         $store->exists = true;
@@ -656,7 +695,7 @@ final class CubeStoreTest extends TestCase
         $this->assertSame(['pruneBefore ' . date('Ymd')], $store->calls, 'today is kept');
     }
 
-    public function testPartitionDropNeedsForceToEmptyACubeInAnotherStore(): void
+    public function testAOneOffPruneNeedsForceToEmptyACube(): void
     {
         $store = new CubeStoreTestRecorder(new MysqlStore(self::PROPERTY));
         $store->exists = true;
@@ -674,42 +713,56 @@ final class CubeStoreTest extends TestCase
         $this->assertSame(['pruneBefore 20250101'], $store->calls);
     }
 
-    public function testWhichPropertiesPartitionDropReachesInOtherStores(): void
-    {
-        $class  = new ReflectionClass(\OWA\Module\Base\Controller\PartitionDropCli::class);
-        $method = new ReflectionMethod(\OWA\Module\Base\Controller\PartitionDropCli::class, 'otherStoreProperties');
-
-        $with = function (array $params) use ($class, $method) {
-            $cli = $class->newInstanceWithoutConstructor();
-            $class->getProperty('params')->setValue($cli, $params);
-
-            return $method->invoke($cli);
-        };
-
-        $this->assertSame([], $with(['only' => 'raw']));
-        $this->assertSame([], $with(['table' => 'owa_event_raw']));
-        $this->assertSame(['123'], $with(['property' => '123', 'only' => 'cubes']));
-        $this->assertContains((string) self::PROPERTY, $with([]));
-    }
-
     /**
-     * PartitionDropCli's step for cubes outside MySQL, for the fixture
+     * cmd=storage-reporting-prune older-than=$cutoff for the fixture
      * Property, and what it wrote.
      *
      * @param array<string, mixed> $params
      */
     private function drop(array $params, int $cutoff): string
     {
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionDropCli::class);
+        return $this->runPrune(['older-than' => (string) $cutoff] + $params);
+    }
+
+    /**
+     * cmd=storage-reporting-prune for the fixture Property with a window of
+     * $whatif['cube'] months: the what-if on a dry run, the Property's
+     * setting otherwise. What it wrote about the fixture's cube.
+     *
+     * @param array<string, int|string> $whatif
+     */
+    private function prune(array $whatif, bool $dry_run): string
+    {
+        if ($dry_run) {
+            $out = $this->runPrune(['cube-months' => (int) $whatif['cube'], 'dry-run' => true]);
+        } else {
+            \OWA\Core\CoreAPI::setScopedSetting('property', (string) self::PROPERTY, 'base', 'cube_retention_months', (int) $whatif['cube']);
+
+            try {
+                $out = $this->runPrune([]);
+            } finally {
+                \OWA\Core\CoreAPI::clearScopedSetting('property', (string) self::PROPERTY, 'base', 'cube_retention_months');
+            }
+        }
+
+        $lines = array_filter(explode("\n", $out), fn ($line) => str_contains($line, Cubes::tableFor(self::PROPERTY)));
+
+        return implode("\n", $lines);
+    }
+
+    /** cmd=storage-reporting-optimize for the fixture Property, and what it wrote. */
+    private function runOptimize(array $params): string
+    {
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingOptimizeCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
-        $class->getProperty('params')->setValue($cli, $params);
+        $class->getProperty('params')->setValue($cli, $params + ['property' => (string) self::PROPERTY, 'months-ahead' => \OWA\Core\Db::PARTITION_MONTHS_AHEAD]);
 
         $stream = fopen('php://memory', 'w+');
         $was    = \OWA\Core\Controller\Cli::$output_stream;
         \OWA\Core\Controller\Cli::$output_stream = $stream;
 
         try {
-            (new ReflectionMethod($cli, 'pruneOtherStoresBefore'))->invoke($cli, (string) self::PROPERTY, $cutoff, false);
+            $cli->action();
         } finally {
             \OWA\Core\Controller\Cli::$output_stream = $was;
         }
@@ -719,33 +772,28 @@ final class CubeStoreTest extends TestCase
         return (string) stream_get_contents($stream);
     }
 
-    /**
-     * PartitionRotateCli's step for cubes outside MySQL, and what it wrote.
-     *
-     * @param array<string, int|string> $whatif
-     */
-    private function prune(array $whatif, bool $dry_run): string
+    /** cmd=storage-reporting-prune for the fixture Property, and what it wrote; any rebuild it queued is forgotten. */
+    private function runPrune(array $params): string
     {
-        $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionRotateCli::class);
+        $class = new ReflectionClass(\OWA\Module\Base\Controller\StorageReportingPruneCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
-        $class->getProperty('params')->setValue($cli, []);
+        $class->getProperty('params')->setValue($cli, $params + ['property' => (string) self::PROPERTY]);
 
         $stream = fopen('php://memory', 'w+');
         $was    = \OWA\Core\Controller\Cli::$output_stream;
         \OWA\Core\Controller\Cli::$output_stream = $stream;
 
         try {
-            (new ReflectionMethod($cli, 'pruneOtherStores'))->invoke($cli, $whatif, 0, $dry_run);
+            $cli->action();
         } finally {
             \OWA\Core\Controller\Cli::$output_stream = $was;
+            \OWA\Core\CoreAPI::dbSingleton()->query(sprintf("DELETE FROM %s WHERE dedupe_key = ?",
+                \OWA\Core\CoreAPI::entityFactory('base.job_queue')->getTableName()), ['cube-backfill:' . self::PROPERTY]);
         }
 
         rewind($stream);
 
-        $lines = array_filter(explode("\n", (string) stream_get_contents($stream)),
-            fn ($line) => str_contains($line, Cubes::tableFor(self::PROPERTY)));
-
-        return implode("\n", $lines);
+        return (string) stream_get_contents($stream);
     }
 
     /** cmd=storage-reporting-build for the fixture Property, and what it wrote. */
@@ -971,6 +1019,13 @@ final class CubeStoreTestRecorder implements Store
         $this->calls[] = 'load ' . $output->span['name'] . ' ' . $output->table();
 
         return $this->answer ?? $this->inner->load($output);
+    }
+
+    public function optimize(array $options, callable $report)
+    {
+        $this->calls[] = 'optimize';
+
+        return $this->inner->optimize($options, $report);
     }
 
     public function finish()

@@ -690,6 +690,7 @@ final class PostgresReadTestStore implements Store
     public function wantsFile() { return $this->inner->wantsFile(); }
     public function load(\OWA\Module\Base\Classes\Cube\BuildOutput $output) { return $this->inner->load($output); }
     public function finish() { return $this->inner->finish(); }
+    public function optimize(array $options, callable $report) { return $this->inner->optimize($options, $report); }
     public function columns($prefix = '') { return $this->inner->columns($prefix); }
     public function alterColumns(array $add, array $drop) { return $this->inner->alterColumns($add, $drop); }
     public function pruneBefore($day) { return $this->inner->pruneBefore($day); }

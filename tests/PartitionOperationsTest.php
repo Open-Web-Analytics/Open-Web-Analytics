@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__ . '/PartitionMethod.php';
 require_once __DIR__ . '/PartitionFixtures.php';
 
 use PHPUnit\Framework\TestCase;
@@ -1332,7 +1333,7 @@ final class PartitionOperationsTest extends TestCase
         $class = new ReflectionClass(\OWA\Module\Base\Controller\PartitionRotateCli::class);
         $cli   = $class->newInstanceWithoutConstructor();
         $class->getProperty('params')->setValue($cli, []);
-        $compact = new ReflectionMethod($cli, 'compactTable');
+        $compact = new PartitionMethod($cli, 'compactTable');
 
         $was = \OWA\Core\CoreAPI::getSetting('base', 'partition_detail_months');
 
@@ -1787,7 +1788,7 @@ final class PartitionOperationsTest extends TestCase
         $p->setValue($cli, []);
 
         foreach (['carvePlan', 'mergeablePeriods'] as $method) {
-            $m = new ReflectionMethod($cli, $method);
+            $m = new PartitionMethod($cli, $method);
 
             $this->assertSame([], $m->invoke($cli, $spans),
                 "$method found work to do on a table that was just created correctly");
@@ -1850,7 +1851,7 @@ final class PartitionOperationsTest extends TestCase
 
         $spans = $db->getPartitionSpans($table);
 
-        $merge = new ReflectionMethod($cli, 'mergeablePeriods');
+        $merge = new PartitionMethod($cli, 'mergeablePeriods');
 
         $monthly = $merge->invoke($cli, $spans, 'monthly');
         $quarter = $merge->invoke($cli, $spans, 'quarter-month');
@@ -1884,7 +1885,7 @@ final class PartitionOperationsTest extends TestCase
 
         // Carving is unaffected: the front is still two months deep, and what
         // the merge releases is what the next carve claims.
-        $carve = new ReflectionMethod($cli, 'carvePlan');
+        $carve = new PartitionMethod($cli, 'carvePlan');
 
         $this->assertSame([], $carve->invoke($cli, $spans),
             'two months of daily already, so nothing is carved until a merge frees room');

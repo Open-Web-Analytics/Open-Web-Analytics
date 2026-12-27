@@ -2,6 +2,7 @@
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PartitionMethod.php';
 require_once __DIR__ . '/bootstrap_owa.php';
 
 /**
@@ -169,7 +170,7 @@ final class EventEntityTest extends TestCase
         $p->setValue($cli, []);
 
         foreach (['carvePlan' => $spans, 'mergeablePeriods' => $spans] as $method => $arg) {
-            $m = new ReflectionMethod($cli, $method);
+            $m = new PartitionMethod($cli, $method);
 
             $this->assertSame([], $m->invoke($cli, $arg),
                 "$method should find nothing to do on a freshly created cube");

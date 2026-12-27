@@ -27,13 +27,13 @@ class PartitionReorganizeCli extends PartitionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Changes the partition granularity of the event tables, one month at a time. On a reporting cube the daily front is left to storage-events-rotate.',
+            'description' => 'Changes the partition granularity of the event tables, one month at a time.',
             'arguments'   => [
                 'granularity' => [
                     'type'        => 'select',
                     'options'     => [ 'monthly', 'half-month', 'quarter-month', 'daily' ],
                     'required'    => true,
-                    'description' => 'The new partition size. daily is refused for a cube.',
+                    'description' => 'The new partition size.',
                 ],
                 'from' => [
                     'type'        => 'date',
@@ -124,7 +124,7 @@ class PartitionReorganizeCli extends PartitionsCli {
              * still honoured, for an operator who means it.
              */
             $protect = ( $from === null && $to === null && $this->dailyLeadMonths( $table ) )
-                ? $this->dailyCoverage( $db->getPartitionSpans( $table ) )
+                ? $this->upkeep()->dailyCoverage( $db->getPartitionSpans( $table ) )
                 : null;
 
             if ( $protect ) {
@@ -164,20 +164,20 @@ class PartitionReorganizeCli extends PartitionsCli {
                     ),
                 ];
 
-                $this->compactTable( $table, $room, $dry_run );
+                $this->upkeep()->compactTable( $table, $room, $dry_run );
 
                 // Re-plan against what the table now looks like. A dry run's
                 // compaction changed nothing, so it plans against the
                 // partitions that compaction would leave.
                 $spans = $dry_run
                     ? \OWA\Core\Db::applyReshapes( $db->getPartitionSpans( $table ),
-                        $db->planPartitionCompaction( $table, $room['limit'], $this->detailMonths() )['operations'] )
+                        $db->planPartitionCompaction( $table, $room['limit'], $this->upkeep()->detailMonths() )['operations'] )
                     : null;
 
                 $plan = $db->repartitionTable( $table, $granularity, true, $from, $to, $protect, $spans );
             }
 
-            if ( ! $this->withinPartitionBudget( $table, $plan['planned'], $budget ) ) {
+            if ( ! $this->upkeep()->withinPartitionBudget( $table, $plan['planned'], $budget ) ) {
 
                 continue;
             }

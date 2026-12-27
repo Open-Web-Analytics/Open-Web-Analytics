@@ -19,7 +19,7 @@ namespace OWA\Module\Base\Controller;
  * The report is built as lines and then emitted, rather than emitted as it is
  * decided, so that what it says about a given layout can be asserted directly.
  *
- * @phpstan-import-type Budget from PartitionsCli
+ * @phpstan-import-type Budget from \OWA\Module\Base\Classes\PartitionUpkeep
  */
 class PartitionStatusCli extends PartitionsCli {
 
@@ -179,7 +179,7 @@ class PartitionStatusCli extends PartitionsCli {
          * was something the ceiling had forced. Set aside before counting, and
          * named for what it is.
          */
-        if ( $this->dailyLeadMonths( $table ) && $tiers
+        if ( $this->upkeep()->dailyLeadMonths( $table ) && $tiers
           && $tiers[0]['period'] === 'daily' ) {
 
             array_shift( $tiers );
@@ -194,7 +194,7 @@ class PartitionStatusCli extends PartitionsCli {
             $lines[] = sprintf(
                 '                Older periods have been merged; the most recent '
               . '%d months keep full granularity (OWA_PARTITION_DETAIL_MONTHS).',
-                $this->detailMonths()
+                $this->upkeep()->detailMonths()
             );
         }
 
@@ -341,7 +341,7 @@ class PartitionStatusCli extends PartitionsCli {
         }
 
         $lines = [ sprintf(
-            '%d of %d fact tables and cubes partitioned, %d partitions in total%s.',
+            '%d of %d event tables partitioned, %d partitions in total%s.',
             count( $layouts ) - count( $unpartitioned ),
             count( $layouts ),
             $total,
