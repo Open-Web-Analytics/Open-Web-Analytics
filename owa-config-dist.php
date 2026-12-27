@@ -300,7 +300,7 @@ define('OWA_PUBLIC_URL', 'http://domain/path/to/owa/');
 //    // The same command a second time, under its own name, with its own
 //    // arguments and cadence.
 //    'rotate-raw-weekly' => array(
-//        'command'  => 'partition-rotate',
+//        'command'  => 'storage-events-rotate',
 //        'params'   => array( 'table' => 'owa_event_raw' ),
 //        'schedule' => '@weekly',
 //    ),
