@@ -142,23 +142,23 @@ final class RedshiftLiveTest extends TestCase
     /**
      * A key with no column is passed over: a build's file carries every
      * column of the cube in MySQL, and the cube in Redshift may lack one.
-     * Text longer than its Redshift column is cut to fit.
+     * Text longer than its Redshift column is cut to fit. The Redshift column
+     * is added after staging: createStaging() refuses a cube column that no
+     * custom dimension of the Property declares.
      */
     public function testCopyPassesOverAKeyWithNoColumnAndCutsTextToItsColumn(): void
     {
         $store = $this->created();
 
-        $this->assertTrue($store->alterColumns(['cd_live_narrow' => 'VARCHAR(4) NULL'], []), $this->loader()->lastQueryError());
-
         $db = CoreAPI::dbSingleton();
         $this->stage([['id' => 1, 'built_at' => 1700, 'yyyymmdd' => 20261224]]);
-        $this->assertNotFalse($db->query(sprintf('ALTER TABLE %s ADD COLUMN cd_live_absent VARCHAR(16) NULL', $this->staging())), $db->lastQueryError());
 
-        if (!$db->get_row(sprintf("SHOW COLUMNS FROM %s LIKE 'cd_live_narrow'", $this->staging()))) {
-            $this->assertNotFalse($db->query(sprintf('ALTER TABLE %s ADD COLUMN cd_live_narrow VARCHAR(16) NULL', $this->staging())), $db->lastQueryError());
+        foreach (['cd_live_absent', 'cd_live_narrow'] as $column) {
+            $this->assertNotFalse($db->query(sprintf('ALTER TABLE %s ADD COLUMN %s VARCHAR(16) NULL', $this->staging(), $column)), $db->lastQueryError());
         }
 
         $this->assertNotFalse($db->query(sprintf("UPDATE %s SET cd_live_absent = 'not in redshift', cd_live_narrow = 'abcdefgh'", $this->staging())));
+        $this->assertTrue($store->alterColumns(['cd_live_narrow' => 'VARCHAR(4) NULL'], []), $this->loader()->lastQueryError());
 
         $store = $this->store();
 
