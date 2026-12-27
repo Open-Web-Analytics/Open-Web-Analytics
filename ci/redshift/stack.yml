@@ -50,7 +50,7 @@ Resources:
   SecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: The CI workgroup's; no inbound rule.
+      GroupDescription: OWA CI Redshift workgroup, no inbound rule
       VpcId: !Ref Vpc
 
   Bucket:

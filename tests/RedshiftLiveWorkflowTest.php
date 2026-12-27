@@ -179,6 +179,19 @@ final class RedshiftLiveWorkflowTest extends TestCase
             ['AWS::EC2::InternetGateway', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::EIP'], true)), 'nothing reaches it from outside');
     }
 
+    /** EC2 refuses a security group whose description has a character outside its set, an apostrophe among them. */
+    public function testEverySecurityGroupDescriptionUsesOnlyWhatEc2Accepts(): void
+    {
+        $groups = array_filter(self::template('stack.yml')['Resources'], fn ($r) => $r['Type'] === 'AWS::EC2::SecurityGroup');
+
+        $this->assertNotSame([], $groups);
+
+        foreach ($groups as $name => $group) {
+            $this->assertMatchesRegularExpression('~^[a-zA-Z0-9. _\-:/()#,@\[\]+=&;{}!$*]{1,255}$~',
+                $group['Properties']['GroupDescription'], $name);
+        }
+    }
+
     /** Every value the script reads from the stack is masked before anything uses it. */
     public function testEveryStackOutputIsMaskedBeforeUse(): void
     {
