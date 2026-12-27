@@ -107,6 +107,30 @@ final class RedshiftLiveWorkflowTest extends TestCase
         $this->assertFalse($workgroup['PubliclyAccessible']);
     }
 
+    /**
+     * The workgroup sits in the stack's own network, in three zones, which
+     * nothing outside can reach: the account needs no default VPC.
+     */
+    public function testTheWorkgroupHasItsOwnClosedNetwork(): void
+    {
+        $resources = self::template('stack.yml')['Resources'];
+        $workgroup = $resources['Workgroup']['Properties'];
+        $zones     = [];
+
+        foreach ($workgroup['SubnetIds'] as $subnet) {
+            $properties = $resources[$subnet->getValue()]['Properties'];
+
+            $this->assertSame('Vpc', $properties['VpcId']->getValue());
+            $zones[] = $properties['AvailabilityZone']->getValue()[0];
+        }
+
+        $this->assertSame([0, 1, 2], $zones, 'three subnets in three zones');
+        $this->assertSame('SecurityGroup', $workgroup['SecurityGroupIds'][0]->getValue());
+        $this->assertArrayNotHasKey('SecurityGroupIngress', $resources['SecurityGroup']['Properties']);
+        $this->assertSame([], array_filter($resources, fn ($r) => in_array($r['Type'],
+            ['AWS::EC2::InternetGateway', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::EIP'], true)), 'nothing reaches it from outside');
+    }
+
     /** Every value the script reads from the stack is masked before anything uses it. */
     public function testEveryStackOutputIsMaskedBeforeUse(): void
     {

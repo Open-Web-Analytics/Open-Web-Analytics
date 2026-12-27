@@ -123,6 +123,28 @@ Resources:
                   - ec2:ModifyNetworkInterfaceAttribute
                   - ec2:CreateTags
                 Resource: '*'
+              # The run's network (stack.yml: Vpc, Subnet*, SecurityGroup). A
+              # delete only of what a run's stack made: CloudFormation tags
+              # each with its stack's name.
+              - Effect: Allow
+                Action:
+                  - ec2:CreateVpc
+                  - ec2:CreateSubnet
+                  - ec2:CreateSecurityGroup
+                  - ec2:ModifyVpcAttribute
+                  - ec2:DescribeVpcAttribute
+                  - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:RevokeSecurityGroupEgress
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ec2:DeleteVpc
+                  - ec2:DeleteSubnet
+                  - ec2:DeleteSecurityGroup
+                Resource: '*'
+                Condition:
+                  StringLike:
+                    aws:ResourceTag/aws:cloudformation:stack-name: owa-ci-redshift-run-*
               - Effect: Allow
                 Action: iam:CreateServiceLinkedRole
                 Resource: '*'
