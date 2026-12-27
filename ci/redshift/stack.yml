@@ -127,5 +127,3 @@ Outputs:
     Value: !Ref Bucket
   CopyRoleArn:
     Value: !GetAtt CopyRole.Arn
-  AdminSecretArn:
-    Value: !GetAtt Namespace.Namespace.AdminPasswordSecretArn
