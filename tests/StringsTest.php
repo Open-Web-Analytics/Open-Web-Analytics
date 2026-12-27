@@ -104,7 +104,8 @@ PHP;
 
     public function testANonLiteralCallIsReportedNotCatalogued(): void
     {
-        $file = tempnam(sys_get_temp_dir(), 'owa-strings') . '.php';
+        $made = (string) tempnam(sys_get_temp_dir(), 'owa-strings');
+        $file = $made . '.php';
         file_put_contents($file, "<?php\n\\OWA\\Core\\CoreAPI::t( \$x );\n\\OWA\\Core\\CoreAPI::t( 'Kept.' );\n");
 
         try {
@@ -114,7 +115,8 @@ PHP;
             $this->assertCount(1, $problems);
             $this->assertStringEndsWith(':2', array_key_first($problems));
         } finally {
-            unlink($file);
+            @unlink($file);
+            @unlink($made);
         }
     }
 
@@ -126,13 +128,15 @@ PHP;
             'goal status' . Strings::CONTEXT_SEPARATOR . 'Open' => 'Open',
         ];
 
-        $file = tempnam(sys_get_temp_dir(), 'owa-catalogue') . '.php';
+        $made = (string) tempnam(sys_get_temp_dir(), 'owa-catalogue');
+        $file = $made . '.php';
         file_put_contents($file, Strings::catalogueSource($map));
 
         try {
             $this->assertSame($map, include $file);
         } finally {
-            unlink($file);
+            @unlink($file);
+            @unlink($made);
         }
     }
 
@@ -298,7 +302,8 @@ JS;
 
     public function testOneKeyAsAStringAndACountedMessageIsReported(): void
     {
-        $file = tempnam(sys_get_temp_dir(), 'owa-strings') . '.php';
+        $made = (string) tempnam(sys_get_temp_dir(), 'owa-strings');
+        $file = $made . '.php';
         file_put_contents($file, "<?php\n\\OWA\\Core\\CoreAPI::t( '%d day' );\n\\OWA\\Core\\CoreAPI::tn( '%d day', '%d days', 2 );\n"
             . "\\OWA\\Core\\CoreAPI::tn( '%d row', '%d rows', 2 );\n\\OWA\\Core\\CoreAPI::tn( '%d row', '%d rowz', 2 );\n");
 
@@ -308,7 +313,8 @@ JS;
             $this->assertSame(['%d day' => '%d day', '%d row' => ['%d row', '%d rows']], $map);
             $this->assertSame([$file . ':3', $file . ':5'], array_keys($problems));
         } finally {
-            unlink($file);
+            @unlink($file);
+            @unlink($made);
         }
     }
 
@@ -321,7 +327,8 @@ JS;
         ];
         $keys = ['%d report', 'unit' . Strings::CONTEXT_SEPARATOR . '%d day'];
 
-        $file = tempnam(sys_get_temp_dir(), 'owa-catalogue') . '.php';
+        $made = (string) tempnam(sys_get_temp_dir(), 'owa-catalogue');
+        $file = $made . '.php';
 
         try {
             file_put_contents($file, Strings::catalogueSource($map));
@@ -330,7 +337,8 @@ JS;
             file_put_contents($file, Strings::scriptKeysSource($keys));
             $this->assertSame($keys, include $file);
         } finally {
-            unlink($file);
+            @unlink($file);
+            @unlink($made);
         }
     }
 
