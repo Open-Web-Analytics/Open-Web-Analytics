@@ -198,6 +198,23 @@ final class RedshiftLiveWorkflowTest extends TestCase
         $this->assertStringContainsString('ROLLBACK_IN_PROGRESS', $script);
     }
 
+    /**
+     * The tests start only once the workgroup is available and answers in the
+     * database they use; the delete names the state it found the workgroup in.
+     */
+    public function testTheTestsWaitForTheWorkgroupToAnswer(): void
+    {
+        $script = (string) file_get_contents(self::root() . '/ci/redshift/run.sh');
+        $up     = (string) strstr((string) strstr($script, '    up)'), '    down)', true);
+        $down   = (string) strstr((string) strstr($script, '    down)'), ';;', true);
+
+        $ready = strpos($up, '[ "$status" = AVAILABLE ] && sql "$workgroup" owa "$secret" \'SELECT 1\'');
+        $this->assertNotFalse($ready);
+        $this->assertGreaterThan($ready, strpos($up, 'OWA_TEST_REDSHIFT_WORKGROUP='), 'the tests are told of the workgroup only once it answers');
+        $this->assertStringContainsString('get-workgroup --workgroup-name "$STACK"', $down);
+        $this->assertMatchesRegularExpression('/--query Id --output text\) \|\| return 1/', $script, 'a statement refused at once fails at once');
+    }
+
     /** EC2 refuses a security group whose description has a character outside its set, an apostrophe among them. */
     public function testEverySecurityGroupDescriptionUsesOnlyWhatEc2Accepts(): void
     {
@@ -216,7 +233,7 @@ final class RedshiftLiveWorkflowTest extends TestCase
     {
         $script = (string) file_get_contents(self::root() . '/ci/redshift/run.sh');
 
-        preg_match_all('/^\s*(\w+)=\$\((?:output |aws redshift-serverless get-)/m', $script, $read);
+        preg_match_all('/^\s*(\w+)=\$\((?:output |aws redshift-serverless get-namespace )/m', $script, $read);
 
         $this->assertContains('secret', $read[1]);
 
