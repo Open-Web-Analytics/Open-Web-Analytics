@@ -72,6 +72,15 @@ class Module extends \OWA\Core\Module {
     public $required_schema_version = 115;
 
     /**
+     * The cube version this release requires (Classes\Cube\Schema): the
+     * highest modules/Base/CubeUpdate/CubeUpdateNNN.php. 1 is the shape every
+     * cube had when cube versions began, and has no step.
+     *
+     * @var int
+     */
+    public $required_cube_schema_version = 1;
+
+    /**
      * Constructor
      *
      */

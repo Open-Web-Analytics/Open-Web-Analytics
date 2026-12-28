@@ -43,6 +43,7 @@ return [
     'storage-reporting-load'      => 'base.cubeLoadCli',
     'storage-reporting-optimize'  => 'base.storageReportingOptimizeCli',
     'storage-reporting-prune'     => 'base.storageReportingPruneCli',
+    'storage-reporting-update-schema' => 'base.storageReportingUpdateSchemaCli',
     'jobs'                        => 'base.jobsCli',
     'jobs-retry'                  => 'base.jobsRetryCli',
     'jobs-forget'                 => 'base.jobsForgetCli',
