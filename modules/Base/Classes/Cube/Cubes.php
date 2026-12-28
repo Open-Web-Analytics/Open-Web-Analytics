@@ -424,8 +424,10 @@ class Cubes {
 
         $out = [];
 
-        foreach ( (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf( 'SELECT id FROM %s ORDER BY id',
-                \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ) ) as $row ) {
+        $rows = \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf( 'SELECT id FROM %s ORDER BY id',
+            \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ) );
+
+        foreach ( is_array( $rows ) ? $rows : [] as $row ) {
 
             $out[] = (string) $row['id'];
         }

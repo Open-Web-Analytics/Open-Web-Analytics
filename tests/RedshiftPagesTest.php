@@ -439,6 +439,99 @@ final class RedshiftPagesTest extends TestCase
     }
 
     /**
+     * Deactivating the module is refused while Redshift is a Property's own
+     * default store, naming each, and while it is every Property's.
+     *
+     * @covers-setting base.cube_default_store
+     */
+    public function testDeactivationIsRefusedWhileRedshiftIsADefaultStore(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('reads scoped setting rows');
+        }
+
+        $module = CoreAPI::moduleClassFactory('redshift', 'Module');
+        $was    = CoreAPI::getSetting('base', 'cube_default_store');
+        $active = CoreAPI::getSetting('redshift', 'is_active');
+
+        try {
+            CoreAPI::setSetting('base', 'cube_default_store', 'mysql');
+            $this->assertSame('', $module->deactivationRefusal());
+
+            CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
+            CoreAPI::setScopedSetting('property', self::ALPHA, 'base', 'cube_default_store', 'redshift');
+
+            $this->assertSame('Amazon Redshift is the default store of Property Alpha store fixture (' . self::ALPHA . '). '
+                . 'Make another store its default, on its Details screen, first.', $module->deactivationRefusal());
+
+            CoreAPI::setScopedSetting('property', self::BETA, 'redshift', 'cube_active', true);
+            CoreAPI::setScopedSetting('property', self::BETA, 'base', 'cube_mysql_active', false);
+            CoreAPI::setScopedSetting('property', self::BETA, 'base', 'cube_default_store', 'redshift');
+
+            $this->assertSame('Amazon Redshift is the default store of these Properties: Alpha store fixture (' . self::ALPHA . '), '
+                . 'Beta store fixture (' . self::BETA . '). Make another store the default of each, on its Details screen, first.',
+                $module->deactivationRefusal());
+
+            CoreAPI::clearScopedSetting('property', self::ALPHA, 'base', 'cube_default_store');
+            CoreAPI::clearScopedSetting('property', self::BETA, 'base', 'cube_default_store');
+            CoreAPI::setSetting('base', 'cube_default_store', 'redshift');
+
+            $this->assertSame('Read every Property\'s reports from Redshift is On. Turn it Off on the Amazon Redshift page first.',
+                $module->deactivationRefusal());
+
+            $this->assertFalse($module->deactivate());
+            $this->assertSame($active, CoreAPI::getSetting('redshift', 'is_active'), 'nothing persisted');
+        } finally {
+            CoreAPI::setSetting('base', 'cube_default_store', $was);
+        }
+    }
+
+    /** The Modules screen shows the refusal, and deactivates nothing. */
+    public function testTheModulesScreenShowsTheRefusal(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('reads every Property');
+        }
+
+        $was    = CoreAPI::getSetting('base', 'cube_default_store');
+        $active = CoreAPI::getSetting('redshift', 'is_active');
+
+        try {
+            CoreAPI::setSetting('redshift', 'is_active', true);
+            CoreAPI::setSetting('base', 'cube_default_store', 'redshift');
+
+            $step = new class(['module' => 'redshift']) extends \OWA\Module\Base\Controller\ModuleDeactivate {
+                public array $deactivated = [];
+
+                protected function deactivate($module)
+                {
+                    $this->deactivated[] = $module;
+
+                    return true;
+                }
+            };
+
+            $user   = CoreAPI::getCurrentUser();
+            $authed = $user->isAuthenticated();
+            $user->setAuthStatus(true);
+
+            try {
+                $data = (array) self::asAdministrator(fn () => $step->action());
+            } finally {
+                $user->setAuthStatus($authed);
+            }
+
+            $this->assertSame('Module redshift was not deactivated. Read every Property\'s reports from Redshift is On. '
+                . 'Turn it Off on the Amazon Redshift page first.', (string) ($data['error_msg']['message'] ?? ''));
+            $this->assertArrayNotHasKey('status_code', $data);
+            $this->assertSame([], $step->deactivated);
+        } finally {
+            CoreAPI::setSetting('base', 'cube_default_store', $was);
+            CoreAPI::setSetting('redshift', 'is_active', $active);
+        }
+    }
+
+    /**
      * The Redshift page's save, validated and, when it passes and $act, run.
      *
      * @return array{errors: array<string, string>}

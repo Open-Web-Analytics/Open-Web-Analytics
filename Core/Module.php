@@ -1328,7 +1328,8 @@ abstract class Module {
      * Deactivates the module by removing it from
      * the active module list in the global configuration
      *
-     * @return bool false while a constant in owa-config.php keeps it active
+     * @return bool false while a constant in owa-config.php keeps it active,
+     *              or deactivationRefusal() answers
      */
     public function deactivate() {
 
@@ -1350,9 +1351,30 @@ abstract class Module {
             return false;
         }
 
+        $refusal = $this->deactivationRefusal();
+
+        if ( $refusal !== '' ) {
+
+            \OWA\Core\CoreAPI::warning( sprintf( 'Module %s was not deactivated. %s', $this->name, $refusal ) );
+
+            return false;
+        }
+
         \OWA\Core\CoreAPI::persistSetting( $this->name, 'is_active', false );
 
         return true;
+    }
+
+    /**
+     * Why the module cannot be deactivated now, or '': a module whose
+     * deactivation would leave something it serves unusable answers this.
+     * Translated, a sentence or two the screen and cmd=deactivate show.
+     *
+     * @return string
+     */
+    public function deactivationRefusal() {
+
+        return '';
     }
 
     /**
