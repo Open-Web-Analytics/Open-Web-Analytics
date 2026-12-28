@@ -31,7 +31,8 @@ class ModuleDeactivate extends \OWA\Core\AdminController {
             return OptionsModules::refuse( $this->params, 3031, [ $module ] );
         }
 
-        $module = \OWA\Core\CoreAPI::moduleClassFactory( $module )->name;
+        $instance = \OWA\Core\CoreAPI::moduleClassFactory( $module );
+        $module   = $instance->name;
 
         if ( ! in_array( $module, \OWA\Core\CoreAPI::getActiveModules(), true ) ) {
 
@@ -41,6 +42,13 @@ class ModuleDeactivate extends \OWA\Core\AdminController {
         if ( $module === 'base' ) {
 
             return OptionsModules::refuse( $this->params, 3034, [] );
+        }
+
+        $refusal = $instance->deactivationRefusal();
+
+        if ( $refusal !== '' ) {
+
+            return OptionsModules::refuse( $this->params, 3035, [ $module, $refusal ] );
         }
 
         $this->setRedirectAction('base.optionsModules');

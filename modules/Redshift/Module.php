@@ -89,4 +89,44 @@ class Module extends \OWA\Core\Module {
 
         $this->registerFilter( 'cube_stores', Classes\Redshift::class . '::cubeStores' );
     }
+
+    /**
+     * Refused while Redshift is a default store, the install's or a
+     * Property's own: without the module nothing reads reports there, and a
+     * Property kept only in Redshift would have none.
+     *
+     * @return string
+     */
+    public function deactivationRefusal() {
+
+        $out = [];
+
+        if ( (string) \OWA\Core\CoreAPI::getSetting( 'base', 'cube_default_store' ) === self::NAME ) {
+
+            $out[] = \OWA\Core\CoreAPI::t( 'Read every Property\'s reports from Redshift is On. Turn it Off on the Amazon Redshift page first.' );
+        }
+
+        $names = [];
+
+        foreach ( \OWA\Module\Base\Classes\Cube\Cubes::propertyIds() as $id ) {
+
+            if ( (string) \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $id, 'base', 'cube_default_store' ) === self::NAME ) {
+
+                $property = \OWA\Core\CoreAPI::entityFactory( 'base.property' );
+                $property->load( $id );
+                $name     = (string) $property->get( 'name' );
+                $names[]  = $name !== '' ? sprintf( '%s (%s)', $name, $id ) : $id;
+            }
+        }
+
+        if ( $names ) {
+
+            $out[] = sprintf( count( $names ) === 1
+                ? \OWA\Core\CoreAPI::t( 'Amazon Redshift is the default store of Property %s. Make another store its default, on its Details screen, first.' )
+                : \OWA\Core\CoreAPI::t( 'Amazon Redshift is the default store of these Properties: %s. Make another store the default of each, on its Details screen, first.' ),
+                implode( ', ', $names ) );
+        }
+
+        return implode( ' ', $out );
+    }
 }

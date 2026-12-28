@@ -205,5 +205,29 @@ final class ModuleScreensTest extends TestCase
         $this->assertSame('Module %s is not active.', $c->getMsg(3032)['message']);
         $this->assertSame('No module was named.', $c->getMsg(3033)['message']);
         $this->assertSame('Module base cannot be deactivated: OWA needs it to run.', $c->getMsg(3034)['message']);
+        $this->assertSame('Module %1$s was not deactivated. %2$s', $c->getMsg(3035)['message']);
+    }
+
+    /** A module that answers deactivationRefusal() is not deactivated, and says why. */
+    public function testAModulesRefusalKeepsItActive(): void
+    {
+        $module = new class extends \OWA\Core\Module {
+            public function __construct()
+            {
+                $this->name = 'owatest_refusing';
+            }
+
+            public function deactivationRefusal()
+            {
+                return 'Something still needs it.';
+            }
+        };
+
+        \OWA\Core\CoreAPI::setSetting('owatest_refusing', 'is_active', true);
+
+        $this->assertFalse($module->deactivate());
+        $this->assertTrue(\OWA\Core\CoreAPI::getSetting('owatest_refusing', 'is_active'), 'nothing persisted');
+        $this->assertSame('', \OWA\Core\CoreAPI::moduleClassFactory('maxmind_geoip')->deactivationRefusal(),
+            'a module answers nothing unless it refuses');
     }
 }
