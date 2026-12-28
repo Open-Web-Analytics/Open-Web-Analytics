@@ -51,6 +51,12 @@ define('BENCH_BLOCK', (int) (getenv('OWA_BENCH_BLOCK') ?: 1000000));
 /** A MySQL read stops after this long. */
 const BENCH_MYSQL_TIMEOUT_MS = 300000;
 
+/** The longest one Redshift fill statement may run: up to 10 blocks of rows. */
+const BENCH_REDSHIFT_FILL_SECONDS = 1800;
+
+/** How a read stopped at the report limit (ResultSetManager::QUERY_SECONDS) begins. */
+const BENCH_CUT_OFF = 'cut off at the report limit: ';
+
 function bench_say(string $line): void
 {
     fwrite(STDERR, '[' . gmdate('H:i:s') . "] $line\n");
@@ -117,8 +123,11 @@ function bench_read(string $store, array $query, string $yesterday): array
         $rsm->setSort([['name' => $query['sort'], 'descending' => true]]);
     }
 
-    $start = microtime(true);
-    $rs    = $rsm->getResults();
+    $db     = CoreAPI::dbSingleton();
+    $before = $db->queryErrorCount();
+    $start  = microtime(true);
+    $rs     = $rsm->getResults();
+    $failed = $db->queryErrorCount() > $before;
 
     $values = fn (array $row) => array_map(function ($cell) {
         $value = is_array($cell) ? ($cell['value'] ?? null) : $cell;
@@ -132,9 +141,19 @@ function bench_read(string $store, array $query, string $yesterday): array
         usort($rows, fn ($a, $b) => strcmp(json_encode($a), json_encode($b)));
     }
 
+    $errors = array_values(array_map('strval', (array) $rs->errors));
+
+    // A report answers a failed statement with no rows and no error: the count of
+    // refused statements tells it apart from a real empty answer.
+    if ($failed) {
+        $said     = $store === 'redshift' ? Redshift::connection('read')->lastQueryError() : $db->lastQueryError();
+        $cut      = preg_match('/maximum statement execution time|max_statement_time|Cancelled after/i', $said);
+        $errors[] = ($cut ? BENCH_CUT_OFF : 'a statement failed: ') . $said;
+    }
+
     return [
         'seconds' => microtime(true) - $start,
-        'errors'  => array_values(array_map('strval', (array) $rs->errors)),
+        'errors'  => $errors,
         'answer'  => ['rows' => $rows, 'aggregates' => $values((array) $rs->aggregates)],
     ];
 }
@@ -184,12 +203,19 @@ function bench_fill(\OWA\Core\Db $conn, string $table, int $have, int $size, boo
     for ($offset = $have; $offset < $size; $offset += BENCH_BLOCK * $per) {
         $multiple = (int) min($per, ($size - $offset) / BENCH_BLOCK);
 
-        if ($conn->query(BenchDataset::insertStatement($table, $offset, $multiple, BENCH_BLOCK, $mysql)) === false) {
+        $sql = BenchDataset::insertStatement($table, $offset, $multiple, BENCH_BLOCK, $mysql);
+
+        // query() cancels a Data API statement after 60 seconds; batch() takes its own limit.
+        if (($mysql ? $conn->query($sql) : $conn->batch([$sql], BENCH_REDSHIFT_FILL_SECONDS)) === false) {
             bench_fail(($mysql ? 'MySQL' : 'Redshift') . " adding rows from $offset: " . $conn->lastQueryError());
         }
     }
 
-    $conn->query($mysql ? sprintf('ANALYZE TABLE %s', $table) : sprintf('ANALYZE %s', $table));
+    if ($mysql) {
+        $conn->query(sprintf('ANALYZE TABLE %s', $table));
+    } else {
+        $conn->batch([sprintf('ANALYZE %s', $table)], BENCH_REDSHIFT_FILL_SECONDS);
+    }
 
     return microtime(true) - $start;
 }
@@ -225,6 +251,16 @@ function bench_queries_on(string $store, int $size, int $runs, string $yesterday
     }
 
     return $out;
+}
+
+/** 'cut off' or 'error' for a read with errors, else null. */
+function bench_failure(array $errors): ?string
+{
+    if (!$errors) {
+        return null;
+    }
+
+    return strpos($errors[0], BENCH_CUT_OFF) === 0 ? 'cut off' : 'error';
 }
 
 /** The results as markdown. */
@@ -264,13 +300,16 @@ function bench_report(array $results): string
 
             foreach ($stores as $name) {
                 $line    = $entry['stores'][$name]['queries'][$i];
-                $cells[] = $line['errors'] ? 'error' : bench_seconds($line['first']);
-                $cells[] = $line['errors'] ? 'error' : bench_seconds($line['median']);
+                $said    = bench_failure($line['errors']);
+                $cells[] = $said ?? bench_seconds($line['first']);
+                $cells[] = $said ?? bench_seconds($line['median']);
             }
 
             if (count($stores) === 2) {
-                $cells[] = $entry['stores']['mysql']['queries'][$i]['answer'] === $entry['stores']['redshift']['queries'][$i]['answer']
-                    ? 'yes' : '**no**';
+                $mysqlLine    = $entry['stores']['mysql']['queries'][$i];
+                $redshiftLine = $entry['stores']['redshift']['queries'][$i];
+                $cells[]      = $mysqlLine['errors'] || $redshiftLine['errors'] ? '-'
+                    : ($mysqlLine['answer'] === $redshiftLine['answer'] ? 'yes' : '**no**');
             }
 
             $md[] = '| ' . implode(' | ', $cells) . ' |';
@@ -278,6 +317,10 @@ function bench_report(array $results): string
 
         $md[] = '';
     }
+
+    $md[] = sprintf('*cut off*: a statement of the report ran past OWA\'s %d-second report limit, and the report came back without its rows or totals. *error*: a statement failed. Neither is compared.',
+        \OWA\Module\Base\Classes\ResultSetManager::QUERY_SECONDS);
+    $md[] = '';
 
     foreach ($results['notes'] ?? [] as $note) {
         $md[] = $note;
