@@ -71,7 +71,9 @@
             "merge-scripts": true
         },
         "aws/aws-sdk-php": [
+            "Ec2",
             "RedshiftDataAPIService",
+            "RedshiftServerless",
             "Sqs"
         ]
     }

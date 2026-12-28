@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # The live Redshift workflow's AWS steps (.github/workflows/redshift.yml):
 #
-#   run.sh sweep   delete every run's stack an earlier run left behind
-#   run.sh up      create this run's stack (ci/redshift/stack.yml), cap its
-#                  compute, create the database, and hand the test its names
-#   run.sh down    empty the bucket and delete this run's stack
+#   run.sh sweep   delete every run's workgroup, namespace and stack an
+#                  earlier run left behind
+#   run.sh up      create this run's network and bucket (ci/redshift/stack.yml),
+#                  then its namespace, workgroup, usage limit and database
+#                  with cmd=redshift-provision in the scratch install, and hand
+#                  the test its names
+#   run.sh down    delete this run's workgroup and namespace, empty the
+#                  bucket and delete the stack
 #
 # $STACK names this run's stack. Every name and ARN AWS gives back is masked
 # (::add-mask::) before anything can print it; nothing here echoes a command.
@@ -55,6 +59,30 @@ delete_stack() {
     fi
 }
 
+# A run's workgroup, then its namespace, each waited for until it is gone:
+# the stack's subnets cannot go while the workgroup's network interfaces stay.
+delete_redshift() {
+    local name="$1"
+
+    if aws redshift-serverless get-workgroup --workgroup-name "$name" > /dev/null 2>&1; then
+        aws redshift-serverless delete-workgroup --workgroup-name "$name" > /dev/null || true
+
+        for _ in $(seq 1 90); do
+            aws redshift-serverless get-workgroup --workgroup-name "$name" > /dev/null 2>&1 || break
+            sleep 10
+        done
+    fi
+
+    if aws redshift-serverless get-namespace --namespace-name "$name" > /dev/null 2>&1; then
+        aws redshift-serverless delete-namespace --namespace-name "$name" > /dev/null || true
+
+        for _ in $(seq 1 90); do
+            aws redshift-serverless get-namespace --namespace-name "$name" > /dev/null 2>&1 || break
+            sleep 10
+        done
+    fi
+}
+
 # One SQL statement through the Data API, waited for.
 sql() {
     local workgroup="$1" database="$2" secret="$3" statement="$4" id status
@@ -89,47 +117,61 @@ case "${1:-}" in
 
             if [ "$stack" != "$STACK" ]; then
                 echo "Deleting $stack, left by an earlier run."
+                delete_redshift "$stack"
                 delete_stack "$stack" || true
+            fi
+        done
+
+        # A namespace whose stack is already gone.
+        for name in $(aws redshift-serverless list-namespaces \
+                --query "namespaces[?starts_with(namespaceName, '$PREFIX')].namespaceName" --output text); do
+
+            if [ "$name" != "$STACK" ]; then
+                echo "Deleting namespace $name, left by an earlier run."
+                delete_redshift "$name"
             fi
         done
         ;;
 
     up)
         if ! aws cloudformation deploy --stack-name "$STACK" --template-file ci/redshift/stack.yml \
-                --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
-                --parameter-overrides "Capacity=${OWA_CI_REDSHIFT_CAPACITY:-4}" > /dev/null; then
+                --no-fail-on-empty-changeset > /dev/null; then
             echo "Creating $STACK failed:"
             failures "$STACK"
             exit 1
         fi
 
-        workgroup=$(output "$STACK" Workgroup)
         bucket=$(output "$STACK" Bucket)
-        # CloudFormation does not return the admin secret Redshift made; the namespace does.
-        secret=$(aws redshift-serverless get-namespace --namespace-name "$STACK" \
-            --query namespace.adminPasswordSecretArn --output text)
+        subnets=$(output "$STACK" Subnets)
+        group=$(output "$STACK" SecurityGroup)
 
-        for value in "$workgroup" "$bucket" "$secret"; do
+        for value in "$bucket" "$group" "$subnets" ${subnets//,/ }; do
             mask "$value"
         done
 
-        arn=$(output "$STACK" WorkgroupArn)
-        mask "$arn"
+        # As an operator sets it up: the module active, then every step given.
+        php cli.php cmd=activate module=redshift > /dev/null
 
-        # The run's ceiling: RPU-hours a day, after which the workgroup is switched off.
-        aws redshift-serverless create-usage-limit --resource-arn "$arn" --usage-type serverless-compute \
-            --amount "${OWA_CI_REDSHIFT_LIMIT_HOURS:-1}" --period daily --breach-action deactivate > /dev/null
+        if ! php cli.php cmd=redshift-provision region="$AWS_REGION" namespace="$STACK" workgroup="$STACK" \
+                database=owa capacity="${OWA_CI_REDSHIFT_CAPACITY:-4}" max-capacity=same subnets="$subnets" \
+                security-group="$group" limit="${OWA_CI_REDSHIFT_LIMIT_HOURS:-1}" > provision.log 2>&1; then
+            echo "cmd=redshift-provision failed:"
+            cat provision.log
+            rm -f provision.log
+            exit 1
+        fi
 
-        # As the Redshift page asks a database to be made: text compared as MySQL compares it.
-        sql "$workgroup" dev "$secret" 'CREATE DATABASE owa COLLATE CASE_INSENSITIVE'
+        rm -f provision.log
 
-        # The tests start once the workgroup is available and answers in the new database.
+        # For the bench, which logs in as the admin.
+        secret=$(aws redshift-serverless get-namespace --namespace-name "$STACK" \
+            --query namespace.adminPasswordSecretArn --output text)
+        mask "$secret"
+
+        # The tests start once the new database answers.
         ready=
         for _ in $(seq 1 30); do
-            status=$(aws redshift-serverless get-workgroup --workgroup-name "$workgroup" \
-                --query workgroup.status --output text)
-
-            if [ "$status" = AVAILABLE ] && sql "$workgroup" owa "$secret" 'SELECT 1' > /dev/null 2>&1; then
+            if sql "$STACK" owa "$secret" 'SELECT 1' > /dev/null 2>&1; then
                 ready=1
                 break
             fi
@@ -138,12 +180,12 @@ case "${1:-}" in
         done
 
         if [ -z "$ready" ]; then
-            echo "The workgroup did not answer in five minutes: $status."
+            echo "The database did not answer in five minutes."
             exit 1
         fi
 
         {
-            echo "OWA_TEST_REDSHIFT_WORKGROUP=$workgroup"
+            echo "OWA_TEST_REDSHIFT_WORKGROUP=$STACK"
             echo "OWA_TEST_REDSHIFT_DATABASE=owa"
             echo "OWA_TEST_REDSHIFT_SECRET=$secret"
             echo "OWA_TEST_REDSHIFT_BUCKET=$bucket"
@@ -152,9 +194,11 @@ case "${1:-}" in
         ;;
 
     down)
+        echo "Workgroup status: $(aws redshift-serverless get-workgroup --workgroup-name "$STACK" \
+            --query workgroup.status --output text 2>/dev/null || echo none)"
+        delete_redshift "$STACK"
+
         if aws cloudformation describe-stacks --stack-name "$STACK" > /dev/null 2>&1; then
-            echo "Workgroup status: $(aws redshift-serverless get-workgroup --workgroup-name "$STACK" \
-                --query workgroup.status --output text 2>/dev/null || echo none)"
             delete_stack "$STACK"
         fi
         ;;

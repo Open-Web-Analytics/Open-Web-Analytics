@@ -224,9 +224,10 @@ class Redshift {
      * with a bucket on the AWS page, reading the build's files for COPY.
      * What is known is filled in, the rest as <placeholders>.
      *
+     * @param string $workgroup_arn the workgroup's ARN, when it is known
      * @return string JSON
      */
-    public static function dataApiPolicy() {
+    public static function dataApiPolicy( $workgroup_arn = '' ) {
 
         $region    = self::region() ?: '<region>';
         $account   = self::accountId() ?: '<account-id>';
@@ -235,7 +236,7 @@ class Redshift {
         $database  = self::setting( 'database' ) ?: '<database>';
         $where     = $cluster !== ''
             ? sprintf( 'arn:aws:redshift:%s:%s:cluster:%s', $region, $account, $cluster )
-            : sprintf( 'arn:aws:redshift-serverless:%s:%s:workgroup/<workgroup-id>', $region, $account );
+            : ( $workgroup_arn !== '' ? (string) $workgroup_arn : sprintf( 'arn:aws:redshift-serverless:%s:%s:workgroup/<workgroup-id>', $region, $account ) );
 
         $statements = [
             [ 'Sid' => 'OwaRunStatements', 'Effect' => 'Allow',

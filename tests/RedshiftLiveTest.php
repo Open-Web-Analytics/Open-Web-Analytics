@@ -26,11 +26,15 @@ use OWA\Module\Redshift\Classes\RedshiftStore;
  *   - the same rows by INSERT, without a bucket;
  *   - COPY's JSON 'auto' passes over a key with no column, and
  *     TRUNCATECOLUMNS cuts text longer than its column;
- *   - revenue converted with the exchange rates sums as it does in MySQL.
+ *   - revenue converted with the exchange rates sums as it does in MySQL;
  *
- * Run by .github/workflows/redshift.yml, which creates the workgroup
- * (ci/redshift/stack.yml) and sets OWA_TEST_REDSHIFT_*; skipped without
- * them, and failed instead with OWA_TEST_REDSHIFT_REQUIRED.
+ * each logged in as the AWS identity the run has, with no login secret, as
+ * cmd=redshift-provision sets an install up, and loaded by COPY with that
+ * identity's own credentials.
+ *
+ * Run by .github/workflows/redshift.yml, which creates the workgroup with
+ * cmd=redshift-provision (ci/redshift/run.sh) and sets OWA_TEST_REDSHIFT_*;
+ * skipped without them, and failed instead with OWA_TEST_REDSHIFT_REQUIRED.
  */
 final class RedshiftLiveTest extends TestCase
 {
@@ -49,7 +53,7 @@ final class RedshiftLiveTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['WORKGROUP', 'DATABASE', 'SECRET', 'BUCKET', 'REGION'] as $name) {
+        foreach (['WORKGROUP', 'DATABASE', 'BUCKET', 'REGION'] as $name) {
             $this->env[$name] = (string) getenv('OWA_TEST_REDSHIFT_' . $name);
         }
 
@@ -82,8 +86,8 @@ final class RedshiftLiveTest extends TestCase
         CoreAPI::setSetting('redshift', 'cluster', '');
         CoreAPI::setSetting('redshift', 'database', $this->env['DATABASE']);
         CoreAPI::setSetting('redshift', 'region', $this->env['REGION']);
-        CoreAPI::setSetting('redshift', 'read_secret_arn', $this->env['SECRET']);
-        CoreAPI::setSetting('redshift', 'load_secret_arn', $this->env['SECRET']);
+        CoreAPI::setSetting('redshift', 'read_secret_arn', '');
+        CoreAPI::setSetting('redshift', 'load_secret_arn', '');
         Redshift::forget();
 
         $this->loader()->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
@@ -108,6 +112,16 @@ final class RedshiftLiveTest extends TestCase
         }
 
         Redshift::forget();
+    }
+
+    /** cmd=redshift-provision set the install to the workgroup it made, logging in as the identity. */
+    public function testTheProvisionCommandSetTheConnection(): void
+    {
+        $this->assertSame($this->env['WORKGROUP'], $this->was['redshift']['workgroup']);
+        $this->assertSame($this->env['DATABASE'], $this->was['redshift']['database']);
+        $this->assertSame($this->env['REGION'], $this->was['redshift']['region']);
+        $this->assertSame('', (string) $this->was['redshift']['read_secret_arn']);
+        $this->assertSame('', (string) $this->was['redshift']['load_secret_arn']);
     }
 
     public function testTheRedshiftPagesCheckPasses(): void
