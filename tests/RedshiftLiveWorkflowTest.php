@@ -53,20 +53,37 @@ final class RedshiftLiveWorkflowTest extends TestCase
         return $files;
     }
 
-    public function testItRunsByHandOrOnTheScheduleOnly(): void
+    public function testItRunsByHandOrOnAPushToMasterOnly(): void
     {
         // The YAML key "on" reads as true.
         $on = self::workflow()[true] ?? self::workflow()['on'] ?? [];
 
-        $this->assertSame(['workflow_dispatch', 'schedule'], array_keys($on));
+        $this->assertSame(['workflow_dispatch', 'push'], array_keys($on));
+        $this->assertSame(['master'], $on['push']['branches']);
+        $this->assertArrayNotHasKey('branches-ignore', $on['push']);
     }
 
-    public function testTheScheduleRunsOnlyWhenTurnedOnAndOnlyInTheProjectsRepository(): void
+    public function testAPushRunsItOnlyWhenItChangesCodeTheLiveTestRuns(): void
+    {
+        $on    = self::workflow()[true] ?? self::workflow()['on'] ?? [];
+        $paths = $on['push']['paths'] ?? [];
+        $root  = dirname(__DIR__);
+
+        foreach (['modules/Redshift/**', 'modules/Base/Classes/Cube/**', 'ci/redshift/**', '.github/workflows/redshift.yml', 'tests/RedshiftLiveTest.php'] as $path) {
+            $this->assertContains($path, $paths);
+        }
+
+        // A path that names nothing would never start a run.
+        foreach ($paths as $path) {
+            $this->assertFileExists($root . '/' . preg_replace('~/\*\*$~', '', $path), "$path names nothing in the repository");
+        }
+    }
+
+    public function testItRunsOnlyInTheProjectsRepository(): void
     {
         $if = (string) self::workflow()['jobs']['live']['if'];
 
-        $this->assertStringContainsString("github.repository == 'Open-Web-Analytics/Open-Web-Analytics'", $if);
-        $this->assertStringContainsString("vars.OWA_CI_REDSHIFT_NIGHTLY == 'true'", $if);
+        $this->assertSame("github.repository == 'Open-Web-Analytics/Open-Web-Analytics'", $if);
     }
 
     public function testTheBenchRunsByHandOnlyAndOnlyInTheProjectsRepository(): void

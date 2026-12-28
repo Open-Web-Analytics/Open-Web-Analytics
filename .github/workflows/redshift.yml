@@ -2,8 +2,8 @@ name: Redshift (live)
 
 # OWA's Redshift store against a real Redshift Serverless workgroup:
 # tests/RedshiftLiveTest.php. Never on a pull request -- each run costs a
-# few cents of Redshift compute. By hand, and nightly once the repository
-# variable OWA_CI_REDSHIFT_NIGHTLY is 'true'.
+# few cents of Redshift compute. By hand, and on a push to master that
+# changes code the live test runs (the paths below).
 #
 # Each run creates its own workgroup, bucket and COPY role from
 # ci/redshift/stack.yml, and deletes them when it ends, failed or not. The
@@ -11,7 +11,6 @@ name: Redshift (live)
 #
 #   secret   OWA_CI_REDSHIFT_ROLE    the bootstrap stack's RoleArn
 #   variable OWA_CI_REDSHIFT_REGION  the region to run in
-#   variable OWA_CI_REDSHIFT_NIGHTLY 'true' to run on the schedule
 #
 # Nothing it prints names the account: the account id is masked as the
 # role is assumed, and every name and ARN the stack gives back is masked
@@ -19,13 +18,18 @@ name: Redshift (live)
 
 on:
   workflow_dispatch:
-    inputs:
-      probe:
-        description: Run ci/redshift/probe.php in place of the live test (one-off)
-        type: boolean
-        default: false
-  schedule:
-    - cron: '23 7 * * *'
+  push:
+    branches: [ master ]
+    paths:
+      - 'modules/Redshift/**'
+      - 'modules/Base/Classes/Cube/**'
+      - 'Core/Aws.php'
+      - 'Core/Db.php'
+      - 'Core/Db/**'
+      - 'ci/redshift/**'
+      - '.github/workflows/redshift.yml'
+      - 'tests/RedshiftLiveTest.php'
+      - 'composer.lock'
 
 permissions:
   contents: read
@@ -42,7 +46,6 @@ jobs:
     name: Redshift store, live
     if: >-
       github.repository == 'Open-Web-Analytics/Open-Web-Analytics'
-      && (github.event_name == 'workflow_dispatch' || vars.OWA_CI_REDSHIFT_NIGHTLY == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: redshift
@@ -98,17 +101,9 @@ jobs:
         run: bash ci/redshift/run.sh up
 
       - name: Run the live test
-        if: ${{ !inputs.probe }}
         env:
           OWA_TEST_REDSHIFT_REQUIRED: '1'
         run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/RedshiftLiveTest.php
-
-      - name: Run the probe
-        if: ${{ inputs.probe }}
-        run: |
-          php ci/redshift/probe.php > probe.md
-          cat probe.md
-          sed -n '/^## Redshift probe/,$p' probe.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Delete the workgroup
         if: always()
