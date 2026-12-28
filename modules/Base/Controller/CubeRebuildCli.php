@@ -321,7 +321,7 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
      */
     protected function resolveProperties( array $range ) {
 
-        $cubes = \OWA\Module\Base\Classes\Cube\Cubes::existing();
+        $cubes = \OWA\Module\Base\Classes\Cube\Cubes::kept();
         $only  = $this->param( 'property' );
 
         if ( $only !== null ) {

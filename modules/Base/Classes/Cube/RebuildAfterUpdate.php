@@ -28,7 +28,7 @@ class RebuildAfterUpdate {
         $stale  = implode( '; ', $stale );
         $queued = 0;
 
-        foreach ( Cubes::existing() as $property => $table ) {
+        foreach ( Cubes::kept() as $property => $table ) {
 
             $from = Cubes::earliestDay( $property );
 

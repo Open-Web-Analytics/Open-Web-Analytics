@@ -123,7 +123,7 @@ class CustomDimensionApplyCli extends CustomDimensionsCli {
      */
     protected function cubesToApply( $only ) {
 
-        $existing = \OWA\Module\Base\Classes\Cube\Cubes::existing();
+        $existing = \OWA\Module\Base\Classes\Cube\Cubes::kept();
 
         if ( $only !== '' ) {
 
