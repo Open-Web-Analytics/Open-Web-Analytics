@@ -4,8 +4,8 @@ namespace OWA\Module\Redshift\Controller;
 use OWA\Module\Redshift\Classes\Redshift;
 
 /**
- * The Redshift page: the connection, the logins, the COPY role and the
- * install's choice of store; the policies they need, and the last Check
+ * The Redshift page: the connection, the logins and the install's choice
+ * of store; the policies they need, and the last Check
  * access. Nothing here reaches Redshift: a page load must not wake a
  * Serverless workgroup.
  */
@@ -29,9 +29,6 @@ class OptionsRedshift extends \OWA\Core\AdminController {
                 'credential_source'  => \OWA\Core\Aws::credentialSource(),
                 'data_api_policy'    => Redshift::dataApiPolicy(),
                 'load'               => Redshift::loadMethod(),
-                'bucket'             => \OWA\Core\Aws::s3Bucket(),
-                'copy_role_policy'   => Redshift::copyRolePolicy(),
-                'copy_role_trust'    => Redshift::copyRoleTrust(),
                 'check'              => \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'check' ) ?: null,
                 'properties'         => self::properties(),
                 'every_property'     => (bool) \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'cube_active' ),

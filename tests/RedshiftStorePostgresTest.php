@@ -29,7 +29,6 @@ final class RedshiftStorePostgresTest extends TestCase
 {
     const PROPERTY = 7796000000000001;
 
-    const ROLE = 'arn:aws:iam::123456789012:role/owa-redshift-copy';
 
     /** Text a load could mangle: quotes, a backslash, a line break, UTF-8, a literal \N. */
     const AWKWARD = "it's \"quoted\", a \\ path\nand a new line, caf\u{e9} \\N";
@@ -77,6 +76,9 @@ final class RedshiftStorePostgresTest extends TestCase
         $this->s3      = new S3Memory();
         $this->api->s3 = $this->s3;
 
+        \OWA\Module\Redshift\Classes\CopyAccess::$sts_handler = new StsMemory();
+        \OWA\Module\Redshift\Classes\CopyAccess::forget();
+
         $this->postgres->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
         $this->postgres->query(sprintf('DROP TABLE IF EXISTS %s_load', $this->table()));
     }
@@ -86,6 +88,9 @@ final class RedshiftStorePostgresTest extends TestCase
         foreach ($this->was as $name => $value) {
             CoreAPI::setSetting('base', $name, $value);
         }
+
+        \OWA\Module\Redshift\Classes\CopyAccess::$sts_handler = null;
+        \OWA\Module\Redshift\Classes\CopyAccess::forget();
 
         if ($this->postgres) {
             $this->postgres->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
@@ -226,7 +231,7 @@ final class RedshiftStorePostgresTest extends TestCase
         $target = ['workgroup' => 'owa-ci', 'database' => 'owa', 'region' => 'us-east-1'];
 
         return new RedshiftStore(self::PROPERTY, new DataApiDb($target, $this->api), new DataApiDb($target, $this->api),
-            self::ROLE, $this->s3);
+            $this->s3);
     }
 
     /**

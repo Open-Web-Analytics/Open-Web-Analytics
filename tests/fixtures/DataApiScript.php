@@ -137,3 +137,26 @@ final class S3Memory
         return Create::promiseFor(new Result([]));
     }
 }
+
+/**
+ * An STS handler for CopyAccess: GetSessionToken answers with a token that
+ * lasts $seconds, and each call is counted.
+ */
+final class StsMemory
+{
+    public int $calls = 0;
+
+    public int $seconds = 3600;
+
+    public function __invoke(CommandInterface $command, RequestInterface $request): PromiseInterface
+    {
+        $this->calls++;
+
+        return Create::promiseFor(new Result(['Credentials' => [
+            'AccessKeyId'     => 'ASIASESSION' . $this->calls,
+            'SecretAccessKey' => 'session/secret+' . $this->calls,
+            'SessionToken'    => 'session-token-' . $this->calls,
+            'Expiration'      => new \Aws\Api\DateTimeResult('@' . (time() + $this->seconds)),
+        ]]));
+    }
+}

@@ -174,7 +174,7 @@ class DataApiDb extends \OWA\Core\Db {
             return false;
         }
 
-        $this->e->debug( sprintf( 'Query: %s', $sql ) );
+        $this->e->debug( sprintf( 'Query: %s', CopyAccess::redact( $sql ) ) );
 
         $this->num_queries++;
 
@@ -372,7 +372,7 @@ class DataApiDb extends \OWA\Core\Db {
             return false;
         }
 
-        $this->e->debug( sprintf( 'Batch: %s', $sql ) );
+        $this->e->debug( sprintf( 'Batch: %s', CopyAccess::redact( $sql ) ) );
 
         $this->num_queries += count( $statements );
 
@@ -773,5 +773,18 @@ class DataApiDb extends \OWA\Core\Db {
     protected function sleep( $seconds ) {
 
         usleep( (int) round( $seconds * 1000000 ) );
+    }
+
+    /**
+     * Logged with the values of any credentials clause hidden (CopyAccess::redact()).
+     *
+     * @param string $message
+     * @param string $sql
+     * @param bool   $is_constraint_violation
+     * @return void
+     */
+    protected function logQueryError( $message, $sql, $is_constraint_violation = false ) {
+
+        parent::logQueryError( CopyAccess::redact( (string) $message ), CopyAccess::redact( (string) $sql ), $is_constraint_violation );
     }
 }

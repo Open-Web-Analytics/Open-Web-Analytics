@@ -94,9 +94,6 @@ final class RedshiftPagesTest extends TestCase
             'credential_source'   => \OWA\Core\Aws::credentialSource(),
             'data_api_policy'     => '{"Action": ["redshift-data:ExecuteStatement"]}',
             'load'                => 'copy',
-            'bucket'              => 'owa-example-bucket',
-            'copy_role_policy'    => '{"Resource": "arn:aws:s3:::owa-example-bucket/owa/redshift/*"}',
-            'copy_role_trust'     => '{"Service": ["redshift.amazonaws.com"]}',
             'check'               => null,
             'properties'          => [],
             'every_property'      => false,
@@ -118,7 +115,7 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringContainsString('class="panel_headline">Amazon Redshift<', $html);
 
         foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'read_db_user', 'load_secret_arn',
-                'load_db_user', 'copy_role_arn', 'cube_active'] as $name) {
+                'load_db_user', 'cube_active'] as $name) {
             $this->assertStringContainsString("config[redshift.$name]", $html);
         }
 
@@ -126,20 +123,16 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringContainsString('name="module" value="redshift"', $html);
     }
 
-    public function testItShowsThePoliciesForTheWayDaysAreLoaded(): void
+    public function testItShowsThePolicyAndTheWayDaysAreLoaded(): void
     {
         $html = $this->render();
 
         $this->assertStringContainsString('never stored', $html);
         $this->assertStringContainsString('redshift-data:ExecuteStatement', $html);
-        $this->assertStringContainsString('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $html);
-        $this->assertStringContainsString('redshift.amazonaws.com', $html);
+        $this->assertStringContainsString('By COPY, from files in the S3 working area on the AWS page, which Redshift reads with the AWS credentials above.', $html);
+        $this->assertStringNotContainsString('COPY role', $html);
 
-        $insert = $this->render(['load' => 'insert', 'bucket' => '']);
-        $this->assertStringContainsString('By INSERT, because the AWS page names no bucket.', $insert);
-        $this->assertStringNotContainsString('redshift:copy-role-policy', $insert);
-
-        $this->assertStringContainsString('By INSERT, because no COPY role is set.', $this->render(['load' => 'insert']));
+        $this->assertStringContainsString('By INSERT, because the AWS page names no bucket.', $this->render(['load' => 'insert']));
     }
 
     public function testAnIncompleteConnectionIsNamedAndNotChecked(): void

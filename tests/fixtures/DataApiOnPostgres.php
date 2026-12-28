@@ -191,7 +191,7 @@ final class DataApiOnPostgres
     /** One statement of a batch, Redshift's spellings made Postgres's. */
     private function run(string $sql): void
     {
-        $copy = '~^COPY (\w+) \(([\w, ]+)\) FROM \'s3://([^/\']+)/([^\']+)\' IAM_ROLE \'arn:aws:iam::\d{12}:role/[\w+=,.@-]+\' FORMAT AS JSON \'auto\' GZIP( TRUNCATECOLUMNS)?$~';
+        $copy = '~^COPY (\w+) \(([\w, ]+)\) FROM \'s3://([^/\']+)/([^\']+)\' ACCESS_KEY_ID \'ASIA\w+\' SECRET_ACCESS_KEY \'[^\']+\' SESSION_TOKEN \'[^\']+\' FORMAT AS JSON \'auto\' GZIP( TRUNCATECOLUMNS)?$~';
 
         if (preg_match($copy, $sql, $m)) {
             $path = $m[3] . '/' . $m[4];

@@ -32,9 +32,9 @@ use OWA\Module\Base\Classes\Cube\Store;
  * and the same for each lookup table's days. A report reading meanwhile sees
  * the old rows or the new ones, never neither. The rows are loaded
  *
- *   - by COPY from S3, when the AWS page names a bucket and this store has the
- *     IAM role Redshift reads it with: the output's files, uploaded under
- *     <prefix>redshift/ and deleted once loaded or refused;
+ *   - by COPY from S3, when the AWS page names a bucket: the output's files,
+ *     uploaded under <prefix>redshift/ and deleted once loaded or refused.
+ *     COPY reads them with OWA's own credentials (CopyAccess);
  *   - else by INSERT, into a load table first, so the swap stays one short
  *     transaction however many statements the rows take.
  *
@@ -81,9 +81,6 @@ class RedshiftStore implements Store {
     /** @var DataApiDb */
     protected $loader;
 
-    /** @var string the IAM role Redshift's COPY reads S3 with; '' loads by INSERT */
-    protected $copy_role;
-
     /** @var callable|null a test's handler for the S3 client */
     protected $s3_handler;
 
@@ -109,16 +106,14 @@ class RedshiftStore implements Store {
      * @param int|string    $property_id
      * @param DataApiDb     $reader  reads the cube
      * @param DataApiDb     $loader  creates, loads and alters it
-     * @param string        $copy_role the ARN of the IAM role COPY reads S3 with; '' loads by INSERT
      * @param callable|null $s3_handler an SDK handler for the S3 client, for a test
      */
-    public function __construct( $property_id, DataApiDb $reader, DataApiDb $loader, $copy_role = '', $s3_handler = null ) {
+    public function __construct( $property_id, DataApiDb $reader, DataApiDb $loader, $s3_handler = null ) {
 
         $this->property_id = (string) $property_id;
         $this->table       = Cubes::tableFor( $this->property_id );
         $this->reader      = $reader;
         $this->loader      = $loader;
-        $this->copy_role   = (string) $copy_role;
         $this->s3_handler  = $s3_handler;
     }
 
@@ -193,7 +188,7 @@ class RedshiftStore implements Store {
         return (bool) $ok;
     }
 
-    /** A span can always be replaced: by COPY with a bucket and role, else by INSERT. */
+    /** A span can always be replaced: by COPY with a bucket, else by INSERT. */
     public function replaceRefusal() {
 
         return '';
@@ -413,7 +408,7 @@ class RedshiftStore implements Store {
 
         $lookups = $this->lookupsReady( (array) ( $datasets['lookups'] ?? [] ) );
         $bucket  = Aws::s3Bucket();
-        $loaded  = $bucket !== '' && $this->copy_role !== ''
+        $loaded  = $bucket !== ''
             ? $this->viaCopy( $output, $datasets, $lookups, $columns, $bucket )
             : $this->viaInsert( $output, $datasets, $lookups, $columns );
 
@@ -556,6 +551,15 @@ class RedshiftStore implements Store {
 
         try {
 
+            $access = CopyAccess::clause( $client, [ $dialect, 'literal' ] );
+
+        } catch ( \Throwable $t ) {
+
+            return $this->failed( $span, sprintf( 'no credentials for COPY to read S3 with: %s', $t->getMessage() ) );
+        }
+
+        try {
+
             $statements = [];
 
             foreach ( $sets as $set ) {
@@ -595,10 +599,9 @@ class RedshiftStore implements Store {
                     }
                 }
 
-                $statements[] = sprintf( "COPY %s (%s) FROM %s IAM_ROLE %s FORMAT AS JSON 'auto' GZIP%s",
+                $statements[] = sprintf( "COPY %s (%s) FROM %s %s FORMAT AS JSON 'auto' GZIP%s",
                     $set['table'], implode( ', ', $set['columns'] ),
-                    $dialect->literal( sprintf( 's3://%s/%s', $bucket, $key ) ),
-                    $dialect->literal( $this->copy_role ), $set['options'] );
+                    $dialect->literal( sprintf( 's3://%s/%s', $bucket, $key ) ), $access, $set['options'] );
             }
 
             return $this->swap( $span, $statements ) ? self::REPLACED : $this->loadFailed( $span );

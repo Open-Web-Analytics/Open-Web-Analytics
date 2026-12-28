@@ -19,7 +19,7 @@ final class RedshiftModuleTest extends TestCase
     const PROPERTY = '7797000000000001';
 
     const NAMES = ['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'read_db_user', 'load_secret_arn',
-        'load_db_user', 'copy_role_arn', 'cube_active'];
+        'load_db_user', 'cube_active'];
 
     const SECRET = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:owa-reports-AbCdEf';
 
@@ -233,26 +233,19 @@ final class RedshiftModuleTest extends TestCase
         ], $by['OwaClusterLogin']['Resource']);
     }
 
-    /**
-     * @covers-setting redshift.copy_role_arn
-     */
-    public function testDaysAreLoadedByCopyOnlyWithABucketAndARole(): void
+    /** With a bucket on the AWS page, days are loaded by COPY, and the policy lets the credentials read the build's files. */
+    public function testDaysAreLoadedByCopyWithABucket(): void
     {
         $this->assertSame('insert', Redshift::loadMethod());
-        $this->assertSame('', Redshift::copyRolePolicy());
+        $this->assertArrayNotHasKey('OwaCopyReadsBuildFiles',
+            array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid'));
 
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        $this->assertSame('insert', Redshift::loadMethod(), 'no role');
-
-        CoreAPI::setSetting('redshift', 'copy_role_arn', 'arn:aws:iam::123456789012:role/owa-redshift-copy');
         $this->assertSame('copy', Redshift::loadMethod());
 
-        $by = array_column(json_decode(Redshift::copyRolePolicy(), true)['Statement'], null, 'Sid');
-        $this->assertSame('arn:aws:s3:::owa-example-bucket/' . \OWA\Core\Aws::s3Prefix() . 'redshift/*', $by['OwaReadBuildFiles']['Resource']);
-        $this->assertSame('s3:GetObject', $by['OwaReadBuildFiles']['Action']);
-
-        $trust = json_decode(Redshift::copyRoleTrust(), true);
-        $this->assertContains('redshift.amazonaws.com', $trust['Statement'][0]['Principal']['Service']);
+        $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
+        $this->assertSame('arn:aws:s3:::owa-example-bucket/' . \OWA\Core\Aws::s3Prefix() . 'redshift/*', $by['OwaCopyReadsBuildFiles']['Resource']);
+        $this->assertSame('s3:GetObject', $by['OwaCopyReadsBuildFiles']['Action']);
     }
 
     /**

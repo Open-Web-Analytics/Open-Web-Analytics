@@ -109,17 +109,6 @@ return [
             'label'    => \OWA\Core\CoreAPI::t( 'Build database user' ),
             'description' => \OWA\Core\CoreAPI::t( 'On a cluster without a build login secret: the database user the build logs in as.' ),
         ],
-        'copy_role_arn' => [
-            'config_constant' => 'OWA_REDSHIFT_COPY_ROLE_ARN',
-            'default'  => '',
-            'storable' => true,
-            'autoload' => true,
-            'type'     => 'text',
-            'pattern'  => '/^$|^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@\/-]{1,512}$/',
-            'pattern_problem' => \OWA\Core\CoreAPI::t( 'COPY role is the ARN of an IAM role.' ),
-            'label'    => \OWA\Core\CoreAPI::t( 'COPY role' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The ARN of the IAM role Redshift reads the build\'s files from S3 with, associated with the workgroup\'s namespace or the cluster. With it and a bucket on the AWS page, each day is loaded by COPY; without either, by INSERT, which suits small sites.' ),
-        ],
 
         /*
          * The install's value is "every Property"; a Property's own value,

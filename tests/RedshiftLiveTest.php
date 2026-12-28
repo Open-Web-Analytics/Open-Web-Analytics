@@ -49,7 +49,7 @@ final class RedshiftLiveTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['WORKGROUP', 'DATABASE', 'SECRET', 'BUCKET', 'COPY_ROLE', 'REGION'] as $name) {
+        foreach (['WORKGROUP', 'DATABASE', 'SECRET', 'BUCKET', 'REGION'] as $name) {
             $this->env[$name] = (string) getenv('OWA_TEST_REDSHIFT_' . $name);
         }
 
@@ -71,7 +71,7 @@ final class RedshiftLiveTest extends TestCase
             $this->was['base'][$name] = CoreAPI::getSetting('base', $name);
         }
 
-        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn', 'copy_role_arn'] as $name) {
+        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn'] as $name) {
             $this->was['redshift'][$name] = CoreAPI::getSetting('redshift', $name);
         }
 
@@ -84,7 +84,6 @@ final class RedshiftLiveTest extends TestCase
         CoreAPI::setSetting('redshift', 'region', $this->env['REGION']);
         CoreAPI::setSetting('redshift', 'read_secret_arn', $this->env['SECRET']);
         CoreAPI::setSetting('redshift', 'load_secret_arn', $this->env['SECRET']);
-        CoreAPI::setSetting('redshift', 'copy_role_arn', $this->env['COPY_ROLE']);
         Redshift::forget();
 
         $this->loader()->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
@@ -239,7 +238,7 @@ final class RedshiftLiveTest extends TestCase
 
     private function store(): RedshiftStore
     {
-        return new RedshiftStore(self::PROPERTY, Redshift::connection('read'), Redshift::connection('load'), $this->env['COPY_ROLE']);
+        return new RedshiftStore(self::PROPERTY, Redshift::connection('read'), Redshift::connection('load'));
     }
 
     private function created(): RedshiftStore
