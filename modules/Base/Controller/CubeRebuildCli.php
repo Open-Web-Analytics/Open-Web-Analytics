@@ -859,6 +859,9 @@ class CubeRebuildCli extends \OWA\Core\Controller\Cli {
                 return false;
             }
 
+            // Created at this release's shape: no cube step is owed it.
+            \OWA\Module\Base\Classes\Cube\Schema::record( $property_id, $name, \OWA\Module\Base\Classes\Cube\Schema::required() );
+
             $this->write( sprintf(
                 '%s created for Property %s.', $table, $property_id ), 'notice' );
 

@@ -48,6 +48,7 @@ return [
     'cube_mysql_active' => true,
     'cube_rebuild_window_days' => 7,
     'cube_retention_months' => null,
+    'cube_schema_versions' => [],
     'currencyISO3' => 'USD',
     'currencyLocal' => 'en_US',
     'db_host' => '',

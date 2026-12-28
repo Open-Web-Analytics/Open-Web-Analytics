@@ -132,10 +132,49 @@ class Status {
         $out['checks'][] = self::partitionsCheck( $property_id );
         $out['checks'][] = self::dimensionsCheck( $property_id );
 
+        foreach ( self::cubeVersionChecks( $property_id ) as $check ) {
+
+            $out['checks'][] = $check;
+        }
+
         $out = self::withOtherStores( $out, $property_id,
             $scheduler['level'] === self::RED || $last['level'] === self::RED );
 
         $out['level'] = self::worst( $out['checks'] );
+
+        return $out;
+    }
+
+    /**
+     * A check for each store the Property is kept in whose cube version
+     * differs from the code's (Schema): yellow while its steps are due, red
+     * when a newer release put it ahead.
+     *
+     * @param string $property_id
+     * @return list<array<string, mixed>>
+     */
+    public static function cubeVersionChecks( $property_id ) {
+
+        $required = Schema::required();
+        $types    = Cubes::storeTypes();
+        $out      = [];
+
+        foreach ( Cubes::activeStores( $property_id ) as $name ) {
+
+            $recorded = Schema::recorded( $property_id, $name );
+
+            if ( $recorded === $required ) {
+
+                continue;
+            }
+
+            $out[] = self::check( 'cube_version_' . $name,
+                sprintf( \OWA\Core\CoreAPI::t( 'Cube version, %s' ), $types[ $name ]['label'] ?? $name ),
+                $recorded < $required ? self::YELLOW : self::RED,
+                $recorded < $required
+                    ? sprintf( \OWA\Core\CoreAPI::t( 'At version %1$d of %2$d. The scheduled update-cube-schema job applies the steps between; until then it is not loaded or read.' ), $recorded, $required )
+                    : sprintf( \OWA\Core\CoreAPI::t( 'At version %1$d, ahead of the %2$d this release expects, so it is not loaded or read. Roll it back with the newer release\'s cmd=storage-reporting-update-schema rollback=base.%1$d.' ), $recorded, $required ) );
+        }
 
         return $out;
     }
@@ -361,6 +400,12 @@ class Status {
 
         $property_id = (string) $property_id;
 
+        // Before exists(): a cube at another version is not read at all.
+        if ( $property_id !== '' && ! Schema::readable( $property_id ) ) {
+
+            return self::readinessUpdating( $property_id );
+        }
+
         if ( $property_id !== '' && Cubes::exists( $property_id ) ) {
 
             return null;
@@ -375,6 +420,29 @@ class Status {
         }
 
         return self::readinessFor( $property_id, (bool) $health, $next );
+    }
+
+    /**
+     * Reports while the store they are read from is not at the code's cube
+     * version (Schema): its steps are queued, or it was put back from a newer
+     * release.
+     *
+     * @param string $property_id
+     * @return Readiness
+     */
+    public static function readinessUpdating( $property_id ) {
+
+        $behind = Schema::recorded( $property_id, Cubes::readStore( $property_id )['name'] ) < Schema::required();
+
+        return [
+            'state'       => 'updating',
+            'headline'    => \OWA\Core\CoreAPI::t( 'Reports are being updated.' ),
+            'message'     => $behind
+                ? \OWA\Core\CoreAPI::t( 'This release changes the reporting cube, and this Property\'s cube has not been updated yet. Reports return once the scheduled update has run.' )
+                : \OWA\Core\CoreAPI::t( 'This Property\'s reporting cube was updated by a newer release than this one. Reports return once the newer release rolls it back.' ),
+            'cron'        => '',
+            'property_id' => (string) $property_id,
+        ];
     }
 
     /**

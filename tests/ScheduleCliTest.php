@@ -485,8 +485,10 @@ final class ScheduleCliTest extends CliControllerTestCase
         // back without someone running it by hand.
         // prune-tracker-ingest-archive holds the intake's archived batches to
         // raw_retention_months, and deletes nothing while that is unset.
+        // update-cube-schema is the only thing that brings a cube a release
+        // changed to its new version; until it has, the cube is not read.
         $this->assertSame(
-            ['rotate-partitions', 'optimize-reporting', 'prune-reporting', 'drain-tracker-ingest', 'replay-tracker-ingest', 'prune-tracker-ingest-archive', 'prune-job-queue', 'rebuild-cube', 'apply-custom-dimensions', 'core-update'],
+            ['rotate-partitions', 'optimize-reporting', 'prune-reporting', 'drain-tracker-ingest', 'replay-tracker-ingest', 'prune-tracker-ingest-archive', 'prune-job-queue', 'rebuild-cube', 'update-cube-schema', 'apply-custom-dimensions', 'core-update'],
             array_keys($jobs)
         );
     }

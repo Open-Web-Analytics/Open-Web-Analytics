@@ -150,6 +150,7 @@ class GoalEventDefinitionEdit extends \OWA\Core\AdminController {
     public static function customEventNames( $propertyId ) {
 
         if ( ! ctype_digit( (string) $propertyId )
+             || ! \OWA\Module\Base\Classes\Cube\Schema::readable( $propertyId )
              || ! \OWA\Module\Base\Classes\Cube\Cubes::exists( $propertyId ) ) {
 
             return [];

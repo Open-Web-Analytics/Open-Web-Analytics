@@ -27,6 +27,9 @@
         "base.storageReportingPruneCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\StorageReportingPruneCli"
         },
+        "base.storageReportingUpdateSchemaCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\StorageReportingUpdateSchemaCli"
+        },
         "base.v1DropCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\V1DropCli"
         },
@@ -472,6 +475,7 @@
         "storage-reporting-load": "base.cubeLoadCli",
         "storage-reporting-optimize": "base.storageReportingOptimizeCli",
         "storage-reporting-prune": "base.storageReportingPruneCli",
+        "storage-reporting-update-schema": "base.storageReportingUpdateSchemaCli",
         "jobs": "base.jobsCli",
         "jobs-retry": "base.jobsRetryCli",
         "jobs-forget": "base.jobsForgetCli",
@@ -640,6 +644,16 @@
                 "queue-loads": true
             },
             "description": "Builds each Property's reporting cube from new events, every 5 minutes. Skips the days that have not changed.",
+            "module": "base",
+            "source": "code",
+            "while_updates_pending": false
+        },
+        "update-cube-schema": {
+            "name": "update-cube-schema",
+            "command": "storage-reporting-update-schema",
+            "schedule": "1,6,11,16,21,26,31,36,41,46,51,56 * * * *",
+            "params": [],
+            "description": "Queues the cube steps for each Property's reporting cube, in each store, that is behind the cube version this release requires.",
             "module": "base",
             "source": "code",
             "while_updates_pending": false

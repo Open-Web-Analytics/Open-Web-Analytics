@@ -530,7 +530,17 @@ class Cubes {
             return false;
         }
 
-        return self::store( $property_id )->create();
+        $read = self::readStore( $property_id );
+
+        if ( $read['name'] === '' || ! $read['store']->create() ) {
+
+            return false;
+        }
+
+        // Created at this release's shape: no cube step is owed it.
+        Schema::record( $property_id, $read['name'], Schema::required() );
+
+        return true;
     }
 
     /** The store every installation has: a cube table beside raw (MysqlStore). */

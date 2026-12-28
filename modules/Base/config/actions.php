@@ -18,6 +18,7 @@ return [
     'base.cubeLoadCli'                  => 'OWA\\Module\\Base\\Controller\\CubeLoadCli',
     'base.storageReportingOptimizeCli'  => 'OWA\\Module\\Base\\Controller\\StorageReportingOptimizeCli',
     'base.storageReportingPruneCli'     => 'OWA\\Module\\Base\\Controller\\StorageReportingPruneCli',
+    'base.storageReportingUpdateSchemaCli' => 'OWA\\Module\\Base\\Controller\\StorageReportingUpdateSchemaCli',
     'base.v1DropCli'                    => 'OWA\\Module\\Base\\Controller\\V1DropCli',
     'base.stringsExtractCli'            => 'OWA\\Module\\Base\\Controller\\StringsExtractCli',
     'base.installBase'                  => 'OWA\\Module\\Base\\Controller\\InstallBase',

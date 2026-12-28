@@ -170,6 +170,20 @@ return [
     ],
 
     /*
+     * Cube versions (Cube\Schema): queues storage-reporting-update-schema for
+     * each Property and store whose cube is behind the version this release
+     * requires. Reads settings only and contacts no store. Like every job but
+     * core-update, it waits while schema updates are pending, so a cube step
+     * never runs before the schema it depends on.
+     */
+    'update-cube-schema' => [
+        'command'     => 'storage-reporting-update-schema',
+        'schedule'    => [ 'spread' => 'minutely', 'interval' => 5 ],
+        'params'      => [],
+        'description' => 'Queues the cube steps for each Property\'s reporting cube, in each store, that is behind the cube version this release requires.',
+    ],
+
+    /*
      * Putting registered custom-dimension columns on the cubes.
      *
      * FREQUENT, unlike everything else here, and cheap enough to be. On a run

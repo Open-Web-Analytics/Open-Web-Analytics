@@ -3315,14 +3315,16 @@ class ResultSetManager extends \OWA\Core\Base {
         $bm = $this->loadBaseEntity();
 
         /*
-         * NEVER QUERY A CUBE THAT DOES NOT EXIST. The report controllers and the
+         * NEVER QUERY A CUBE THAT DOES NOT EXIST, or is at another cube version
+         * (Cube\Schema). The report controllers and the
          * REST route ask first, so a request reaching here for a Property with
          * no cube came from somewhere that did not -- a custom report preview,
          * or a caller yet to be written. Answered the same way: no rows, and
          * the reason.
          */
         if ( $bm && method_exists( $bm, 'getPropertyId' ) && $bm->getPropertyId() !== ''
-                && ! \OWA\Module\Base\Classes\Cube\Cubes::exists( $bm->getPropertyId() ) ) {
+                && ( ! \OWA\Module\Base\Classes\Cube\Schema::readable( $bm->getPropertyId() )
+                  || ! \OWA\Module\Base\Classes\Cube\Cubes::exists( $bm->getPropertyId() ) ) ) {
 
             $this->resultSet->notReady = \OWA\Module\Base\Classes\Cube\Status::readinessOfProperty(
                 $bm->getPropertyId() );
