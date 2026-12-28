@@ -6,6 +6,7 @@ require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/fixtures/DataApiScript.php';
 
 use OWA\Core\CoreAPI;
+use OWA\Module\Redshift\Classes\CopyAccess;
 use OWA\Module\Redshift\Classes\Redshift;
 use OWA\Module\Redshift\Classes\RedshiftCheck;
 
@@ -16,7 +17,6 @@ use OWA\Module\Redshift\Classes\RedshiftCheck;
  */
 final class RedshiftCheckTest extends TestCase
 {
-    const ROLE = 'arn:aws:iam::123456789012:role/owa-redshift-copy';
 
     /** @var array<string, string> statement start => the error it fails with */
     private array $failing = [];
@@ -32,7 +32,7 @@ final class RedshiftCheckTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn', 'copy_role_arn', 'check'] as $name) {
+        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn', 'check'] as $name) {
             $this->was["redshift.$name"] = CoreAPI::getSetting('redshift', $name);
         }
 
@@ -40,7 +40,7 @@ final class RedshiftCheckTest extends TestCase
             $this->was["base.$name"] = CoreAPI::getSetting('base', $name);
         }
 
-        foreach (['cluster', 'read_secret_arn', 'load_secret_arn', 'copy_role_arn'] as $name) {
+        foreach (['cluster', 'read_secret_arn', 'load_secret_arn'] as $name) {
             CoreAPI::setSetting('redshift', $name, '');
         }
 
@@ -57,6 +57,9 @@ final class RedshiftCheckTest extends TestCase
         Redshift::$handler    = $this->api;
         Redshift::$s3_handler = $this->s3;
         Redshift::forget();
+
+        CopyAccess::$sts_handler = new StsMemory();
+        CopyAccess::forget();
     }
 
     protected function tearDown(): void
@@ -69,6 +72,9 @@ final class RedshiftCheckTest extends TestCase
         Redshift::$handler    = null;
         Redshift::$s3_handler = null;
         Redshift::forget();
+
+        CopyAccess::$sts_handler = null;
+        CopyAccess::forget();
     }
 
     public function testWithoutABucketItCreatesInsertsReadsBackAndDrops(): void
@@ -90,10 +96,9 @@ final class RedshiftCheckTest extends TestCase
         $this->assertSame([], $this->s3->log);
     }
 
-    public function testWithABucketAndARoleItLoadsByCopyAndDeletesTheFile(): void
+    public function testWithABucketItLoadsByCopyWithOwasOwnCredentialsAndDeletesTheFile(): void
     {
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        CoreAPI::setSetting('redshift', 'copy_role_arn', self::ROLE);
 
         $result = RedshiftCheck::check();
 
@@ -104,7 +109,7 @@ final class RedshiftCheckTest extends TestCase
         $this->assertCount(1, $copy);
         $this->assertMatchesRegularExpression(
             "~^COPY owa_redshift_check_[0-9a-f]{12} \(n\) FROM 's3://owa-example-bucket/owa/redshift/check/owa_redshift_check_[0-9a-f]{12}\.json\.gz' "
-          . "IAM_ROLE '" . preg_quote(self::ROLE, '~') . "' FORMAT AS JSON 'auto' GZIP$~", $copy[0]);
+          . "ACCESS_KEY_ID 'ASIASESSION1' SECRET_ACCESS_KEY 'session/secret\\+1' SESSION_TOKEN 'session-token-1' FORMAT AS JSON 'auto' GZIP$~", $copy[0]);
         $this->assertSame([], $this->s3->objects, 'deleted');
         $this->assertCount(2, $this->s3->log);
     }
@@ -135,12 +140,11 @@ final class RedshiftCheckTest extends TestCase
     public function testAFailedCopySaysSoAndTheTableAndFileGo(): void
     {
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        CoreAPI::setSetting('redshift', 'copy_role_arn', self::ROLE);
-        $this->failing['COPY '] = 'ERROR: User arn:aws:redshift:us-east-1:123456789012:dbuser:x is not authorized to assume IAM Role';
+        $this->failing['COPY '] = 'ERROR: S3ServiceException:Access Denied,Status 403';
 
         $result = RedshiftCheck::check();
 
-        $this->assertStringContainsString('with the COPY role failed: ERROR: User', (string) $result['error']);
+        $this->assertStringContainsString('failed: ERROR: S3ServiceException:Access Denied', (string) $result['error']);
         $this->assertSame([], $this->s3->objects);
         $this->assertStringStartsWith('DROP TABLE IF EXISTS', (string) end($this->api->sql));
     }

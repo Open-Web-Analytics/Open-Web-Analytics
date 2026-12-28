@@ -24,7 +24,6 @@ final class RedshiftStoreTest extends TestCase
 {
     const PROPERTY = 7795000000000001;
 
-    const ROLE = 'arn:aws:iam::123456789012:role/owa-redshift-copy';
 
     const TARGET = ['workgroup' => 'owa-ci', 'database' => 'owa', 'region' => 'us-east-1'];
 
@@ -60,6 +59,9 @@ final class RedshiftStoreTest extends TestCase
 
         $this->api = new DataApiScript(fn (string $sql) => $this->answer($sql));
         $this->s3  = new S3Memory();
+
+        \OWA\Module\Redshift\Classes\CopyAccess::$sts_handler = new StsMemory();
+        \OWA\Module\Redshift\Classes\CopyAccess::forget();
     }
 
     protected function tearDown(): void
@@ -67,6 +69,9 @@ final class RedshiftStoreTest extends TestCase
         foreach ($this->was as $name => $value) {
             CoreAPI::setSetting('base', $name, $value);
         }
+
+        \OWA\Module\Redshift\Classes\CopyAccess::$sts_handler = null;
+        \OWA\Module\Redshift\Classes\CopyAccess::forget();
 
         if (owa_test_db_available()) {
             CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s', $this->staging()));
@@ -160,7 +165,8 @@ final class RedshiftStoreTest extends TestCase
         $this->assertSame(sprintf('DELETE FROM %s WHERE yyyymmdd >= 20261224 AND yyyymmdd < 20261225', $this->table()), $batch[0]);
         $this->assertMatchesRegularExpression(sprintf(
             "~^COPY %s \\(id, event_type, .*, is_deepest_scroll\\) FROM 's3://owa-example-bucket/owa/redshift/%s/20261224_20261225_[0-9a-z]+-cube\\.json\\.gz' "
-          . "IAM_ROLE '%s' FORMAT AS JSON 'auto' GZIP TRUNCATECOLUMNS$~", $this->table(), $this->table(), preg_quote(self::ROLE, '~')), $batch[1]);
+          . "ACCESS_KEY_ID 'ASIASESSION1' SECRET_ACCESS_KEY 'session/secret\\+1' SESSION_TOKEN 'session-token-1' FORMAT AS JSON 'auto' GZIP TRUNCATECOLUMNS$~",
+            $this->table(), $this->table()), $batch[1]);
 
         [$put, $delete] = $this->s3->log;
         $this->assertStringStartsWith('PutObject owa-example-bucket/owa/redshift/', $put);
@@ -194,7 +200,7 @@ final class RedshiftStoreTest extends TestCase
             $this->assertSame(sprintf('DELETE FROM %s WHERE day >= 20261214 AND day < 20261225', $rates), $batch[2],
                 'the day and the ten days before it');
             $this->assertMatchesRegularExpression(sprintf("~^COPY %s \\(day, currency, rate, source, fetched_at\\) FROM '.*-lookup-%s\\.json\\.gz' "
-              . "IAM_ROLE '.*' FORMAT AS JSON 'auto' GZIP$~", $rates, preg_quote(\OWA\Module\CurrencyConversion\Classes\Rates::ENTITY, '~')), $batch[3]);
+              . "ACCESS_KEY_ID '.*' FORMAT AS JSON 'auto' GZIP$~", $rates, preg_quote(\OWA\Module\CurrencyConversion\Classes\Rates::ENTITY, '~')), $batch[3]);
 
             $file = '';
 
@@ -353,6 +359,19 @@ final class RedshiftStoreTest extends TestCase
         $this->assertSame([], $this->s3->objects);
     }
 
+    public function testWithoutCredentialsForCopyNothingIsUploadedOrLoaded(): void
+    {
+        $this->needsDb();
+
+        \OWA\Module\Redshift\Classes\CopyAccess::$sts_handler = static fn () => \GuzzleHttp\Promise\Create::rejectionFor(new \RuntimeException('no credentials'));
+        $this->stage([['id' => 1, 'built_at' => 1700]]);
+
+        $this->assertStringContainsString('no credentials for COPY to read S3 with: no credentials',
+            $this->store()->load($this->exported()));
+        $this->assertSame([], $this->s3->log);
+        $this->assertSame([], $this->api->batches);
+    }
+
     public function testAFailedUploadLoadsNothing(): void
     {
         $this->needsDb();
@@ -437,17 +456,6 @@ final class RedshiftStoreTest extends TestCase
             "DROP TABLE $load",
         ], $this->api->batches[0]);
         $this->assertSame([], $this->s3->log);
-    }
-
-    public function testWithoutACopyRoleTheRowsAreInserted(): void
-    {
-        $this->needsDb();
-
-        $this->stage([['id' => 1, 'built_at' => 1700]]);
-
-        $this->assertSame(Store::REPLACED, $this->store('20261225', '')->load($this->exported()));
-        $this->assertSame([], $this->s3->log);
-        $this->assertStringStartsWith('INSERT INTO ' . $this->table() . ' (', $this->api->batches[0][1]);
     }
 
     public function testAFailedInsertDropsTheLoadTableAndLeavesTheCube(): void
@@ -636,10 +644,10 @@ final class RedshiftStoreTest extends TestCase
         }
     }
 
-    private function store(string $today = '20261225', string $role = self::ROLE): RedshiftStore
+    private function store(string $today = '20261225'): RedshiftStore
     {
         $store = new RedshiftStore(self::PROPERTY, new DataApiDb(self::TARGET, $this->api),
-            new DataApiDb(self::TARGET, $this->api), $role, $this->s3);
+            new DataApiDb(self::TARGET, $this->api), $this->s3);
 
         $store->setToday((int) $today);
 

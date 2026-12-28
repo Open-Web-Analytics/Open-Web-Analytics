@@ -16,7 +16,7 @@ class RedshiftCheckCli extends \OWA\Core\Controller\Cli {
     public static function usage() {
 
         return [
-            'description' => 'Checks the Redshift connection: the reports login reads, the build login creates and loads a scratch table (by COPY from S3 when a bucket and COPY role are set), and the reports login reads it back. Shows the outcome on the Redshift page.',
+            'description' => 'Checks the Redshift connection: the reports login reads, the build login creates and loads a scratch table (by COPY from S3 when the AWS page names a bucket), and the reports login reads it back. Shows the outcome on the Redshift page.',
             'arguments'   => [],
         ];
     }

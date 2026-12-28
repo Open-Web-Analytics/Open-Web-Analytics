@@ -105,12 +105,11 @@ case "${1:-}" in
 
         workgroup=$(output "$STACK" Workgroup)
         bucket=$(output "$STACK" Bucket)
-        role=$(output "$STACK" CopyRoleArn)
         # CloudFormation does not return the admin secret Redshift made; the namespace does.
         secret=$(aws redshift-serverless get-namespace --namespace-name "$STACK" \
             --query namespace.adminPasswordSecretArn --output text)
 
-        for value in "$workgroup" "$bucket" "$role" "$secret"; do
+        for value in "$workgroup" "$bucket" "$secret"; do
             mask "$value"
         done
 
@@ -148,7 +147,6 @@ case "${1:-}" in
             echo "OWA_TEST_REDSHIFT_DATABASE=owa"
             echo "OWA_TEST_REDSHIFT_SECRET=$secret"
             echo "OWA_TEST_REDSHIFT_BUCKET=$bucket"
-            echo "OWA_TEST_REDSHIFT_COPY_ROLE=$role"
             echo "OWA_TEST_REDSHIFT_REGION=$AWS_REGION"
         } >> "$GITHUB_ENV"
         ;;

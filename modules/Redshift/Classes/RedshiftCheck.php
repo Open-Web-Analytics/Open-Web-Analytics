@@ -13,7 +13,7 @@ use OWA\Core\CoreAPI;
  *      case-insensitive.
  *   2. The build login creates a one-column table and loads a row into it:
  *      by COPY from a file under <prefix>redshift/check/ when there is a
- *      bucket and a COPY role, else by INSERT.
+ *      bucket, read with OWA's own credentials (CopyAccess), else by INSERT.
  *   3. The reports login reads the row back: it can read what the build
  *      creates.
  *   4. The build login drops the table, and the file is deleted.
@@ -177,11 +177,19 @@ class RedshiftCheck {
 
         try {
 
-            $copied = $load->query( sprintf( "COPY %s (n) FROM %s IAM_ROLE %s FORMAT AS JSON 'auto' GZIP", $table,
-                $load->dialect()->literal( sprintf( 's3://%s/%s', $bucket, $key ) ),
-                $load->dialect()->literal( Redshift::setting( 'copy_role_arn' ) ) ) );
+            try {
 
-            return $copied ? '' : sprintf( 'COPY from s3://%s/%s with the COPY role failed: %s', $bucket, $key, $load->lastQueryError() );
+                $access = CopyAccess::clause( $client, [ $load->dialect(), 'literal' ] );
+
+            } catch ( \Throwable $t ) {
+
+                return sprintf( 'No credentials for COPY to read S3 with: %s', $t->getMessage() );
+            }
+
+            $copied = $load->query( sprintf( "COPY %s (n) FROM %s %s FORMAT AS JSON 'auto' GZIP", $table,
+                $load->dialect()->literal( sprintf( 's3://%s/%s', $bucket, $key ) ), $access ) );
+
+            return $copied ? '' : sprintf( 'COPY from s3://%s/%s failed: %s', $bucket, $key, $load->lastQueryError() );
 
         } finally {
 

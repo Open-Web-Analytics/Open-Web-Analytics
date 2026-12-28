@@ -445,7 +445,7 @@ if ($phase === 'redshift') {
 
     $env = [];
 
-    foreach (['WORKGROUP', 'DATABASE', 'SECRET', 'BUCKET', 'COPY_ROLE', 'REGION'] as $name) {
+    foreach (['WORKGROUP', 'DATABASE', 'SECRET', 'BUCKET', 'REGION'] as $name) {
         $env[$name] = (string) getenv('OWA_TEST_REDSHIFT_' . $name);
     }
 
@@ -461,7 +461,6 @@ if ($phase === 'redshift') {
     CoreAPI::setSetting('redshift', 'region', $env['REGION']);
     CoreAPI::setSetting('redshift', 'read_secret_arn', $env['SECRET']);
     CoreAPI::setSetting('redshift', 'load_secret_arn', $env['SECRET']);
-    CoreAPI::setSetting('redshift', 'copy_role_arn', $env['COPY_ROLE']);
     CoreAPI::setSetting('redshift', 'cube_active', true);
     CoreAPI::registerFilter('cube_stores', [Redshift::class, 'cubeStores']);
     Redshift::forget();

@@ -72,7 +72,7 @@ foreach ( $view->settings_fieldsets as $set ) {
     <div class="setting" id="redshift_credentials">
         <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'AWS credentials' ) ); ?></div>
         <div class="description">
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'From %s. They are never stored by OWA. They need this policy for the Data API and the logins; replace what is in angle brackets:' ), $view->credential_source ) ); ?>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'From %s. They are never stored by OWA. They need this policy for the Data API, the logins and COPY; replace what is in angle brackets:' ), $view->credential_source ) ); ?>
             <pre data-ui="redshift:data-api-policy"><?php $view->out( $view->data_api_policy ); ?></pre>
             <?php $view->out( \OWA\Core\CoreAPI::t( 'A login secret holds a username and password, and AWS\'s managed policy for the Data API reads only secrets tagged RedshiftDataFullAccess.' ) ); ?>
         </div>
@@ -82,14 +82,9 @@ foreach ( $view->settings_fieldsets as $set ) {
         <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'How days are loaded' ) ); ?></div>
         <div class="description" data-ui="redshift:load">
         <?php if ( $view->load === 'copy' ): ?>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'By COPY, from files in the S3 working area on the AWS page. The COPY role needs to read them:' ) ); ?>
-            <pre data-ui="redshift:copy-role-policy"><?php $view->out( $view->copy_role_policy ); ?></pre>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'and to trust Redshift:' ) ); ?>
-            <pre data-ui="redshift:copy-role-trust"><?php $view->out( $view->copy_role_trust ); ?></pre>
-        <?php elseif ( $view->bucket === '' ): ?>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'By INSERT, because the AWS page names no bucket. Loading by COPY, which a busy site needs, takes a bucket there and a COPY role here.' ) ); ?>
+            <?php $view->out( \OWA\Core\CoreAPI::t( 'By COPY, from files in the S3 working area on the AWS page, which Redshift reads with the AWS credentials above.' ) ); ?>
         <?php else: ?>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'By INSERT, because no COPY role is set. Loading by COPY, which a busy site needs, takes a COPY role here.' ) ); ?>
+            <?php $view->out( \OWA\Core\CoreAPI::t( 'By INSERT, because the AWS page names no bucket. Loading by COPY, which a busy site needs, takes a bucket there.' ) ); ?>
         <?php endif; ?>
         </div>
     </div>

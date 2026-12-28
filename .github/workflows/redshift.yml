@@ -5,7 +5,7 @@ name: Redshift (live)
 # few cents of Redshift compute. By hand, and on a push to master that
 # changes code the live test runs (the paths below).
 #
-# Each run creates its own workgroup, bucket and COPY role from
+# Each run creates its own workgroup and bucket from
 # ci/redshift/stack.yml, and deletes them when it ends, failed or not. The
 # AWS role it assumes comes from ci/redshift/bootstrap.yml, deployed once:
 #

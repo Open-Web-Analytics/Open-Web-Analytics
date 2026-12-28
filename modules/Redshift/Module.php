@@ -7,9 +7,8 @@ namespace OWA\Module\Redshift;
  *
  * Shipped inactive. While active it has:
  *
- *   - its page, Redshift, with the connection, the two logins, the COPY role,
- *     the Properties kept in Redshift, the IAM policies and Check access
- *     (cmd=redshift-check);
+ *   - its page, Redshift, with the connection, the logins, the Properties
+ *     kept in Redshift, the IAM policy and Check access (cmd=redshift-check);
  *   - a listener for Base's cube_stores filter (Classes\Redshift::cubeStores()),
  *     which adds Redshift to the stores a Property's cube can be kept in.
  *
@@ -56,7 +55,7 @@ class Module extends \OWA\Core\Module {
             'title'     => \OWA\Core\CoreAPI::t( 'Amazon Redshift' ),
             'section'   => 'Instance',
             'order'     => 21,
-            'fieldsets' => [ 'redshift.connection', 'redshift.logins', 'redshift.loading', 'redshift.properties' ],
+            'fieldsets' => [ 'redshift.connection', 'redshift.logins', 'redshift.properties' ],
         ] );
 
         $this->registerSettingsFieldSet( [
@@ -69,12 +68,6 @@ class Module extends \OWA\Core\Module {
             'id'       => 'redshift.logins',
             'legend'   => \OWA\Core\CoreAPI::t( 'Logins' ),
             'settings' => [ 'read_secret_arn', 'read_db_user', 'load_secret_arn', 'load_db_user' ],
-        ] );
-
-        $this->registerSettingsFieldSet( [
-            'id'       => 'redshift.loading',
-            'legend'   => \OWA\Core\CoreAPI::t( 'Loading' ),
-            'settings' => [ 'copy_role_arn' ],
         ] );
 
         $this->registerSettingsFieldSet( [

@@ -106,7 +106,7 @@ class Redshift {
         if ( ! isset( self::$stores[ $property_id ] ) ) {
 
             self::$stores[ $property_id ] = new RedshiftStore( $property_id, self::connection( 'read' ),
-                self::connection( 'load' ), self::setting( 'copy_role_arn' ), self::$s3_handler );
+                self::connection( 'load' ), self::$s3_handler );
         }
 
         return self::$stores[ $property_id ];
@@ -216,12 +216,13 @@ class Redshift {
     /** @return string 'copy' or 'insert': how a span is loaded now */
     public static function loadMethod() {
 
-        return Aws::s3Bucket() !== '' && self::setting( 'copy_role_arn' ) !== '' ? 'copy' : 'insert';
+        return Aws::s3Bucket() !== '' ? 'copy' : 'insert';
     }
 
     /**
-     * The IAM policy the AWS credentials need for the Data API, with what is
-     * known filled in and the rest as <placeholders>.
+     * The IAM policy the AWS credentials need: the Data API, the logins, and
+     * with a bucket on the AWS page, reading the build's files for COPY.
+     * What is known is filled in, the rest as <placeholders>.
      *
      * @return string JSON
      */
@@ -271,45 +272,15 @@ class Redshift {
                 'Resource' => $where ];
         }
 
-        return self::json( [ 'Version' => '2012-10-17', 'Statement' => $statements ] );
-    }
-
-    /**
-     * What the COPY role may do: read the build's files.
-     *
-     * @return string JSON, or '' without a bucket
-     */
-    public static function copyRolePolicy() {
-
         $bucket = Aws::s3Bucket();
 
-        if ( $bucket === '' ) {
+        if ( $bucket !== '' ) {
 
-            return '';
+            $statements[] = [ 'Sid' => 'OwaCopyReadsBuildFiles', 'Effect' => 'Allow', 'Action' => 's3:GetObject',
+                'Resource' => sprintf( 'arn:aws:s3:::%s/%s*', $bucket, Aws::s3Key( RedshiftStore::S3_MODULE, '' ) ) ];
         }
 
-        $folder = Aws::s3Key( RedshiftStore::S3_MODULE, '' );
-
-        return self::json( [ 'Version' => '2012-10-17', 'Statement' => [
-            [ 'Sid' => 'OwaReadBuildFiles', 'Effect' => 'Allow', 'Action' => 's3:GetObject',
-              'Resource' => sprintf( 'arn:aws:s3:::%s/%s*', $bucket, $folder ) ],
-            [ 'Sid' => 'OwaListBuildFiles', 'Effect' => 'Allow', 'Action' => 's3:ListBucket',
-              'Resource' => sprintf( 'arn:aws:s3:::%s', $bucket ),
-              'Condition' => [ 'StringLike' => [ 's3:prefix' => $folder . '*' ] ] ],
-        ] ] );
-    }
-
-    /**
-     * Who may take the COPY role: Redshift.
-     *
-     * @return string JSON
-     */
-    public static function copyRoleTrust() {
-
-        return self::json( [ 'Version' => '2012-10-17', 'Statement' => [
-            [ 'Effect' => 'Allow', 'Principal' => [ 'Service' => [ 'redshift.amazonaws.com', 'redshift-serverless.amazonaws.com' ] ],
-              'Action' => 'sts:AssumeRole' ],
-        ] ] );
+        return self::json( [ 'Version' => '2012-10-17', 'Statement' => $statements ] );
     }
 
     /**
@@ -336,7 +307,7 @@ class Redshift {
     /** @return string the account an ARN in the settings names, or '' */
     private static function accountId() {
 
-        foreach ( [ 'read_secret_arn', 'load_secret_arn', 'copy_role_arn' ] as $name ) {
+        foreach ( [ 'read_secret_arn', 'load_secret_arn' ] as $name ) {
 
             if ( preg_match( '/^arn:[^:]+:[^:]+:[^:]*:(\d{12}):/', self::setting( $name ), $m ) ) {
 
