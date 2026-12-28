@@ -181,7 +181,7 @@ class ReportSegment {
      *
      *   null     no segment was asked for -- do not restrict anything
      *   array()  a segment was asked for and selected nobody, OR was refused
-     *            (getError() says which)
+     *            or could not be read (getError() says which)
      *   ids      restrict to these
      *
      * The cap REFUSES rather than truncating. A silently shortened id list
@@ -223,6 +223,14 @@ class ReportSegment {
         if ( ! empty( $results->request_errors ) ) {
 
             $this->error = implode( ' ', $results->request_errors );
+
+            return [];
+        }
+
+        // The read failed or was cut off: no rows, which would read as a segment of nobody.
+        if ( ! empty( $results->unavailable ) ) {
+
+            $this->error = (string) $results->unavailable;
 
             return [];
         }
