@@ -66,10 +66,15 @@ abstract class RestControllerTestCase extends TestCase
         owa_test_mail_to_nowhere();
     }
 
-    /** Put back for the test classes that run after this one. */
+    /** Put back for the test classes that run after this one: the request type, and no sign-in method. */
     public static function tearDownAfterClass(): void
     {
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', self::$priorRequestType ?? \OWA\Core\RequestType::UI);
+
+        // Its tests sign in with application passwords. The method stays on
+        // the Auth singleton, and a screen that does not accept it answers
+        // with the login form (Controller::checkCapabilityAndAuthenticateUser()).
+        \OWA\Core\Auth::forgetInstance();
     }
 
     protected function setUp(): void
