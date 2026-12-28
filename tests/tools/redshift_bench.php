@@ -37,6 +37,7 @@
 require_once dirname(__DIR__) . '/bootstrap_owa.php';
 require_once dirname(__DIR__) . '/PropertyFixtures.php';
 require_once dirname(__DIR__) . '/BenchDataset.php';
+require_once dirname(__DIR__) . '/BenchAnswers.php';
 
 use OWA\Core\CoreAPI;
 use OWA\Module\Base\Classes\Cube\Cubes;
@@ -295,6 +296,8 @@ function bench_report(array $results): string
         $md[] = '| ' . implode(' | ', $head) . ' |';
         $md[] = '|' . str_repeat(' --- |', count($head));
 
+        $differences = [];
+
         foreach ($entry['stores'][$stores[0]]['queries'] as $i => $first) {
             $cells = [$first['label']];
 
@@ -308,14 +311,26 @@ function bench_report(array $results): string
             if (count($stores) === 2) {
                 $mysqlLine    = $entry['stores']['mysql']['queries'][$i];
                 $redshiftLine = $entry['stores']['redshift']['queries'][$i];
-                $cells[]      = $mysqlLine['errors'] || $redshiftLine['errors'] ? '-'
-                    : ($mysqlLine['answer'] === $redshiftLine['answer'] ? 'yes' : '**no**');
+                $difference   = $mysqlLine['errors'] || $redshiftLine['errors'] ? null
+                    : BenchAnswers::difference($mysqlLine['answer'], $redshiftLine['answer']);
+                $cells[]      = $mysqlLine['errors'] || $redshiftLine['errors'] ? '-' : ($difference === null ? 'yes' : '**no**');
+
+                if ($difference !== null) {
+                    $differences[] = sprintf('- %s: `%s`', $first['label'], $difference);
+                }
             }
 
             $md[] = '| ' . implode(' | ', $cells) . ' |';
         }
 
         $md[] = '';
+
+        if ($differences) {
+            $md[] = 'Where the answers first differ:';
+            $md[] = '';
+            array_push($md, ...$differences);
+            $md[] = '';
+        }
     }
 
     $md[] = sprintf('*cut off*: a statement of the report ran past OWA\'s %d-second report limit, and the report came back without its rows or totals. *error*: a statement failed. Neither is compared.',
@@ -411,7 +426,7 @@ if ($phase === 'mysql') {
 
         $results['sizes'][] = ['rows' => $size, 'stores' => ['mysql' => ['load_seconds' => $load,
             'queries' => bench_queries_on('mysql', $size, $runsAt($size), $yesterday)]]];
-        file_put_contents($out, json_encode($results, JSON_PRETTY_PRINT));
+        file_put_contents($out, json_encode($results, BenchAnswers::JSON));
     }
 
     foreach (array_keys(BenchDataset::lookupShapes()) as $lookup) {
@@ -503,7 +518,7 @@ if ($phase === 'redshift') {
 
         $results['sizes'][$i]['stores']['redshift'] = ['load_seconds' => $seconds,
             'queries' => bench_queries_on('redshift', $size, $runsAt($size), $yesterday)];
-        file_put_contents($out, json_encode($results, JSON_PRETTY_PRINT));
+        file_put_contents($out, json_encode($results, BenchAnswers::JSON));
     }
 
     $results['redshift_seconds'] = microtime(true) - $phaseStart;
@@ -536,7 +551,7 @@ if ($phase === 'redshift' || (string) getenv('OWA_BENCH_STORES') === 'mysql') {
         }
     }
 
-    file_put_contents($out, json_encode($results, JSON_PRETTY_PRINT));
+    file_put_contents($out, json_encode($results, BenchAnswers::JSON));
 
     $db->query(sprintf("DELETE FROM %s WHERE site_id = '%s'", $site->getTableName(), BenchDataset::SITE));
     owa_test_remove_property(BENCH_PROPERTY);
