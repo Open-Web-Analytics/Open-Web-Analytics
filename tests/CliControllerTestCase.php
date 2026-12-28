@@ -32,8 +32,15 @@ abstract class CliControllerTestCase extends TestCase
     /** @var array<int, array{entity:string, value:mixed, col:string}> rows to delete */
     private $cleanup = [];
 
+    /** @var mixed base.request_type before this class set it to cli */
+    private static $request_type_before = null;
+
     public static function setUpBeforeClass(): void
     {
+        // Before the boot below, which declares itself a CLI request.
+        self::$request_type_before = class_exists(\OWA\Core\CoreAPI::class, false)
+            ? \OWA\Core\CoreAPI::getSetting('base', 'request_type') : null;
+
         if (!defined('OWA_TEST_CLI_BOOTSTRAPPED')) {
             define('OWA_TEST_CLI_BOOTSTRAPPED', true);
 
@@ -56,6 +63,16 @@ abstract class CliControllerTestCase extends TestCase
         }
 
         \OWA\Core\CoreAPI::setSetting('base', 'request_type', 'cli');
+    }
+
+    /**
+     * Put the request type back: left as cli, every later test in the process
+     * runs its controllers as the CLI, which stop for a schema a probe config
+     * does not record ("OWA Updates required").
+     */
+    public static function tearDownAfterClass(): void
+    {
+        \OWA\Core\CoreAPI::setSetting('base', 'request_type', self::$request_type_before);
     }
 
     protected function setUp(): void
