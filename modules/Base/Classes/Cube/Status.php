@@ -56,7 +56,7 @@ class Status {
     public static function all() {
 
         $job = \OWA\Module\Base\Classes\JobStatus::forJob( self::JOB );
-        $ids = array_unique( array_merge( array_keys( Cubes::existing() ), Cubes::awaitingFirstBuild() ) );
+        $ids = array_unique( array_merge( array_keys( Cubes::kept() ), Cubes::awaitingFirstBuild() ) );
         $out = [];
 
         foreach ( $ids as $property_id ) {

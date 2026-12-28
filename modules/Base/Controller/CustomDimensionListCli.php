@@ -29,7 +29,7 @@ class CustomDimensionListCli extends CustomDimensionsCli {
     public function action() {
 
         $only  = (string) $this->param( 'property' );
-        $cubes = \OWA\Module\Base\Classes\Cube\Cubes::existing();
+        $cubes = \OWA\Module\Base\Classes\Cube\Cubes::kept();
 
         if ( $only !== '' ) {
 

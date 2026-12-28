@@ -102,12 +102,15 @@ class Cubes {
     }
 
     /**
-     * Every cube that exists in the database, oldest Property id first.
+     * Every cube that exists in MySQL, oldest Property id first.
      *
      * Read from the server rather than from the Property list, because what
      * the partition commands and the build have to act on is the tables that
      * are there -- including one whose Property has since been deleted, which
      * nothing else would name.
+     *
+     * MySQL's cubes only. What acts on a Property's cube wherever it is kept
+     * walks kept().
      *
      * @return array<int|string, string>  property id => table name; a numeric id is an int key
      */
@@ -127,6 +130,53 @@ class Cubes {
             if ( $id !== '' ) {
 
                 $cubes[ $id ] = $table;
+            }
+        }
+
+        ksort( $cubes, SORT_STRING );
+
+        return $cubes;
+    }
+
+    /**
+     * Every Property with a cube in MySQL or kept in another store, oldest
+     * Property id first.
+     *
+     * MySQL's are its tables (existing()). Another store's are the Properties
+     * its settings keep there, read from the settings rather than from the
+     * store: no store is contacted, so an unreachable one costs nothing and
+     * hides nothing. Such a Property may have no cube there yet; what walks
+     * this list asks the store, as it asks MySQL.
+     *
+     * @return array<int|string, string>  property id => cube table name; a numeric id is an int key
+     */
+    public static function kept() {
+
+        $cubes = self::existing();
+        $types = self::storeTypes();
+
+        unset( $types[ self::MYSQL ] );
+
+        if ( ! $types ) {
+
+            return $cubes;
+        }
+
+        foreach ( self::propertyIds() as $id ) {
+
+            if ( isset( $cubes[ $id ] ) ) {
+
+                continue;
+            }
+
+            foreach ( $types as $type ) {
+
+                if ( call_user_func( $type['active'], $id ) ) {
+
+                    $cubes[ $id ] = self::tableFor( $id );
+
+                    break;
+                }
             }
         }
 
@@ -373,7 +423,8 @@ class Cubes {
     }
 
     /**
-     * The Properties with raw rows on ANY day and no cube yet.
+     * The Properties with raw rows on ANY day and no cube yet: none in MySQL,
+     * and kept in no other store (kept()).
      *
      * collecting() answers for the window a build is about to rebuild, which is
      * what an existing cube needs. It misses a Property whose only rows are
@@ -393,7 +444,7 @@ class Cubes {
         $raw  = \OWA\Core\CoreAPI::entityFactory( 'base.event_raw' )->getTableName();
         $site = \OWA\Core\CoreAPI::entityFactory( 'base.site' )->getTableName();
 
-        $cubes = self::existing();
+        $cubes = self::kept();
         $out   = [];
 
         foreach ( (array) $db->get_results( sprintf(

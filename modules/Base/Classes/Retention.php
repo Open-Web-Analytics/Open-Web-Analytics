@@ -193,7 +193,7 @@ class Retention {
 
         $out = [];
 
-        foreach ( Cube\Cubes::existing() as $property_id => $table ) {
+        foreach ( Cube\Cubes::kept() as $property_id => $table ) {
 
             $months = self::cubeMonths( $property_id, $raw,
                 array_key_exists( $property_id, $cube_months ) ? $cube_months[ $property_id ] : null );
@@ -340,7 +340,7 @@ class Retention {
         $cube_now = [];
         $cube_new = [];
 
-        foreach ( Cube\Cubes::existing() as $property_id => $table ) {
+        foreach ( Cube\Cubes::kept() as $property_id => $table ) {
 
             $pid = (string) $property_id;
 
