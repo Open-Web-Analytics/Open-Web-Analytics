@@ -38,6 +38,8 @@ final class CurrencyConversionFetchCliTest extends CliControllerTestCase
 
     public static function tearDownAfterClass(): void
     {
+        parent::tearDownAfterClass();
+
         Ecb::$handler = null;
 
         if (self::$had_table) {
