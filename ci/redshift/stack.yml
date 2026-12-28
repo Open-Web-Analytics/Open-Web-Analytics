@@ -1,20 +1,15 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  A Redshift Serverless workgroup for one run of OWA's live Redshift test
-  (.github/workflows/redshift.yml, tests/RedshiftLiveTest.php), with the
-  bucket its COPY reads from. The workflow creates it under the
-  name owa-ci-redshift-run-<run id> and deletes it when the run ends.
+  The network and bucket for one run of OWA's live Redshift test
+  (.github/workflows/redshift.yml, tests/RedshiftLiveTest.php): the
+  workgroup is created in them by cmd=redshift-provision, as an operator
+  creates one, and its COPY reads from the bucket. The workflow creates
+  this stack under the name owa-ci-redshift-run-<run id> and deletes it,
+  after the workgroup and namespace, when the run ends.
 
   No name in it says whose account it is in. The bucket's name is left
   to CloudFormation, which ends it in random characters: a bucket whose
   name can be guessed can be traced to the account that owns it.
-
-Parameters:
-  Capacity:
-    Type: Number
-    Default: 4
-    AllowedValues: [ 4, 8 ]
-    Description: The workgroup's base and maximum capacity, in RPUs. 4 is the least Redshift Serverless offers.
 
 Resources:
   # The workgroup's own network, deleted with the stack: the account need
@@ -75,29 +70,10 @@ Resources:
             Status: Enabled
             ExpirationInDays: 1
 
-  Namespace:
-    Type: AWS::RedshiftServerless::Namespace
-    Properties:
-      NamespaceName: !Ref AWS::StackName
-      DbName: dev
-      AdminUsername: owaci
-      ManageAdminPassword: true
-
-  Workgroup:
-    Type: AWS::RedshiftServerless::Workgroup
-    Properties:
-      WorkgroupName: !Ref AWS::StackName
-      NamespaceName: !Ref Namespace
-      BaseCapacity: !Ref Capacity
-      MaxCapacity: !Ref Capacity
-      PubliclyAccessible: false
-      SubnetIds: [ !Ref SubnetA, !Ref SubnetB, !Ref SubnetC ]
-      SecurityGroupIds: [ !Ref SecurityGroup ]
-
 Outputs:
-  Workgroup:
-    Value: !Ref AWS::StackName
-  WorkgroupArn:
-    Value: !GetAtt Workgroup.Workgroup.WorkgroupArn
   Bucket:
     Value: !Ref Bucket
+  Subnets:
+    Value: !Join [ ',', [ !Ref SubnetA, !Ref SubnetB, !Ref SubnetC ] ]
+  SecurityGroup:
+    Value: !Ref SecurityGroup

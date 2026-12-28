@@ -12,6 +12,14 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class RedshiftLiveWorkflowTest extends TestCase
 {
+    /** run.sh's up step. */
+    private static function up(): string
+    {
+        $script = (string) file_get_contents(self::root() . '/ci/redshift/run.sh');
+
+        return (string) strstr((string) strstr($script, '    up)'), '    down)', true);
+    }
+
     private static function root(): string
     {
         return dirname(__DIR__);
@@ -164,12 +172,26 @@ final class RedshiftLiveWorkflowTest extends TestCase
         $this->assertTrue($bucket['PublicAccessBlockConfiguration']['RestrictPublicBuckets']);
     }
 
-    public function testTheWorkgroupStaysAtItsBaseCapacity(): void
+    /**
+     * The workgroup is made as an operator makes one: cmd=redshift-provision
+     * in the scratch install, every step given so nothing is asked, at its
+     * base capacity and under a daily usage limit.
+     */
+    public function testTheWorkgroupIsCreatedByTheProvisionCommand(): void
     {
-        $workgroup = self::template('stack.yml')['Resources']['Workgroup']['Properties'];
+        $up = self::up();
 
-        $this->assertSame($workgroup['BaseCapacity']->getValue(), $workgroup['MaxCapacity']->getValue());
-        $this->assertFalse($workgroup['PubliclyAccessible']);
+        $this->assertStringContainsString('php cli.php cmd=activate module=redshift', $up);
+        $this->assertStringContainsString('php cli.php cmd=redshift-provision ', $up);
+
+        foreach (\OWA\Module\Redshift\Classes\Provision::STEPS as $step) {
+            $this->assertMatchesRegularExpression('/ ' . preg_quote($step, '/') . '=/', $up, "$step= is given");
+        }
+
+        $this->assertStringContainsString('max-capacity=same', $up);
+        $this->assertStringContainsString('limit="${OWA_CI_REDSHIFT_LIMIT_HOURS:-1}"', $up);
+        $this->assertArrayNotHasKey('Workgroup', self::template('stack.yml')['Resources']);
+        $this->assertArrayNotHasKey('Namespace', self::template('stack.yml')['Resources']);
     }
 
     /**
@@ -178,11 +200,14 @@ final class RedshiftLiveWorkflowTest extends TestCase
      */
     public function testTheWorkgroupHasItsOwnClosedNetwork(): void
     {
-        $resources = self::template('stack.yml')['Resources'];
-        $workgroup = $resources['Workgroup']['Properties'];
+        $template  = self::template('stack.yml');
+        $resources = $template['Resources'];
         $zones     = [];
 
-        foreach ($workgroup['SubnetIds'] as $subnet) {
+        [$separator, $subnets] = $template['Outputs']['Subnets']['Value']->getValue();
+        $this->assertSame(',', $separator);
+
+        foreach ($subnets as $subnet) {
             $properties = $resources[$subnet->getValue()]['Properties'];
 
             $this->assertSame('Vpc', $properties['VpcId']->getValue());
@@ -190,10 +215,25 @@ final class RedshiftLiveWorkflowTest extends TestCase
         }
 
         $this->assertSame([0, 1, 2], $zones, 'three subnets in three zones');
-        $this->assertSame('SecurityGroup', $workgroup['SecurityGroupIds'][0]->getValue());
+        $this->assertSame('SecurityGroup', $template['Outputs']['SecurityGroup']['Value']->getValue());
+        $this->assertStringContainsString('subnets="$subnets" ', self::up());
+        $this->assertStringContainsString('security-group="$group" ', self::up());
         $this->assertArrayNotHasKey('SecurityGroupIngress', $resources['SecurityGroup']['Properties']);
         $this->assertSame([], array_filter($resources, fn ($r) => in_array($r['Type'],
             ['AWS::EC2::InternetGateway', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::EIP'], true)), 'nothing reaches it from outside');
+    }
+
+    /** The workgroup and namespace go before the stack, whose subnets cannot go while the workgroup is there. */
+    public function testTheWorkgroupAndNamespaceAreDeletedBeforeTheStack(): void
+    {
+        $script = (string) file_get_contents(self::root() . '/ci/redshift/run.sh');
+        $down   = (string) strstr((string) strstr($script, '    down)'), ';;', true);
+        $sweep  = (string) strstr((string) strstr($script, '    sweep)'), '    up)', true);
+
+        $this->assertLessThan(strpos($down, 'delete_stack "$STACK"'), strpos($down, 'delete_redshift "$STACK"'));
+        $this->assertLessThan(strpos($sweep, 'delete_stack "$stack"'), strpos($sweep, 'delete_redshift "$stack"'));
+        $this->assertStringContainsString('list-namespaces', $sweep, 'a namespace whose stack is gone');
+        $this->assertLessThan(strpos($script, 'delete-namespace'), strpos($script, 'delete-workgroup'));
     }
 
     /**
@@ -208,7 +248,7 @@ final class RedshiftLiveWorkflowTest extends TestCase
 
         foreach ($outputs as $name => $output) {
             $value = $output['Value'];
-            $this->assertFalse(is_object($value) && str_contains(implode('.', (array) $value->getValue()), 'AdminPasswordSecretArn'), $name);
+            $this->assertFalse(is_object($value) && str_contains((string) json_encode($value->getValue()), 'AdminPasswordSecretArn'), $name);
         }
 
         $this->assertStringContainsString('get-namespace --namespace-name "$STACK"', $script);
@@ -216,8 +256,9 @@ final class RedshiftLiveWorkflowTest extends TestCase
     }
 
     /**
-     * The tests start only once the workgroup is available and answers in the
-     * database they use; the delete names the state it found the workgroup in.
+     * The tests start only once the database they use answers (the command
+     * waits for the workgroup to be available); the delete names the state it
+     * found the workgroup in.
      */
     public function testTheTestsWaitForTheWorkgroupToAnswer(): void
     {
@@ -225,7 +266,7 @@ final class RedshiftLiveWorkflowTest extends TestCase
         $up     = (string) strstr((string) strstr($script, '    up)'), '    down)', true);
         $down   = (string) strstr((string) strstr($script, '    down)'), ';;', true);
 
-        $ready = strpos($up, '[ "$status" = AVAILABLE ] && sql "$workgroup" owa "$secret" \'SELECT 1\'');
+        $ready = strpos($up, 'sql "$STACK" owa "$secret" \'SELECT 1\'');
         $this->assertNotFalse($ready);
         $this->assertGreaterThan($ready, strpos($up, 'OWA_TEST_REDSHIFT_WORKGROUP='), 'the tests are told of the workgroup only once it answers');
         $this->assertStringContainsString('get-workgroup --workgroup-name "$STACK"', $down);

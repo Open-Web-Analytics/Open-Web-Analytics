@@ -59,13 +59,13 @@ final class RedshiftModuleTest extends TestCase
         Redshift::forget();
     }
 
-    public function testTheModuleIsShippedInactiveWithItsPageAndCommand(): void
+    public function testTheModuleIsShippedInactiveWithItsPageAndCommands(): void
     {
         $module = CoreAPI::moduleClassFactory('redshift', 'Module');
 
         $this->assertSame('redshift', Module::NAME);
         $this->assertNotContains('redshift', CoreAPI::getActiveModules(), 'shipped inactive');
-        $this->assertSame(['redshift-check' => 'redshift.checkCli'],
+        $this->assertSame(['redshift-check' => 'redshift.checkCli', 'redshift-provision' => 'redshift.provisionCli'],
             (array) (new ReflectionProperty(Module::class, 'cli_commands'))->getValue($module));
         $this->assertTrue(\OWA\Module\Redshift\Controller\RedshiftCheckCli::QUEUEABLE, 'Check access queues it');
 
