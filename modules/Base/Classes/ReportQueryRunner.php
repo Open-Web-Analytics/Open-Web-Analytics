@@ -107,7 +107,7 @@ class ReportQueryRunner {
         if ( $this->wasRefused() ) {
 
             $response = new \OWA\Module\Base\Classes\PaginatedResultSet();
-            $response->unavailable = \OWA\Core\CoreAPI::t( 'The database could not answer this report. Try again in a moment.' );
+            $response->unavailable = ResultSetManager::unavailableMessage();
         }
 
         return $response;

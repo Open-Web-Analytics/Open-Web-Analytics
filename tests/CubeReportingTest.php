@@ -455,6 +455,83 @@ final class CubeReportingTest extends TestCase
 
         $this->assertSame(8, (int) $rs->aggregates['eventCount']['value']);
         $this->assertSame([['getOneRow', true], ['getAllRows', true]], $proxy->reads);
+        $this->assertNull($rs->unavailable);
+    }
+
+    /** @return list<array{string}> */
+    public static function readsOfAnAnswer(): array
+    {
+        return [['getOneRow'], ['getAllRows']];
+    }
+
+    /**
+     * A statement the database refuses, or stops at the report limit, leaves
+     * its part of the answer empty: the result set says why in place of
+     * numbers that would read as zeros.
+     *
+     * @dataProvider readsOfAnAnswer
+     */
+    public function testAReadTheDatabaseRefusesAnswersUnavailableWithNoNumbers(string $refused): void
+    {
+        $proxy = new class (\OWA\Core\CoreAPI::dbSingleton(), $refused) {
+            public $inner;
+            public $refused;
+
+            public function __construct($inner, string $refused)
+            {
+                $this->inner   = $inner;
+                $this->refused = $refused;
+            }
+
+            public function __call($name, $args)
+            {
+                if ($name === $this->refused) {
+                    $this->inner->query('SELECT 1 FROM owa_no_such_table_phpunit');
+
+                    return false;
+                }
+
+                return $this->inner->$name(...$args);
+            }
+
+            public function __get($name)
+            {
+                return $this->inner->$name;
+            }
+        };
+
+        $rs = $this->manager('eventCount', 'eventName', self::SITE, $proxy)->getResults();
+
+        $this->assertSame(\OWA\Module\Base\Classes\ResultSetManager::unavailableMessage(), $rs->unavailable);
+        $this->assertEmpty($rs->resultsRows, 'no rows');
+        $this->assertEmpty($rs->aggregates, 'and no totals');
+    }
+
+    /**
+     * A segment whose read fails says so, rather than selecting nobody: a
+     * funnel or a Domstreams list drawn from no one reads as "nobody did this".
+     */
+    public function testASegmentWhoseReadFailsSaysSo(): void
+    {
+        $db     = \OWA\Core\CoreAPI::dbSingleton();
+        $table  = Cubes::tableFor(self::PROPERTY);
+        $filter = ['dimensionFilters' => [['dimension' => 'eventName', 'value' => 'page_view']], 'metricFilters' => []];
+
+        $segment = new \OWA\Module\Base\Classes\ReportSegment(self::PROPERTY, 'date_range', date('Ymd'), date('Ymd'), $filter);
+
+        $this->assertNotEmpty($segment->subjects('session'), 'the fixture has sessions with a page view');
+        $this->assertNull($segment->getError());
+
+        // Known to exist, then gone: the read itself fails.
+        $this->assertTrue(Cubes::exists(self::PROPERTY));
+        $this->assertNotFalse($db->query(sprintf('RENAME TABLE %1$s TO %1$s_hidden', $table)), $db->lastQueryError());
+
+        try {
+            $this->assertSame([], $segment->subjects('session'));
+            $this->assertSame(\OWA\Module\Base\Classes\ResultSetManager::unavailableMessage(), $segment->getError());
+        } finally {
+            $db->query(sprintf('RENAME TABLE %1$s_hidden TO %1$s', $table));
+        }
     }
 
     /** Rows past the page are counted for the pager and not formatted. */

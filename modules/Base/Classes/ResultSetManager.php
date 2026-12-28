@@ -3276,6 +3276,17 @@ class ResultSetManager extends \OWA\Core\Base {
     }
 
     /**
+     * What a result set says when the database refused or cut off a statement
+     * of its answer (PaginatedResultSet::$unavailable).
+     *
+     * @return string
+     */
+    public static function unavailableMessage() {
+
+        return \OWA\Core\CoreAPI::t( 'The database could not answer this report. Try again in a moment.' );
+    }
+
+    /**
      * Generates a reporting result set using metrics and dimension
      *
      * @return \OWA\Module\Base\Classes\PaginatedResultSet
@@ -3322,6 +3333,9 @@ class ResultSetManager extends \OWA\Core\Base {
         // Before anything is built: a query is built on the connection it runs on.
         $this->db = $this->reader();
 
+        // A read that fails answers as no rows; the count of refused statements tells the two apart.
+        $refused_before = $this->db->queryErrorCount();
+
         if ( $bm ) {
 
             $bname = $bm->getName();
@@ -3367,7 +3381,9 @@ class ResultSetManager extends \OWA\Core\Base {
                 // controllers sets a sort, so no shipped report ever took the
                 // unsorted path. Found by reporting-facets.spec.js, which asks
                 // for a breakdown without one.
-                $dresults = (array) $this->computeDimensionalRows( $bm );
+                // A refused read answers false, which (array) would make one row of.
+                $dresults = $this->computeDimensionalRows( $bm );
+                $dresults = is_array( $dresults ) ? $dresults : [];
 
                 /*
                  * The row past the page says there is a next, and is not shown:
@@ -3399,7 +3415,18 @@ class ResultSetManager extends \OWA\Core\Base {
               
             $this->resultSet = $this->computeCalculatedMetrics( $this->resultSet );
         }
-        
+
+        /*
+         * A statement refused or cut off at QUERY_SECONDS leaves its part of
+         * the answer empty, which reads as zeros: answered with the reason in
+         * place of the rows (ReportQueryRunner::statusOf(): 503).
+         */
+        if ( $this->db->queryErrorCount() > $refused_before ) {
+
+            $this->resultSet = new \OWA\Module\Base\Classes\PaginatedResultSet();
+            $this->resultSet->unavailable = self::unavailableMessage();
+        }
+
         // set any metric/dimension combination errors
         $this->resultSet->errors = $this->errors;
         $this->resultSet->request_errors = $this->request_errors;
