@@ -30,7 +30,7 @@ class OptionsRedshift extends \OWA\Core\AdminController {
                 'data_api_policy'    => Redshift::dataApiPolicy(),
                 'load'               => Redshift::loadMethod(),
                 'check'              => \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'check' ) ?: null,
-                'properties'         => self::properties(),
+                'properties'         => $this->withPosted( self::properties() ),
                 'every_property'     => (bool) \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'cube_active' ),
                 'default_all'        => \OWA\Core\CoreAPI::getSetting( 'base', 'cube_default_store' ) === 'redshift',
                 'posted',
@@ -40,30 +40,25 @@ class OptionsRedshift extends \OWA\Core\AdminController {
     }
 
     /**
-     * Every Property, with whether it is kept in Redshift and where its
-     * reports are read from.
+     * Every Property, with whether it is kept in Redshift.
      *
-     * @return list<array{id: string, name: string, domain: string, active: bool, own: string, reads_from: string}>
+     * @return list<array{id: string, name: string, domain: string, active: bool}>
      */
     public static function properties() {
 
-        $types = \OWA\Module\Base\Classes\Cube\Cubes::storeTypes();
-        $rows  = (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf( 'SELECT id, name, domain FROM %s ORDER BY name, id',
+        $rows = (array) \OWA\Core\CoreAPI::dbSingleton()->get_results( sprintf( 'SELECT id, name, domain FROM %s ORDER BY name, id',
             \OWA\Core\CoreAPI::entityFactory( 'base.property' )->getTableName() ) );
-        $out   = [];
+        $out  = [];
 
         foreach ( $rows as $row ) {
 
-            $id      = (string) $row['id'];
-            $default = \OWA\Module\Base\Classes\Cube\Cubes::defaultStore( $id );
+            $id = (string) $row['id'];
 
             $out[] = [
-                'id'         => $id,
-                'name'       => (string) ( $row['name'] ?? '' ),
-                'domain'     => (string) ( $row['domain'] ?? '' ),
-                'active'     => Redshift::activeFor( $id ),
-                'own'        => self::own( $id ),
-                'reads_from' => $types[ $default ]['label'] ?? $default,
+                'id'     => $id,
+                'name'   => (string) ( $row['name'] ?? '' ),
+                'domain' => (string) ( $row['domain'] ?? '' ),
+                'active' => Redshift::activeFor( $id ),
             ];
         }
 
@@ -71,15 +66,26 @@ class OptionsRedshift extends \OWA\Core\AdminController {
     }
 
     /**
-     * A Property's own choice: '1', '0', or '' when it follows every Property.
+     * Each row with what a refused save posted for it, so the page is drawn
+     * again as it was sent (SettingsForm::scopedCell()); null otherwise.
      *
-     * @param string $id
-     * @return string
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
      */
-    protected static function own( $id ) {
+    protected function withPosted( array $rows ) {
 
-        $row = \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $id, Redshift::MODULE, 'cube_active' );
+        $refused = is_array( $this->get( 'posted' ) );
 
-        return $row === null ? '' : ( $row ? '1' : '0' );
+        foreach ( $rows as $i => $row ) {
+
+            $prefix = OptionsRedshiftUpdate::rowPrefix( (string) $row['id'] );
+
+            $rows[ $i ]['posted'] = $refused ? [
+                'config'   => (array) $this->getParam( $prefix . 'config' ),
+                'override' => (array) $this->getParam( $prefix . 'override' ),
+            ] : null;
+        }
+
+        return $rows;
     }
 }

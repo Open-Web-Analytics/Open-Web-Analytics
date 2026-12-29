@@ -8,16 +8,25 @@ use OWA\Module\Redshift\Classes\Redshift;
 /**
  * Saves the Redshift page: its settings, and the Properties kept in Redshift.
  *
- * A Property set to "As every Property" stores nothing of its own, so it
- * follows that switch; On or Off is stored for it. "Read every Property's
- * reports from Redshift" sets the install's default store, which a Property
- * that chose its own on its Details screen does not follow.
+ * Each Property row is the Override pattern (SettingsForm::scopedCell()): with
+ * its switch off it inherits "Keep every Property in Redshift" and stores
+ * nothing; on, its own value is stored. "Read every Property's reports from
+ * Redshift" sets the install's default store, and needs every Property kept.
  */
 class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
+
+    /** The setting each row saves, as a fieldset for SettingsForm::saveScoped(). */
+    const ROW_SET = [ 'module' => Redshift::MODULE, 'settings' => [ 'cube_active' ] ];
 
     public function validate() {
 
         parent::validate();
+
+        if ( (string) $this->getParam( 'redshiftDefault' ) === '1' && ! $this->everyProperty() ) {
+
+            $this->addValidationError( 'redshiftDefault', \OWA\Core\CoreAPI::t(
+                'Reading every Property\'s reports from Redshift needs Keep every Property in Redshift on.' ) );
+        }
 
         $switched = $this->switched();
         $nowhere  = [];
@@ -40,14 +49,14 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
         if ( $unkept ) {
 
             $this->addValidationError( 'redshiftProperty', sprintf( \OWA\Core\CoreAPI::t(
-                'These Properties would read their reports from Redshift without being kept there: %s. Set them to On, or choose another default store on their Details screens.' ),
+                'These Properties would read their reports from Redshift without being kept there: %s. Keep them in Redshift, or turn off Read every Property\'s reports from Redshift.' ),
                 implode( ', ', $unkept ) ) );
         }
 
         if ( $nowhere ) {
 
             $this->addValidationError( 'redshiftKeptNowhere', sprintf( \OWA\Core\CoreAPI::t(
-                'These Properties would be kept in no store: %s. Turn MySQL on for them on their Details screens first.' ),
+                'These Properties would be kept in no store: %s. Keep them in MySQL first.' ),
                 implode( ', ', $nowhere ) ) );
         }
     }
@@ -56,19 +65,10 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
 
         parent::action();
 
-        foreach ( $this->chosen() as $id => $choice ) {
+        foreach ( $this->rows() as $id ) {
 
-            if ( $choice === '' ) {
-
-                if ( \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $id, Redshift::MODULE, 'cube_active' ) !== null ) {
-
-                    \OWA\Core\CoreAPI::clearScopedSetting( 'property', $id, Redshift::MODULE, 'cube_active' );
-                }
-
-            } else {
-
-                \OWA\Core\CoreAPI::setScopedSetting( 'property', $id, Redshift::MODULE, 'cube_active', $choice === '1' );
-            }
+            \OWA\Module\Base\Classes\SettingsForm::saveScoped( self::ROW_SET, 'property', $id,
+                (array) $this->getParam( self::rowPrefix( $id ) . 'config' ), (array) $this->getParam( self::rowPrefix( $id ) . 'override' ) );
         }
 
         $default = $this->installDefaultAfter();
@@ -79,6 +79,17 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
             $c->persistSetting( 'base', 'cube_default_store', $default );
             $c->save();
         }
+    }
+
+    /**
+     * The prefix of a Property row's names (SettingsForm::scopedCell()).
+     *
+     * @param string $id
+     * @return string
+     */
+    public static function rowPrefix( $id ) {
+
+        return 'p' . $id . '_';
     }
 
     /**
@@ -120,49 +131,41 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
     }
 
     /**
-     * Each Property's posted choice, by id: '' for "As every Property", '1'
-     * or '0'. Only Properties that exist, and only when the page sent the list.
+     * The Properties whose rows the page sent, by id: only those that exist.
      *
-     * @return array<string, string>
+     * @return list<string>
      */
-    protected function chosen() {
+    protected function rows() {
 
-        $posted = $this->getParam( 'redshiftProperty' );
-        $out    = [];
+        $sent = array_map( 'strval', (array) $this->getParam( 'redshiftRows' ) );
 
-        if ( ! is_array( $posted ) ) {
-
-            return [];
-        }
-
-        foreach ( Cubes::propertyIds() as $id ) {
-
-            if ( array_key_exists( $id, $posted ) ) {
-
-                $value      = (string) $posted[ $id ];
-                $out[ $id ] = in_array( $value, [ '1', '0' ], true ) ? $value : '';
-            }
-        }
-
-        return $out;
+        return array_values( array_filter( Cubes::propertyIds(), fn ( $id ) => in_array( (string) $id, $sent, true ) ) );
     }
 
     /**
-     * Whether each Property would be kept in Redshift after this post, by id.
+     * Whether each Property would be kept in Redshift after this post, by id:
+     * a row with its Override switch on, its posted value; otherwise what it
+     * inherits from "Keep every Property in Redshift" as posted.
      *
      * @return array<string, bool>
      */
     protected function switched() {
 
-        $chosen = $this->chosen();
-        $every  = $this->everyProperty();
-        $out    = [];
+        $every = $this->everyProperty();
+        $sent  = $this->rows();
+        $out   = [];
+        $name  = Redshift::MODULE . '.cube_active';
 
         foreach ( Cubes::propertyIds() as $id ) {
 
-            if ( isset( $chosen[ $id ] ) ) {
+            if ( in_array( (string) $id, $sent, true ) ) {
 
-                $out[ $id ] = $chosen[ $id ] === '' ? $every : $chosen[ $id ] === '1';
+                $override = (array) $this->getParam( self::rowPrefix( $id ) . 'override' );
+                $config   = (array) $this->getParam( self::rowPrefix( $id ) . 'config' );
+
+                $out[ $id ] = ! empty( $override[ $name ] )
+                    ? ( array_key_exists( $name, $config ) ? (bool) $config[ $name ] : Redshift::activeFor( $id ) )
+                    : $every;
 
             } elseif ( \OWA\Core\CoreAPI::getScopedSettingRow( 'property', $id, Redshift::MODULE, 'cube_active' ) === null ) {
 
@@ -174,7 +177,7 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
     }
 
     /**
-     * "Every Property" as this post leaves it.
+     * "Keep every Property in Redshift" as this post leaves it.
      *
      * @return bool
      */

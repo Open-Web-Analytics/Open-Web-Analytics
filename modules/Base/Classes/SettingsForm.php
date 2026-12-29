@@ -450,9 +450,68 @@ class SettingsForm {
             return '';
         }
 
+        $parts = self::scopedParts( $module, $key, $scopeType, $scopeId, $ns, $posted, '' );
+
+        return $parts === null ? '' : self::settingBlock( $module, $key, $parts['args'], $parts['field'], $parts['notes'], $parts['class'], $parts['id'] );
+    }
+
+    /**
+     * scopedField() without its title and description, for a table cell: the
+     * inherited value and the Override switch, or the plain control when
+     * nothing is inherited, with the notes under it. $ns keeps each row's
+     * names and ids apart, so one setting can be edited for several scopes on
+     * one screen; $label names the control and the switch for a screen reader.
+     *
+     *   echo SettingsForm::scopedCell( 'redshift', 'cube_active', 'property', $id, 'p' . $id . '_', null, 'Kept in Redshift: Example' );
+     *
+     * @param  string      $module
+     * @param  string      $key
+     * @param  string      $scopeType
+     * @param  string|null $scopeId
+     * @param  string      $ns     a prefix for the row's names: its config[] and override[] are $ns . 'config' and $ns . 'override'
+     * @param  Posted|null $posted see scopedFieldSet()
+     * @param  string      $label
+     * @return string
+     */
+    public static function scopedCell( $module, $key, $scopeType, $scopeId, $ns = '', $posted = null, $label = '' ) {
+
+        $c = \OWA\Core\CoreAPI::configSingleton();
+
+        if ( ! $c->registeredField( $module, $key ) || ! in_array( $scopeType, (array) $c->scopesFor( $module, $key ), true )
+             || $c->configFileConstantFor( $module, $key ) || ! \OWA\Module\Base\Classes\Settings::isStorable( (array) $c->registeredField( $module, $key ) ) ) {
+
+            return '';
+        }
+
+        $parts = self::scopedParts( $module, $key, $scopeType, $scopeId, $ns, $posted, (string) $label );
+
+        return $parts === null ? '' : sprintf( '<div class="field %s" data-ui="setting-cell:%s">%s</div>%s',
+            self::esc( $parts['class'] ), self::esc( $module . '.' . $key ), $parts['field'], $parts['notes'] );
+    }
+
+    /**
+     * What scopedField() and scopedCell() draw for a storable setting that may
+     * be set at this scope: the control, and the inherited value and Override
+     * switch when there is something to inherit; null when there is no control.
+     *
+     * @param  string      $module
+     * @param  string      $key
+     * @param  string      $scopeType
+     * @param  string|null $scopeId
+     * @param  string      $ns
+     * @param  Posted|null $posted
+     * @param  string      $label  the setting's own label when ''
+     * @return array{args: Field, id: string, field: string, notes: string, class: string}|null
+     */
+    protected static function scopedParts( $module, $key, $scopeType, $scopeId, $ns, $posted, $label ) {
+
+        $args = (array) \OWA\Core\CoreAPI::configSingleton()->registeredField( $module, $key );
+        $cell = $label !== '';
+
         $state = self::inheritance( $module, $key, $scopeType, $scopeId );
         $name  = $module . '.' . $key;
-        $id    = self::controlId( $module, $key );
+        // A cell's row is told apart by its prefix; a field's id is its setting's alone.
+        $id    = self::controlId( $module, $key ) . ( $cell ? self::idSuffix( $ns ) : '' );
 
         /*
          * NOTHING ABOVE TO OVERRIDE -- no stored value and no default -- so a
@@ -469,10 +528,10 @@ class SettingsForm {
             }
 
             $control = self::control( $module, $key, $args, $ns, false, $value,
-                sprintf( ' id="%s"', self::esc( $id ) ) );
+                sprintf( ' id="%s"%s', self::esc( $id ), $label !== '' ? sprintf( ' aria-label="%s"', self::esc( $label ) ) : '' ) );
 
-            return $control === '' ? '' : self::settingBlock( $module, $key, $args, $control,
-                self::declaredNote( $args, $value ) . self::problemNote( $module, $key, $id, $posted ), '', $id );
+            return $control === '' ? null : [ 'args' => $args, 'id' => $id, 'field' => $control, 'class' => '',
+                'notes' => self::declaredNote( $args, $value ) . self::problemNote( $module, $key, $id, $posted ) ];
         }
 
         $overriding = $state['own'];
@@ -518,17 +577,17 @@ class SettingsForm {
         }
 
         $control = self::control( $module, $key, $args, $ns, ! $overriding, $value,
-            sprintf( ' id="%s" data-owa-inherited="%s"%s', self::esc( $id ), self::esc( $inherited ),
-                $overriding ? '' : ' hidden' ) );
+            sprintf( ' id="%s" data-owa-inherited="%s"%s%s', self::esc( $id ), self::esc( $inherited ),
+                $overriding ? '' : ' hidden', $label !== '' ? sprintf( ' aria-label="%s"', self::esc( $label ) ) : '' ) );
 
         if ( $control === '' ) {
 
-            return '';
+            return null;
         }
 
         $level = self::levelName( $state['from'] );
         $shown = self::displayValue( $args, $state['inherited'] );
-        $label = self::label( $key, $args );
+        $label = $label !== '' ? $label : self::label( $key, $args );
 
         if ( $shown === '' ) {
 
@@ -543,9 +602,11 @@ class SettingsForm {
 
         // A long value is cut to one line; focused or hovered it shows in full, so it takes the focus.
         $text = sprintf(
-            '<output class="owa-inherited%s" id="%s-inherited" aria-labelledby="%s-title" aria-describedby="%s-note-inherit"'
+            '<output class="owa-inherited%s" id="%s-inherited" %s aria-describedby="%s-note-inherit"'
           . ' aria-live="off" data-ui="setting-inherited"%s%s>%s</output>',
-            $class, self::esc( $id ), self::esc( $id ), self::esc( $id ),
+            $class, self::esc( $id ),
+            $cell ? sprintf( 'aria-label="%s"', self::esc( $label ) ) : sprintf( 'aria-labelledby="%s-title"', self::esc( $id ) ),
+            self::esc( $id ),
             $class !== '' ? ' tabindex="0"' : '',
             $overriding ? ' hidden' : '',
             $text );
@@ -573,10 +634,21 @@ class SettingsForm {
                 self::esc( $level ),
                 $shown === '' ? self::esc( \OWA\Core\CoreAPI::t( 'Not set' ) ) : '<code>' . self::esc( $shown ) . '</code>' ) );
 
-        return self::settingBlock( $module, $key, $args,
-            '<div class="owa-overridable__value">' . $control . $text . $inheritNote . '</div>' . $switch,
-            $notes . self::declaredNote( $args, $overriding ? $value : $state['inherited'] )
-                . self::problemNote( $module, $key, $id, $posted ), 'owa-overridable', $id );
+        return [ 'args' => $args, 'id' => $id, 'class' => 'owa-overridable',
+            'field' => '<div class="owa-overridable__value">' . $control . $text . $inheritNote . '</div>' . $switch,
+            'notes' => $notes . self::declaredNote( $args, $overriding ? $value : $state['inherited'] )
+                . self::problemNote( $module, $key, $id, $posted ) ];
+    }
+
+    /**
+     * What keeps one row's ids apart from another's when $ns is given.
+     *
+     * @param  string $ns
+     * @return string
+     */
+    protected static function idSuffix( $ns ) {
+
+        return $ns === '' ? '' : '-' . trim( (string) preg_replace( '/[^A-Za-z0-9_-]+/', '-', $ns ), '-' );
     }
 
     /**

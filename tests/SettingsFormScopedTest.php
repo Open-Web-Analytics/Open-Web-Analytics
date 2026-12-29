@@ -84,6 +84,43 @@ final class SettingsFormScopedTest extends TestCase
         return SettingsForm::scopedField(self::MODULE, $key, 'profile', self::PROFILE, 'owa_', $posted);
     }
 
+    /**
+     * A cell (scopedCell()): the same inherited value and Override switch,
+     * without a title or description, with ids and names of its own row, so
+     * several rows can edit one setting for several scopes on one screen.
+     */
+    public function testACellIsTheFieldWithoutItsTitleWithItsRowsOwnIdsAndNames(): void
+    {
+        $this->requireDb();
+
+        $a = SettingsForm::scopedCell(self::MODULE, 'flag', 'profile', self::PROFILE, 'pA_', null, 'Flag: row A');
+        $b = SettingsForm::scopedCell(self::MODULE, 'flag', 'profile', self::PROFILE, 'pB_', null, 'Flag: row B');
+        $id = 'owa-setting-zz_scoped_form_test-flag-pA_';
+
+        $this->assertStringNotContainsString('class="title"', $a);
+        $this->assertStringNotContainsString('-title"', $a, 'nothing points at a title that is not there');
+        $this->assertStringContainsString('data-ui="setting-cell:zz_scoped_form_test.flag"', $a);
+        $this->assertStringContainsString('name="pA_config[zz_scoped_form_test.flag]"', $a);
+        $this->assertStringContainsString('name="pA_override[zz_scoped_form_test.flag]"', $a);
+        $this->assertStringContainsString('id="' . $id . '"', $a);
+        $this->assertMatchesRegularExpression('#<output[^>]*id="' . $id . '-inherited" aria-label="Flag: row A"[^>]*>On</output>#', $a);
+        $this->assertStringContainsString('aria-label="Override Flag: row A"', $a);
+        $this->assertStringContainsString('id="owa-setting-zz_scoped_form_test-flag-pB_"', $b);
+        $this->assertSame('', SettingsForm::scopedCell(self::MODULE, 'flag', 'organization', 'x', 'pA_'), 'not settable at that scope');
+    }
+
+    public function testACellRedrawsItsRowsRefusedPost(): void
+    {
+        $this->requireDb();
+
+        $html = SettingsForm::scopedCell(self::MODULE, 'flag', 'profile', self::PROFILE, 'pA_',
+            ['config' => ['zz_scoped_form_test.flag' => '0'], 'override' => ['zz_scoped_form_test.flag' => '1']], 'Flag: row A');
+
+        $this->assertMatchesRegularExpression('#name="pA_override\[zz_scoped_form_test\.flag\]"[^>]*checked#', $html);
+        $this->assertMatchesRegularExpression('#<option value="0" selected="selected">Off</option>#', $html);
+        $this->assertMatchesRegularExpression('#<output[^>]*hidden>On</output>#', $html, 'the inherited text hidden while it overrides');
+    }
+
     public function testAnInheritingFieldShowsItsValueAsTextWithItsSwitchOff(): void
     {
         $this->requireDb();

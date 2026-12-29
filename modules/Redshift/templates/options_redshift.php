@@ -18,34 +18,30 @@ foreach ( $view->settings_fieldsets as $set ) {
     <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'cube_active', '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints ?>
     <div class="setting" id="redshift_default" data-ui="redshift:default">
         <label class="title" for="owa_redshift_default"><?php $view->out( \OWA\Core\CoreAPI::t( 'Read every Property\'s reports from Redshift' ) ); ?></label>
-        <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Makes Redshift the default store of every Property that does not choose its own on its Details screen. Each of them must be kept in Redshift.' ) ); ?></div>
+        <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Makes Redshift the store every Property reads its reports from, unless a Property chooses its own. Needs Keep every Property in Redshift on.' ) ); ?></div>
         <div class="field">
-            <select name="redshiftDefault" id="owa_redshift_default">
-                <option value="0"<?php if ( ! $view->default_all ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) ); ?></option>
-                <option value="1"<?php if ( $view->default_all ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) ); ?></option>
+            <select name="redshiftDefault" id="owa_redshift_default" data-owa-enabled-when="owa-setting-redshift-cube_active=1"<?php if ( ! $view->every_property ): ?> disabled<?php endif; ?>>
+                <option value="0"<?php if ( ! $view->default_all || ! $view->every_property ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) ); ?></option>
+                <option value="1"<?php if ( $view->default_all && $view->every_property ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) ); ?></option>
             </select>
         </div>
     </div>
     <?php if ( $view->properties ): ?>
-    <table class="management">
+    <table class="management owa-redshiftProperties">
         <thead><tr>
             <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Property' ) ); ?></th>
-            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Activate Redshift' ) ); ?></th>
-            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Reports read from' ) ); ?></th>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Kept in Redshift' ) ); ?></th>
         </tr></thead>
         <tbody>
         <?php foreach ( $view->properties as $owa_p ): ?>
         <tr data-ui="redshift:property-<?php $view->out( $owa_p['id'] ); ?>">
-            <td id="owa_redshift_property_<?php $view->out( $owa_p['id'] ); ?>"><?php $view->out( $owa_p['name'] ); ?><?php if ( $owa_p['domain'] !== '' ): ?> <span class="owa_siteControlDomain"><?php $view->out( $owa_p['domain'] ); ?></span><?php endif; ?></td>
-            <td>
-                <select name="redshiftProperty[<?php $view->out( $owa_p['id'] ); ?>]" aria-labelledby="owa_redshift_property_<?php $view->out( $owa_p['id'] ); ?>">
-                    <option value=""<?php echo $owa_p['own'] === '' ? ' selected' : ''; ?>><?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'As every Property (%s)' ),
-                        $view->every_property ? \OWA\Core\CoreAPI::t( 'On' ) : \OWA\Core\CoreAPI::t( 'Off' ) ) ); ?></option>
-                    <option value="1"<?php echo $owa_p['own'] === '1' ? ' selected' : ''; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) ); ?></option>
-                    <option value="0"<?php echo $owa_p['own'] === '0' ? ' selected' : ''; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) ); ?></option>
-                </select>
+            <td><?php $view->out( $owa_p['name'] ); ?><?php if ( $owa_p['domain'] !== '' ): ?> <span class="owa_siteControlDomain"><?php $view->out( $owa_p['domain'] ); ?></span><?php endif; ?>
+                <input type="hidden" name="redshiftRows[]" value="<?php $view->out( $owa_p['id'] ); ?>"></td>
+            <td data-owa-inherits-from="owa-setting-redshift-cube_active">
+                <?php echo \OWA\Module\Base\Classes\SettingsForm::scopedCell( 'redshift', 'cube_active', 'property', $owa_p['id'], // trusted: SettingsForm escapes what it prints
+                    \OWA\Module\Redshift\Controller\OptionsRedshiftUpdate::rowPrefix( $owa_p['id'] ), $owa_p['posted'],
+                    sprintf( \OWA\Core\CoreAPI::t( 'Kept in Redshift: %s' ), $owa_p['name'] ) ); ?>
             </td>
-            <td><a href="<?php echo $view->makeLink( [ 'do' => 'base.propertyProfile', 'propertyId' => $owa_p['id'] ] ); ?>"><?php $view->out( $owa_p['reads_from'] ); ?></a></td>
         </tr>
         <?php endforeach; ?>
         </tbody>

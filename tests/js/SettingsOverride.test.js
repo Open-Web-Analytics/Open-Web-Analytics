@@ -101,3 +101,78 @@ test('a switch naming no control is ignored', () => {
 
     expect(() => flip(sw)).not.toThrow();
 });
+
+/**
+ * Rows under a control on the same screen (SettingsForm::scopedCell() cells
+ * in a data-owa-inherits-from container) follow it; a row that overrides it
+ * keeps its own value. A data-owa-enabled-when control is usable only while
+ * the other has the value it names.
+ */
+function renderRows() {
+    const cell = (id, overriding) => `
+        <td data-owa-inherits-from="owa-setting-x-every">
+            <div class="field owa-overridable">
+                <select id="${id}" data-owa-inherited="0"${overriding ? '' : ' disabled hidden'}>
+                    <option value="0"${overriding ? '' : ' selected'}>Off</option><option value="1"${overriding ? ' selected' : ''}>On</option>
+                </select>
+                <output id="${id}-inherited" data-ui="setting-inherited"${overriding ? ' hidden' : ''}>Off</output>
+                <input type="checkbox" role="switch" data-owa-override="${id}"${overriding ? ' checked' : ''}>
+            </div>
+            <div data-owa-note-override="${id}"${overriding ? '' : ' hidden'}>Overrides the install level value of <code>Off</code>.</div>
+        </td>`;
+
+    document.body.innerHTML = `
+        <select id="owa-setting-x-every"><option value="0" selected>Off</option><option value="1">On</option></select>
+        <select id="owa-read-every" data-owa-enabled-when="owa-setting-x-every=1" disabled><option value="0" selected>Off</option><option value="1">On</option></select>
+        <table><tr>${cell('row-a', false)}</tr><tr>${cell('row-b', true)}</tr></table>`;
+}
+
+function choose(select, value) {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+test('rows that inherit show the new value at once; a row that overrides keeps its own', () => {
+    renderRows();
+
+    choose(document.getElementById('owa-setting-x-every'), '1');
+
+    expect(document.getElementById('row-a-inherited').textContent).toBe('On');
+    expect(document.getElementById('row-a').value).toBe('1');
+    expect(document.getElementById('row-a').getAttribute('data-owa-inherited')).toBe('1');
+    expect(document.getElementById('row-b').value).toBe('1');
+    expect(document.querySelector('[data-owa-note-override="row-b"] code').textContent).toBe('On');
+
+    choose(document.getElementById('owa-setting-x-every'), '0');
+
+    expect(document.getElementById('row-a-inherited').textContent).toBe('Off');
+    expect(document.getElementById('row-b').value).toBe('1');
+});
+
+test('a row switched off its override returns to the value it now inherits', () => {
+    renderRows();
+
+    choose(document.getElementById('owa-setting-x-every'), '1');
+
+    const sw = document.querySelector('[data-owa-override="row-b"]');
+    choose(document.getElementById('row-b'), '0');
+    sw.checked = false;
+    sw.dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(document.getElementById('row-b').value).toBe('1');
+});
+
+test('a control enabled only while another has a value', () => {
+    renderRows();
+
+    const read = document.getElementById('owa-read-every');
+
+    choose(document.getElementById('owa-setting-x-every'), '1');
+    expect(read.disabled).toBe(false);
+
+    choose(read, '1');
+    choose(document.getElementById('owa-setting-x-every'), '0');
+
+    expect(read.disabled).toBe(true);
+    expect(read.value).toBe('0');
+});

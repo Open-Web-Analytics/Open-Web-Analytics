@@ -123,8 +123,8 @@ return [
             'autoload' => true,
             'scopes'   => [ 'install', 'property' ],
             'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Activate Redshift for every Property' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Each build also writes every Property\'s reporting data to Redshift, except a Property set to Off in the Properties list on the Redshift page.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'Keep every Property in Redshift' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Each build also writes every Property\'s reporting data to Redshift. A Property in the list below can override it.' ),
         ],
 
         // The last Check access, for the page (Classes\RedshiftCheck).
