@@ -2,8 +2,8 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Apply each Property's reporting window to its cube, in every store it is
- * kept in (Cube\Store::pruneBefore()), then queue the rebuild each cube is
+ * Apply each Property's reporting window to its cube, in each of its
+ * reporting stores (Cube\Store::pruneBefore()), then queue the rebuild each cube is
  * owed by a window longer than it holds (Retention::backfills()).
  *
  *   cmd=storage-reporting-prune                         the settings, every cube
@@ -22,7 +22,7 @@ namespace OWA\Module\Base\Controller;
  * it lies wholly before; Redshift deletes exactly the days.
  *
  * Scheduled daily as prune-reporting. Every store that can be reached, whether
- * or not the Property is still kept there, so a store switched off is pruned
+ * or not it is still one of the Property's reporting stores, so a store switched off is pruned
  * too.
  */
 class StorageReportingPruneCli extends PartitionsCli {
@@ -31,7 +31,7 @@ class StorageReportingPruneCli extends PartitionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Deletes from each Property\'s reporting cube, in every store it is kept in, the days its window does not keep (cube_retention_months), and queues the rebuild of any cube whose window reaches further back than it holds. Runs on the scheduler daily as prune-reporting.',
+            'description' => 'Deletes from each Property\'s reporting cube, in each of its reporting stores, the days its window does not keep (cube_retention_months), and queues the rebuild of any cube whose window reaches further back than it holds. Runs on the scheduler daily as prune-reporting.',
             'arguments'   => [
                 'property' => [
                     'type'        => 'property',

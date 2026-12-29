@@ -5,7 +5,7 @@ namespace OWA\Module\Base\Classes\Cube;
  * What the Property's Details screen and a store module's page show and save
  * about where a Property's cube is kept (Cubes::storeTypes()).
  *
- * A Property is kept in one or more stores, and its reports are read from one
+ * A Property has one or more reporting stores, and its reports are read from one
  * of them, its default. MySQL's switch and the default are on the Property's
  * Details screen; another store's switch is on that store's page.
  *
@@ -66,7 +66,7 @@ class StoreChoice {
 
     /**
      * Whether the Property's Details screen shows the choice: when a module
-     * adds a store, or the Property is not kept in MySQL.
+     * adds a store, or the Property has no MySQL reporting store.
      *
      * @param string $property_id
      * @return bool
@@ -79,7 +79,7 @@ class StoreChoice {
     /**
      * What is wrong with a choice, or ''.
      *
-     * @param list<string> $active  the stores the Property would be kept in
+     * @param list<string> $active  the Property's reporting stores, as they would be
      * @param string       $default the store its reports would be read from
      * @return string
      */
@@ -87,19 +87,19 @@ class StoreChoice {
 
         if ( ! $active ) {
 
-            return \OWA\Core\CoreAPI::t( 'A Property must be kept in at least one store.' );
+            return \OWA\Core\CoreAPI::t( 'A Property needs at least one reporting store.' );
         }
 
         if ( ! in_array( (string) $default, $active, true ) ) {
 
-            return \OWA\Core\CoreAPI::t( 'Reports can only be read from a store the Property is kept in.' );
+            return \OWA\Core\CoreAPI::t( 'Reports can only be read from one of the Property\'s reporting stores.' );
         }
 
         return '';
     }
 
     /**
-     * The stores a Property would be kept in with one store's switch set.
+     * A Property's reporting stores with one store's switch set.
      *
      * @param string $property_id
      * @param string $name  the store being switched

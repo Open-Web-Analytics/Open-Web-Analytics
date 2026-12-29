@@ -462,7 +462,7 @@ class SettingsForm {
      * names and ids apart, so one setting can be edited for several scopes on
      * one screen; $label names the control and the switch for a screen reader.
      *
-     *   echo SettingsForm::scopedCell( 'redshift', 'cube_active', 'property', $id, 'p' . $id . '_', null, 'Kept in Redshift: Example' );
+     *   echo SettingsForm::scopedCell( 'redshift', 'cube_active', 'property', $id, 'p' . $id . '_', null, 'Redshift reporting store: Example' );
      *
      * @param  string      $module
      * @param  string      $key

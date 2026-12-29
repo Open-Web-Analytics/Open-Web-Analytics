@@ -158,11 +158,11 @@ final class RedshiftPagesTest extends TestCase
     }
 
     /**
-     * Each row is the Override pattern: the value it inherits from Keep
-     * every Property in Redshift, with an Override switch; its names and ids
+     * Each row is the Override pattern: the value it inherits from Redshift
+     * reporting store for every Property, with an Override switch; its names and ids
      * are its own, and its cell follows the install's control on the page.
      */
-    public function testEachPropertyRowInheritsKeepEveryPropertyWithAnOverrideSwitch(): void
+    public function testEachPropertyRowInheritsTheInstallSwitchWithAnOverrideSwitch(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('reads scoped setting rows');
@@ -185,7 +185,7 @@ final class RedshiftPagesTest extends TestCase
         $this->assertMatchesRegularExpression('#name="p' . self::ALPHA . '_override\[redshift\.cube_active\]"(?![^>]*checked)#', $html);
         $this->assertMatchesRegularExpression('#name="p' . self::BETA . '_override\[redshift\.cube_active\]"[^>]*checked#', $html, 'Beta overrides');
         $this->assertMatchesRegularExpression('#<select name="p' . self::BETA . '_config\[redshift\.cube_active\]"[^>]*id="' . $beta . '"#', $html);
-        $this->assertStringContainsString('aria-label="Kept in Redshift: Beta"', $html);
+        $this->assertStringContainsString('aria-label="Redshift reporting store: Beta"', $html);
         $this->assertStringContainsString('name="redshiftRows[]" value="' . self::ALPHA . '"', $html);
         $properties = substr($html, (int) strpos($html, 'id="redshift.properties"'));
         $properties = substr($properties, 0, (int) strpos($properties, '</fieldset>'));
@@ -194,7 +194,7 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringNotContainsString('MySQL', $properties);
     }
 
-    public function testThePropertiesAreListedWithWhetherTheyAreKept(): void
+    public function testThePropertiesAreListedWithWhetherTheyHaveARedshiftStore(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('reads owa_property');
@@ -228,7 +228,7 @@ final class RedshiftPagesTest extends TestCase
 
         CoreAPI::setSetting('redshift', 'cube_active', true);
 
-        $this->assertTrue(Redshift::activeFor(self::BETA), 'follows Keep every Property in Redshift');
+        $this->assertTrue(Redshift::activeFor(self::BETA), 'follows Redshift reporting store for every Property');
     }
 
     public function testARowTheSaveDidNotSendIsLeftAsItWas(): void
@@ -254,8 +254,8 @@ final class RedshiftPagesTest extends TestCase
 
         $errors = $this->save(['redshiftRows' => [self::ALPHA]] + self::row(self::ALPHA, true, '0'), false)['errors'];
 
-        $this->assertSame('These Properties would read their reports from Redshift without being kept there: Alpha store fixture. '
-            . 'Keep them in Redshift, or turn off Read every Property\'s reports from Redshift.', $errors['redshiftProperty'] ?? null);
+        $this->assertSame('These Properties would read their reports from Redshift with no Redshift reporting store: Alpha store fixture. '
+            . 'Turn their Redshift reporting store on, or turn off Read every Property\'s reports from Redshift.', $errors['redshiftProperty'] ?? null);
 
         // Nor by turning every Property off while it inherits it.
         CoreAPI::clearScopedSetting('property', self::ALPHA, 'redshift', 'cube_active');
@@ -277,16 +277,16 @@ final class RedshiftPagesTest extends TestCase
 
         $errors = $this->save(['redshiftDefault' => '1', 'config' => ['redshift.cube_active' => '0']], false)['errors'];
 
-        $this->assertSame('Reading every Property\'s reports from Redshift needs Keep every Property in Redshift on.', $errors['redshiftDefault'] ?? null);
+        $this->assertSame('Reading every Property\'s reports from Redshift needs Redshift reporting store for every Property on.', $errors['redshiftDefault'] ?? null);
     }
 
     /**
      * Every Property that does not choose its own default follows it, so each
-     * of those must be kept in Redshift; one that chose its own does not.
+     * of those must have a Redshift reporting store; one that chose its own does not.
      *
      * @covers-setting base.cube_default_store
      */
-    public function testRedshiftAsEveryPropertysDefaultNeedsEachOfThemKeptThere(): void
+    public function testRedshiftAsEveryPropertysDefaultNeedsEachOfThemToHaveARedshiftStore(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('reads scoped setting rows');
@@ -324,7 +324,7 @@ final class RedshiftPagesTest extends TestCase
         }
     }
 
-    public function testAPropertyKeptOnlyInRedshiftCannotBeSwitchedOff(): void
+    public function testAPropertyWhoseOnlyStoreIsRedshiftCannotBeSwitchedOff(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('writes scoped setting rows');
@@ -335,18 +335,18 @@ final class RedshiftPagesTest extends TestCase
 
         $errors = $this->save(['redshiftRows' => [self::BETA]] + self::row(self::BETA, true, '0'), false)['errors'];
 
-        $this->assertSame(['redshiftKeptNowhere' => 'These Properties would be kept in no store: Beta store fixture. '
-            . 'Keep them in MySQL first.'], $errors);
+        $this->assertSame(['redshiftNoStore' => 'These Properties would have no reporting store: Beta store fixture. '
+            . 'Turn their MySQL reporting store on first.'], $errors);
     }
 
     /**
      * The Property's Details screen: the stores, MySQL's switch and the
-     * default, refused when the default is a store it is not kept in.
+     * default, refused when the default is a store it does not have.
      *
      * @covers-setting base.cube_default_store
      * @covers-setting base.cube_mysql_active
      */
-    public function testThePropertyScreenSavesItsStoresAndRefusesADefaultItIsNotKeptIn(): void
+    public function testThePropertyScreenSavesItsStoresAndRefusesADefaultItDoesNotHave(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('writes scoped setting rows');
@@ -359,7 +359,7 @@ final class RedshiftPagesTest extends TestCase
         $this->assertTrue(\OWA\Module\Base\Classes\Cube\StoreChoice::shown(self::ALPHA));
 
         $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '1', 'cubeDefaultStore' => 'redshift']));
-        $this->assertSame('Reports can only be read from a store the Property is kept in.', $errors['cubeDefaultStore'] ?? null);
+        $this->assertSame('Reports can only be read from one of the Property\'s reporting stores.', $errors['cubeDefaultStore'] ?? null);
 
         CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
 
@@ -367,12 +367,12 @@ final class RedshiftPagesTest extends TestCase
         $this->assertArrayNotHasKey('cubeDefaultStore', $errors);
 
         $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'mysql']));
-        $this->assertSame('Reports can only be read from a store the Property is kept in.', $errors['cubeDefaultStore'] ?? null);
+        $this->assertSame('Reports can only be read from one of the Property\'s reporting stores.', $errors['cubeDefaultStore'] ?? null);
 
         CoreAPI::clearScopedSetting('property', self::ALPHA, 'redshift', 'cube_active');
 
         $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'mysql']));
-        $this->assertSame('A Property must be kept in at least one store.', $errors['cubeDefaultStore'] ?? null);
+        $this->assertSame('A Property needs at least one reporting store.', $errors['cubeDefaultStore'] ?? null);
     }
 
     public function testThePropertyScreenListsTheStoresWithMysqlsSwitchAndTheDefault(): void
@@ -460,7 +460,7 @@ final class RedshiftPagesTest extends TestCase
         $this->assertNull(CoreAPI::getScopedSettingRow('property', self::ALPHA, 'base', 'cube_mysql_active'));
     }
 
-    public function testOnlySomeoneWhoEditsSettingsChangesWhereAPropertyIsKept(): void
+    public function testOnlySomeoneWhoEditsSettingsChangesAPropertysReportingStores(): void
     {
         $user = CoreAPI::getCurrentUser();
         $role = $user->getRole();

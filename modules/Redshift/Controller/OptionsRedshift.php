@@ -40,7 +40,7 @@ class OptionsRedshift extends \OWA\Core\AdminController {
     }
 
     /**
-     * Every Property, with whether it is kept in Redshift.
+     * Every Property, with whether it has a Redshift reporting store.
      *
      * @return list<array{id: string, name: string, domain: string, active: bool}>
      */

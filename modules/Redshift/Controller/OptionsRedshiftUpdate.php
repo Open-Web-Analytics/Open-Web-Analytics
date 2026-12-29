@@ -6,12 +6,12 @@ use OWA\Module\Base\Classes\Cube\StoreChoice;
 use OWA\Module\Redshift\Classes\Redshift;
 
 /**
- * Saves the Redshift page: its settings, and the Properties kept in Redshift.
+ * Saves the Redshift page: its settings, and which Properties have a Redshift reporting store.
  *
  * Each Property row is the Override pattern (SettingsForm::scopedCell()): with
- * its switch off it inherits "Keep every Property in Redshift" and stores
+ * its switch off it inherits "Redshift reporting store for every Property" and stores
  * nothing; on, its own value is stored. "Read every Property's reports from
- * Redshift" sets the install's default store, and needs every Property kept.
+ * Redshift" sets the install's default store, and needs that switch on.
  */
 class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
 
@@ -25,38 +25,38 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
         if ( (string) $this->getParam( 'redshiftDefault' ) === '1' && ! $this->everyProperty() ) {
 
             $this->addValidationError( 'redshiftDefault', \OWA\Core\CoreAPI::t(
-                'Reading every Property\'s reports from Redshift needs Keep every Property in Redshift on.' ) );
+                'Reading every Property\'s reports from Redshift needs Redshift reporting store for every Property on.' ) );
         }
 
         $switched = $this->switched();
         $nowhere  = [];
-        $unkept   = [];
+        $storeless   = [];
 
         foreach ( Cubes::propertyIds() as $id ) {
 
-            $kept = $switched[ $id ] ?? Redshift::activeFor( $id );
+            $has = $switched[ $id ] ?? Redshift::activeFor( $id );
 
-            if ( ! $kept && $this->defaultAfter( $id ) === 'redshift' ) {
+            if ( ! $has && $this->defaultAfter( $id ) === 'redshift' ) {
 
-                $unkept[] = $this->propertyName( $id );
+                $storeless[] = $this->propertyName( $id );
 
-            } elseif ( isset( $switched[ $id ] ) && ! $kept && ! StoreChoice::activeWith( $id, 'redshift', false ) ) {
+            } elseif ( isset( $switched[ $id ] ) && ! $has && ! StoreChoice::activeWith( $id, 'redshift', false ) ) {
 
                 $nowhere[] = $this->propertyName( $id );
             }
         }
 
-        if ( $unkept ) {
+        if ( $storeless ) {
 
             $this->addValidationError( 'redshiftProperty', sprintf( \OWA\Core\CoreAPI::t(
-                'These Properties would read their reports from Redshift without being kept there: %s. Keep them in Redshift, or turn off Read every Property\'s reports from Redshift.' ),
-                implode( ', ', $unkept ) ) );
+                'These Properties would read their reports from Redshift with no Redshift reporting store: %s. Turn their Redshift reporting store on, or turn off Read every Property\'s reports from Redshift.' ),
+                implode( ', ', $storeless ) ) );
         }
 
         if ( $nowhere ) {
 
-            $this->addValidationError( 'redshiftKeptNowhere', sprintf( \OWA\Core\CoreAPI::t(
-                'These Properties would be kept in no store: %s. Keep them in MySQL first.' ),
+            $this->addValidationError( 'redshiftNoStore', sprintf( \OWA\Core\CoreAPI::t(
+                'These Properties would have no reporting store: %s. Turn their MySQL reporting store on first.' ),
                 implode( ', ', $nowhere ) ) );
         }
     }
@@ -143,9 +143,9 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
     }
 
     /**
-     * Whether each Property would be kept in Redshift after this post, by id:
+     * Whether each Property would have a Redshift reporting store after this post, by id:
      * a row with its Override switch on, its posted value; otherwise what it
-     * inherits from "Keep every Property in Redshift" as posted.
+     * inherits from "Redshift reporting store for every Property" as posted.
      *
      * @return array<string, bool>
      */
@@ -177,7 +177,7 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
     }
 
     /**
-     * "Keep every Property in Redshift" as this post leaves it.
+     * "Redshift reporting store for every Property" as this post leaves it.
      *
      * @return bool
      */

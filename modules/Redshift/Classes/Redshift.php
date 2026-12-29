@@ -39,7 +39,7 @@ class Redshift {
     private static $logged = [];
 
     /**
-     * Whether a Property's cube is kept in Redshift: its own choice, else the install's.
+     * Whether a Property has a Redshift reporting store: its own choice, else the install's.
      *
      * @param int|string $property_id
      * @return bool
@@ -50,7 +50,7 @@ class Redshift {
     }
 
     /**
-     * The `cube_stores` filter: Redshift among the stores a cube can be kept in.
+     * The `cube_stores` filter: Redshift among the reporting stores a Property can have.
      *
      * @param array<string, mixed> $types
      * @return array<string, mixed>
@@ -71,7 +71,7 @@ class Redshift {
 
     /**
      * A Property's RedshiftStore, or null while the connection is incomplete:
-     * logged once for a Property kept in Redshift.
+     * logged once for a Property with a Redshift reporting store.
      *
      * @param int|string $property_id
      * @return RedshiftStore|null
@@ -87,7 +87,7 @@ class Redshift {
 
                 self::$logged[ $property_id ] = true;
 
-                CoreAPI::error( sprintf( 'Property %s is kept in Redshift, but %s Nothing is written to or read from Redshift for it meanwhile.',
+                CoreAPI::error( sprintf( 'Property %s has a Redshift reporting store, but %s Nothing is written to or read from Redshift for it meanwhile.',
                     $property_id, $problem ) );
             }
 

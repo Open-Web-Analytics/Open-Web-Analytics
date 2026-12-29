@@ -2,7 +2,7 @@
 namespace OWA\Module\Redshift;
 
 /**
- * Amazon Redshift as a reporting store: a Property's cube kept in Redshift and
+ * Amazon Redshift as a reporting store: a Property's cube in Redshift and
  * read from there, through the Data API.
  *
  * Shipped inactive. While active it has:
@@ -10,7 +10,7 @@ namespace OWA\Module\Redshift;
  *   - its page, Redshift, with the connection, the logins, the Properties
  *     kept in Redshift, the IAM policy and Check access (cmd=redshift-check);
  *   - a listener for Base's cube_stores filter (Classes\Redshift::cubeStores()),
- *     which adds Redshift to the stores a Property's cube can be kept in.
+ *     which adds Redshift to the reporting stores a Property can have.
  *
  * The build stays in the installation's database: each day is built there
  * and shipped to Redshift (Classes\RedshiftStore::replace()).
@@ -86,7 +86,7 @@ class Module extends \OWA\Core\Module {
     /**
      * Refused while Redshift is a default store, the install's or a
      * Property's own: without the module nothing reads reports there, and a
-     * Property kept only in Redshift would have none.
+     * Property whose only reporting store is Redshift would have none.
      *
      * @return string
      */

@@ -18,7 +18,7 @@ foreach ( $view->settings_fieldsets as $set ) {
     <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'cube_active', '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints ?>
     <div class="setting" id="redshift_default" data-ui="redshift:default">
         <label class="title" for="owa_redshift_default"><?php $view->out( \OWA\Core\CoreAPI::t( 'Read every Property\'s reports from Redshift' ) ); ?></label>
-        <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Makes Redshift the store every Property reads its reports from, unless a Property chooses its own. Needs Keep every Property in Redshift on.' ) ); ?></div>
+        <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Makes Redshift the store every Property reads its reports from, unless a Property chooses its own. Needs Redshift reporting store for every Property on.' ) ); ?></div>
         <div class="field">
             <select name="redshiftDefault" id="owa_redshift_default" data-owa-enabled-when="owa-setting-redshift-cube_active=1"<?php if ( ! $view->every_property ): ?> disabled<?php endif; ?>>
                 <option value="0"<?php if ( ! $view->default_all || ! $view->every_property ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) ); ?></option>
@@ -30,7 +30,7 @@ foreach ( $view->settings_fieldsets as $set ) {
     <table class="management owa-redshiftProperties">
         <thead><tr>
             <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Property' ) ); ?></th>
-            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Kept in Redshift' ) ); ?></th>
+            <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Redshift reporting store' ) ); ?></th>
         </tr></thead>
         <tbody>
         <?php foreach ( $view->properties as $owa_p ): ?>
@@ -40,7 +40,7 @@ foreach ( $view->settings_fieldsets as $set ) {
             <td data-owa-inherits-from="owa-setting-redshift-cube_active">
                 <?php echo \OWA\Module\Base\Classes\SettingsForm::scopedCell( 'redshift', 'cube_active', 'property', $owa_p['id'], // trusted: SettingsForm escapes what it prints
                     \OWA\Module\Redshift\Controller\OptionsRedshiftUpdate::rowPrefix( $owa_p['id'] ), $owa_p['posted'],
-                    sprintf( \OWA\Core\CoreAPI::t( 'Kept in Redshift: %s' ), $owa_p['name'] ) ); ?>
+                    sprintf( \OWA\Core\CoreAPI::t( 'Redshift reporting store: %s' ), $owa_p['name'] ) ); ?>
             </td>
         </tr>
         <?php endforeach; ?>

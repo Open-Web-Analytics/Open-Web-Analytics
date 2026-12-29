@@ -229,7 +229,7 @@ final class CubeLoadTest extends TestCase
         $loaded = self::load('nowhere');
 
         $this->assertSame('failed', $loaded['outcome']['outcome']);
-        $this->assertStringContainsString('is not kept in nowhere', (string) $loaded['outcome']['message']);
+        $this->assertStringContainsString('has no nowhere reporting store', (string) $loaded['outcome']['message']);
     }
 
     /** A routine build counts a build waiting to be loaded as built: it is not built again meanwhile. */
