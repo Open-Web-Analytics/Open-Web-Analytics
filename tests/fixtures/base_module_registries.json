@@ -135,6 +135,9 @@
         "base.awsCheckQueue": {
             "class_name": "OWA\\Module\\Base\\Controller\\AwsCheckQueue"
         },
+        "base.awsSetupStorageQueue": {
+            "class_name": "OWA\\Module\\Base\\Controller\\AwsSetupStorageQueue"
+        },
         "base.updatesRun": {
             "class_name": "OWA\\Module\\Base\\Controller\\UpdatesRun"
         },
@@ -224,6 +227,9 @@
         },
         "base.awsCheckCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\AwsCheckCli"
+        },
+        "base.awsSetupStorageCli": {
+            "class_name": "OWA\\Module\\Base\\Controller\\AwsSetupStorageCli"
         },
         "base.versionInfoCli": {
             "class_name": "OWA\\Module\\Base\\Controller\\VersionInfoCli"
@@ -471,6 +477,7 @@
         "instance-info": "base.instanceInfoCli",
         "server-check": "base.serverCheckCli",
         "aws-check": "base.awsCheckCli",
+        "aws-setup-storage": "base.awsSetupStorageCli",
         "storage-reporting-build": "base.cubeRebuildCli",
         "storage-reporting-load": "base.cubeLoadCli",
         "storage-reporting-optimize": "base.storageReportingOptimizeCli",

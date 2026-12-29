@@ -29,13 +29,55 @@ foreach ( $view->settings_fieldsets as $set ) {
         <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'S3 working area' ) ); ?></div>
         <div class="description">
         <?php if ( $view->bucket === '' ): ?>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'None: no bucket is set.' ) ); ?>
+            <?php $view->out( \OWA\Core\CoreAPI::t( 'None: no bucket is set. Set up creates one.' ) ); ?>
         <?php else: ?>
             <code>s3://<?php $view->out( $view->bucket . '/' . $view->prefix ); ?></code><br>
             <?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'The credentials need %1$s and %2$s on it:' ), '<code>s3:PutObject</code>', '<code>s3:DeleteObject</code>' ); ?>
             <pre data-ui="aws:policy"><?php $view->out( $view->policy ); ?></pre>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'A file is deleted once it has been used. A lifecycle rule on the bucket that expires objects under the prefix after a day removes any left by an interrupted run.' ) ); ?>
         <?php endif; ?>
+        </div>
+    </div>
+
+    <div class="setting" id="aws_s3_folders">
+        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'Folders' ) ); ?></div>
+        <div class="description">
+        <?php if ( ! $view->folders ): ?>
+            <?php $view->out( \OWA\Core\CoreAPI::t( 'No active module keeps files in the working area.' ) ); ?>
+        <?php else: ?>
+            <table class="management" data-ui="aws:folders">
+                <tr><th><?php $view->out( \OWA\Core\CoreAPI::t( 'Folder' ) ); ?></th><th><?php $view->out( \OWA\Core\CoreAPI::t( 'Files' ) ); ?></th><th><?php $view->out( \OWA\Core\CoreAPI::t( 'Deleted after' ) ); ?></th><th><?php $view->out( \OWA\Core\CoreAPI::t( 'Lifecycle rule' ) ); ?></th></tr>
+            <?php foreach ( $view->folders as $f ): ?>
+                <tr>
+                    <td><code><?php $view->out( $f['path'] ); ?></code></td>
+                    <td><?php $view->out( $f['description'] ); ?></td>
+                    <td><?php $view->out( sprintf( \OWA\Core\CoreAPI::tn( '%d day', '%d days', $f['days'] ), $f['days'] ) ); ?></td>
+                    <td><?php $view->out( $f['rule'] ? \OWA\Core\CoreAPI::t( 'Set up' ) : \OWA\Core\CoreAPI::t( 'Not set up' ) ); ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </table>
+        <?php endif; ?>
+        </div>
+    </div>
+
+    <div class="setting" id="aws_s3_setup">
+        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'Set up' ) ); ?></div>
+        <div class="description" data-ui="aws:setup">
+        <?php $u = $view->setup; if ( ! $u ): ?>
+            <?php $view->out( \OWA\Core\CoreAPI::t( 'Not set up yet.' ) ); ?>
+        <?php elseif ( $u['ok'] ): ?>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Set up at %1$s UTC: bucket %2$s%3$s.' ), gmdate( 'j M Y H:i', (int) $u['at'] ),
+                $u['bucket'], $u['created'] ? ' ' . \OWA\Core\CoreAPI::t( '(created)' ) : '' ) ); ?>
+        <?php else: ?>
+            <strong><?php $view->out( \OWA\Core\CoreAPI::t( 'Failed' ) ); ?></strong> <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( '%s UTC:' ), gmdate( 'j M Y H:i', (int) $u['at'] ) ) ); ?>
+            <?php $view->out( (string) $u['error'] ); ?>
+        <?php endif; ?>
+            <form method="post" name="owa_aws_setup">
+                <?php echo $view->createNonceFormField( 'base.awsSetupStorageQueue' );?>
+                <input type="hidden" name="module" value="base">
+                <input type="hidden" name="action" value="base.awsSetupStorageQueue">
+                <button class="owa-button" type="submit" data-ui="aws:set-up"><?php $view->out( \OWA\Core\CoreAPI::t( 'Set up' ) ); ?></button>
+                <?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'Creates the bucket if none is set, and adds the lifecycle rule for each folder; other rules on the bucket are kept. The scheduler runs it within a minute; reload this page to see the result. %s runs it at once, and with --dry-run shows the policy it needs.' ), '<code>cmd=aws-setup-storage</code>' ); ?>
+            </form>
         </div>
     </div>
 

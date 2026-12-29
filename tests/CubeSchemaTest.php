@@ -23,8 +23,8 @@ final class CubeSchemaTest extends CliControllerTestCase
 {
     use CapturesLog;
 
-    const PROPERTY = 7798000000000001;
-    const NO_CUBE  = 7798000000000002;
+    const PROPERTY = 7799500000000001;
+    const NO_CUBE  = 7799500000000002;
     const COLUMN   = 'zz_cube_schema_probe';
 
     protected function setUp(): void

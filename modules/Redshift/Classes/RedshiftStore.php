@@ -407,7 +407,7 @@ class RedshiftStore implements Store {
         }
 
         $lookups = $this->lookupsReady( (array) ( $datasets['lookups'] ?? [] ) );
-        $bucket  = Aws::s3Bucket();
+        $bucket  = Aws::s3Bucket( self::S3_MODULE );
         $loaded  = $bucket !== ''
             ? $this->viaCopy( $output, $datasets, $lookups, $columns, $bucket )
             : $this->viaInsert( $output, $datasets, $lookups, $columns );
