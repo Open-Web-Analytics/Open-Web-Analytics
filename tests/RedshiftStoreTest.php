@@ -48,13 +48,12 @@ final class RedshiftStoreTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['aws_region', 'aws_s3_bucket', 'aws_s3_prefix', 'cube_rebuild_window_days'] as $name) {
+        foreach (['aws_region', 'aws_s3_bucket', 'cube_rebuild_window_days'] as $name) {
             $this->was[$name] = CoreAPI::getSetting('base', $name);
         }
 
         CoreAPI::setSetting('base', 'aws_region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        CoreAPI::setSetting('base', 'aws_s3_prefix', 'owa/');
         CoreAPI::setSetting('base', 'cube_rebuild_window_days', 7);
 
         $this->api = new DataApiScript(fn (string $sql) => $this->answer($sql));

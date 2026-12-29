@@ -36,7 +36,7 @@ final class RedshiftCheckTest extends TestCase
             $this->was["redshift.$name"] = CoreAPI::getSetting('redshift', $name);
         }
 
-        foreach (['aws_region', 'aws_s3_bucket', 'aws_s3_prefix'] as $name) {
+        foreach (['aws_region', 'aws_s3_bucket'] as $name) {
             $this->was["base.$name"] = CoreAPI::getSetting('base', $name);
         }
 
@@ -49,7 +49,6 @@ final class RedshiftCheckTest extends TestCase
         CoreAPI::setSetting('redshift', 'region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_s3_bucket', '');
-        CoreAPI::setSetting('base', 'aws_s3_prefix', 'owa/');
 
         $this->api = new DataApiScript(fn (string $sql) => $this->answer($sql));
         $this->s3  = new S3Memory();

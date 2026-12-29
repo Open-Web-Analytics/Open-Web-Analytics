@@ -19,7 +19,7 @@ use OWA\Module\Base\Classes\AwsStorageCheck;
  */
 final class AwsStorageCheckTest extends TestCase
 {
-    private const SETTINGS = ['aws_region', 'aws_s3_bucket', 'aws_s3_prefix'];
+    private const SETTINGS = ['aws_region', 'aws_s3_bucket'];
 
     /** @var array<string, mixed> */
     private array $was = [];
@@ -35,7 +35,6 @@ final class AwsStorageCheckTest extends TestCase
 
         CoreAPI::setSetting('base', 'aws_region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        CoreAPI::setSetting('base', 'aws_s3_prefix', 'analytics/owa');
     }
 
     protected function tearDown(): void
@@ -47,33 +46,25 @@ final class AwsStorageCheckTest extends TestCase
         AwsStorageCheck::$handler = null;
     }
 
-    /**
-     * @covers-setting base.aws_s3_prefix
-     */
-    public function testThePrefixHasNoLeadingSlashAndOneTrailingOne(): void
+    public function testOwasFolderIsFixedAndNotASetting(): void
     {
-        foreach (['analytics/owa' => 'analytics/owa/', '/analytics/owa/' => 'analytics/owa/', 'owa/' => 'owa/', '' => ''] as $set => $prefix) {
-            CoreAPI::setSetting('base', 'aws_s3_prefix', $set);
-
-            $this->assertSame($prefix, Aws::s3Prefix(), "set as '$set'");
-        }
+        $this->assertSame('owa/', Aws::S3_FOLDER);
+        $this->assertFalse(CoreAPI::configSingleton()->isRegistered('base', 'aws_s3_prefix'));
+        $this->assertFalse(defined('OWA_AWS_S3_PREFIX'));
     }
 
-    public function testAModulesFilesAreInItsFolderUnderThePrefix(): void
+    public function testAModulesFilesAreInItsFolderInOwasFolder(): void
     {
-        $this->assertSame('analytics/owa/redshift/7/20261225.csv.gz', Aws::s3Key('redshift', '7/20261225.csv.gz'));
-
-        CoreAPI::setSetting('base', 'aws_s3_prefix', '');
-
-        $this->assertSame('redshift/7/20261225.csv.gz', Aws::s3Key('redshift', '/7/20261225.csv.gz'), 'at the top of the bucket');
+        $this->assertSame('owa/redshift/7/20261225.csv.gz', Aws::s3Key('redshift', '7/20261225.csv.gz'));
+        $this->assertSame('owa/redshift/7/20261225.csv.gz', Aws::s3Key('/redshift/', '/7/20261225.csv.gz'));
     }
 
-    public function testThePolicyCoversEverythingUnderThePrefix(): void
+    public function testThePolicyCoversEverythingInOwasFolder(): void
     {
         $policy = json_decode(Aws::s3Policy(AwsStorageCheck::ACTIONS), true);
 
         $this->assertSame(['s3:PutObject', 's3:DeleteObject'], $policy['Statement'][0]['Action']);
-        $this->assertSame('arn:aws:s3:::owa-example-bucket/analytics/owa/*', $policy['Statement'][0]['Resource']);
+        $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/*', $policy['Statement'][0]['Resource']);
     }
 
     /**
@@ -103,14 +94,14 @@ final class AwsStorageCheckTest extends TestCase
         $this->assertSame(['PutObject', 'DeleteObject'], array_column($this->sent, 0));
         $this->assertSame(['owa-example-bucket', 'owa-example-bucket'], array_column($this->sent, 1));
         $this->assertSame($this->sent[0][2], $this->sent[1][2], 'the file written is the one deleted');
-        $this->assertMatchesRegularExpression('#^analytics/owa/base/access-check/[0-9a-f]{16}\.txt$#', $this->sent[0][2]);
+        $this->assertMatchesRegularExpression('#^owa/base/access-check/[0-9a-f]{16}\.txt$#', $this->sent[0][2]);
     }
 
     public function testARefusalNamesTheActionTheCredentialsNeed(): void
     {
         $this->script([fn (CommandInterface $c) => self::refused($c, 'AccessDenied', 403)]);
 
-        $this->assertStringContainsString('need s3:PutObject on arn:aws:s3:::owa-example-bucket/analytics/owa/base/access-check/',
+        $this->assertStringContainsString('need s3:PutObject on arn:aws:s3:::owa-example-bucket/owa/base/access-check/',
             (string) AwsStorageCheck::check()['error']);
 
         $this->sent = [];
@@ -162,7 +153,7 @@ final class AwsStorageCheckTest extends TestCase
 
             $this->assertFalse($saved['ok']);
             $this->assertSame('There is no bucket owa-example-bucket.', $saved['error']);
-            $this->assertSame('analytics/owa/', $saved['prefix']);
+            $this->assertSame('owa/', $saved['folder']);
         } finally {
             CoreAPI::persistSetting('base', 'aws_s3_check', $was);
             CoreAPI::configSingleton()->save();

@@ -2,9 +2,9 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * The install's AWS page: the default region and the S3 working area every
- * module that uses AWS shares, where the credentials come from, and the last
- * Check access.
+ * The install's AWS page: the credentials OWA uses and whose they are, the
+ * default region, the active modules that use AWS, and the S3 working area
+ * (the bucket, the folders modules have set up, and Check access).
  */
 class OptionsAws extends \OWA\Core\AdminController {
 
@@ -21,14 +21,14 @@ class OptionsAws extends \OWA\Core\AdminController {
         $this->setSubview( 'base.optionsAws', [
             'template' => 'options_aws.php',
             'vars'     => [
-                'settings_fieldsets' => \OWA\Module\Base\Classes\SettingsForm::pageFieldSets( 'base.optionsAws' ),
-                'credential_source'  => \OWA\Core\Aws::credentialSource(),
+                'credentials'        => \OWA\Core\Aws::credentialsInUse(),
+                'region'             => \OWA\Core\Aws::defaultRegionSource(),
+                'modules'            => \OWA\Core\Aws::modules(),
                 'bucket'             => \OWA\Core\Aws::s3Bucket(),
-                'prefix'             => \OWA\Core\Aws::s3Prefix(),
+                'folder'             => \OWA\Core\Aws::S3_FOLDER,
                 'policy'             => \OWA\Core\Aws::s3Policy( \OWA\Module\Base\Classes\AwsStorageCheck::ACTIONS ),
                 'check'              => \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_check' ) ?: null,
                 'folders'            => self::folders(),
-                'setup'              => \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_setup' ) ?: null,
                 'posted',
             ] ] );
 
@@ -36,28 +36,25 @@ class OptionsAws extends \OWA\Core\AdminController {
     }
 
     /**
-     * Each module's folder: where it is, how long its files are kept, and
-     * whether the last setup wrote its rule.
+     * The folders their module has set up (AwsWorkingArea::setUpFolders()):
+     * where each is, how long its files are kept, and when it was set up. A
+     * folder a module declares but has not set up is not listed.
      *
-     * @return list<array{module: string, path: string, days: int, description: string, rule: bool}>
+     * @return list<array{module: string, path: string, days: int, description: string, at: int}>
      */
     public static function folders() {
 
-        $setup = \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_setup' );
-        $rules = is_array( $setup ) && ! empty( $setup['ok'] ) ? (array) ( $setup['rules'] ?? [] ) : [];
-        $out   = [];
+        $declared = \OWA\Core\Aws::s3Folders();
+        $out      = [];
 
-        foreach ( \OWA\Core\Aws::s3Folders() as $module => $folder ) {
-
-            $bucket = \OWA\Core\Aws::s3Bucket( (string) $module );
+        foreach ( \OWA\Core\AwsWorkingArea::setUpFolders() as $module => $setup ) {
 
             $out[] = [
                 'module'      => (string) $module,
-                'path'        => ( $bucket !== '' ? 's3://' . $bucket . '/' : '' ) . \OWA\Core\Aws::s3Key( (string) $module, '' ),
-                'days'        => (int) $folder['expire_days'],
-                'description' => (string) $folder['description'],
-                'rule'        => in_array( \OWA\Core\AwsWorkingArea::ruleId( (string) $module ), $rules, true )
-                    && $bucket === (string) ( $setup['bucket'] ?? '' ),
+                'path'        => 's3://' . $setup['bucket'] . '/' . \OWA\Core\Aws::s3Key( (string) $module, '' ),
+                'days'        => (int) $declared[ $module ]['expire_days'],
+                'description' => (string) $declared[ $module ]['description'],
+                'at'          => (int) $setup['at'],
             ];
         }
 

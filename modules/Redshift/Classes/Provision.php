@@ -290,7 +290,7 @@ final class Provision {
             sprintf( '  Database %s, case-insensitive.', $answers['database'] ),
             $this->bucketName( $answers ) === ''
                 ? '  No S3 working area: days are loaded by INSERT.'
-                : sprintf( '  S3 working area %s, created if it does not exist, set on the AWS page, with a lifecycle rule for each module\'s folder (other rules kept): days are loaded by COPY.',
+                : sprintf( '  S3 working area %s, created if it does not exist, set on the AWS page, with a lifecycle rule that deletes files left in owa/redshift/ after a day (other rules kept): days are loaded by COPY.',
                     $this->bucketName( $answers ) ),
             sprintf( 'Then the Redshift page\'s Workgroup, Database and Region are set, and its login secrets cleared: reports and builds log in as OWA\'s AWS identity.' ),
             sprintf( 'Cost: compute is billed per RPU-second while statements run, with a 60-second minimum: %d RPU-hours for each hour of statements at %d RPUs. An idle workgroup costs only its storage. Prices: https://aws.amazon.com/redshift/pricing/', (int) $answers['capacity'], (int) $answers['capacity'] ),
@@ -315,7 +315,7 @@ final class Provision {
 
             $say( sprintf( 'Setting up the S3 working area in %s ...', $bucket ) );
 
-            $area = AwsWorkingArea::setUp( $this->region, $bucket );
+            $area = AwsWorkingArea::setUp( RedshiftStore::S3_MODULE, $this->region, $bucket );
 
             if ( ! $area['ok'] ) {
 

@@ -39,7 +39,6 @@ return [
     'instance-info'               => 'base.instanceInfoCli',
     'server-check'                => 'base.serverCheckCli',
     'aws-check'                   => 'base.awsCheckCli',
-    'aws-setup-storage'           => 'base.awsSetupStorageCli',
     'storage-reporting-build'     => 'base.cubeRebuildCli',
     'storage-reporting-load'      => 'base.cubeLoadCli',
     'storage-reporting-optimize'  => 'base.storageReportingOptimizeCli',

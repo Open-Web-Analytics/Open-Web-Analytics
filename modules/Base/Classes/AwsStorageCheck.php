@@ -5,8 +5,8 @@ namespace OWA\Module\Base\Classes;
 use OWA\Core\Aws;
 
 /**
- * Whether OWA can use its S3 working area: writes a small file under the
- * prefix and deletes it, with the credentials of the process that runs it.
+ * Whether OWA can use its S3 working area: writes a small file in OWA's
+ * folder and deletes it, with the credentials of the process that runs it.
  *
  * The AWS page's Check access queues cmd=aws-check, so the scheduler runs
  * this as the install owner, the identity that writes the working files.
@@ -14,7 +14,7 @@ use OWA\Core\Aws;
  */
 final class AwsStorageCheck {
 
-    /** What the credentials need on the prefix. */
+    /** What the credentials need in OWA's folder. */
     const ACTIONS = [ 's3:PutObject', 's3:DeleteObject' ];
 
     /** @var callable|null a test's handler for the SDK client */
@@ -23,7 +23,7 @@ final class AwsStorageCheck {
     /**
      * Run the check, save its outcome, and return it.
      *
-     * @return array{ok: bool, error: string|null, bucket: string, prefix: string, region: string, at: int}
+     * @return array{ok: bool, error: string|null, bucket: string, folder: string, region: string, at: int}
      */
     public static function run() {
 
@@ -45,13 +45,13 @@ final class AwsStorageCheck {
     /**
      * The check, without saving it.
      *
-     * @return array{ok: bool, error: string|null, bucket: string, prefix: string, region: string, at: int}
+     * @return array{ok: bool, error: string|null, bucket: string, folder: string, region: string, at: int}
      */
     public static function check() {
 
         $bucket = Aws::s3Bucket();
         $region = (string) Aws::defaultRegion();
-        $result = [ 'ok' => false, 'error' => null, 'bucket' => $bucket, 'prefix' => Aws::s3Prefix(),
+        $result = [ 'ok' => false, 'error' => null, 'bucket' => $bucket, 'folder' => Aws::S3_FOLDER,
             'region' => $region, 'at' => time() ];
 
         if ( $bucket === '' ) {

@@ -102,6 +102,10 @@ class Strings {
         'Requirements::PHP_EXTENSIONS',
         'StoredLabels::NEW_VS_RETURNING',
         'StoredLabels::CHANNELS',
+        'Aws::CREDENTIAL_TYPES',
+        'Aws::CREDENTIAL_SOURCES',
+        'Aws::CREDENTIAL_PROBLEMS',
+        'Aws::REGION_SOURCES',
     ];
 
     /** gettext's context separator. */

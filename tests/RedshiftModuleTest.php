@@ -65,7 +65,7 @@ final class RedshiftModuleTest extends TestCase
 
         $this->assertSame('redshift', Module::NAME);
         $this->assertNotContains('redshift', CoreAPI::getActiveModules(), 'shipped inactive');
-        $this->assertSame(['redshift-check' => 'redshift.checkCli', 'redshift-provision' => 'redshift.provisionCli'],
+        $this->assertSame(['redshift-check' => 'redshift.checkCli', 'redshift-provision' => 'redshift.provisionCli', 'redshift-setup-storage' => 'redshift.setupStorageCli'],
             (array) (new ReflectionProperty(Module::class, 'cli_commands'))->getValue($module));
         $this->assertTrue(\OWA\Module\Redshift\Controller\RedshiftCheckCli::QUEUEABLE, 'Check access queues it');
 
@@ -244,7 +244,7 @@ final class RedshiftModuleTest extends TestCase
         $this->assertSame('copy', Redshift::loadMethod());
 
         $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
-        $this->assertSame('arn:aws:s3:::owa-example-bucket/' . \OWA\Core\Aws::s3Prefix() . 'redshift/*', $by['OwaCopyReadsBuildFiles']['Resource']);
+        $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $by['OwaCopyReadsBuildFiles']['Resource']);
         $this->assertSame('s3:GetObject', $by['OwaCopyReadsBuildFiles']['Action']);
     }
 

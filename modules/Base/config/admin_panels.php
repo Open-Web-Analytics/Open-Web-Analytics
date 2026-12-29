@@ -141,7 +141,7 @@ return [
             'id'       => 'base.aws',
             'group'    => 'aws',
             'legend'   => \OWA\Core\CoreAPI::t( 'AWS' ),
-            'settings' => [ 'aws_region', 'aws_s3_bucket', 'aws_s3_prefix' ],
+            'settings' => [ 'aws_region', 'aws_s3_bucket' ],
         ],
 
         // The group is the wiki's Automatic Updates settings table (settings-auto_update).
