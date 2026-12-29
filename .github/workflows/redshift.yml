@@ -1,9 +1,11 @@
 name: Redshift (live)
 
 # OWA's Redshift store against a real Redshift Serverless workgroup:
-# tests/RedshiftLiveTest.php. Never on a pull request -- each run costs a
-# few cents of Redshift compute. By hand, and on a push to master that
-# changes code the live test runs (the paths below).
+# tests/RedshiftLiveTest.php, and tests/RedshiftReportsLiveTest.php, which
+# asks every shipped report of Redshift and of MySQL and compares the
+# answers. Never on a pull request -- each run costs some cents of Redshift
+# compute. By hand, and on a push to master that changes code the live
+# tests run (the paths below).
 #
 # Each run creates its own workgroup and bucket from
 # ci/redshift/stack.yml, and deletes them when it ends, failed or not. The
@@ -29,6 +31,7 @@ on:
       - 'ci/redshift/**'
       - '.github/workflows/redshift.yml'
       - 'tests/RedshiftLiveTest.php'
+      - 'tests/RedshiftReportsLiveTest.php'
       - 'composer.lock'
 
 permissions:
@@ -103,7 +106,9 @@ jobs:
       - name: Run the live test
         env:
           OWA_TEST_REDSHIFT_REQUIRED: '1'
-        run: vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/RedshiftLiveTest.php
+        run: |
+          vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/RedshiftLiveTest.php
+          vendor/bin/phpunit --no-progress --display-skipped --fail-on-skipped tests/RedshiftReportsLiveTest.php
 
       - name: Delete the workgroup
         if: always()
