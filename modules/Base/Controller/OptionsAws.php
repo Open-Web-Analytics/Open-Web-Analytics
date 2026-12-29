@@ -27,9 +27,40 @@ class OptionsAws extends \OWA\Core\AdminController {
                 'prefix'             => \OWA\Core\Aws::s3Prefix(),
                 'policy'             => \OWA\Core\Aws::s3Policy( \OWA\Module\Base\Classes\AwsStorageCheck::ACTIONS ),
                 'check'              => \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_check' ) ?: null,
+                'folders'            => self::folders(),
+                'setup'              => \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_setup' ) ?: null,
                 'posted',
             ] ] );
 
         return $this->data;
+    }
+
+    /**
+     * Each module's folder: where it is, how long its files are kept, and
+     * whether the last setup wrote its rule.
+     *
+     * @return list<array{module: string, path: string, days: int, description: string, rule: bool}>
+     */
+    public static function folders() {
+
+        $setup = \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_setup' );
+        $rules = is_array( $setup ) && ! empty( $setup['ok'] ) ? (array) ( $setup['rules'] ?? [] ) : [];
+        $out   = [];
+
+        foreach ( \OWA\Core\Aws::s3Folders() as $module => $folder ) {
+
+            $bucket = \OWA\Core\Aws::s3Bucket( (string) $module );
+
+            $out[] = [
+                'module'      => (string) $module,
+                'path'        => ( $bucket !== '' ? 's3://' . $bucket . '/' : '' ) . \OWA\Core\Aws::s3Key( (string) $module, '' ),
+                'days'        => (int) $folder['expire_days'],
+                'description' => (string) $folder['description'],
+                'rule'        => in_array( \OWA\Core\AwsWorkingArea::ruleId( (string) $module ), $rules, true )
+                    && $bucket === (string) ( $setup['bucket'] ?? '' ),
+            ];
+        }
+
+        return $out;
     }
 }

@@ -39,6 +39,7 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
             'subnets'        => self::step( 'subnets' ),
             'security-group' => self::step( 'security-group' ),
             'limit'          => self::step( 'limit' ),
+            'bucket'         => self::step( 'bucket' ),
         ];
 
         $args['--dry-run'] = [
@@ -60,7 +61,8 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
      */
     private static function step( $step ) {
 
-        $default = Provision::defaults()[ $step ];
+        // The bucket's default depends on the AWS page; the usage says how.
+        $default = $step === 'bucket' ? 'keep when the AWS page names a bucket, else create' : Provision::defaults()[ $step ];
 
         return [
             'type'        => 'string',
@@ -159,7 +161,7 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
         if ( $dry ) {
 
             $this->write( [ '', 'Nothing was created (--dry-run). While it runs, the AWS credentials need this policy, which grants nothing in IAM:',
-                Provision::setupPolicy( $answers['region'], $answers['namespace'] ) ] );
+                Provision::setupPolicy( $answers['region'], $answers['namespace'], '', $provision->bucketName( $answers ) ) ] );
 
             return;
         }
@@ -185,10 +187,11 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
                 $lines[] = 'This account has no service-linked role for Redshift yet. Someone allowed to create IAM roles runs, once:';
                 $lines[] = '  ' . Provision::SERVICE_LINKED_ROLE;
 
-            } elseif ( stripos( $result['error'], 'AccessDenied' ) !== false || stripos( $result['error'], 'not authorized' ) !== false ) {
+            } elseif ( stripos( $result['error'], 'AccessDenied' ) !== false || stripos( $result['error'], 'not authorized' ) !== false
+                       || stripos( $result['error'], 'S3 refused it' ) !== false ) {
 
                 $lines[] = 'While it runs, the AWS credentials need this policy, which grants nothing in IAM:';
-                $lines[] = Provision::setupPolicy( $answers['region'], $answers['namespace'] );
+                $lines[] = Provision::setupPolicy( $answers['region'], $answers['namespace'], '', $provision->bucketName( $answers ) );
             }
 
             $cleanup = Provision::cleanup( $answers, $result['created'] );
@@ -220,6 +223,12 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
             'Reports and builds need this policy on OWA\'s AWS identity. The policy this run needed can be removed:',
             Redshift::dataApiPolicy( $result['workgroup_arn'] ),
         ], 'notice' );
+
+        if ( \OWA\Core\Aws::s3Bucket( \OWA\Module\Redshift\Classes\RedshiftStore::S3_MODULE ) !== '' ) {
+
+            $this->write( [ '', 'And this one, to write and delete the files COPY loads:',
+                \OWA\Core\Aws::s3Policy( \OWA\Module\Base\Classes\AwsStorageCheck::ACTIONS ) ], 'notice' );
+        }
     }
 
     /**

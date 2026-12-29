@@ -153,7 +153,7 @@ class RedshiftCheck {
      */
     private static function copyInto( DataApiDb $load, $table ) {
 
-        $bucket = Aws::s3Bucket();
+        $bucket = Aws::s3Bucket( RedshiftStore::S3_MODULE );
         $key    = Aws::s3Key( RedshiftStore::S3_MODULE, sprintf( 'check/%s.json.gz', $table ) );
         $region = (string) Aws::defaultRegion();
         $args   = Aws::clientArgs( [ 'region' => $region, 'version' => '2006-03-01' ] );

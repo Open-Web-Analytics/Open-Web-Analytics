@@ -220,6 +220,8 @@ return [
         ],
         // The last Check access outcome (Classes\AwsStorage::check()), for the AWS page.
         'aws_s3_check' => [ 'default' => [], 'storable' => true, 'internal' => true ],
+        // The last setup of the S3 working area (Core\AwsWorkingArea::setUp()). No screen edits it.
+        'aws_s3_setup' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         /*
          * edit_reports is authoring a custom report, and edit_own_email is
          * changing the address on your own account, which moves where its

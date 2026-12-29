@@ -306,6 +306,11 @@ abstract class Module {
         $this->registerUpdateFollowUps();
 
         /**
+         * Register its folder in the S3 working area, if it keeps files there
+         */
+        $this->registerS3Folder();
+
+        /**
          * Register API Methods
          */
         $this->registerApiMethods();
@@ -2638,6 +2643,41 @@ abstract class Module {
                     'order' => $order,
                     'priviledge' => $priviledge,
                     'icon_class' => $icon_class];
+    }
+
+    /**
+     * The module's folder in the S3 working area, from `config/s3_folder.php`
+     * when it has one: how many days its files are kept, and what they are.
+     *
+     *   return [ 'expire_days' => 1, 'description' => 'Each day's rows, written for COPY.' ];
+     *
+     * The folder is <prefix><module>/ in the module's bucket (Aws::s3Bucket()).
+     * The module only declares it: AwsWorkingArea creates the bucket and
+     * writes the lifecycle rule that deletes the files.
+     *
+     * @return void
+     */
+    protected function registerS3Folder() {
+
+        if ( ! is_file( $this->path . 'config' . DIRECTORY_SEPARATOR . 's3_folder.php' ) ) {
+
+            return;
+        }
+
+        $folder = $this->registrationConfig( 's3_folder' );
+        $days   = $folder['expire_days'] ?? null;
+
+        if ( ! is_int( $days ) || $days < 1 ) {
+
+            \OWA\Core\CoreAPI::warning( sprintf( '%s: config/s3_folder.php needs expire_days, a whole number of days of at least 1; no folder is registered.', $this->name ) );
+
+            return;
+        }
+
+        $this->setServiceMapValue( 's3_folders', $this->name, [
+            'expire_days' => $days,
+            'description' => (string) ( $folder['description'] ?? '' ),
+        ] );
     }
 
     /**

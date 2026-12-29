@@ -33,6 +33,7 @@ return [
     'aws_s3_bucket' => '',
     'aws_s3_check' => [],
     'aws_s3_prefix' => 'owa/',
+    'aws_s3_setup' => [],
     'backup_dir' => '',
     'base_url' => '',
     'cache_settings_before_086' => [],

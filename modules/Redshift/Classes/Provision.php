@@ -3,6 +3,7 @@
 namespace OWA\Module\Redshift\Classes;
 
 use OWA\Core\Aws;
+use OWA\Core\AwsWorkingArea;
 use OWA\Core\CoreAPI;
 
 /**
@@ -27,7 +28,7 @@ use OWA\Core\CoreAPI;
 final class Provision {
 
     /** The steps, in the order they are asked. */
-    const STEPS = [ 'region', 'namespace', 'workgroup', 'database', 'capacity', 'max-capacity', 'subnets', 'security-group', 'limit' ];
+    const STEPS = [ 'region', 'namespace', 'workgroup', 'database', 'capacity', 'max-capacity', 'subnets', 'security-group', 'limit', 'bucket' ];
 
     /** The namespace's first database and admin user. */
     const FIRST_DATABASE = 'dev';
@@ -54,6 +55,9 @@ final class Provision {
     /** @var array{vpc?: string, subnets?: list<array{id: string, zone: string}>, group?: string, group_name?: string} what the checks found */
     private $found = [];
 
+    /** @var string|null the name bucket=create gives the new bucket, the same for the plan and the run */
+    private $new_bucket = null;
+
     /**
      * @param string $region
      */
@@ -79,6 +83,7 @@ final class Provision {
             'subnets'        => 'default',
             'security-group' => 'default',
             'limit'          => 'none',
+            'bucket'         => Aws::s3Bucket( RedshiftStore::S3_MODULE ) !== '' ? 'keep' : 'create',
         ];
     }
 
@@ -100,6 +105,7 @@ final class Provision {
             'subnets'        => CoreAPI::t( 'Subnets: three in different availability zones of one VPC, comma-separated, or default for the default VPC\'s' ),
             'security-group' => CoreAPI::t( 'Security group, or default for the VPC\'s default' ),
             'limit'          => CoreAPI::t( 'RPU-hours a day before the workgroup stops running statements, or none' ),
+            'bucket'         => CoreAPI::t( 'S3 working area for loading by COPY: create a bucket, keep the AWS page\'s, a bucket name, or none to load by INSERT' ),
         ];
 
         return $questions[ $step ] ?? $step;
@@ -176,6 +182,19 @@ final class Provision {
             case 'limit':
                 return $value === 'none' || ( ctype_digit( $value ) && (int) $value >= 1 && (int) $value <= 100000 ) ? ''
                     : CoreAPI::t( 'A limit is none or a whole number of RPU-hours a day.' );
+
+            case 'bucket':
+                if ( $value === 'create' || $value === 'none' ) {
+
+                    return '';
+                }
+
+                if ( $value === 'keep' ) {
+
+                    return Aws::s3Bucket( RedshiftStore::S3_MODULE ) !== '' ? '' : CoreAPI::t( 'The AWS page names no bucket to keep: create one, give a name, or none.' );
+                }
+
+                return AwsWorkingArea::nameProblem( $value );
         }
 
         return 'Unknown step.';
@@ -226,6 +245,29 @@ final class Provision {
     }
 
     /**
+     * The bucket the run uses, or '' for none (bucket=none).
+     *
+     * @param array<string, string> $answers
+     * @return string
+     */
+    public function bucketName( array $answers ) {
+
+        switch ( $answers['bucket'] ?? 'none' ) {
+
+            case 'none':
+                return '';
+
+            case 'keep':
+                return Aws::s3Bucket( RedshiftStore::S3_MODULE );
+
+            case 'create':
+                return $this->new_bucket ??= AwsWorkingArea::newBucketName();
+        }
+
+        return (string) $answers['bucket'];
+    }
+
+    /**
      * What will be created, line by line.
      *
      * @param array<string, string> $answers every step
@@ -246,6 +288,10 @@ final class Provision {
                 ? '  No usage limit.'
                 : sprintf( '  A usage limit of %d RPU-hours a day, after which the workgroup runs no statement until the next day.', (int) $answers['limit'] ),
             sprintf( '  Database %s, case-insensitive.', $answers['database'] ),
+            $this->bucketName( $answers ) === ''
+                ? '  No S3 working area: days are loaded by INSERT.'
+                : sprintf( '  S3 working area %s, created if it does not exist, set on the AWS page, with a lifecycle rule for each module\'s folder (other rules kept): days are loaded by COPY.',
+                    $this->bucketName( $answers ) ),
             sprintf( 'Then the Redshift page\'s Workgroup, Database and Region are set, and its login secrets cleared: reports and builds log in as OWA\'s AWS identity.' ),
             sprintf( 'Cost: compute is billed per RPU-second while statements run, with a 60-second minimum: %d RPU-hours for each hour of statements at %d RPUs. An idle workgroup costs only its storage. Prices: https://aws.amazon.com/redshift/pricing/', (int) $answers['capacity'], (int) $answers['capacity'] ),
         ];
@@ -262,6 +308,27 @@ final class Provision {
 
         $out = [ 'ok' => false, 'error' => '', 'created' => [], 'workgroup_arn' => '' ];
         $max     = $answers['max-capacity'] === 'same' ? (int) $answers['capacity'] : (int) $answers['max-capacity'];
+        $bucket  = $this->bucketName( $answers );
+
+        // First: it is quick, and a refusal here leaves nothing in Redshift to delete.
+        if ( $bucket !== '' ) {
+
+            $say( sprintf( 'Setting up the S3 working area in %s ...', $bucket ) );
+
+            $area = AwsWorkingArea::setUp( $this->region, $bucket );
+
+            if ( ! $area['ok'] ) {
+
+                $out['error'] = 'The S3 working area: ' . $area['error'];
+
+                return $out;
+            }
+
+            if ( $area['created'] ) {
+
+                $out['created'][] = 'bucket';
+            }
+        }
 
         try {
 
@@ -381,6 +448,11 @@ final class Provision {
             $out[] = sprintf( 'aws redshift-serverless delete-namespace --region %s --namespace-name %s', $answers['region'], $answers['namespace'] );
         }
 
+        if ( in_array( 'bucket', $created, true ) && Aws::s3Bucket() !== '' ) {
+
+            $out[] = sprintf( 'aws s3 rb s3://%s', Aws::s3Bucket() );
+        }
+
         return $out;
     }
 
@@ -406,13 +478,14 @@ final class Provision {
      * @param string $region
      * @param string $namespace
      * @param string $account '' for a placeholder
+     * @param string $bucket  the S3 working area the run sets up; '' for none
      * @return string JSON
      */
-    public static function setupPolicy( $region, $namespace, $account = '' ) {
+    public static function setupPolicy( $region, $namespace, $account = '', $bucket = '' ) {
 
         $account = $account !== '' ? $account : '<account-id>';
 
-        return (string) json_encode( [ 'Version' => '2012-10-17', 'Statement' => [
+        return (string) json_encode( [ 'Version' => '2012-10-17', 'Statement' => array_merge( [
             [ 'Sid' => 'OwaCreateRedshift', 'Effect' => 'Allow', 'Resource' => '*', 'Action' => [
                 'redshift-serverless:CreateNamespace', 'redshift-serverless:GetNamespace',
                 'redshift-serverless:CreateWorkgroup', 'redshift-serverless:GetWorkgroup',
@@ -433,7 +506,7 @@ final class Provision {
             [ 'Sid' => 'OwaReadOwnStatements', 'Effect' => 'Allow',
               'Action' => [ 'redshift-data:DescribeStatement', 'redshift-data:GetStatementResult' ], 'Resource' => '*',
               'Condition' => [ 'StringEquals' => [ 'redshift-data:statement-owner-iam-userid' => '${aws:userid}' ] ] ],
-        ] ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+        ], $bucket !== '' ? AwsWorkingArea::setupStatements( $bucket ) : [] ) ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
     }
 
     /**

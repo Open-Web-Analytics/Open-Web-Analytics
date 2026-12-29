@@ -28,6 +28,8 @@ final class AwsOptionsPageTest extends TestCase {
             'prefix'              => 'owa/',
             'policy'              => '{"Resource": "arn:aws:s3:::owa-example-bucket/owa/*"}',
             'check'               => null,
+            'folders'             => [],
+            'setup'               => null,
             'settings_page_title' => 'AWS',
         ], $overrides );
 
@@ -82,5 +84,64 @@ final class AwsOptionsPageTest extends TestCase {
 
         $this->assertStringContainsString( 'the credentials need s3:PutObject', $failed );
         $this->assertStringNotContainsString( '<b>', $failed, 'an AWS error is escaped' );
+    }
+
+    public function testItListsEachModulesFolderAndWhetherItsRuleIsSetUp(): void {
+
+        $html = $this->render( [ 'folders' => [
+            [ 'module' => 'redshift', 'path' => 's3://owa-example-bucket/owa/redshift/', 'days' => 1,
+              'description' => 'Each day\'s rows, written for COPY.', 'rule' => true ],
+            [ 'module' => 'probe', 'path' => 's3://owa-example-bucket/owa/probe/', 'days' => 30,
+              'description' => 'Probe files.', 'rule' => false ],
+        ] ] );
+
+        $this->assertStringContainsString( 's3://owa-example-bucket/owa/redshift/', $html );
+        $this->assertStringContainsString( '1 day', $html );
+        $this->assertStringContainsString( '30 days', $html );
+        $this->assertStringContainsString( 'Not set up', $html );
+        $this->assertStringContainsString( 'No active module keeps files', $this->render( [ 'folders' => [] ] ) );
+    }
+
+    public function testSetUpIsQueuedFromThePageAndItsOutcomeShown(): void {
+
+        $html = $this->render( [ 'bucket' => '' ] );
+
+        $this->assertStringContainsString( 'Set up creates one.', $html );
+        $this->assertStringContainsString( 'value="base.awsSetupStorageQueue"', $html, 'offered with no bucket too' );
+        $this->assertStringContainsString( 'Not set up yet.', $html );
+
+        $this->assertStringContainsString( 'bucket owa-0123456789abcdef (created)', $this->render( [ 'setup' => [
+            'ok' => true, 'at' => 1700000000, 'bucket' => 'owa-0123456789abcdef', 'created' => true, 'rules' => [], 'error' => '' ] ] ) );
+
+        $failed = $this->render( [ 'setup' => [ 'ok' => false, 'at' => 1700000000, 'bucket' => 'x', 'created' => false,
+            'rules' => [], 'error' => 'S3 refused it <i>' ] ] );
+
+        $this->assertStringContainsString( 'S3 refused it', $failed );
+        $this->assertStringNotContainsString( '<i>', $failed, 'an AWS error is escaped' );
+    }
+
+    public function testAFolderIsSetUpOnlyWhenTheLastSetupWroteItsRuleInItsBucket(): void {
+
+        $was = [ \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_setup' ), \OWA\Core\CoreAPI::getSetting( 'base', 'aws_s3_bucket' ) ];
+
+        try {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'aws_s3_bucket', 'owa-example-bucket' );
+            \OWA\Core\CoreAPI::setSetting( 'base', 'aws_s3_setup', [ 'ok' => true, 'bucket' => 'owa-example-bucket',
+                'rules' => [ \OWA\Core\AwsWorkingArea::ruleId( 'base' ) ] ] );
+
+            $base = array_values( array_filter( \OWA\Module\Base\Controller\OptionsAws::folders(), fn ( $f ) => $f['module'] === 'base' ) )[0];
+
+            $this->assertTrue( $base['rule'] );
+            $this->assertSame( 's3://owa-example-bucket/owa/base/', $base['path'] );
+
+            \OWA\Core\CoreAPI::setSetting( 'base', 'aws_s3_bucket', 'owa-another-bucket' );
+
+            $base = array_values( array_filter( \OWA\Module\Base\Controller\OptionsAws::folders(), fn ( $f ) => $f['module'] === 'base' ) )[0];
+
+            $this->assertFalse( $base['rule'], 'the bucket changed since' );
+        } finally {
+            \OWA\Core\CoreAPI::setSetting( 'base', 'aws_s3_setup', $was[0] );
+            \OWA\Core\CoreAPI::setSetting( 'base', 'aws_s3_bucket', $was[1] );
+        }
     }
 }

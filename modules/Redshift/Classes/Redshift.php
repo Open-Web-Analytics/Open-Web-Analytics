@@ -216,7 +216,7 @@ class Redshift {
     /** @return string 'copy' or 'insert': how a span is loaded now */
     public static function loadMethod() {
 
-        return Aws::s3Bucket() !== '' ? 'copy' : 'insert';
+        return Aws::s3Bucket( RedshiftStore::S3_MODULE ) !== '' ? 'copy' : 'insert';
     }
 
     /**
@@ -273,7 +273,7 @@ class Redshift {
                 'Resource' => $where ];
         }
 
-        $bucket = Aws::s3Bucket();
+        $bucket = Aws::s3Bucket( RedshiftStore::S3_MODULE );
 
         if ( $bucket !== '' ) {
 

@@ -6,7 +6,11 @@ require_once __DIR__ . '/bootstrap_owa.php';
 require_once __DIR__ . '/fixtures/DataApiScript.php';
 
 use Aws\CommandInterface;
+use Aws\MockHandler;
 use Aws\Result;
+use GuzzleHttp\Psr7\Response;
+use OWA\Core\Aws;
+use OWA\Core\AwsWorkingArea;
 use GuzzleHttp\Promise\Create;
 use OWA\Core\CoreAPI;
 use OWA\Module\Redshift\Classes\Provision;
@@ -40,7 +44,7 @@ final class RedshiftProvisionTest extends TestCase
             $this->was["redshift.$name"] = CoreAPI::getSetting('redshift', $name);
         }
 
-        foreach (['aws_region', 'aws_s3_bucket'] as $name) {
+        foreach (['aws_region', 'aws_s3_bucket', 'aws_s3_setup'] as $name) {
             $this->was["base.$name"] = CoreAPI::getSetting('base', $name);
         }
 
@@ -114,6 +118,19 @@ final class RedshiftProvisionTest extends TestCase
             [$module, $name] = explode('.', $key, 2);
             CoreAPI::setSetting($module, $name, $value);
         }
+
+        // Provision::save() and the working area write to the database: put
+        // back there what the test found, not only in memory.
+        if (owa_test_db_available()) {
+            foreach ($this->was as $key => $value) {
+                [$module, $name] = explode('.', $key, 2);
+                CoreAPI::persistSetting($module, $name, $value);
+            }
+
+            CoreAPI::configSingleton()->save();
+        }
+
+        AwsWorkingArea::$handler = null;
 
         Provision::$serverless_handler = null;
         Provision::$ec2_handler        = null;
@@ -303,7 +320,7 @@ final class RedshiftProvisionTest extends TestCase
         $run = $this->provision(['region' => 'us-east-1', 'workgroup' => 'owa']);
 
         $this->assertSame('failed', $this->outcomeOf($run['cli']));
-        $this->assertStringContainsString('give every step: namespace= database= capacity= max-capacity= subnets= security-group= limit=.',
+        $this->assertStringContainsString('give every step: namespace= database= capacity= max-capacity= subnets= security-group= limit= bucket=.',
             $run['error']);
         $this->assertSame([], $this->calls, 'nothing asked of AWS');
     }
@@ -332,7 +349,7 @@ final class RedshiftProvisionTest extends TestCase
         RedshiftProvisionCli::$interactive = true;
 
         // region from the AWS page; namespace typed wrong, then right; the rest their defaults; then Enter, which is no.
-        $run = $this->provision(['workgroup' => 'owa'], "\nOWA\nowa\n\n\n\n\n\n\n\n");
+        $run = $this->provision(['workgroup' => 'owa'], "\nOWA\nowa\n\n\n\n\n\n\n\n\n");
 
         $this->assertStringContainsString('Region [us-east-1]: ', $run['out']);
         $this->assertStringContainsString('A name is 3 to 64 lower-case letters, digits and hyphens.', $run['out']);
@@ -373,13 +390,114 @@ final class RedshiftProvisionTest extends TestCase
         }
     }
 
+    // ---- the S3 working area ----------------------------------------------
+
+    public function testTheBucketStepCreatesKeepsNamesOrSkips(): void
+    {
+        $this->assertSame('create', Provision::defaults()['bucket'], 'the AWS page names none');
+        $this->assertSame('', Provision::formProblem('bucket', 'create'));
+        $this->assertSame('', Provision::formProblem('bucket', 'none'));
+        $this->assertSame('', Provision::formProblem('bucket', 'owa-my-bucket'));
+        $this->assertStringContainsString('names no bucket to keep', Provision::formProblem('bucket', 'keep'));
+        $this->assertStringContainsString('A bucket name is', Provision::formProblem('bucket', 'Not_A_Bucket'));
+
+        CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-existing');
+
+        $this->assertSame('keep', Provision::defaults()['bucket']);
+        $this->assertSame('', Provision::formProblem('bucket', 'keep'));
+    }
+
+    public function testThePlanNamesTheBucketAndTheSetupPolicyCoversIt(): void
+    {
+        $p    = new Provision('us-east-1');
+        $plan = implode("\n", $p->plan(['bucket' => 'create'] + self::answers()));
+        $name = $p->bucketName(['bucket' => 'create']);
+
+        $this->assertMatchesRegularExpression('/^owa-[0-9a-f]{16}$/', $name);
+        $this->assertSame($name, $p->bucketName(['bucket' => 'create']), 'the same name for the plan and the run');
+        $this->assertStringContainsString("S3 working area $name, created if it does not exist", $plan);
+        $this->assertStringContainsString('No S3 working area: days are loaded by INSERT.', implode("\n", $p->plan(self::answers())));
+
+        $policy = Provision::setupPolicy('us-east-1', 'owa', '', $name);
+
+        $this->assertStringContainsString('s3:PutLifecycleConfiguration', $policy);
+        $this->assertStringContainsString("arn:aws:s3:::$name", $policy);
+        $this->assertStringNotContainsString('s3:', Provision::setupPolicy('us-east-1', 'owa'), 'bucket=none needs no S3');
+    }
+
+    public function testTheWorkingAreaIsSetUpBeforeRedshiftAndSetOnTheAwsPage(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('The bucket is saved in the database.');
+        }
+
+        $s3   = [];
+        $mock = new MockHandler();
+
+        foreach ([404, 200, 'none', 200] as $answer) {
+            $mock->append(function (CommandInterface $c) use ($answer, &$s3) {
+                $s3[] = [$c->getName(), count($this->calls)];
+
+                if ($answer === 404 || $answer === 'none') {
+                    return new \Aws\Exception\AwsException('no', $c, ['code' => $answer === 404 ? 'NotFound' : 'NoSuchLifecycleConfiguration',
+                        'response' => new Response(404)]);
+                }
+
+                return new Result([]);
+            });
+        }
+
+        AwsWorkingArea::$handler = $mock;
+
+        $run = $this->provision(['bucket' => 'owa-0123456789abcdef'] + self::answers());
+
+        $this->assertSame('ok', $this->outcomeOf($run['cli']), $run['error']);
+        $this->assertSame(['HeadBucket', 'CreateBucket', 'GetBucketLifecycleConfiguration', 'PutBucketLifecycleConfiguration'], array_column($s3, 0));
+        $this->assertSame(0, $this->callsBefore('CreateNamespace', $s3), 'the bucket first: a refusal there leaves nothing in Redshift');
+        $this->assertSame('owa-0123456789abcdef', Aws::s3Bucket());
+        $this->assertStringContainsString('Setting up the S3 working area in owa-0123456789abcdef', $run['out']);
+        $this->assertStringContainsString('"s3:PutObject"', $run['out'], 'the identity\'s policy for the files');
+        $this->assertStringContainsString('s3:GetObject', $run['out'], 'COPY reads them with the same identity');
+    }
+
+    public function testARefusedBucketStopsBeforeRedshiftIsTouched(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('The outcome is saved in the database.');
+        }
+
+        $mock = new MockHandler();
+        $mock->append(fn (CommandInterface $c) => new \Aws\Exception\AwsException('no', $c, ['code' => 'Forbidden', 'response' => new Response(403)]));
+
+        AwsWorkingArea::$handler = $mock;
+
+        $run = $this->provision(['bucket' => 'owa-someone-elses'] + self::answers());
+
+        $this->assertSame('failed', $this->outcomeOf($run['cli']));
+        $this->assertStringContainsString('The S3 working area: S3 refused it', $run['out']);
+        $this->assertStringContainsString('s3:CreateBucket', $run['out'], 'the setup policy, with S3');
+        $this->assertFalse($this->called('CreateNamespace'));
+    }
+
     // ---- helpers ------------------------------------------------------------
+
+    /**
+     * How many Redshift or EC2 calls of $operation came before the first S3 call.
+     *
+     * @param list<array{0: string, 1: int}> $s3 each S3 call: operation, how many other calls were made before it
+     */
+    private function callsBefore(string $operation, array $s3): int
+    {
+        $before = array_slice(array_column($this->calls, 0), 0, $s3[0][1] ?? 0);
+
+        return count(array_keys($before, $operation, true));
+    }
 
     /** @return array<string, string> every step, with the defaults' answers */
     private static function answers(): array
     {
         return ['region' => 'us-east-1', 'namespace' => 'owa', 'workgroup' => 'owa', 'database' => 'owa', 'capacity' => '4',
-            'max-capacity' => 'same', 'subnets' => 'default', 'security-group' => 'default', 'limit' => 'none'];
+            'max-capacity' => 'same', 'subnets' => 'default', 'security-group' => 'default', 'limit' => 'none', 'bucket' => 'none'];
     }
 
     /** @return list<array<string, string>> four default subnets, two in us-east-1a */

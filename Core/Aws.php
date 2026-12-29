@@ -112,13 +112,42 @@ final class Aws {
     }
 
     /**
-     * The bucket modules keep working files in; '' for none.
+     * The bucket a module keeps its working files in; '' for none.
      *
+     * The shared bucket on the AWS page, unless the module declares an
+     * s3_bucket setting of its own and it names one. Only here is that
+     * decided: a module asks, and creates no bucket.
+     *
+     * @param string $module the module's name; '' for the shared bucket
      * @return string
      */
-    public static function s3Bucket() {
+    public static function s3Bucket( $module = '' ) {
+
+        if ( (string) $module !== '' ) {
+
+            $own = \OWA\Core\CoreAPI::configSingleton()->isRegistered( (string) $module, 's3_bucket' )
+                ? (string) \OWA\Core\CoreAPI::getSetting( (string) $module, 's3_bucket' ) : '';
+
+            if ( $own !== '' ) {
+
+                return $own;
+            }
+        }
 
         return self::setting( 'aws_s3_bucket' );
+    }
+
+    /**
+     * The folders modules keep files in, by module: how many days each
+     * file is kept, and what they are (Module::registerS3Folder()).
+     *
+     * @return array<string, array{expire_days: int, description: string}>
+     */
+    public static function s3Folders() {
+
+        $folders = \OWA\Core\CoreAPI::serviceSingleton()->getMap( 's3_folders' );
+
+        return is_array( $folders ) ? $folders : [];
     }
 
     /**
