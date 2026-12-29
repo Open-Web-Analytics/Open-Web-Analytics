@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  *
  *   PHP Fatal error: Uncaught Error: Class "OWA\Core\Caller" not found in owa.php:19
  *
- * The installer's "Dependencies: missing -- run composer install" check
+ * The installer's "Dependencies: missing -- run composer setup" check
  * (modules/Base/Controller/InstallCheckEnv.php) can say so only if three
  * things hold, and this test pins all three, because each fails silently and
  * none is covered by booting normally:
@@ -160,12 +160,9 @@ final class SourceCheckoutInstallTest extends TestCase
             'the environment check must render, not fatal; got: ' . substr( $out, 0, 400 ) );
 
         $this->assertStringContainsString( 'Dependencies', $out );
-        $this->assertStringContainsString( 'composer install', $out,
-            'the missing vendor/ must be reported with its remedy' );
-
         $this->assertStringContainsString( 'Built assets', $out );
-        $this->assertStringContainsString( 'npm run build', $out,
-            'the missing public/ must be reported with its remedy' );
+        $this->assertSame( 2, substr_count( $out, 'composer setup' ),
+            'the missing vendor/ and public/ must each be reported with the remedy' );
     }
 
     /**

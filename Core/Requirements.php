@@ -54,6 +54,15 @@ class Requirements {
     /** The oldest MariaDB release still supported by MariaDB. */
     const MARIADB_MIN = '10.11.0';
 
+    /**
+     * The AWS SDK services OWA's modules use: the SQS intake, Redshift's
+     * Data API and Serverless, and the EC2 lookups provisioning makes. S3 and
+     * STS the SDK always keeps. composer.json's extra."aws/aws-sdk-php"
+     * keeps the same list, which a test holds equal; composer.json does not
+     * ship in a release tarball, so this is the copy an install reads.
+     */
+    const AWS_SDK_SERVICES = [ 'Ec2', 'RedshiftDataAPIService', 'RedshiftServerless', 'Sqs' ];
+
     /** What a server role with a database needs in owa-config.php. */
     const DATABASE_CONSTANTS = [
         'OWA_DB_NAME', 'OWA_DB_HOST', 'OWA_DB_USER', 'OWA_DB_PASSWORD',

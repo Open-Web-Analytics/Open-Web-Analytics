@@ -152,8 +152,13 @@ class EnvironmentCheck {
             \OWA\Core\CoreAPI::t( 'Dependencies' ),
             is_dir( \OWA\Core\Env::vendorDir() ) ? \OWA\Core\CoreAPI::t( 'installed' ) : \OWA\Core\CoreAPI::t( 'missing' ),
             is_dir( \OWA\Core\Env::vendorDir() ),
-            \OWA\Core\CoreAPI::t( "Run 'composer install' in the top level OWA directory." ),
+            \OWA\Core\CoreAPI::t( "Run 'composer setup' in the top level OWA directory." ),
             '`vendor/` exists.' );
+
+        if ( is_dir( \OWA\Core\Env::vendorDir() ) ) {
+
+            $checks[] = self::awsSdk( self::missingAwsServices() );
+        }
 
         $built = \OWA\Core\Template::assetsAreBuilt();
 
@@ -161,10 +166,40 @@ class EnvironmentCheck {
             \OWA\Core\CoreAPI::t( 'Built assets' ),
             $built ? \OWA\Core\CoreAPI::t( 'built' ) : \OWA\Core\CoreAPI::t( 'missing' ),
             $built,
-            \OWA\Core\CoreAPI::t( "Run 'npm run build' in the top level OWA directory." ),
+            \OWA\Core\CoreAPI::t( "Run 'composer setup' in the top level OWA directory." ),
             'The JavaScript and CSS have been built.' );
 
         return $checks;
+    }
+
+    /**
+     * The AWS SDK services OWA uses that vendor/ lacks (Requirements::AWS_SDK_SERVICES),
+     * each by its client class.
+     *
+     * @return list<string>
+     */
+    public static function missingAwsServices() {
+
+        return array_values( array_filter( \OWA\Core\Requirements::AWS_SDK_SERVICES,
+            static fn ( $service ) => ! class_exists( sprintf( '\\Aws\\%1$s\\%1$sClient', $service ) ) ) );
+    }
+
+    /**
+     * Whether the AWS SDK has every service OWA uses. A checkout updated by
+     * git pull lacks one composer.json started keeping until the SDK is
+     * reinstalled, which composer setup does.
+     *
+     * @param list<string> $missing missingAwsServices()
+     * @return Check
+     */
+    public static function awsSdk( array $missing ) {
+
+        return self::check(
+            \OWA\Core\CoreAPI::t( 'AWS SDK' ),
+            $missing ? sprintf( \OWA\Core\CoreAPI::t( 'missing %s' ), implode( ', ', $missing ) ) : \OWA\Core\CoreAPI::t( 'complete' ),
+            ! $missing,
+            \OWA\Core\CoreAPI::t( "Run 'composer setup' in the top level OWA directory, or 'composer reinstall aws/aws-sdk-php' and then 'composer dump-autoload'." ),
+            'The AWS SDK has the services OWA uses.' );
     }
 
     /**

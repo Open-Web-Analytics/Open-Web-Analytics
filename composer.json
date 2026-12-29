@@ -56,7 +56,16 @@
         "test:scratch": "bash tests/tools/scratch_db_run.sh",
         "test:configless": "bash tests/tools/configless_run.sh",
         "test:upgrade": "bash tests/tools/upgrade_cycle_run.sh",
-        "pre-autoload-dump": "Aws\\Script\\Composer\\Composer::removeUnusedServices"
+        "pre-autoload-dump": "Aws\\Script\\Composer\\Composer::removeUnusedServices",
+        "post-install-cmd": "@php ci/setup.php --sdk-only",
+        "post-update-cmd": "@php ci/setup.php --sdk-only",
+        "setup": [
+            "@composer install --no-interaction",
+            "@php ci/setup.php"
+        ]
+    },
+    "scripts-descriptions": {
+        "setup": "Bring this checkout up to date after a pull, or set up a new one: dependencies, the AWS SDK services, the JavaScript and CSS build when its sources changed, and on an installed checkout cmd=core-install (tables, schema updates, tracker bundles)."
     },
     "extra": {
         "merge-plugin": {

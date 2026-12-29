@@ -33,6 +33,7 @@ final class UpdaterKeepsTest extends TestCase
         'Core/PrivateFiles.php'                              => ['helper'],
         'Core/SafeFile.php'                                  => ['helper'],
         'Core/ServerRole.php'                                => ['outside'],
+        'ci/setup.php'                                       => ['source'],
         'modules/Base/Classes/AutoUpdate/Downloads.php'      => ['data'],
         'modules/Base/Classes/AutoUpdate/InstallLock.php'    => ['top'],
         'modules/Base/Classes/AutoUpdate/Preflight.php'      => ['outside'],
