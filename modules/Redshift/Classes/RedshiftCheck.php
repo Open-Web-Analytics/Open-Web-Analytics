@@ -15,12 +15,11 @@ use OWA\Core\CoreAPI;
  *   login        OWA's login runs a statement through the Data API
  *   collation    the database compares text without regard to case
  *   s3_files     OWA writes a file under owa/redshift/ in the bucket and
- *                deletes it. Only with a bucket: without one there is no S3
- *                step, and days are loaded by INSERT
+ *                deletes it. With no bucket it fails: cmd=redshift-provision
+ *                sets one up
  *   create       the login creates a table
- *   load         the login loads a row into it, by COPY from the file read
- *                with OWA's own credentials (CopyAccess) or by INSERT when
- *                there is no bucket, and reads it back
+ *   load         the login loads a row into it by COPY from the file, read
+ *                with OWA's own credentials (CopyAccess), and reads it back
  *
  * A step that cannot run because an earlier one failed is not run (null).
  * Access is good when every step passed. Run by the scheduler (cmd=redshift-check),
@@ -28,7 +27,7 @@ use OWA\Core\CoreAPI;
  * runs only when asked for.
  *
  * @phpstan-type Step array{ok: bool|null, detail: string}
- * @phpstan-type Result array{ok: bool, error: string|null, load: string, at: int, steps: array<string, Step>}
+ * @phpstan-type Result array{ok: bool, error: string|null, at: int, steps: array<string, Step>}
  */
 class RedshiftCheck {
 
@@ -85,14 +84,9 @@ class RedshiftCheck {
         $bucket = Aws::s3Bucket( RedshiftStore::S3_MODULE );
         $steps  = array_fill_keys( self::STEPS, [ 'ok' => null, 'detail' => '' ] );
 
-        if ( $bucket === '' ) {
+        $done = function () use ( &$steps ) {
 
-            unset( $steps['s3_files'] );
-        }
-
-        $done = function () use ( &$steps, $bucket ) {
-
-            return self::result( $steps, $bucket !== '' ? 'copy' : 'insert' );
+            return self::result( $steps );
         };
 
         $problem = Redshift::problem();
@@ -129,6 +123,10 @@ class RedshiftCheck {
         if ( $bucket !== '' ) {
 
             [ $steps['s3_files'], $file ] = self::putFile( $bucket, $table );
+
+        } else {
+
+            $steps['s3_files'] = self::failed( 'No S3 bucket is set for the files COPY loads. Run cmd=redshift-provision, which sets one up.' );
         }
 
         if ( ! $db->query( sprintf( 'CREATE TABLE %s (n INTEGER)', $table ) ) ) {
@@ -144,13 +142,7 @@ class RedshiftCheck {
 
         try {
 
-            if ( $bucket === '' ) {
-
-                $steps['load'] = $db->query( sprintf( 'INSERT INTO %s (n) VALUES (1)', $table ) )
-                    ? self::passed()
-                    : self::failed( sprintf( 'OWA could not insert a row: %s', self::sentence( $db->lastQueryError() ) ) );
-
-            } elseif ( $file ) {
+            if ( $file ) {
 
                 $steps['load'] = self::copyInto( $db, $table, $file );
             }
@@ -177,10 +169,9 @@ class RedshiftCheck {
      * The outcome: good when every step passed; the first failure as the error.
      *
      * @param array<string, Step> $steps
-     * @param string              $load
      * @return Result
      */
-    private static function result( array $steps, $load ) {
+    private static function result( array $steps ) {
 
         $error = null;
 
@@ -196,7 +187,7 @@ class RedshiftCheck {
 
         $ok = $error === null && ! in_array( null, array_column( $steps, 'ok' ), true );
 
-        return [ 'ok' => $ok, 'error' => $error, 'load' => $load, 'at' => time(), 'steps' => $steps ];
+        return [ 'ok' => $ok, 'error' => $error, 'at' => time(), 'steps' => $steps ];
     }
 
     /** @return Step */

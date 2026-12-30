@@ -23,7 +23,6 @@ use OWA\Module\Redshift\Classes\RedshiftStore;
  *   - a build output's gzipped JSON lines COPY in value for value: quotes,
  *     a backslash, a line break, UTF-8, a literal \N, a BIGINT past 2^53,
  *     a NULL and an empty string;
- *   - the same rows by INSERT, without a bucket;
  *   - COPY's JSON 'auto' passes over a key with no column, and
  *     TRUNCATECOLUMNS cuts text longer than its column;
  *   - revenue converted with the exchange rates sums as it does in MySQL;
@@ -90,7 +89,6 @@ final class RedshiftLiveTest extends TestCase
         Redshift::forget();
 
         $this->loader()->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
-        $this->loader()->query(sprintf('DROP TABLE IF EXISTS %s_load', $this->table()));
     }
 
     protected function tearDown(): void
@@ -100,7 +98,6 @@ final class RedshiftLiveTest extends TestCase
         }
 
         $this->loader()->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
-        $this->loader()->query(sprintf('DROP TABLE IF EXISTS %s_load', $this->table()));
         CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s', $this->staging()));
         \OWA\Module\Base\Classes\Cube\Outputs::dropAll((string) self::PROPERTY);
 
@@ -134,17 +131,6 @@ final class RedshiftLiveTest extends TestCase
 
     public function testAnOutputCopiedFromS3ComesBackValueForValue(): void
     {
-        $store  = $this->created();
-        $staged = $this->stage(self::rows(20261224, 1700));
-
-        $this->assertSame(Store::REPLACED, $store->load($this->exported(20261224)), $this->loader()->lastQueryError());
-        $this->assertSame($staged, $this->held(20261224));
-    }
-
-    public function testAnOutputInsertedWithoutABucketComesBackValueForValue(): void
-    {
-        CoreAPI::setSetting('base', 'aws_s3_bucket', '');
-
         $store  = $this->created();
         $staged = $this->stage(self::rows(20261224, 1700));
 

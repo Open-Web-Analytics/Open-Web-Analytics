@@ -184,10 +184,12 @@ final class RedshiftLiveWorkflowTest extends TestCase
         $this->assertStringContainsString('php cli.php cmd=activate module=redshift', $up);
         $this->assertStringContainsString('php cli.php cmd=redshift-provision ', $up);
 
-        foreach (\OWA\Module\Redshift\Classes\Provision::STEPS as $step) {
+        foreach (\OWA\Module\Redshift\Classes\Provision::steps('new') as $step) {
             $this->assertMatchesRegularExpression('/ ' . preg_quote($step, '/') . '=/', $up, "$step= is given");
         }
 
+        $this->assertStringContainsString('use=new', $up);
+        $this->assertStringContainsString('bucket="$bucket"', $up, 'the stack\'s bucket, which provision sets up');
         $this->assertStringContainsString('max-capacity=same', $up);
         $this->assertStringContainsString('limit="${OWA_CI_REDSHIFT_LIMIT_HOURS:-1}"', $up);
         $this->assertArrayNotHasKey('Workgroup', self::template('stack.yml')['Resources']);

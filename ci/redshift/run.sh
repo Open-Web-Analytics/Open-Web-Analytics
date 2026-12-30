@@ -152,11 +152,11 @@ case "${1:-}" in
         # As an operator sets it up: the module active, then every step given.
         php cli.php cmd=activate module=redshift > /dev/null
 
-        # bucket=none: the stack made this run's bucket with its own lifecycle
-        # rule, and the test sets it on the AWS page (OWA_TEST_REDSHIFT_BUCKET).
-        if ! php cli.php cmd=redshift-provision region="$AWS_REGION" namespace="$STACK" workgroup="$STACK" \
+        # The stack made this run's bucket; provision adds its lifecycle rule
+        # for owa/redshift/ and sets it on the AWS page.
+        if ! php cli.php cmd=redshift-provision use=new region="$AWS_REGION" namespace="$STACK" workgroup="$STACK" \
                 database=owa capacity="${OWA_CI_REDSHIFT_CAPACITY:-4}" max-capacity=same subnets="$subnets" \
-                security-group="$group" limit="${OWA_CI_REDSHIFT_LIMIT_HOURS:-1}" bucket=none > provision.log 2>&1; then
+                security-group="$group" limit="${OWA_CI_REDSHIFT_LIMIT_HOURS:-1}" bucket="$bucket" > provision.log 2>&1; then
             echo "cmd=redshift-provision failed:"
             cat provision.log
             rm -f provision.log

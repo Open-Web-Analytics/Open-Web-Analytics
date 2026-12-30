@@ -20,7 +20,7 @@ use Psr\Http\Message\RequestInterface;
 
 /**
  * cmd=redshift-provision: the checks of each answer, the plan, what it
- * creates, and when it asks, stops or creates. AWS is a script.
+ * creates or takes, and when it asks, stops or sets up. AWS is a script.
  */
 final class RedshiftProvisionTest extends TestCase
 {
@@ -34,6 +34,12 @@ final class RedshiftProvisionTest extends TestCase
 
     /** @var list<array<string, mixed>> each Data API ExecuteStatement's arguments */
     private array $statements = [];
+
+    /** @var callable(string): (list<array<string, mixed>>|true|string) how the Data API answers each statement */
+    private $data;
+
+    /** @var list<string> each S3 call the working area made */
+    private array $s3 = [];
 
     /** @var array<string, mixed> */
     private array $was = [];
@@ -102,7 +108,15 @@ final class RedshiftProvisionTest extends TestCase
                 : Create::promiseFor(new Result($answer));
         };
 
-        $script = new DataApiScript(fn (string $sql) => true);
+        $this->data = fn (string $sql) => str_starts_with($sql, 'SELECT DB_COLLATION()') ? [['collation' => 'case_insensitive']] : true;
+        $script     = new DataApiScript(fn (string $sql) => ($this->data)($sql));
+
+        // The bucket exists, with no lifecycle rules yet.
+        AwsWorkingArea::$handler = function (CommandInterface $command) {
+            $this->s3[] = $command->getName();
+
+            return Create::promiseFor(new Result($command->getName() === 'GetBucketLifecycleConfiguration' ? ['Rules' => []] : []));
+        };
 
         Provision::$serverless_handler = $handler;
         Provision::$ec2_handler        = $handler;
@@ -163,6 +177,14 @@ final class RedshiftProvisionTest extends TestCase
         yield 'a name'                    => ['workgroup', 'owa-reports', ''];
         yield 'a name with capitals'      => ['namespace', 'OWA', 'A name is 3 to 64 lower-case letters, digits and hyphens.'];
         yield 'the first database'        => ['database', 'dev', 'The namespace starts with a database named dev; choose another name.'];
+        yield 'a use'                     => ['use', 'cluster', ''];
+        yield 'not a use'                 => ['use', 'existing', 'Use is new, workgroup or cluster.'];
+        yield 'a cluster'                 => ['cluster', 'owa-warehouse', ''];
+        yield 'not a cluster'             => ['cluster', '1owa', 'A cluster identifier is a lower-case letter, then up to 62 lower-case letters, digits and hyphens.'];
+        yield 'iam'                       => ['login', 'iam', ''];
+        yield 'a secret'                  => ['login', 'arn:aws:secretsmanager:us-east-1:123456789012:secret:owa-AbCdEf', ''];
+        yield 'a user on a workgroup'     => ['login', 'owa_user', 'A workgroup\'s login is iam or a Secrets Manager secret\'s ARN.'];
+        yield 'no bucket'                 => ['bucket', 'none', 'Builds load only by COPY, from a bucket: create one, keep the AWS page\'s, or give a name.'];
         yield '4 RPUs'                    => ['capacity', '4', ''];
         yield '12 RPUs'                   => ['capacity', '12', 'Base capacity is 4, or 8 to 1024 in steps of 8.'];
         yield 'same'                      => ['max-capacity', 'same', ''];
@@ -257,6 +279,8 @@ final class RedshiftProvisionTest extends TestCase
 
     public function testItCreatesTheNamespaceWorkgroupLimitAndDatabase(): void
     {
+        $this->needsDb();
+
         $p = new Provision('us-east-1');
         $p->awsProblem('subnets', 'default');
         $p->awsProblem('security-group', 'default');
@@ -286,11 +310,14 @@ final class RedshiftProvisionTest extends TestCase
         $this->assertSame('owa', $this->statements[0]['WorkgroupName']);
         $this->assertStringContainsString(':secret:redshift!owa-admin', $this->statements[0]['SecretArn']);
 
-        $this->assertSame('Creating workgroup owa; it takes a few minutes ...', $said[1]);
+        $this->assertSame('Setting up the S3 working area in owa-0123456789abcdef ...', $said[0]);
+        $this->assertSame('Creating workgroup owa; it takes a few minutes ...', $said[2]);
     }
 
     public function testAFailureSaysWhatWasCreatedAndHowToDeleteIt(): void
     {
+        $this->needsDb();
+
         $this->aws['CreateWorkgroup'] = fn () => 'AccessDeniedException';
 
         $p = new Provision('us-east-1');
@@ -330,7 +357,7 @@ final class RedshiftProvisionTest extends TestCase
         $run = $this->provision(['region' => 'us-east-1', 'workgroup' => 'owa']);
 
         $this->assertSame('failed', $this->outcomeOf($run['cli']));
-        $this->assertStringContainsString('give every step: namespace= database= capacity= max-capacity= subnets= security-group= limit= bucket=.',
+        $this->assertStringContainsString('give every step of use=new: namespace= database= capacity= max-capacity= subnets= security-group= limit= bucket=.',
             $run['error']);
         $this->assertSame([], $this->calls, 'nothing asked of AWS');
     }
@@ -341,7 +368,7 @@ final class RedshiftProvisionTest extends TestCase
 
         $this->assertStringContainsString('Namespace owa, with an admin login', $run['out']);
         $this->assertStringContainsString('Prices: https://aws.amazon.com/redshift/pricing/', $run['out']);
-        $this->assertStringContainsString('Nothing was created (--dry-run).', $run['out']);
+        $this->assertStringContainsString('Nothing was set up (--dry-run).', $run['out']);
         $this->assertStringContainsString('redshift-serverless:CreateNamespace', $run['out']);
         $this->assertFalse($this->called('CreateNamespace'));
     }
@@ -358,14 +385,15 @@ final class RedshiftProvisionTest extends TestCase
     {
         RedshiftProvisionCli::$interactive = true;
 
-        // region from the AWS page; namespace typed wrong, then right; the rest their defaults; then Enter, which is no.
-        $run = $this->provision(['workgroup' => 'owa'], "\nOWA\nowa\n\n\n\n\n\n\n\n\n");
+        // use new; region from the AWS page; namespace typed wrong, then right; the rest their defaults; then Enter, which is no.
+        $run = $this->provision(['workgroup' => 'owa'], "\n\nOWA\nowa\n\n\n\n\n\n\n\n\n");
 
+        $this->assertStringStartsWith('Redshift to use: new to create a Serverless workgroup', $run['out']);
         $this->assertStringContainsString('Region [us-east-1]: ', $run['out']);
         $this->assertStringContainsString('A name is 3 to 64 lower-case letters, digits and hyphens.', $run['out']);
         $this->assertStringNotContainsString('Workgroup name [', $run['out'], 'given, so not asked');
-        $this->assertStringContainsString('Create them? [no]: ', $run['out']);
-        $this->assertStringContainsString('Nothing was created.', $run['out']);
+        $this->assertStringContainsString('Set it up? [no]: ', $run['out']);
+        $this->assertStringContainsString('Nothing was set up.', $run['out']);
         $this->assertFalse($this->called('CreateNamespace'));
     }
 
@@ -381,8 +409,8 @@ final class RedshiftProvisionTest extends TestCase
             $run = $this->provision(self::answers());
 
             $this->assertSame('ok', $this->outcomeOf($run['cli']), $run['error']);
-            $this->assertStringNotContainsString('Create them?', $run['out']);
-            $this->assertStringContainsString('Created namespace owa, workgroup owa and database owa in us-east-1', $run['out']);
+            $this->assertStringNotContainsString('Set it up?', $run['out']);
+            $this->assertStringContainsString('Created namespace owa, workgroup owa and database owa in us-east-1, set up the S3 working area in owa-0123456789abcdef', $run['out']);
             $this->assertStringContainsString('"Resource": "arn:aws:redshift-serverless:us-east-1:' . self::ACCOUNT . ':workgroup/0f0e0d0c-1111-2222-3333-444455556666"', $run['out']);
             $this->assertStringContainsString('redshift-serverless:GetCredentials', $run['out'], 'the identity logs in');
 
@@ -402,11 +430,10 @@ final class RedshiftProvisionTest extends TestCase
 
     // ---- the S3 working area ----------------------------------------------
 
-    public function testTheBucketStepCreatesKeepsNamesOrSkips(): void
+    public function testTheBucketStepCreatesKeepsOrNames(): void
     {
         $this->assertSame('create', Provision::defaults()['bucket'], 'the AWS page names none');
         $this->assertSame('', Provision::formProblem('bucket', 'create'));
-        $this->assertSame('', Provision::formProblem('bucket', 'none'));
         $this->assertSame('', Provision::formProblem('bucket', 'owa-my-bucket'));
         $this->assertStringContainsString('names no bucket to keep', Provision::formProblem('bucket', 'keep'));
         $this->assertStringContainsString('A bucket name is', Provision::formProblem('bucket', 'Not_A_Bucket'));
@@ -426,13 +453,12 @@ final class RedshiftProvisionTest extends TestCase
         $this->assertMatchesRegularExpression('/^owa-[0-9a-f]{16}$/', $name);
         $this->assertSame($name, $p->bucketName(['bucket' => 'create']), 'the same name for the plan and the run');
         $this->assertStringContainsString("S3 working area $name, created if it does not exist", $plan);
-        $this->assertStringContainsString('No S3 working area: days are loaded by INSERT.', implode("\n", $p->plan(self::answers())));
 
         $policy = Provision::setupPolicy('us-east-1', 'owa', '', $name);
 
         $this->assertStringContainsString('s3:PutLifecycleConfiguration', $policy);
         $this->assertStringContainsString("arn:aws:s3:::$name", $policy);
-        $this->assertStringNotContainsString('s3:', Provision::setupPolicy('us-east-1', 'owa'), 'bucket=none needs no S3');
+        $this->assertStringContainsString('arn:aws:s3:::<bucket>', Provision::setupPolicy('us-east-1', 'owa'), 'a placeholder for a bucket not named');
     }
 
     public function testTheWorkingAreaIsSetUpBeforeRedshiftAndSetOnTheAwsPage(): void
@@ -489,7 +515,136 @@ final class RedshiftProvisionTest extends TestCase
         $this->assertFalse($this->called('CreateNamespace'));
     }
 
+    // ---- Redshift that exists ------------------------------------------------
+
+    public function testEachUseAsksItsOwnSteps(): void
+    {
+        $this->assertSame(['use', 'region', 'namespace', 'workgroup', 'database', 'capacity', 'max-capacity', 'subnets', 'security-group', 'limit', 'bucket'],
+            Provision::steps('new'));
+        $this->assertSame(['use', 'region', 'workgroup', 'login', 'database', 'bucket'], Provision::steps('workgroup'));
+        $this->assertSame(['use', 'region', 'cluster', 'login', 'database', 'bucket'], Provision::steps('cluster'));
+        $this->assertSame([], array_diff(array_merge(...array_map([Provision::class, 'steps'], Provision::USES)), Provision::STEPS),
+            'the usage lists every step');
+
+        $this->assertSame('iam', Provision::defaults('workgroup')['login']);
+        $this->assertSame('', Provision::defaults('cluster')['login'], 'a cluster\'s login is given');
+        $this->assertSame('', Provision::formProblem('database', 'dev', ['use' => 'workgroup']), 'dev is refused only for a new namespace');
+        $this->assertSame('A cluster\'s login is a Secrets Manager secret\'s ARN or a database user.',
+            Provision::formProblem('login', 'iam', ['use' => 'cluster']));
+        $this->assertSame('', Provision::formProblem('login', 'owa_user', ['use' => 'cluster']));
+    }
+
+    public function testAnExistingDatabaseIsCheckedWithTheLoginGiven(): void
+    {
+        $p = new Provision('us-east-1');
+
+        $this->assertSame('', $p->awsProblem('database', 'owa', ['use' => 'workgroup', 'region' => 'us-east-1', 'workgroup' => 'owa-reports', 'login' => 'iam']));
+        $this->assertSame('SELECT DB_COLLATION() AS collation', $this->statements[0]['Sql']);
+        $this->assertSame('owa-reports', $this->statements[0]['WorkgroupName']);
+        $this->assertSame('owa', $this->statements[0]['Database']);
+        $this->assertArrayNotHasKey('SecretArn', $this->statements[0], 'iam: OWA\'s AWS identity');
+
+        $p->awsProblem('database', 'owa', ['use' => 'cluster', 'region' => 'us-east-1', 'cluster' => 'owa-warehouse', 'login' => 'owa_user']);
+        $this->assertSame('owa-warehouse', $this->statements[1]['ClusterIdentifier']);
+        $this->assertSame('owa_user', $this->statements[1]['DbUser']);
+
+        $this->data = fn (string $sql) => [['collation' => 'case_sensitive']];
+        $this->assertStringContainsString('Database owa tells text apart by case.',
+            $p->awsProblem('database', 'owa', ['use' => 'workgroup', 'region' => 'us-east-1', 'workgroup' => 'owa-reports', 'login' => 'iam']));
+
+        $this->data = fn (string $sql) => 'ERROR: database "owa" does not exist';
+        $this->assertStringContainsString('OWA could not run a statement in database owa: ERROR: database "owa" does not exist',
+            $p->awsProblem('database', 'owa', ['use' => 'workgroup', 'region' => 'us-east-1', 'workgroup' => 'owa-reports', 'login' => 'iam']));
+
+        $this->assertSame('', $p->awsProblem('workgroup', 'owa-reports', ['use' => 'workgroup']), 'one that exists is wanted');
+        $this->assertSame([], $this->calls, 'nothing asked of Redshift Serverless or EC2');
+    }
+
+    public function testAnExistingWorkgroupGetsItsBucketAndThePageNothingElse(): void
+    {
+        $this->needsDb();
+
+        CoreAPI::setSetting('redshift', 'cluster', 'owa-old');
+        CoreAPI::setSetting('redshift', 'db_user', 'owa_old');
+
+        $run = $this->provision(['use' => 'workgroup'] + self::existing());
+
+        $this->assertSame('ok', $this->outcomeOf($run['cli']), $run['error']);
+        $this->assertStringContainsString('Workgroup owa-reports, database owa: it compares text without regard to case. Nothing is created in Redshift.', $run['out']);
+        $this->assertStringContainsString('Login: OWA\'s AWS identity.', $run['out']);
+        $this->assertStringContainsString('Set up the S3 working area in owa-0123456789abcdef, and set the Redshift page to workgroup owa-reports, database owa, in us-east-1.', $run['out']);
+        $this->assertStringContainsString('redshift-serverless:GetCredentials', $run['out']);
+        $this->assertStringContainsString('arn:aws:s3:::owa-0123456789abcdef/owa/redshift/*', $run['out']);
+        $this->assertSame([], $this->calls, 'nothing created in Redshift');
+        $this->assertSame(['HeadBucket', 'GetBucketLifecycleConfiguration', 'PutBucketLifecycleConfiguration'], $this->s3);
+
+        $this->assertSame('owa-reports', CoreAPI::getSetting('redshift', 'workgroup'));
+        $this->assertSame('', CoreAPI::getSetting('redshift', 'cluster'));
+        $this->assertSame('', CoreAPI::getSetting('redshift', 'db_user'));
+        $this->assertSame('owa-0123456789abcdef', Aws::s3Bucket());
+        $this->removeQueuedCheck();
+    }
+
+    public function testAnExistingClusterIsSetWithItsLogin(): void
+    {
+        $this->needsDb();
+
+        CoreAPI::setSetting('redshift', 'workgroup', 'owa-old');
+
+        $run = $this->provision(['use' => 'cluster', 'cluster' => 'owa-warehouse', 'login' => 'owa_user'] + array_diff_key(self::existing(), ['workgroup' => 1]));
+
+        $this->assertSame('ok', $this->outcomeOf($run['cli']), $run['error']);
+        $this->assertStringContainsString('Login: database user owa_user, with temporary credentials.', $run['out']);
+        $this->assertStringContainsString('redshift:GetClusterCredentials', $run['out']);
+        $this->assertSame('owa-warehouse', CoreAPI::getSetting('redshift', 'cluster'));
+        $this->assertSame('owa_user', CoreAPI::getSetting('redshift', 'db_user'));
+        $this->assertSame('', CoreAPI::getSetting('redshift', 'workgroup'));
+        $this->assertSame('', CoreAPI::getSetting('redshift', 'secret_arn'));
+        $this->removeQueuedCheck();
+    }
+
+    public function testAStepOfAnotherUseIsRefused(): void
+    {
+        $run = $this->provision(['use' => 'workgroup', 'namespace' => 'owa', 'capacity' => '4'] + self::existing());
+
+        $this->assertSame('Nothing was set up. use=workgroup takes no namespace= capacity=.', $run['error']);
+        $this->assertSame([], $this->statements);
+    }
+
+    public function testARefusedDatabaseCheckPrintsThePolicyTheRunNeeds(): void
+    {
+        $this->data = fn (string $sql) => 'AccessDeniedException: User is not authorized to perform redshift-serverless:GetCredentials';
+
+        $run = $this->provision(['use' => 'workgroup'] + self::existing());
+
+        $this->assertSame('failed', $this->outcomeOf($run['cli']));
+        $this->assertStringContainsString('database=owa: OWA could not run a statement in database owa', $run['error']);
+        $this->assertStringContainsString('redshift-serverless:GetCredentials', $run['error']);
+        $this->assertStringContainsString('s3:PutLifecycleConfiguration', $run['error'], 'the working area\'s setup too');
+        $this->assertStringNotContainsString('CreateWorkgroup', $run['error']);
+        $this->assertSame([], $this->s3, 'no bucket touched');
+    }
+
     // ---- helpers ------------------------------------------------------------
+
+    private function needsDb(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('The S3 working area saves its bucket in the database.');
+        }
+    }
+
+    private function removeQueuedCheck(): void
+    {
+        CoreAPI::dbSingleton()->query(sprintf("DELETE FROM %s WHERE dedupe_key = 'redshift-provision:check'",
+            CoreAPI::entityFactory('base.job_queue')->getTableName()));
+    }
+
+    /** @return array<string, string> a use=workgroup run's steps but use */
+    private static function existing(): array
+    {
+        return ['region' => 'us-east-1', 'workgroup' => 'owa-reports', 'login' => 'iam', 'database' => 'owa', 'bucket' => 'owa-0123456789abcdef'];
+    }
 
     /**
      * How many Redshift or EC2 calls of $operation came before the first S3 call.
@@ -507,7 +662,7 @@ final class RedshiftProvisionTest extends TestCase
     private static function answers(): array
     {
         return ['region' => 'us-east-1', 'namespace' => 'owa', 'workgroup' => 'owa', 'database' => 'owa', 'capacity' => '4',
-            'max-capacity' => 'same', 'subnets' => 'default', 'security-group' => 'default', 'limit' => 'none', 'bucket' => 'none'];
+            'max-capacity' => 'same', 'subnets' => 'default', 'security-group' => 'default', 'limit' => 'none', 'bucket' => 'owa-0123456789abcdef'];
     }
 
     /** @return list<array<string, string>> four default subnets, two in us-east-1a */

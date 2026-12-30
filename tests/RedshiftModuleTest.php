@@ -224,19 +224,30 @@ final class RedshiftModuleTest extends TestCase
         ], $by['OwaClusterLogin']['Resource']);
     }
 
-    /** With a bucket, days are loaded by COPY, and the policy lets the credentials write, read and delete the build's files. */
-    public function testDaysAreLoadedByCopyWithABucket(): void
+    /** The policy lets the credentials write, read and delete the build's files: the bucket's, else a placeholder. */
+    public function testThePolicyCoversTheBuildsFilesInTheBucket(): void
     {
-        $this->assertSame('insert', Redshift::loadMethod());
-        $this->assertArrayNotHasKey('OwaBuildFiles',
-            array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid'));
+        $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
+        $this->assertSame('arn:aws:s3:::<bucket>/owa/redshift/*', $by['OwaBuildFiles']['Resource']);
 
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        $this->assertSame('copy', Redshift::loadMethod());
 
         $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
         $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $by['OwaBuildFiles']['Resource']);
         $this->assertSame(['s3:PutObject', 's3:GetObject', 's3:DeleteObject'], $by['OwaBuildFiles']['Action']);
+    }
+
+    /** policyFor() is dataApiPolicy() for a connection that is not saved: a cluster with a secret, here. */
+    public function testThePolicyForAConnectionNotSaved(): void
+    {
+        $by = array_column(json_decode(Redshift::policyFor(['cluster' => 'owa-warehouse', 'database' => 'owa', 'region' => 'eu-west-1',
+            'secret_arn' => self::SECRET, 'db_user' => ''], 'owa-example-bucket'), true)['Statement'], null, 'Sid');
+
+        $this->assertSame('arn:aws:redshift:eu-west-1:123456789012:cluster:owa-warehouse', $by['OwaRunStatements']['Resource']);
+        $this->assertSame(self::SECRET, $by['OwaLoginSecret']['Resource']);
+        $this->assertArrayNotHasKey('OwaClusterLogin', $by);
+        $this->assertArrayNotHasKey('OwaWorkgroupLogin', $by);
+        $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $by['OwaBuildFiles']['Resource']);
     }
 
     /**

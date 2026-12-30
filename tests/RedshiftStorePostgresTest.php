@@ -19,8 +19,8 @@ use OWA\Module\Redshift\Classes\RedshiftStore;
  * RedshiftStore writing a cube on a Postgres server through the Data API:
  * fixtures/DataApiOnPostgres.php, whose COPY reads the store's files from an
  * S3 bucket in memory. A span built in MySQL staging, exported as a build
- * output's files, must come back from the cube value for value, by COPY and
- * by INSERT, and a failed load must leave the span as it was.
+ * output's files, must come back from the cube value for value by COPY, and
+ * a failed load must leave the span as it was.
  *
  * Needs both the OWA database and OWA_TEST_PGSQL_DSN, and skips without
  * either, unless OWA_TEST_PGSQL_REQUIRED is set, as CI's Postgres job sets it.
@@ -79,7 +79,6 @@ final class RedshiftStorePostgresTest extends TestCase
         \OWA\Module\Redshift\Classes\CopyAccess::forget();
 
         $this->postgres->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
-        $this->postgres->query(sprintf('DROP TABLE IF EXISTS %s_load', $this->table()));
     }
 
     protected function tearDown(): void
@@ -93,8 +92,7 @@ final class RedshiftStorePostgresTest extends TestCase
 
         if ($this->postgres) {
             $this->postgres->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
-            $this->postgres->query(sprintf('DROP TABLE IF EXISTS %s_load', $this->table()));
-        }
+            }
 
         if (owa_test_db_available()) {
             CoreAPI::dbSingleton()->query(sprintf('DROP TABLE IF EXISTS %s', $this->staging()));
@@ -111,18 +109,6 @@ final class RedshiftStorePostgresTest extends TestCase
         $this->assertSame(Store::REPLACED, $store->load($this->exported(20261224)));
         $this->assertSame($staged, $this->held(20261224));
         $this->assertSame([], $this->s3->objects, 'the file is deleted once loaded');
-    }
-
-    public function testASpanInsertedWithoutABucketComesBackValueForValue(): void
-    {
-        CoreAPI::setSetting('base', 'aws_s3_bucket', '');
-
-        $store  = $this->created();
-        $staged = $this->stage(self::rows(20261224, 1700));
-
-        $this->assertSame(Store::REPLACED, $store->load($this->exported(20261224)));
-        $this->assertSame($staged, $this->held(20261224));
-        $this->assertFalse($this->tableExists($this->table() . '_load'), 'the load table is dropped in the swap');
     }
 
     public function testLoadingAnOutputReplacesOnlyItsDays(): void
@@ -290,12 +276,6 @@ final class RedshiftStorePostgresTest extends TestCase
         return array_map(fn ($row) => array_map(fn ($v) => $v === null ? null : (string) $v, $row), $rows);
     }
 
-    private function tableExists(string $table): bool
-    {
-        $row = $this->postgres->get_row(sprintf("SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_name = '%s'", $table));
-
-        return (int) ($row['n'] ?? 0) > 0;
-    }
 
     /** @return array{name: string, start: string, less_than: string} */
     private function day(int $day): array
