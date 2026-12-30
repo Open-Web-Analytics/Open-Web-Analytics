@@ -75,7 +75,7 @@ final class RedshiftLiveTest extends TestCase
             $this->was['base'][$name] = CoreAPI::getSetting('base', $name);
         }
 
-        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn'] as $name) {
+        foreach (['workgroup', 'cluster', 'database', 'region', 'secret_arn', 'db_user'] as $name) {
             $this->was['redshift'][$name] = CoreAPI::getSetting('redshift', $name);
         }
 
@@ -85,8 +85,8 @@ final class RedshiftLiveTest extends TestCase
         CoreAPI::setSetting('redshift', 'cluster', '');
         CoreAPI::setSetting('redshift', 'database', $this->env['DATABASE']);
         CoreAPI::setSetting('redshift', 'region', $this->env['REGION']);
-        CoreAPI::setSetting('redshift', 'read_secret_arn', '');
-        CoreAPI::setSetting('redshift', 'load_secret_arn', '');
+        CoreAPI::setSetting('redshift', 'secret_arn', '');
+        CoreAPI::setSetting('redshift', 'db_user', '');
         Redshift::forget();
 
         $this->loader()->query(sprintf('DROP TABLE IF EXISTS %s', $this->table()));
@@ -119,8 +119,8 @@ final class RedshiftLiveTest extends TestCase
         $this->assertSame($this->env['WORKGROUP'], $this->was['redshift']['workgroup']);
         $this->assertSame($this->env['DATABASE'], $this->was['redshift']['database']);
         $this->assertSame($this->env['REGION'], $this->was['redshift']['region']);
-        $this->assertSame('', (string) $this->was['redshift']['read_secret_arn']);
-        $this->assertSame('', (string) $this->was['redshift']['load_secret_arn']);
+        $this->assertSame('', (string) $this->was['redshift']['secret_arn']);
+        $this->assertSame('', (string) $this->was['redshift']['db_user']);
     }
 
     public function testTheRedshiftPagesCheckPasses(): void
@@ -247,12 +247,12 @@ final class RedshiftLiveTest extends TestCase
 
     private function loader(): DataApiDb
     {
-        return Redshift::connection('load');
+        return Redshift::connection();
     }
 
     private function store(): RedshiftStore
     {
-        return new RedshiftStore(self::PROPERTY, Redshift::connection('read'), Redshift::connection('load'));
+        return new RedshiftStore(self::PROPERTY, Redshift::connection());
     }
 
     private function created(): RedshiftStore

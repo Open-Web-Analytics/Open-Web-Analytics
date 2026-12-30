@@ -11,7 +11,7 @@ use OWA\Module\Redshift\Classes\Redshift;
 use OWA\Module\Redshift\Classes\RedshiftCheck;
 
 /**
- * The readiness check (Classes\RedshiftCheck) against a scripted Data API and an S3
+ * The access check (Classes\RedshiftCheck) against a scripted Data API and an S3
  * bucket in memory: what it runs, in which login, and what it says when a
  * step fails.
  */
@@ -32,7 +32,7 @@ final class RedshiftCheckTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn', 'check'] as $name) {
+        foreach (['workgroup', 'cluster', 'database', 'region', 'secret_arn', 'db_user', 'check'] as $name) {
             $this->was["redshift.$name"] = CoreAPI::getSetting('redshift', $name);
         }
 
@@ -40,7 +40,7 @@ final class RedshiftCheckTest extends TestCase
             $this->was["base.$name"] = CoreAPI::getSetting('base', $name);
         }
 
-        foreach (['cluster', 'read_secret_arn', 'load_secret_arn'] as $name) {
+        foreach (['cluster', 'secret_arn', 'db_user'] as $name) {
             CoreAPI::setSetting('redshift', $name, '');
         }
 
@@ -77,18 +77,17 @@ final class RedshiftCheckTest extends TestCase
     }
 
     /**
-     * Without a bucket the build login still creates, inserts, reads back and
-     * drops, but it is not ready: a bucket is needed.
+     * Without a bucket there is no S3 step: the login creates, inserts, reads
+     * back and drops, and access is good.
      */
-    public function testWithoutABucketItIsNotReadyAndSaysToSetOneUp(): void
+    public function testWithoutABucketThereIsNoS3StepAndDaysAreInserted(): void
     {
         $result = RedshiftCheck::check();
 
-        $this->assertFalse($result['ok']);
+        $this->assertTrue($result['ok'], (string) $result['error']);
         $this->assertSame('insert', $result['load']);
-        $this->assertSame(['settings' => true, 'reports' => true, 'collation' => true, 's3_files' => false,
-            'build' => true, 'load' => true, 'read_back' => true], $this->oks($result));
-        $this->assertSame('No S3 bucket is set for Redshift\'s working files. Run cli.php cmd=redshift-setup-storage, which creates one.', $result['error']);
+        $this->assertSame(['settings' => true, 'login' => true, 'collation' => true, 'create' => true, 'load' => true],
+            $this->oks($result));
 
         $sql = $this->api->sql;
         $this->assertSame('SELECT DB_COLLATION() AS collation', $sql[0]);
@@ -136,10 +135,10 @@ final class RedshiftCheckTest extends TestCase
 
         $this->assertFalse($result['ok']);
         $this->assertStringContainsString('The database owa tells text apart by case. Create it with COLLATE CASE_INSENSITIVE', $result['error']);
-        $this->assertTrue($result['steps']['read_back']['ok']);
+        $this->assertTrue($result['steps']['load']['ok']);
     }
 
-    public function testAReportsLoginThatCannotReadWhatTheBuildCreatesIsToldHowToGrantIt(): void
+    public function testARowThatCannotBeReadBackFailsTheLoad(): void
     {
         $this->withBucket();
         $this->failing['SELECT COUNT(*)'] = 'ERROR: permission denied for relation owa_redshift_check_x';
@@ -147,9 +146,8 @@ final class RedshiftCheckTest extends TestCase
         $result = RedshiftCheck::check();
 
         $this->assertFalse($result['ok']);
-        $this->assertSame(false, $result['steps']['read_back']['ok']);
-        $this->assertStringContainsString('cannot read the tables the build login creates (ERROR: permission denied', $result['error']);
-        $this->assertStringContainsString('ALTER DEFAULT PRIVILEGES', $result['error']);
+        $this->assertSame(false, $result['steps']['load']['ok']);
+        $this->assertSame('OWA loaded a row but could not read it back: ERROR: permission denied for relation owa_redshift_check_x.', $result['error']);
         $this->assertStringStartsWith('DROP TABLE IF EXISTS owa_redshift_check_', (string) end($this->api->sql), 'dropped all the same');
     }
 
@@ -162,7 +160,7 @@ final class RedshiftCheckTest extends TestCase
 
         $this->assertMatchesRegularExpression('~^Redshift could not load s3://owa-example-bucket/owa/redshift/check/\S+ by COPY: ERROR: S3ServiceException:Access Denied,Status 403\. '
             . 'The AWS credentials need s3:GetObject there, as the policy on this page grants\.$~', (string) $result['error']);
-        $this->assertNull($result['steps']['read_back']['ok'], 'not run');
+        $this->assertFalse($result['steps']['load']['ok']);
         $this->assertSame([], $this->s3->objects);
         $this->assertStringStartsWith('DROP TABLE IF EXISTS', (string) end($this->api->sql));
     }
@@ -200,9 +198,9 @@ final class RedshiftCheckTest extends TestCase
 
         $result = RedshiftCheck::check();
 
-        $this->assertSame('The reports login could not run a statement: ERROR: password authentication failed for user "owa_reader". '
+        $this->assertSame('OWA could not run a statement: ERROR: password authentication failed for user "owa_reader". '
             . 'The AWS credentials need the policy on this page.', $result['error']);
-        $this->assertNull($result['steps']['build']['ok'], 'not run');
+        $this->assertNull($result['steps']['create']['ok'], 'not run');
     }
 
     public function testAnIncompleteConnectionIsNotChecked(): void
@@ -212,7 +210,8 @@ final class RedshiftCheckTest extends TestCase
         $result = RedshiftCheck::check();
 
         $this->assertSame('No workgroup or cluster is set on the Redshift page.', $result['error']);
-        $this->assertSame(['settings' => false] + array_fill_keys(array_slice(RedshiftCheck::STEPS, 1), null), $this->oks($result));
+        $this->assertSame(['settings' => false, 'login' => null, 'collation' => null, 'create' => null, 'load' => null],
+            $this->oks($result), 'no bucket: no S3 step');
         $this->assertSame([], $this->api->sql);
     }
 

@@ -229,8 +229,7 @@ final class RedshiftStorePostgresTest extends TestCase
     {
         $target = ['workgroup' => 'owa-ci', 'database' => 'owa', 'region' => 'us-east-1'];
 
-        return new RedshiftStore(self::PROPERTY, new DataApiDb($target, $this->api), new DataApiDb($target, $this->api),
-            $this->s3);
+        return new RedshiftStore(self::PROPERTY, new DataApiDb($target, $this->api), $this->s3);
     }
 
     /**

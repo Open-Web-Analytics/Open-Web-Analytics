@@ -985,20 +985,31 @@
     margin-top: 12px;
 }
 
-/* The Redshift page's readiness check: what each failed step needs. */
-#redshift_readiness p {
+/* A part shown only for one choice (data-owa-shown-when) keeps the rule under its last setting. */
+.owa_hierarchyContent #panel [data-owa-shown-when] > .setting:last-child {
+    border-bottom: 1px solid #ececec;
+    padding-bottom: 14px;
+}
+
+/* The Redshift page: room between the settings' Save and the Access section. */
+.owa_hierarchyContent #panel form[name="owa_redshift_settings"] {
+    margin-bottom: 32px;
+}
+
+/* The Redshift page's access check: what each failed step needs. */
+#redshift_access p {
     margin: 6px 0 10px;
 }
 
-.owa-redshiftReadiness {
+.owa-redshiftAccess {
     margin: 0 0 10px 18px;
     padding: 0;
 }
 
-.owa-redshiftReadiness li {
+.owa-redshiftAccess li {
     margin: 0 0 6px;
 }
 
-#redshift_readiness .owa-redshiftReadiness__note {
+#redshift_access .owa-redshiftAccess__note {
     margin: 8px 0 0;
 }

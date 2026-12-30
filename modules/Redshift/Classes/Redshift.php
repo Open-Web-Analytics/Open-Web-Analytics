@@ -6,17 +6,15 @@ use OWA\Core\Aws;
 use OWA\Core\CoreAPI;
 
 /**
- * The module's connection, from its settings: where the cubes are, the two
- * logins, and the store each Property gets.
+ * The module's connection, from its settings: where the cubes are, the
+ * login, and the store each Property gets.
  *
- * TWO LOGINS. Reports read through one (read_*), the build creates, loads and
- * alters through the other (load_*). A login is a Secrets Manager secret; or,
- * on a cluster, a database user given temporary credentials; or, on a
- * workgroup with neither, the IAM identity of the AWS credentials. The build
- * login with nothing set is the reports login.
+ * ONE LOGIN, for builds and reports: a Secrets Manager secret; or, on a
+ * cluster, a database user given temporary credentials; or, on a workgroup
+ * with neither, the IAM identity of the AWS credentials.
  *
- * One connection of each per process, and one store per Property, so a build
- * reads each cube's days once (RedshiftStore::builtAt()).
+ * One connection per process, and one store per Property, so a build reads
+ * each cube's days once (RedshiftStore::builtAt()).
  */
 class Redshift {
 
@@ -29,8 +27,8 @@ class Redshift {
     /** @var callable|null a test's handler for the S3 client */
     public static $s3_handler;
 
-    /** @var array<string, DataApiDb> by login */
-    private static $connections = [];
+    /** @var DataApiDb|null OWA's one login */
+    private static $connection = null;
 
     /** @var array<string, RedshiftStore> by Property */
     private static $stores = [];
@@ -106,52 +104,38 @@ class Redshift {
 
         if ( ! isset( self::$stores[ $property_id ] ) ) {
 
-            self::$stores[ $property_id ] = new RedshiftStore( $property_id, self::connection( 'read' ),
-                self::connection( 'load' ), self::$s3_handler );
+            self::$stores[ $property_id ] = new RedshiftStore( $property_id, self::connection(), self::$s3_handler );
         }
 
         return self::$stores[ $property_id ];
     }
 
     /**
-     * The connection a login makes.
+     * The connection OWA's one login makes, for builds and reports.
      *
-     * @param string $login read or load
      * @return DataApiDb
      */
-    public static function connection( $login ) {
+    public static function connection() {
 
-        $login = $login === 'load' ? 'load' : 'read';
+        if ( ! self::$connection ) {
 
-        if ( ! isset( self::$connections[ $login ] ) ) {
-
-            self::$connections[ $login ] = new DataApiDb( self::target( $login ), self::$handler );
+            self::$connection = new DataApiDb( self::target(), self::$handler );
         }
 
-        return self::$connections[ $login ];
+        return self::$connection;
     }
 
     /**
-     * What a DataApiDb is given for a login.
+     * What a DataApiDb is given for OWA's login.
      *
-     * @param string $login read or load
      * @return array{workgroup?: string, cluster?: string, database: string, secret_arn?: string, db_user?: string, region?: string}
      */
-    public static function target( $login ) {
-
-        $secret = self::setting( 'read_secret_arn' );
-        $user   = self::setting( 'read_db_user' );
-
-        if ( $login === 'load' && ( self::setting( 'load_secret_arn' ) !== '' || self::setting( 'load_db_user' ) !== '' ) ) {
-
-            $secret = self::setting( 'load_secret_arn' );
-            $user   = self::setting( 'load_db_user' );
-        }
+    public static function target() {
 
         $target = [ 'database' => self::setting( 'database' ), 'region' => self::region() ];
 
         foreach ( [ 'workgroup' => self::setting( 'workgroup' ), 'cluster' => self::setting( 'cluster' ),
-                'secret_arn' => $secret, 'db_user' => $user ] as $key => $value ) {
+                'secret_arn' => self::setting( 'secret_arn' ), 'db_user' => self::setting( 'db_user' ) ] as $key => $value ) {
 
             if ( $value !== '' ) {
 
@@ -198,17 +182,9 @@ class Redshift {
             return 'no region is set, on the Redshift page or the AWS page.';
         }
 
-        if ( $cluster !== '' ) {
+        if ( $cluster !== '' && self::setting( 'secret_arn' ) === '' && self::setting( 'db_user' ) === '' ) {
 
-            foreach ( [ 'read' => 'reports', 'load' => 'build' ] as $login => $name ) {
-
-                $target = self::target( $login );
-
-                if ( empty( $target['secret_arn'] ) && empty( $target['db_user'] ) ) {
-
-                    return sprintf( 'a cluster needs a %s login secret or database user.', $name );
-                }
-            }
+            return 'a cluster needs a login secret or a database user.';
         }
 
         return '';
@@ -249,27 +225,23 @@ class Redshift {
               'Condition' => [ 'StringEquals' => [ 'redshift-data:statement-owner-iam-userid' => '${aws:userid}' ] ] ],
         ];
 
-        $secrets = array_values( array_unique( array_filter( [ self::setting( 'read_secret_arn' ), self::setting( 'load_secret_arn' ) ] ) ) );
-        $users   = array_values( array_unique( array_filter( [ self::target( 'read' )['db_user'] ?? '', self::target( 'load' )['db_user'] ?? '' ] ) ) );
+        $secret = self::setting( 'secret_arn' );
+        $user   = self::setting( 'db_user' );
 
-        if ( $secrets ) {
+        if ( $secret !== '' ) {
 
-            $statements[] = [ 'Sid' => 'OwaLoginSecrets', 'Effect' => 'Allow', 'Action' => 'secretsmanager:GetSecretValue',
-                'Resource' => count( $secrets ) === 1 ? $secrets[0] : $secrets ];
+            $statements[] = [ 'Sid' => 'OwaLoginSecret', 'Effect' => 'Allow', 'Action' => 'secretsmanager:GetSecretValue',
+                'Resource' => $secret ];
         }
 
-        if ( $cluster !== '' && $users ) {
-
-            $resources = array_map( fn ( $user ) => sprintf( 'arn:aws:redshift:%s:%s:dbuser:%s/%s', $region, $account, $cluster, $user ), $users );
-            $resources[] = sprintf( 'arn:aws:redshift:%s:%s:dbname:%s/%s', $region, $account, $cluster, $database );
+        if ( $cluster !== '' && $secret === '' && $user !== '' ) {
 
             $statements[] = [ 'Sid' => 'OwaClusterLogin', 'Effect' => 'Allow', 'Action' => 'redshift:GetClusterCredentials',
-                'Resource' => $resources ];
+                'Resource' => [ sprintf( 'arn:aws:redshift:%s:%s:dbuser:%s/%s', $region, $account, $cluster, $user ),
+                    sprintf( 'arn:aws:redshift:%s:%s:dbname:%s/%s', $region, $account, $cluster, $database ) ] ];
         }
 
-        $iam = $workgroup !== '' && ( empty( self::target( 'read' )['secret_arn'] ) || empty( self::target( 'load' )['secret_arn'] ) );
-
-        if ( $iam ) {
+        if ( $workgroup !== '' && $secret === '' ) {
 
             $statements[] = [ 'Sid' => 'OwaWorkgroupLogin', 'Effect' => 'Allow', 'Action' => 'redshift-serverless:GetCredentials',
                 'Resource' => $where ];
@@ -293,7 +265,7 @@ class Redshift {
      */
     public static function forget() {
 
-        self::$connections = [];
+        self::$connection  = null;
         self::$stores      = [];
         self::$logged      = [];
     }
@@ -310,15 +282,7 @@ class Redshift {
     /** @return string the account an ARN in the settings names, or '' */
     private static function accountId() {
 
-        foreach ( [ 'read_secret_arn', 'load_secret_arn' ] as $name ) {
-
-            if ( preg_match( '/^arn:[^:]+:[^:]+:[^:]*:(\d{12}):/', self::setting( $name ), $m ) ) {
-
-                return $m[1];
-            }
-        }
-
-        return '';
+        return preg_match( '/^arn:[^:]+:[^:]+:[^:]*:(\d{12}):/', self::setting( 'secret_arn' ), $m ) ? $m[1] : '';
     }
 
     /**

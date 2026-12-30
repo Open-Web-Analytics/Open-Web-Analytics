@@ -2,21 +2,21 @@
 namespace OWA\Module\Redshift\Controller;
 
 /**
- * Check whether Redshift is ready for builds and reports
+ * Check that the Redshift configuration and the AWS credentials reach Redshift
  * (Classes\RedshiftCheck), and save the outcome for the Redshift page.
  *
  *   cli.php cmd=redshift-check
  */
 class RedshiftCheckCli extends \OWA\Core\Controller\Cli {
 
-    /** May be queued (JobQueue::isQueueable()): the Redshift page's Check readiness queues it. */
+    /** May be queued (JobQueue::isQueueable()): the Redshift page's Check access queues it. */
     const QUEUEABLE = true;
 
     /** See \OWA\Core\Controller\Cli::usage(). */
     public static function usage() {
 
         return [
-            'description' => 'Checks that Redshift is ready for builds and reports: the connection settings, both logins, the database, writing a file to the S3 bucket and loading it by COPY. Prints what is needed for each step that fails, and shows the outcome on the Redshift page.',
+            'description' => 'Checks that the Redshift page\'s configuration and the AWS credentials reach Redshift as builds and reports do: the login, the database, and with an S3 bucket, writing a file there and loading it by COPY. Prints what is needed for each step that fails, and shows the outcome on the Redshift page. Creating Redshift is cmd=redshift-provision.',
             'arguments'   => [],
         ];
     }
@@ -45,9 +45,9 @@ class RedshiftCheckCli extends \OWA\Core\Controller\Cli {
             }
 
             // Final: the same until someone changes the settings, the policies or the database.
-            return $this->fail( "Redshift is not ready. What is needed:\n" . implode( "\n", $needs ), true );
+            return $this->fail( "Redshift cannot be reached as builds and reports need. What is needed:\n" . implode( "\n", $needs ), true );
         }
 
-        $this->write( 'Redshift is ready: the logins, the database and the S3 bucket are as builds and reports need them.', 'notice' );
+        $this->write( 'Redshift access check passed: OWA logs in to the database and loads days into it.', 'notice' );
     }
 }

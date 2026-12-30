@@ -2,7 +2,7 @@
 namespace OWA\Module\Redshift\Controller;
 
 /**
- * The Redshift page's Check readiness: queues cmd=redshift-check, so the
+ * The Redshift page's Check access: queues cmd=redshift-check, so the
  * scheduler checks with the credentials a build uses.
  */
 class RedshiftCheckQueue extends \OWA\Core\AdminController {

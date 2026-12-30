@@ -47,8 +47,7 @@ use OWA\Module\Base\Classes\Cube\Store;
  * 65535-byte columns that MySQL's TEXT, JSON and MEDIUMTEXT become can be
  * reached.
  *
- * Reads go through $reader and writes through $loader, so the two can log in
- * as different database users.
+ * Reads and writes go through one connection: OWA has one login (Redshift).
  *
  * @phpstan-import-type Span from \OWA\Core\Db
  */
@@ -76,10 +75,7 @@ class RedshiftStore implements Store {
     protected $table;
 
     /** @var DataApiDb */
-    protected $reader;
-
-    /** @var DataApiDb */
-    protected $loader;
+    protected $db;
 
     /** @var callable|null a test's handler for the S3 client */
     protected $s3_handler;
@@ -104,16 +100,14 @@ class RedshiftStore implements Store {
 
     /**
      * @param int|string    $property_id
-     * @param DataApiDb     $reader  reads the cube
-     * @param DataApiDb     $loader  creates, loads and alters it
+     * @param DataApiDb     $db  reads, creates, loads and alters the cube
      * @param callable|null $s3_handler an SDK handler for the S3 client, for a test
      */
-    public function __construct( $property_id, DataApiDb $reader, DataApiDb $loader, $s3_handler = null ) {
+    public function __construct( $property_id, DataApiDb $db, $s3_handler = null ) {
 
         $this->property_id = (string) $property_id;
         $this->table       = Cubes::tableFor( $this->property_id );
-        $this->reader      = $reader;
-        $this->loader      = $loader;
+        $this->db          = $db;
         $this->s3_handler  = $s3_handler;
     }
 
@@ -129,7 +123,7 @@ class RedshiftStore implements Store {
 
     public function reader() {
 
-        return $this->reader;
+        return $this->db;
     }
 
     /** Asked of Redshift until it says yes; a yes is kept. */
@@ -137,9 +131,9 @@ class RedshiftStore implements Store {
 
         if ( ! $this->exists && $this->table !== '' ) {
 
-            $row = $this->reader->get_row( sprintf(
+            $row = $this->db->get_row( sprintf(
                 'SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = CURRENT_SCHEMA() AND table_name = %s',
-                $this->reader->dialect()->literal( $this->table ) ) );
+                $this->db->dialect()->literal( $this->table ) ) );
 
             $this->exists = is_array( $row ) && (int) ( $row['n'] ?? 0 ) > 0;
         }
@@ -173,13 +167,13 @@ class RedshiftStore implements Store {
                 $name === $key || stripos( $definition, 'NOT NULL' ) !== false ? ' NOT NULL' : '' );
         }
 
-        $ok = $this->loader->query( sprintf( 'CREATE TABLE IF NOT EXISTS %s (%s) DISTSTYLE AUTO SORTKEY (yyyymmdd)',
+        $ok = $this->db->query( sprintf( 'CREATE TABLE IF NOT EXISTS %s (%s) DISTSTYLE AUTO SORTKEY (yyyymmdd)',
             $this->table, implode( ', ', $columns ) ) );
 
         if ( ! $ok ) {
 
             \OWA\Core\CoreAPI::error( sprintf( 'Creating %s in Redshift failed: %s',
-                $this->table, $this->loader->lastQueryError() ) );
+                $this->table, $this->db->lastQueryError() ) );
         }
 
         $this->exists       = (bool) $ok;
@@ -277,7 +271,7 @@ class RedshiftStore implements Store {
             return null;
         }
 
-        $row = (array) $this->reader->get_row( sprintf( 'SELECT MIN(yyyymmdd) AS d FROM %s WHERE site_id IN (%s)',
+        $row = (array) $this->db->get_row( sprintf( 'SELECT MIN(yyyymmdd) AS d FROM %s WHERE site_id IN (%s)',
             $this->table, \OWA\Core\Db::placeholders( count( $sites ) ) ), array_values( $sites ) );
 
         return ! empty( $row['d'] ) ? (int) $row['d'] : null;
@@ -292,7 +286,7 @@ class RedshiftStore implements Store {
             return $out;
         }
 
-        foreach ( (array) $this->reader->get_results( sprintf(
+        foreach ( (array) $this->db->get_results( sprintf(
                 'SELECT yyyymmdd, COUNT(*) AS n FROM %s WHERE yyyymmdd >= %d AND yyyymmdd <= %d GROUP BY yyyymmdd',
                 $this->table, (int) $from, (int) $to ) ) as $row ) {
 
@@ -441,10 +435,10 @@ class RedshiftStore implements Store {
             return 0;
         }
 
-        if ( ! $this->loader->query( sprintf( 'DELETE FROM %s WHERE yyyymmdd < %d', $this->table, (int) $day ) ) ) {
+        if ( ! $this->db->query( sprintf( 'DELETE FROM %s WHERE yyyymmdd < %d', $this->table, (int) $day ) ) ) {
 
             \OWA\Core\CoreAPI::error( sprintf( 'Deleting the days of %s before %d failed: %s',
-                $this->table, (int) $day, $this->loader->lastQueryError() ) );
+                $this->table, (int) $day, $this->db->lastQueryError() ) );
 
             return false;
         }
@@ -454,7 +448,7 @@ class RedshiftStore implements Store {
             $this->days = array_filter( $this->days, fn ( $held ) => $held >= (int) $day, ARRAY_FILTER_USE_KEY );
         }
 
-        return $this->loader->getAffectedRows();
+        return $this->db->getAffectedRows();
     }
 
     public function columns( $prefix = '' ) {
@@ -499,10 +493,10 @@ class RedshiftStore implements Store {
 
         foreach ( array_chunk( $statements, DataApiDb::MAX_BATCH ) as $batch ) {
 
-            if ( ! $this->loader->batch( $batch ) ) {
+            if ( ! $this->db->batch( $batch ) ) {
 
                 \OWA\Core\CoreAPI::error( sprintf( 'Altering %s in Redshift failed: %s',
-                    $this->table, $this->loader->lastQueryError() ) );
+                    $this->table, $this->db->lastQueryError() ) );
 
                 return false;
             }
@@ -536,7 +530,7 @@ class RedshiftStore implements Store {
     protected function viaCopy( BuildOutput $output, array $datasets, array $lookups, array $columns, $bucket ) {
 
         $span    = $output->span;
-        $dialect = $this->loader->dialect();
+        $dialect = $this->db->dialect();
         $client  = $this->s3();
         $keys    = [];
 
@@ -637,10 +631,10 @@ class RedshiftStore implements Store {
 
         $span   = $output->span;
         $load   = $this->table . self::LOAD_SUFFIX;
-        $loader = $this->loader;
+        $db = $this->db;
 
-        if ( ! $loader->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) )
-          || ! $loader->query( sprintf( 'CREATE TABLE %s (LIKE %s)', $load, $this->table ) ) ) {
+        if ( ! $db->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) )
+          || ! $db->query( sprintf( 'CREATE TABLE %s (LIKE %s)', $load, $this->table ) ) ) {
 
             return $this->loadFailed( $span );
         }
@@ -657,7 +651,7 @@ class RedshiftStore implements Store {
 
             if ( $values && $bytes + strlen( $tuple ) > self::INSERT_BYTES ) {
 
-                if ( ! $loader->query( $head . implode( ', ', $values ) ) ) {
+                if ( ! $db->query( $head . implode( ', ', $values ) ) ) {
 
                     $refused = true;
 
@@ -674,7 +668,7 @@ class RedshiftStore implements Store {
 
         $failed = $refused ? null : $rows->getReturn();
 
-        if ( ! $refused && $failed === null && $values && ! $loader->query( $head . implode( ', ', $values ) ) ) {
+        if ( ! $refused && $failed === null && $values && ! $db->query( $head . implode( ', ', $values ) ) ) {
 
             $refused = true;
         }
@@ -683,7 +677,7 @@ class RedshiftStore implements Store {
 
             $error = $failed ?? $this->loadFailed( $span );
 
-            $loader->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) );
+            $db->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) );
 
             return $error;
         }
@@ -698,7 +692,7 @@ class RedshiftStore implements Store {
 
             $error = $this->loadFailed( $span );
 
-            $loader->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) );
+            $db->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) );
 
             return $error;
         }
@@ -747,11 +741,11 @@ class RedshiftStore implements Store {
             $statements[] = $head . implode( ', ', $values );
         }
 
-        if ( count( $statements ) > DataApiDb::MAX_BATCH || ! $this->loader->batch( $statements, self::LOAD_SECONDS ) ) {
+        if ( count( $statements ) > DataApiDb::MAX_BATCH || ! $this->db->batch( $statements, self::LOAD_SECONDS ) ) {
 
             \OWA\Core\CoreAPI::error( sprintf( 'Cube load: copying %s to Redshift for %s failed: %s',
                 $lookup['table'], $output->span['name'], count( $statements ) > DataApiDb::MAX_BATCH
-                    ? 'too many rows for one transaction' : $this->loader->lastQueryError() ) );
+                    ? 'too many rows for one transaction' : $this->db->lastQueryError() ) );
         }
     }
 
@@ -799,11 +793,11 @@ class RedshiftStore implements Store {
                     continue;
                 }
 
-                if ( ! $this->loader->query( sprintf( 'CREATE TABLE IF NOT EXISTS %s (%s) DISTSTYLE ALL SORTKEY (%s)',
+                if ( ! $this->db->query( sprintf( 'CREATE TABLE IF NOT EXISTS %s (%s) DISTSTYLE ALL SORTKEY (%s)',
                         $table, implode( ', ', $columns ), $day ) ) ) {
 
                     \OWA\Core\CoreAPI::error( sprintf( 'Cube load: creating %s in Redshift failed: %s',
-                        $table, $this->loader->lastQueryError() ) );
+                        $table, $this->db->lastQueryError() ) );
 
                     continue;
                 }
@@ -829,7 +823,7 @@ class RedshiftStore implements Store {
      */
     protected function lookupTuple( array $row, array $names ) {
 
-        $dialect = $this->loader->dialect();
+        $dialect = $this->db->dialect();
         $out     = [];
 
         foreach ( $names as $name ) {
@@ -925,7 +919,7 @@ class RedshiftStore implements Store {
      */
     protected function swap( array $span, array $statements ) {
 
-        return $this->loader->batch( $statements, self::LOAD_SECONDS );
+        return $this->db->batch( $statements, self::LOAD_SECONDS );
     }
 
     /**
@@ -939,7 +933,7 @@ class RedshiftStore implements Store {
     }
 
     /**
-     * The loader's error, logged, as replace() answers it: BUSY when another
+     * The connection's error, logged, as replace() answers it: BUSY when another
      * write to the same rows got there first.
      *
      * @param Span $span
@@ -947,7 +941,7 @@ class RedshiftStore implements Store {
      */
     protected function loadFailed( array $span ) {
 
-        $error = (string) $this->loader->lastQueryError();
+        $error = (string) $this->db->lastQueryError();
 
         if ( stripos( $error, self::CONFLICT ) !== false ) {
 
@@ -980,7 +974,7 @@ class RedshiftStore implements Store {
     protected function tuple( array $row, array $columns ) {
 
         $types   = $this->columnTypes();
-        $dialect = $this->loader->dialect();
+        $dialect = $this->db->dialect();
         $out     = [];
 
         foreach ( $columns as $column ) {
@@ -1018,7 +1012,7 @@ class RedshiftStore implements Store {
 
             if ( $this->exists() ) {
 
-                foreach ( (array) $this->reader->get_results( sprintf(
+                foreach ( (array) $this->db->get_results( sprintf(
                         'SELECT yyyymmdd, MIN(built_at) AS built_at FROM %s GROUP BY yyyymmdd', $this->table ) ) as $row ) {
 
                     $this->days[ (int) $row['yyyymmdd'] ] = (int) $row['built_at'];
@@ -1043,10 +1037,10 @@ class RedshiftStore implements Store {
 
             $types = [];
 
-            foreach ( (array) $this->reader->get_results( sprintf(
+            foreach ( (array) $this->db->get_results( sprintf(
                     'SELECT column_name, data_type, character_maximum_length FROM information_schema.columns '
                   . 'WHERE table_schema = CURRENT_SCHEMA() AND table_name = %s ORDER BY ordinal_position',
-                    $this->reader->dialect()->literal( $this->table ) ) ) as $row ) {
+                    $this->db->dialect()->literal( $this->table ) ) ) as $row ) {
 
                 $types[ (string) $row['column_name'] ] = [
                     'type'  => strtolower( (string) $row['data_type'] ),

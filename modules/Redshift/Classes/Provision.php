@@ -418,7 +418,7 @@ final class Provision {
         $c = CoreAPI::configSingleton();
 
         foreach ( [ 'workgroup' => $answers['workgroup'], 'database' => $answers['database'], 'region' => $answers['region'],
-                'cluster' => '', 'read_secret_arn' => '', 'read_db_user' => '', 'load_secret_arn' => '', 'load_db_user' => '' ] as $name => $value ) {
+                'cluster' => '', 'secret_arn' => '', 'db_user' => '' ] as $name => $value ) {
 
             $c->persistSetting( Redshift::MODULE, $name, $value );
         }

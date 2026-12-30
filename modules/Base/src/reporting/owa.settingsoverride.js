@@ -152,6 +152,28 @@ export function applyEnabledWhen( source ) {
     } );
 }
 
+/**
+ * Part of a form shown only while a control has a value:
+ *
+ *   <div data-owa-shown-when="owa_redshift_type=cluster">...</div>
+ *
+ * Hidden otherwise. What it holds still posts; the save decides what a hidden
+ * part's values mean.
+ *
+ * @param {HTMLSelectElement|HTMLInputElement} source
+ */
+export function applyShownWhen( source ) {
+
+    if ( ! source.id ) {
+        return;
+    }
+
+    document.querySelectorAll( '[data-owa-shown-when^="' + source.id + '="]' ).forEach( function ( part ) {
+
+        part.hidden = source.value !== part.getAttribute( 'data-owa-shown-when' ).slice( source.id.length + 1 );
+    } );
+}
+
 if ( typeof document !== 'undefined' ) {
 
     document.addEventListener( 'change', function ( e ) {
@@ -170,6 +192,7 @@ if ( typeof document !== 'undefined' ) {
         if ( t.id ) {
             applyInherited( t );
             applyEnabledWhen( t );
+            applyShownWhen( t );
         }
     } );
 }

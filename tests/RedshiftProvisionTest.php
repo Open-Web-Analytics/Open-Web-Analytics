@@ -43,7 +43,7 @@ final class RedshiftProvisionTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'read_db_user', 'load_secret_arn', 'load_db_user'] as $name) {
+        foreach (['workgroup', 'cluster', 'database', 'region', 'secret_arn', 'db_user'] as $name) {
             $this->was["redshift.$name"] = CoreAPI::getSetting('redshift', $name);
         }
 
@@ -372,7 +372,7 @@ final class RedshiftProvisionTest extends TestCase
     public function testEveryStepGivenCreatesWithoutAsking(): void
     {
         if (!owa_test_db_available()) {
-            $this->markTestSkipped('saves settings and queues the readiness check');
+            $this->markTestSkipped('saves settings and queues the access check');
         }
 
         $c = CoreAPI::configSingleton();

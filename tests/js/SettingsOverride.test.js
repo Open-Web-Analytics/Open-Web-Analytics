@@ -176,3 +176,20 @@ test('a control enabled only while another has a value', () => {
     expect(read.disabled).toBe(true);
     expect(read.value).toBe('0');
 });
+
+test('a part shown only while a control has a value', () => {
+    document.body.innerHTML = `
+        <select id="owa-type"><option value="serverless" selected>Serverless</option><option value="cluster">Cluster</option></select>
+        <div id="serverless" data-owa-shown-when="owa-type=serverless"><input name="config[x.workgroup]"></div>
+        <div id="cluster" data-owa-shown-when="owa-type=cluster" hidden><input name="config[x.cluster]"></div>`;
+
+    choose(document.getElementById('owa-type'), 'cluster');
+
+    expect(document.getElementById('serverless').hidden).toBe(true);
+    expect(document.getElementById('cluster').hidden).toBe(false);
+
+    choose(document.getElementById('owa-type'), 'serverless');
+
+    expect(document.getElementById('serverless').hidden).toBe(false);
+    expect(document.getElementById('cluster').hidden).toBe(true);
+});

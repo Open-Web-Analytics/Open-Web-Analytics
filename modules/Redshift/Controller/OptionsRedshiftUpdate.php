@@ -15,10 +15,21 @@ use OWA\Module\Redshift\Classes\Redshift;
  */
 class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
 
+    /** What the page's Redshift type offers. */
+    const TYPES = [ 'serverless', 'cluster' ];
+
+    /** The settings only the other type uses, cleared by a save of each type. */
+    const OTHER_TYPES_SETTINGS = [
+        'serverless' => [ 'cluster', 'db_user' ],
+        'cluster'    => [ 'workgroup' ],
+    ];
+
     /** The setting each row saves, as a fieldset for SettingsForm::saveScoped(). */
     const ROW_SET = [ 'module' => Redshift::MODULE, 'settings' => [ 'cube_active' ] ];
 
     public function validate() {
+
+        $this->clearOtherType();
 
         parent::validate();
 
@@ -79,6 +90,31 @@ class OptionsRedshiftUpdate extends \OWA\Module\Base\Controller\OptionsUpdate {
             $c->persistSetting( 'base', 'cube_default_store', $default );
             $c->save();
         }
+    }
+
+    /**
+     * Saving as one Redshift type empties the settings only the other uses,
+     * which its fields, hidden on the page, still post.
+     *
+     * @return void
+     */
+    protected function clearOtherType() {
+
+        $type = (string) $this->getParam( 'redshiftType' );
+
+        if ( ! isset( self::OTHER_TYPES_SETTINGS[ $type ] ) ) {
+
+            return;
+        }
+
+        $config = (array) $this->getParam( 'config' );
+
+        foreach ( self::OTHER_TYPES_SETTINGS[ $type ] as $key ) {
+
+            $config[ Redshift::MODULE . '.' . $key ] = '';
+        }
+
+        $this->setParam( 'config', $config );
     }
 
     /**

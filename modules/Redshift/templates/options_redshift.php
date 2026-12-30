@@ -5,14 +5,36 @@
 
 <form method="post" name="owa_redshift_settings">
 <?php
-foreach ( $view->settings_fieldsets as $set ) {
-
-    if ( ( $set['id'] ?? '' ) !== 'redshift.properties' ) {
-
-        echo \OWA\Module\Base\Classes\SettingsForm::fieldSet( $set, '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints
-    }
-}
+    $owa_posted = is_array( $view->posted ?? null ) ? $view->posted : null;
 ?>
+<fieldset name="owa-options" class="options" id="redshift.connection" data-ui="redshift:connection">
+    <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Connection' ) ); ?></legend>
+    <div class="description"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'To create a Redshift Serverless workgroup, database and S3 bucket for OWA, run %s from OWA\'s directory. It lists the AWS permissions it needs, and fills in this page.' ), '<code>php cli.php cmd=redshift-provision</code>' ); ?></div>
+    <div class="setting" id="redshift_type" data-ui="redshift:type">
+        <label class="title" for="owa_redshift_type"><?php $view->out( \OWA\Core\CoreAPI::t( 'Redshift type' ) ); ?></label>
+        <div class="field">
+            <select name="redshiftType" id="owa_redshift_type">
+                <option value="serverless"<?php if ( $view->redshift_type === 'serverless' ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Redshift Serverless' ) ); ?></option>
+                <option value="cluster"<?php if ( $view->redshift_type === 'cluster' ): ?> selected<?php endif; ?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Provisioned cluster' ) ); ?></option>
+            </select>
+        </div>
+    </div>
+    <div data-owa-shown-when="owa_redshift_type=serverless"<?php if ( $view->redshift_type !== 'serverless' ): ?> hidden<?php endif; ?>>
+        <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'workgroup', '', $owa_posted ); // trusted: SettingsForm escapes what it prints ?>
+    </div>
+    <div data-owa-shown-when="owa_redshift_type=cluster"<?php if ( $view->redshift_type !== 'cluster' ): ?> hidden<?php endif; ?>>
+        <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'cluster', '', $owa_posted ); // trusted: SettingsForm escapes what it prints ?>
+    </div>
+    <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'database', '', $owa_posted ); // trusted: SettingsForm escapes what it prints ?>
+    <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'region', '', $owa_posted ); // trusted: SettingsForm escapes what it prints ?>
+</fieldset>
+<fieldset name="owa-options" class="options" id="redshift.logins" data-ui="redshift:logins">
+    <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Logins' ) ); ?></legend>
+    <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'secret_arn', '', $owa_posted ); // trusted: SettingsForm escapes what it prints ?>
+    <div data-owa-shown-when="owa_redshift_type=cluster"<?php if ( $view->redshift_type !== 'cluster' ): ?> hidden<?php endif; ?>>
+        <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'db_user', '', $owa_posted ); // trusted: SettingsForm escapes what it prints ?>
+    </div>
+</fieldset>
 <fieldset name="owa-options" class="options" id="redshift.properties" data-ui="redshift:properties">
     <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Properties' ) ); ?></legend>
     <?php echo \OWA\Module\Base\Classes\SettingsForm::field( 'redshift', 'cube_active', '', is_array( $view->posted ?? null ) ? $view->posted : null ); // trusted: SettingsForm escapes what it prints ?>
@@ -56,32 +78,27 @@ foreach ( $view->settings_fieldsets as $set ) {
 <fieldset name="owa-redshift-access" class="options">
 <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Access' ) ); ?></legend>
 
-    <div class="setting" id="redshift_readiness" data-ui="redshift:readiness">
-        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'Readiness' ) ); ?></div>
+    <div class="setting" id="redshift_access" data-ui="redshift:access">
         <div class="description">
         <?php $c = $view->check; ?>
         <?php if ( $view->problem !== '' ): ?>
-            <p data-ui="redshift:problem"><span class="owa-pill owa-pill--problem"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not ready' ) ); ?></span>
+            <p data-ui="redshift:problem"><span class="owa-pill owa-pill--problem"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not configured' ) ); ?></span>
             <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Nothing is written to or read from Redshift: %s' ), $view->problem ) ); ?></p>
         <?php elseif ( ! $c ): ?>
             <p><?php $view->out( \OWA\Core\CoreAPI::t( 'Not checked yet.' ) ); ?></p>
         <?php elseif ( $c['ok'] ): ?>
-            <p data-ui="redshift:ready"><span class="owa-pill"><?php $view->out( \OWA\Core\CoreAPI::t( 'Ready' ) ); ?></span>
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked %s UTC: the logins, the database and the S3 bucket are as builds and reports need them.' ),
+            <p data-ui="redshift:can-access"><span class="owa-pill"><?php $view->out( \OWA\Core\CoreAPI::t( 'Can access' ) ); ?></span>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked %s UTC: OWA logs in to the database and loads days into it.' ),
                 gmdate( 'j M Y H:i', (int) $c['at'] ) ) ); ?></p>
         <?php else: ?>
-            <p data-ui="redshift:not-ready"><span class="owa-pill owa-pill--problem"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not ready' ) ); ?></span>
+            <p data-ui="redshift:cannot-access"><span class="owa-pill owa-pill--problem"><?php $view->out( \OWA\Core\CoreAPI::t( 'Cannot access' ) ); ?></span>
             <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked %s UTC. What is needed:' ), gmdate( 'j M Y H:i', (int) $c['at'] ) ) ); ?></p>
-            <ul class="owa-redshiftReadiness" data-ui="redshift:needs">
-            <?php if ( empty( $c['steps'] ) ): ?>
-                <li><?php $view->out( (string) $c['error'] ); ?></li>
-            <?php else: ?>
-                <?php foreach ( $c['steps'] as $owa_step => $owa_state ): ?>
-                <?php if ( $owa_state['ok'] === false ): ?>
+            <ul class="owa-redshiftAccess" data-ui="redshift:needs">
+            <?php foreach ( (array) ( $c['steps'] ?? [] ) as $owa_step => $owa_state ): ?>
+            <?php if ( $owa_state['ok'] === false ): ?>
                 <li data-ui="redshift:need-<?php $view->out( $owa_step ); ?>"><strong><?php $view->out( $view->check_labels[ $owa_step ] ?? $owa_step ); ?>:</strong> <?php $view->out( $owa_state['detail'] ); ?></li>
-                <?php endif; ?>
-                <?php endforeach; ?>
             <?php endif; ?>
+            <?php endforeach; ?>
             </ul>
             <?php $owa_unrun = array_keys( array_filter( (array) ( $c['steps'] ?? [] ), fn ( $owa_state ) => $owa_state['ok'] === null ) ); ?>
             <?php if ( $owa_unrun ): ?>
@@ -94,8 +111,8 @@ foreach ( $view->settings_fieldsets as $set ) {
                 <?php echo $view->createNonceFormField( 'redshift.checkQueue' );?>
                 <input type="hidden" name="module" value="redshift">
                 <input type="hidden" name="action" value="redshift.checkQueue">
-                <button class="owa-button" type="submit" data-ui="redshift:check-access"><?php $view->out( \OWA\Core\CoreAPI::t( 'Check readiness' ) ); ?></button>
-                <p class="owa-redshiftReadiness__note"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'The scheduler runs the check within a minute, with the credentials a build uses; reload this page to see the result. It wakes a Serverless workgroup. %s runs it at once.' ), '<code>cmd=redshift-check</code>' ); ?></p>
+                <button class="owa-button" type="submit" data-ui="redshift:check-access"><?php $view->out( \OWA\Core\CoreAPI::t( 'Check access' ) ); ?></button>
+                <p class="owa-redshiftAccess__note"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'The scheduler runs the check within a minute, with the credentials a build uses; reload this page to see the result. It wakes a Serverless workgroup. %s runs it at once.' ), '<code>cmd=redshift-check</code>' ); ?></p>
             </form>
         <?php endif; ?>
         </div>

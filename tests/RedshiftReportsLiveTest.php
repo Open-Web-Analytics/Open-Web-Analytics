@@ -76,7 +76,7 @@ final class RedshiftReportsLiveTest extends TestCase
             $this->was['base'][$name] = CoreAPI::getSetting('base', $name);
         }
 
-        foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn', 'cube_active'] as $name) {
+        foreach (['workgroup', 'cluster', 'database', 'region', 'secret_arn', 'db_user', 'cube_active'] as $name) {
             $this->was['redshift'][$name] = CoreAPI::getSetting('redshift', $name);
         }
 
@@ -86,8 +86,8 @@ final class RedshiftReportsLiveTest extends TestCase
         CoreAPI::setSetting('redshift', 'cluster', '');
         CoreAPI::setSetting('redshift', 'database', $this->env['DATABASE']);
         CoreAPI::setSetting('redshift', 'region', $this->env['REGION']);
-        CoreAPI::setSetting('redshift', 'read_secret_arn', '');
-        CoreAPI::setSetting('redshift', 'load_secret_arn', '');
+        CoreAPI::setSetting('redshift', 'secret_arn', '');
+        CoreAPI::setSetting('redshift', 'db_user', '');
         CoreAPI::setSetting('redshift', 'cube_active', true);
         CoreAPI::registerFilter('cube_stores', [Redshift::class, 'cubeStores']);
         Redshift::forget();
@@ -303,7 +303,7 @@ final class RedshiftReportsLiveTest extends TestCase
 
         $this->assertNotNull($store, 'the Redshift store: ' . Redshift::problem());
 
-        $load = Redshift::connection('load');
+        $load = Redshift::connection();
 
         $this->assertTrue((bool) $store->create(), 'creating the Redshift cube: ' . $load->lastQueryError());
 
@@ -335,7 +335,7 @@ final class RedshiftReportsLiveTest extends TestCase
             $db->query(sprintf('DROP TABLE IF EXISTS %s', $lookup));
         }
 
-        $load = Redshift::connection('load');
+        $load = Redshift::connection();
         $load->query(sprintf('DROP TABLE IF EXISTS %s', $table));
 
         foreach (array_keys(BenchDataset::lookupShapes()) as $lookup) {
