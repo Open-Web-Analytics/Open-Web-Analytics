@@ -67,7 +67,7 @@ foreach ( $view->settings_fieldsets as $set ) {
             <p><?php $view->out( \OWA\Core\CoreAPI::t( 'Not checked yet.' ) ); ?></p>
         <?php elseif ( $c['ok'] ): ?>
             <p data-ui="redshift:ready"><span class="owa-pill"><?php $view->out( \OWA\Core\CoreAPI::t( 'Ready' ) ); ?></span>
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked %s UTC: the logins, the database and the S3 working folder are as builds and reports need them.' ),
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked %s UTC: the logins, the database and the S3 bucket are as builds and reports need them.' ),
                 gmdate( 'j M Y H:i', (int) $c['at'] ) ) ); ?></p>
         <?php else: ?>
             <p data-ui="redshift:not-ready"><span class="owa-pill owa-pill--problem"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not ready' ) ); ?></span>

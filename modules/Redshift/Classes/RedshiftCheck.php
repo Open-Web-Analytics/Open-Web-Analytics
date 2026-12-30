@@ -3,7 +3,6 @@
 namespace OWA\Module\Redshift\Classes;
 
 use OWA\Core\Aws;
-use OWA\Core\AwsWorkingArea;
 use OWA\Core\CoreAPI;
 
 /**
@@ -14,9 +13,9 @@ use OWA\Core\CoreAPI;
  *   settings     the connection settings are complete (Redshift::problem())
  *   reports      the reports login runs a statement through the Data API
  *   collation    the database compares text without regard to case
- *   s3_folder    the S3 working folder owa/redshift/ is set up
- *                (cmd=redshift-setup-storage, AwsWorkingArea::setUp())
- *   s3_files     OWA writes a file there and deletes it
+ *   s3_files     there is a bucket, and OWA writes a file under owa/redshift/
+ *                in it and deletes it. The folder needs no setting up: S3 has
+ *                no folders, and the first file written makes the prefix
  *   build        the build login creates a table
  *   load         the build login loads a row into it: by COPY from the file,
  *                read with OWA's own credentials (CopyAccess), or by INSERT
@@ -37,7 +36,7 @@ class RedshiftCheck {
     const TABLE = 'owa_redshift_check_';
 
     /** The steps, in the order they run. */
-    const STEPS = [ 'settings', 'reports', 'collation', 's3_folder', 's3_files', 'build', 'load', 'read_back' ];
+    const STEPS = [ 'settings', 'reports', 'collation', 's3_files', 'build', 'load', 'read_back' ];
 
     /**
      * What the page calls each step.
@@ -50,8 +49,7 @@ class RedshiftCheck {
             'settings'  => CoreAPI::t( 'Connection settings are complete' ),
             'reports'   => CoreAPI::t( 'The reports login runs statements' ),
             'collation' => CoreAPI::t( 'The database compares text without regard to case' ),
-            's3_folder' => CoreAPI::t( 'The S3 working folder is set up' ),
-            's3_files'  => CoreAPI::t( 'OWA writes and deletes files in it' ),
+            's3_files'  => CoreAPI::t( 'OWA writes and deletes files in the S3 bucket' ),
             'build'     => CoreAPI::t( 'The build login creates tables' ),
             'load'      => CoreAPI::t( 'The build login loads a day' ),
             'read_back' => CoreAPI::t( 'The reports login reads what the build creates' ),
@@ -126,15 +124,9 @@ class RedshiftCheck {
 
         if ( $bucket === '' ) {
 
-            $steps['s3_folder'] = self::failed( 'No S3 bucket is set for Redshift\'s working files. Run cli.php cmd=redshift-setup-storage, '
-                . 'which creates one and sets up owa/redshift/ in it.' );
+            $steps['s3_files'] = self::failed( 'No S3 bucket is set for Redshift\'s working files. Run cli.php cmd=redshift-setup-storage, which creates one.' );
 
         } else {
-
-            $steps['s3_folder'] = isset( AwsWorkingArea::setUpFolders()[ RedshiftStore::S3_MODULE ] )
-                ? self::passed()
-                : self::failed( sprintf( 'The folder %s in the bucket %s is not set up, so nothing deletes the files a build leaves there. '
-                    . 'Run cli.php cmd=redshift-setup-storage.', Aws::s3Key( RedshiftStore::S3_MODULE, '' ), $bucket ) );
 
             [ $steps['s3_files'], $file ] = self::putFile( $bucket, $table );
         }

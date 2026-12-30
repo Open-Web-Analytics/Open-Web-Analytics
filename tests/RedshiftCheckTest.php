@@ -30,23 +30,15 @@ final class RedshiftCheckTest extends TestCase
     /** @var array<string, mixed> */
     private array $was = [];
 
-    /** @var mixed the s3_folders service map before the test */
-    private $folders_was = null;
-
     protected function setUp(): void
     {
         foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'load_secret_arn', 'check'] as $name) {
             $this->was["redshift.$name"] = CoreAPI::getSetting('redshift', $name);
         }
 
-        foreach (['aws_region', 'aws_s3_bucket', 'aws_s3_setup'] as $name) {
+        foreach (['aws_region', 'aws_s3_bucket'] as $name) {
             $this->was["base.$name"] = CoreAPI::getSetting('base', $name);
         }
-
-        // As boot does for the active module: its folder is declared.
-        $services = CoreAPI::serviceSingleton();
-        $this->folders_was = $services->getMap('s3_folders');
-        $services->setMapValue('s3_folders', 'redshift', (include __DIR__ . '/../modules/Redshift/config/aws.php')['s3_folder']);
 
         foreach (['cluster', 'read_secret_arn', 'load_secret_arn'] as $name) {
             CoreAPI::setSetting('redshift', $name, '');
@@ -57,7 +49,6 @@ final class RedshiftCheckTest extends TestCase
         CoreAPI::setSetting('redshift', 'region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_s3_bucket', '');
-        CoreAPI::setSetting('base', 'aws_s3_setup', []);
 
         $this->api = new DataApiScript(fn (string $sql) => $this->answer($sql));
         $this->s3  = new S3Memory();
@@ -77,8 +68,6 @@ final class RedshiftCheckTest extends TestCase
             CoreAPI::setSetting($module, $name, $value);
         }
 
-        CoreAPI::serviceSingleton()->setMap('s3_folders', is_array($this->folders_was) ? $this->folders_was : []);
-
         Redshift::$handler    = null;
         Redshift::$s3_handler = null;
         Redshift::forget();
@@ -89,17 +78,17 @@ final class RedshiftCheckTest extends TestCase
 
     /**
      * Without a bucket the build login still creates, inserts, reads back and
-     * drops, but it is not ready: the S3 working folder is needed.
+     * drops, but it is not ready: a bucket is needed.
      */
-    public function testWithoutABucketItIsNotReadyAndSaysToSetUpTheFolder(): void
+    public function testWithoutABucketItIsNotReadyAndSaysToSetOneUp(): void
     {
         $result = RedshiftCheck::check();
 
         $this->assertFalse($result['ok']);
         $this->assertSame('insert', $result['load']);
-        $this->assertSame(['settings' => true, 'reports' => true, 'collation' => true, 's3_folder' => false, 's3_files' => null,
+        $this->assertSame(['settings' => true, 'reports' => true, 'collation' => true, 's3_files' => false,
             'build' => true, 'load' => true, 'read_back' => true], $this->oks($result));
-        $this->assertStringContainsString('No S3 bucket is set for Redshift\'s working files. Run cli.php cmd=redshift-setup-storage', $result['error']);
+        $this->assertSame('No S3 bucket is set for Redshift\'s working files. Run cli.php cmd=redshift-setup-storage, which creates one.', $result['error']);
 
         $sql = $this->api->sql;
         $this->assertSame('SELECT DB_COLLATION() AS collation', $sql[0]);
@@ -113,10 +102,14 @@ final class RedshiftCheckTest extends TestCase
         $this->assertSame([], $this->s3->log);
     }
 
-    /** With the folder set up, every step passes: ready, loading by COPY with OWA's own credentials, the file deleted. */
-    public function testWithTheFolderSetUpItIsReadyAndLoadsByCopy(): void
+    /**
+     * With a bucket every step passes: ready, loading by COPY with OWA's own
+     * credentials, the file deleted. Nothing about owa/redshift/ needs setting
+     * up first: the file written makes the prefix.
+     */
+    public function testWithABucketItIsReadyAndLoadsByCopy(): void
     {
-        $this->setUpFolder();
+        $this->withBucket();
 
         $result = RedshiftCheck::check();
 
@@ -134,22 +127,9 @@ final class RedshiftCheckTest extends TestCase
         $this->assertCount(2, $this->s3->log);
     }
 
-    /** A bucket whose folder was never set up: everything else is checked, and the folder is what is needed. */
-    public function testABucketWithoutItsFolderSetUpIsNotReady(): void
-    {
-        CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-
-        $result = RedshiftCheck::check();
-
-        $this->assertFalse($result['ok']);
-        $this->assertSame('The folder owa/redshift/ in the bucket owa-example-bucket is not set up, so nothing deletes the files a build leaves there. '
-            . 'Run cli.php cmd=redshift-setup-storage.', $result['error']);
-        $this->assertTrue($result['steps']['load']['ok'], 'COPY still checked');
-    }
-
     public function testACaseSensitiveDatabaseIsNamedAndTheRestIsStillChecked(): void
     {
-        $this->setUpFolder();
+        $this->withBucket();
         $this->collation = 'case_sensitive';
 
         $result = RedshiftCheck::check();
@@ -161,7 +141,7 @@ final class RedshiftCheckTest extends TestCase
 
     public function testAReportsLoginThatCannotReadWhatTheBuildCreatesIsToldHowToGrantIt(): void
     {
-        $this->setUpFolder();
+        $this->withBucket();
         $this->failing['SELECT COUNT(*)'] = 'ERROR: permission denied for relation owa_redshift_check_x';
 
         $result = RedshiftCheck::check();
@@ -175,7 +155,7 @@ final class RedshiftCheckTest extends TestCase
 
     public function testAFailedCopyNamesThePermissionAndTheTableAndFileGo(): void
     {
-        $this->setUpFolder();
+        $this->withBucket();
         $this->failing['COPY '] = 'ERROR: S3ServiceException:Access Denied,Status 403';
 
         $result = RedshiftCheck::check();
@@ -190,7 +170,7 @@ final class RedshiftCheckTest extends TestCase
     /** OWA cannot write the file: the S3 permissions are named, and COPY is not run. */
     public function testAFileThatCannotBeWrittenNamesTheS3Permissions(): void
     {
-        $this->setUpFolder();
+        $this->withBucket();
         $this->s3->fail = 'PutObject';
 
         $result = RedshiftCheck::check();
@@ -204,7 +184,7 @@ final class RedshiftCheckTest extends TestCase
     /** A file that cannot be deleted fails the step though COPY loaded it. */
     public function testAFileThatCannotBeDeletedNamesS3DeleteObject(): void
     {
-        $this->setUpFolder();
+        $this->withBucket();
         $this->s3->fail = 'DeleteObject';
 
         $result = RedshiftCheck::check();
@@ -259,12 +239,10 @@ final class RedshiftCheckTest extends TestCase
         }
     }
 
-    /** A bucket with Redshift's folder set up in it (AwsWorkingArea::setUp()). */
-    private function setUpFolder(): void
+    /** A bucket on the AWS page; nothing set up in it. */
+    private function withBucket(): void
     {
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        CoreAPI::setSetting('base', 'aws_s3_setup', ['redshift' => ['ok' => true, 'error' => null, 'bucket' => 'owa-example-bucket',
-            'created' => false, 'rule' => 'owa:owa/redshift/', 'at' => 1700000000]]);
     }
 
     /**

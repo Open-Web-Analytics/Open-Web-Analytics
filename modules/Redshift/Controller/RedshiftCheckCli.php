@@ -16,7 +16,7 @@ class RedshiftCheckCli extends \OWA\Core\Controller\Cli {
     public static function usage() {
 
         return [
-            'description' => 'Checks that Redshift is ready for builds and reports: the connection settings, both logins, the database, the S3 working folder, writing a file there and loading it by COPY. Prints what is needed for each step that fails, and shows the outcome on the Redshift page.',
+            'description' => 'Checks that Redshift is ready for builds and reports: the connection settings, both logins, the database, writing a file to the S3 bucket and loading it by COPY. Prints what is needed for each step that fails, and shows the outcome on the Redshift page.',
             'arguments'   => [],
         ];
     }
@@ -48,6 +48,6 @@ class RedshiftCheckCli extends \OWA\Core\Controller\Cli {
             return $this->fail( "Redshift is not ready. What is needed:\n" . implode( "\n", $needs ), true );
         }
 
-        $this->write( 'Redshift is ready: the logins, the database and the S3 working folder are as builds and reports need them.', 'notice' );
+        $this->write( 'Redshift is ready: the logins, the database and the S3 bucket are as builds and reports need them.', 'notice' );
     }
 }
