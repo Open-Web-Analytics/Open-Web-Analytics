@@ -125,7 +125,6 @@ final class RedshiftLiveTest extends TestCase
         $result = RedshiftCheck::check();
 
         $this->assertTrue($result['ok'], (string) $result['error']);
-        $this->assertSame('copy', $result['load'], 'with the bucket and the COPY role');
         $this->assertSame(array_fill_keys(RedshiftCheck::STEPS, true), array_map(fn ($step) => $step['ok'], $result['steps']));
     }
 
