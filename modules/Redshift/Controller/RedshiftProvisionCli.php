@@ -5,17 +5,20 @@ use OWA\Module\Redshift\Classes\Provision;
 use OWA\Module\Redshift\Classes\Redshift;
 
 /**
- * Create a Redshift Serverless namespace, workgroup and database for OWA,
- * and set the Redshift page to them (Classes\Provision).
+ * Set up Redshift for OWA (Classes\Provision): create a Redshift Serverless
+ * namespace, workgroup and database (use=new), or take a workgroup or
+ * cluster that exists (use=workgroup, use=cluster); set up the S3 bucket
+ * builds load from by COPY; and set the Redshift page to them.
  *
- *   cli.php cmd=redshift-provision [step=answer ...] [--dry-run]
+ *   cli.php cmd=redshift-provision [use=new|workgroup|cluster] [step=answer ...] [--dry-run]
  *
- * EVERY STEP CAN BE GIVEN. Given all of them, it prints the plan and creates
- * it. In a terminal with some missing, it asks each missing one, showing its
- * default, then prints the plan and asks "Create them? [no]". With no
- * terminal and some missing, it stops before creating anything and names
- * them. --dry-run prints the plan, its cost and the policy the run needs,
- * with the defaults for missing steps, and creates nothing.
+ * EVERY STEP CAN BE GIVEN. Given all of its use's, it prints the plan and
+ * sets it up. In a terminal with some missing, it asks each missing one,
+ * showing its default, then prints the plan and asks "Set it up? [no]".
+ * With no terminal and some missing, it stops before setting anything up
+ * and names them. use= is new unless given or asked. --dry-run prints the
+ * plan and the policy the run needs, with the defaults for missing steps,
+ * and sets up nothing.
  */
 class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
@@ -30,9 +33,12 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
         // Provision::STEPS, in its order.
         $args = [
+            'use'            => self::step( 'use' ),
             'region'         => self::step( 'region' ),
             'namespace'      => self::step( 'namespace' ),
             'workgroup'      => self::step( 'workgroup' ),
+            'cluster'        => self::step( 'cluster' ),
+            'login'          => self::step( 'login' ),
             'database'       => self::step( 'database' ),
             'capacity'       => self::step( 'capacity' ),
             'max-capacity'   => self::step( 'max-capacity' ),
@@ -44,11 +50,11 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
         $args['--dry-run'] = [
             'type'        => 'flag',
-            'description' => 'Print the plan, its cost and the policy the AWS credentials need to create it, using the default for each step not given. Creates nothing.',
+            'description' => 'Print the plan and the policy the AWS credentials need to set it up, using the default for each step not given. Sets up nothing.',
         ];
 
         return [
-            'description' => 'Creates a Redshift Serverless namespace, workgroup and case-insensitive database with the AWS credentials OWA runs with, and sets the Redshift page to them, logging in as OWA\'s AWS identity. In a terminal it asks each step not given, then asks before creating anything; with no terminal every step must be given.',
+            'description' => 'Sets up Redshift for OWA with the AWS credentials OWA runs with: creates a Redshift Serverless namespace, workgroup and case-insensitive database (use=new), or takes a workgroup or cluster that exists (use=workgroup, use=cluster); sets up the S3 bucket builds load from by COPY; and sets the Redshift page to them. use=new logs in as OWA\'s AWS identity. Steps by use: new: region namespace workgroup database capacity max-capacity subnets security-group limit bucket; workgroup: region workgroup login database bucket; cluster: region cluster login database bucket. In a terminal it asks each step not given, then asks before setting anything up; with no terminal every step of the use must be given.',
             'arguments'   => $args,
         ];
     }
@@ -61,8 +67,11 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
      */
     private static function step( $step ) {
 
-        // The bucket's default depends on the AWS page; the usage says how.
-        $default = $step === 'bucket' ? 'keep when the AWS page names a bucket, else create' : Provision::defaults()[ $step ];
+        // These defaults depend on the AWS page or the use; the usage says how.
+        $default = [
+            'bucket' => 'keep when the AWS page names a bucket, else create',
+            'login'  => 'iam for a workgroup; a cluster has none',
+        ][ $step ] ?? Provision::defaults()[ $step ];
 
         return [
             'type'        => 'string',
@@ -79,9 +88,8 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
     public function action() {
 
-        $dry      = (bool) $this->param( 'dry-run' );
-        $defaults = Provision::defaults();
-        $given    = [];
+        $dry   = (bool) $this->param( 'dry-run' );
+        $given = [];
 
         foreach ( Provision::STEPS as $step ) {
 
@@ -93,20 +101,26 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
             }
         }
 
-        $missing = array_values( array_diff( Provision::STEPS, array_keys( $given ) ) );
+        // use= is not required: new unless given, or asked when other steps are.
+        $use     = in_array( $given['use'] ?? '', Provision::USES, true ) ? $given['use'] : 'new';
+        $missing = array_values( array_diff( Provision::steps( $use ), array_keys( $given ), [ 'use' ] ) );
         $ask     = $missing && ! $dry && $this->interactive();
 
         if ( $missing && ! $dry && ! $ask ) {
 
-            return $this->usageError( sprintf( 'Nothing was created. With no terminal to ask in, give every step: %s.',
-                implode( ' ', array_map( static fn ( $step ) => $step . '=', $missing ) ) ) );
+            return $this->usageError( sprintf( 'Nothing was set up. With no terminal to ask in, give every step of use=%s: %s.',
+                $use, implode( ' ', array_map( static fn ( $step ) => $step . '=', $missing ) ) ) );
         }
 
         $answers   = [];
         $problems  = [];
         $provision = null;
+        $steps     = Provision::steps( $use );
 
-        foreach ( Provision::STEPS as $step ) {
+        for ( $i = 0; $i < count( $steps ); $i++ ) {
+
+            $step     = $steps[ $i ];
+            $defaults = Provision::defaults( $answers['use'] ?? 'new' );
 
             while ( true ) {
 
@@ -114,12 +128,13 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
                 if ( $value === null ) {
 
-                    return $this->fail( 'Nothing was created: no answer was given.' );
+                    return $this->fail( 'Nothing was set up: no answer was given.' );
                 }
 
                 $problem = $value === '' ? 'An answer is needed.' : Provision::formProblem( $step, $value, $answers );
 
-                if ( $problem === '' ) {
+                // A database is checked by logging in to it: not with a login already refused.
+                if ( $problem === '' && $step !== 'use' && ! ( $problems && $step === 'database' ) ) {
 
                     $provision ??= new Provision( $step === 'region' ? $value : $answers['region'] );
                     $problem     = $provision->awsProblem( $step, $value, $answers );
@@ -136,10 +151,10 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
                     $problems[] = sprintf( '%s=%s: %s', $step, $value, $problem );
 
-                    if ( $step === 'region' || $step === 'subnets' ) {
+                    if ( in_array( $step, [ 'use', 'region', 'subnets' ], true ) ) {
 
                         // What follows is asked in, or of, what this would have found.
-                        return $this->usageError( "Nothing was created.\n" . implode( "\n", $problems ) );
+                        return $this->problems( $problems, $answers );
                     }
 
                     $answers[ $step ] = $value;
@@ -149,26 +164,38 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
                 $this->say( $problem );
             }
+
+            if ( $step === 'use' ) {
+
+                $steps = Provision::steps( $answers['use'] );
+                $other = array_values( array_diff( array_keys( $given ), $steps ) );
+
+                if ( $other ) {
+
+                    return $this->usageError( sprintf( 'Nothing was set up. use=%s takes no %s.', $answers['use'],
+                        implode( ' ', array_map( static fn ( $step ) => $step . '=', $other ) ) ) );
+                }
+            }
         }
 
         if ( $problems ) {
 
-            return $this->usageError( "Nothing was created.\n" . implode( "\n", $problems ) );
+            return $this->problems( $problems, $answers );
         }
 
         $this->write( $provision->plan( $answers ) );
 
         if ( $dry ) {
 
-            $this->write( [ '', 'Nothing was created (--dry-run). While it runs, the AWS credentials need this policy, which grants nothing in IAM:',
-                Provision::setupPolicy( $answers['region'], $answers['namespace'], '', $provision->bucketName( $answers ) ) ] );
+            $this->write( [ '', 'Nothing was set up (--dry-run). While it runs, the AWS credentials need this policy, which grants nothing in IAM:',
+                Provision::policy( $answers, $provision->bucketName( $answers ) ) ] );
 
             return;
         }
 
         if ( $ask && ! $this->confirm() ) {
 
-            $this->write( 'Nothing was created.' );
+            $this->write( 'Nothing was set up.' );
 
             return;
         }
@@ -180,18 +207,17 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $result['ok'] ) {
 
-            $lines = [ sprintf( 'Creating them failed: %s', $result['error'] ) ];
+            $lines = [ sprintf( 'Setting it up failed: %s', $result['error'] ) ];
 
             if ( Provision::needsServiceLinkedRole( $result['error'] ) ) {
 
                 $lines[] = 'This account has no service-linked role for Redshift yet. Someone allowed to create IAM roles runs, once:';
                 $lines[] = '  ' . Provision::SERVICE_LINKED_ROLE;
 
-            } elseif ( stripos( $result['error'], 'AccessDenied' ) !== false || stripos( $result['error'], 'not authorized' ) !== false
-                       || stripos( $result['error'], 'S3 refused it' ) !== false ) {
+            } elseif ( self::awsRefused( $result['error'] ) ) {
 
                 $lines[] = 'While it runs, the AWS credentials need this policy, which grants nothing in IAM:';
-                $lines[] = Provision::setupPolicy( $answers['region'], $answers['namespace'], '', $provision->bucketName( $answers ) );
+                $lines[] = Provision::policy( $answers, $provision->bucketName( $answers ) );
             }
 
             $cleanup = Provision::cleanup( $answers, $result['created'] );
@@ -215,20 +241,59 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
 
         $queued = \OWA\Module\Base\Classes\JobQueue::enqueue( 'redshift-check', [], 'redshift-provision:check' );
 
+        $bucket = $provision->bucketName( $answers );
+
         $this->write( [
-            sprintf( 'Created namespace %s, workgroup %s and database %s in %s, and set the Redshift page to them.',
-                $answers['namespace'], $answers['workgroup'], $answers['database'], $answers['region'] ),
+            $answers['use'] === 'new'
+                ? sprintf( 'Created namespace %s, workgroup %s and database %s in %s, set up the S3 working area in %s, and set the Redshift page to them.',
+                    $answers['namespace'], $answers['workgroup'], $answers['database'], $answers['region'], $bucket )
+                : sprintf( 'Set up the S3 working area in %s, and set the Redshift page to %s %s, database %s, in %s.', $bucket,
+                    $answers['use'], $answers[ $answers['use'] ], $answers['database'], $answers['region'] ),
             $queued ? 'The access check is queued; the Redshift page shows its outcome.' : 'Run cmd=redshift-check to check access.',
             '',
             'Reports and builds need this policy on OWA\'s AWS identity. The policy this run needed can be removed:',
             Redshift::dataApiPolicy( $result['workgroup_arn'] ),
         ], 'notice' );
+    }
 
-        if ( \OWA\Core\Aws::s3Bucket( \OWA\Module\Redshift\Classes\RedshiftStore::S3_MODULE ) !== '' ) {
+    /**
+     * Stop with the answers' problems; with the policy the run needs when
+     * AWS refused a check.
+     *
+     * @param list<string>          $problems
+     * @param array<string, string> $answers
+     * @return mixed
+     */
+    private function problems( array $problems, array $answers ) {
 
-            $this->write( [ '', 'And this one, to write and delete the files COPY loads:',
-                \OWA\Core\Aws::s3Policy( \OWA\Module\Base\Classes\AwsStorageCheck::ACTIONS ) ], 'notice' );
+        $lines = array_merge( [ 'Nothing was set up.' ], $problems );
+
+        if ( self::awsRefused( implode( "\n", $problems ) ) && isset( $answers['region'] ) ) {
+
+            $lines[] = 'While it runs, the AWS credentials need this policy, which grants nothing in IAM:';
+            $lines[] = Provision::policy( $answers, (string) \OWA\Core\Aws::s3Bucket( \OWA\Module\Redshift\Classes\RedshiftStore::S3_MODULE ) );
         }
+
+        return $this->usageError( implode( "\n", $lines ) );
+    }
+
+    /**
+     * Whether AWS refused for want of a permission.
+     *
+     * @param string $error
+     * @return bool
+     */
+    private static function awsRefused( $error ) {
+
+        foreach ( [ 'AccessDenied', 'not authorized', 'S3 refused it' ] as $sign ) {
+
+            if ( stripos( (string) $error, $sign ) !== false ) {
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -255,13 +320,13 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
-     * "Create them? [no]": only yes or y creates.
+     * "Set it up? [no]": only yes or y sets it up.
      *
      * @return bool
      */
     protected function confirm() {
 
-        $this->prompt( 'Create them? [no]: ' );
+        $this->prompt( 'Set it up? [no]: ' );
 
         $line = fgets( self::$input_stream ?? STDIN );
 

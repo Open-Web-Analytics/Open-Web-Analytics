@@ -30,21 +30,18 @@ use OWA\Module\Base\Classes\Cube\Store;
  *
  * LOADING AN OUTPUT is one transaction: DELETE its days, then load its rows,
  * and the same for each lookup table's days. A report reading meanwhile sees
- * the old rows or the new ones, never neither. The rows are loaded
- *
- *   - by COPY from S3, when the AWS page names a bucket: the output's files,
- *     uploaded under owa/redshift/ and deleted once loaded or refused.
- *     COPY reads them with OWA's own credentials (CopyAccess);
- *   - else by INSERT, into a load table first, so the swap stays one short
- *     transaction however many statements the rows take.
+ * the old rows or the new ones, never neither. The rows are loaded by COPY
+ * from S3: the output's files, uploaded under owa/redshift/ in the bucket
+ * cmd=redshift-provision set up, and deleted once loaded or refused. COPY
+ * reads them with OWA's own credentials (CopyAccess). With no bucket no span
+ * is loaded (replaceRefusal()).
  *
  * In the files a NULL is a key left out, which COPY loads as NULL; every
  * other value is a JSON string, as AWS advises for numbers that must keep
  * their precision.
  *
- * Text longer than its Redshift column is cut to fit (COPY's TRUNCATECOLUMNS;
- * at a character boundary on the INSERT path, which logs how many): only the
- * 65535-byte columns that MySQL's TEXT, JSON and MEDIUMTEXT become can be
+ * Text longer than its Redshift column is cut to fit (COPY's TRUNCATECOLUMNS):
+ * only the 65535-byte columns that MySQL's TEXT, JSON and MEDIUMTEXT become can be
  * reached.
  *
  * Reads and writes go through one connection: OWA has one login (Redshift).
@@ -58,12 +55,6 @@ class RedshiftStore implements Store {
 
     /** In OWA's folder in the bucket: owa/redshift/<table>/. */
     const S3_MODULE = 'redshift';
-
-    /** INSERT statements are cut below the Data API's 200 KB, leaving room for the last row. */
-    const INSERT_BYTES = 150000;
-
-    /** Appended to the cube's name for the INSERT path's load table. */
-    const LOAD_SUFFIX = '_load';
 
     /** What Redshift says when two transactions wrote the same rows; the next run retries. */
     const CONFLICT = 'Serializable isolation violation';
@@ -182,10 +173,11 @@ class RedshiftStore implements Store {
         return (bool) $ok;
     }
 
-    /** A span can always be replaced: by COPY with a bucket, else by INSERT. */
+    /** A span is replaced by COPY, from the bucket cmd=redshift-provision sets up. */
     public function replaceRefusal() {
 
-        return '';
+        return Aws::s3Bucket( self::S3_MODULE ) !== '' ? ''
+            : sprintf( '%s in Redshift cannot be loaded: no S3 bucket is set for its files. Run cmd=redshift-provision, which sets one up.', $this->table );
     }
 
     /**
@@ -400,11 +392,15 @@ class RedshiftStore implements Store {
             return $this->failed( $span, sprintf( 'the files of %s are missing', $output->table() ) );
         }
 
+        $bucket = Aws::s3Bucket( self::S3_MODULE );
+
+        if ( $bucket === '' ) {
+
+            return $this->failed( $span, 'no S3 bucket is set for the files COPY loads; run cmd=redshift-provision' );
+        }
+
         $lookups = $this->lookupsReady( (array) ( $datasets['lookups'] ?? [] ) );
-        $bucket  = Aws::s3Bucket( self::S3_MODULE );
-        $loaded  = $bucket !== ''
-            ? $this->viaCopy( $output, $datasets, $lookups, $columns, $bucket )
-            : $this->viaInsert( $output, $datasets, $lookups, $columns );
+        $loaded  = $this->viaCopy( $output, $datasets, $lookups, $columns, $bucket );
 
         if ( $loaded === self::REPLACED ) {
 
@@ -617,139 +613,6 @@ class RedshiftStore implements Store {
     }
 
     /**
-     * INSERT the cube's rows into a load table, then DELETE the days, copy the
-     * load table in and drop it, in one transaction; then the lookup tables'
-     * days, in another.
-     *
-     * @param BuildOutput          $output
-     * @param array<string, mixed> $datasets from Export::datasets()
-     * @param list<array{entity: string, table: string, columns: list<string>, day_column: string, file: string, from: int, less_than: int}> $lookups from lookupsReady()
-     * @param list<string>         $columns
-     * @return string REPLACED, BUSY, or what failed
-     */
-    protected function viaInsert( BuildOutput $output, array $datasets, array $lookups, array $columns ) {
-
-        $span   = $output->span;
-        $load   = $this->table . self::LOAD_SUFFIX;
-        $db = $this->db;
-
-        if ( ! $db->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) )
-          || ! $db->query( sprintf( 'CREATE TABLE %s (LIKE %s)', $load, $this->table ) ) ) {
-
-            return $this->loadFailed( $span );
-        }
-
-        $head    = sprintf( 'INSERT INTO %s (%s) VALUES ', $load, implode( ', ', $columns ) );
-        $values  = [];
-        $bytes   = 0;
-        $refused = false;
-        $rows    = $this->rowsOf( $span, $output->dir() . $datasets['cube']['file'], $columns );
-
-        foreach ( $rows as $row ) {
-
-            $tuple = $this->tuple( $row, $columns );
-
-            if ( $values && $bytes + strlen( $tuple ) > self::INSERT_BYTES ) {
-
-                if ( ! $db->query( $head . implode( ', ', $values ) ) ) {
-
-                    $refused = true;
-
-                    break;
-                }
-
-                $values = [];
-                $bytes  = 0;
-            }
-
-            $values[] = $tuple;
-            $bytes   += strlen( $tuple ) + 2;
-        }
-
-        $failed = $refused ? null : $rows->getReturn();
-
-        if ( ! $refused && $failed === null && $values && ! $db->query( $head . implode( ', ', $values ) ) ) {
-
-            $refused = true;
-        }
-
-        if ( $failed !== null || $refused ) {
-
-            $error = $failed ?? $this->loadFailed( $span );
-
-            $db->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) );
-
-            return $error;
-        }
-
-        $swapped = $this->swap( $span, [
-            $this->deleteSpan( $span ),
-            sprintf( 'INSERT INTO %1$s (%2$s) SELECT %2$s FROM %3$s', $this->table, implode( ', ', $columns ), $load ),
-            sprintf( 'DROP TABLE %s', $load ),
-        ] );
-
-        if ( ! $swapped ) {
-
-            $error = $this->loadFailed( $span );
-
-            $db->query( sprintf( 'DROP TABLE IF EXISTS %s', $load ) );
-
-            return $error;
-        }
-
-        foreach ( $lookups as $lookup ) {
-
-            $this->insertLookup( $output, $lookup );
-        }
-
-        return self::REPLACED;
-    }
-
-    /**
-     * One lookup table's days, by INSERT, in one transaction. A failure is
-     * logged and the cube's days stay loaded.
-     *
-     * @param BuildOutput $output
-     * @param array{entity: string, table: string, columns: list<string>, day_column: string, file: string, from: int, less_than: int} $lookup
-     * @return void
-     */
-    protected function insertLookup( BuildOutput $output, array $lookup ) {
-
-        $statements = [ sprintf( 'DELETE FROM %s WHERE %s >= %d AND %s < %d',
-            $lookup['table'], $lookup['day_column'], $lookup['from'], $lookup['day_column'], $lookup['less_than'] ) ];
-        $head       = sprintf( 'INSERT INTO %s (%s) VALUES ', $lookup['table'], implode( ', ', $lookup['columns'] ) );
-        $values     = [];
-        $bytes      = 0;
-
-        foreach ( Export::rows( $output->dir() . $lookup['file'] ) as $row ) {
-
-            $tuple = $this->lookupTuple( $row, $lookup['columns'] );
-
-            if ( $values && $bytes + strlen( $tuple ) > self::INSERT_BYTES ) {
-
-                $statements[] = $head . implode( ', ', $values );
-                $values       = [];
-                $bytes        = 0;
-            }
-
-            $values[] = $tuple;
-            $bytes   += strlen( $tuple ) + 2;
-        }
-
-        if ( $values ) {
-
-            $statements[] = $head . implode( ', ', $values );
-        }
-
-        if ( count( $statements ) > DataApiDb::MAX_BATCH || ! $this->db->batch( $statements, self::LOAD_SECONDS ) ) {
-
-            \OWA\Core\CoreAPI::error( sprintf( 'Cube load: copying %s to Redshift for %s failed: %s',
-                $lookup['table'], $output->span['name'], count( $statements ) > DataApiDb::MAX_BATCH
-                    ? 'too many rows for one transaction' : $this->db->lastQueryError() ) );
-        }
-    }
-
-    /**
      * The lookup tables an output brings, each created here if it is not:
      * its entity's columns, every one NOT NULL, distributed to every node and
      * sorted by its day. One that cannot be made is logged and left out.
@@ -814,87 +677,6 @@ class RedshiftStore implements Store {
     }
 
     /**
-     * One row of a lookup table's VALUES list: a number bare, other values as
-     * literals, NULL as NULL.
-     *
-     * @param array<string, mixed> $row
-     * @param list<string>         $names
-     * @return string
-     */
-    protected function lookupTuple( array $row, array $names ) {
-
-        $dialect = $this->db->dialect();
-        $out     = [];
-
-        foreach ( $names as $name ) {
-
-            $value = $row[ $name ] ?? null;
-
-            $out[] = $value === null ? 'NULL'
-                : ( preg_match( '/^-?[0-9]+(\.[0-9]+)?$/', (string) $value ) ? (string) $value : $dialect->literal( (string) $value ) );
-        }
-
-        return '(' . implode( ', ', $out ) . ')';
-    }
-
-    /**
-     * Each row of a dataset's file, in the cube's columns, its text cut to
-     * fit. The generator returns null once done, or what failed.
-     *
-     * @param Span         $span
-     * @param string       $path
-     * @param list<string> $columns
-     * @return \Generator<int, array<string, mixed>, mixed, string|null>
-     */
-    protected function rowsOf( array $span, $path, array $columns ) {
-
-        $types = $this->columnTypes();
-        $cut   = 0;
-
-        if ( ! is_file( $path ) ) {
-
-            return $this->failed( $span, sprintf( '%s is missing', $path ) );
-        }
-
-        foreach ( Export::rows( $path ) as $line ) {
-
-            $day = (int) ( $line['yyyymmdd'] ?? 0 );
-
-            if ( $day < (int) $span['start'] || $day >= (int) $span['less_than'] ) {
-
-                return $this->failed( $span, sprintf( '%s holds %d, outside its days', $path, $day ) );
-            }
-
-            $row = [];
-
-            foreach ( $columns as $column ) {
-
-                $value = $line[ $column ] ?? null;
-                $bytes = $types[ $column ]['bytes'] ?? null;
-
-                if ( $value !== null && $bytes !== null && strlen( (string) $value ) > $bytes ) {
-
-                    $value = mb_strcut( (string) $value, 0, $bytes, 'UTF-8' );
-
-                    $cut++;
-                }
-
-                $row[ $column ] = $value;
-            }
-
-            yield $row;
-        }
-
-        if ( $cut ) {
-
-            \OWA\Core\CoreAPI::notice( sprintf( 'Cube load: values in %s longer than their Redshift column, cut to fit: %d.',
-                $span['name'], $cut ) );
-        }
-
-        return null;
-    }
-
-    /**
      * Whether a dataset's file holds a row.
      *
      * @param string $path
@@ -920,16 +702,6 @@ class RedshiftStore implements Store {
     protected function swap( array $span, array $statements ) {
 
         return $this->db->batch( $statements, self::LOAD_SECONDS );
-    }
-
-    /**
-     * @param Span $span
-     * @return string
-     */
-    protected function deleteSpan( array $span ) {
-
-        return sprintf( 'DELETE FROM %s WHERE yyyymmdd >= %d AND yyyymmdd < %d',
-            $this->table, (int) $span['start'], (int) $span['less_than'] );
     }
 
     /**
@@ -961,42 +733,6 @@ class RedshiftStore implements Store {
         \OWA\Core\CoreAPI::error( sprintf( 'Cube load: %s for %s; %s is unchanged.', $why, $span['name'], $this->table ) );
 
         return $why;
-    }
-
-    /**
-     * One row of a VALUES list: a number bare in a numeric column, other
-     * values as literals, NULL as NULL.
-     *
-     * @param array<string, mixed> $row
-     * @param list<string>         $columns
-     * @return string
-     */
-    protected function tuple( array $row, array $columns ) {
-
-        $types   = $this->columnTypes();
-        $dialect = $this->db->dialect();
-        $out     = [];
-
-        foreach ( $columns as $column ) {
-
-            $value = $row[ $column ] ?? null;
-
-            if ( $value === null ) {
-
-                $out[] = 'NULL';
-
-            } elseif ( self::isNumericType( $types[ $column ]['type'] ?? '' )
-                       && preg_match( '/^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$/', (string) $value ) ) {
-
-                $out[] = (string) $value;
-
-            } else {
-
-                $out[] = $dialect->literal( (string) $value );
-            }
-        }
-
-        return '(' . implode( ', ', $out ) . ')';
     }
 
     /**
@@ -1072,14 +808,5 @@ class RedshiftStore implements Store {
 
         /** @var \Aws\S3\S3Client */
         return Aws::client( \Aws\S3\S3Client::class, $args, $region );
-    }
-
-    /**
-     * @param string $type information_schema's data_type
-     * @return bool
-     */
-    protected static function isNumericType( $type ) {
-
-        return in_array( $type, [ 'smallint', 'integer', 'bigint', 'numeric', 'decimal', 'real', 'double precision' ], true );
     }
 }

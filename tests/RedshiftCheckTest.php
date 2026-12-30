@@ -77,27 +77,23 @@ final class RedshiftCheckTest extends TestCase
     }
 
     /**
-     * Without a bucket there is no S3 step: the login creates, inserts, reads
-     * back and drops, and access is good.
+     * Without a bucket the S3 step fails and points to the setup command; the
+     * login, collation and a table are still checked, and nothing is loaded.
      */
-    public function testWithoutABucketThereIsNoS3StepAndDaysAreInserted(): void
+    public function testWithoutABucketTheS3StepFailsAndNothingIsLoaded(): void
     {
         $result = RedshiftCheck::check();
 
-        $this->assertTrue($result['ok'], (string) $result['error']);
-        $this->assertSame('insert', $result['load']);
-        $this->assertSame(['settings' => true, 'login' => true, 'collation' => true, 'create' => true, 'load' => true],
+        $this->assertFalse($result['ok']);
+        $this->assertSame('No S3 bucket is set for the files COPY loads. Run cmd=redshift-provision, which sets one up.', $result['error']);
+        $this->assertSame(['settings' => true, 'login' => true, 'collation' => true, 's3_files' => false, 'create' => true, 'load' => null],
             $this->oks($result));
 
         $sql = $this->api->sql;
         $this->assertSame('SELECT DB_COLLATION() AS collation', $sql[0]);
         $this->assertMatchesRegularExpression('/^CREATE TABLE owa_redshift_check_[0-9a-f]{12} \(n INTEGER\)$/', $sql[1]);
         $table = substr($sql[1], strlen('CREATE TABLE '), 31);
-        $this->assertSame([
-            "INSERT INTO $table (n) VALUES (1)",
-            "SELECT COUNT(*) AS n FROM $table",
-            "DROP TABLE IF EXISTS $table",
-        ], array_slice($sql, 2));
+        $this->assertSame(["DROP TABLE IF EXISTS $table"], array_slice($sql, 2));
         $this->assertSame([], $this->s3->log);
     }
 
@@ -114,7 +110,6 @@ final class RedshiftCheckTest extends TestCase
 
         $this->assertTrue($result['ok'], (string) $result['error']);
         $this->assertNull($result['error']);
-        $this->assertSame('copy', $result['load']);
         $this->assertSame(array_fill_keys(RedshiftCheck::STEPS, true), $this->oks($result));
 
         $copy = array_values(array_filter($this->api->sql, fn ($sql) => str_starts_with($sql, 'COPY ')));
@@ -210,8 +205,8 @@ final class RedshiftCheckTest extends TestCase
         $result = RedshiftCheck::check();
 
         $this->assertSame('No workgroup or cluster is set on the Redshift page.', $result['error']);
-        $this->assertSame(['settings' => false, 'login' => null, 'collation' => null, 'create' => null, 'load' => null],
-            $this->oks($result), 'no bucket: no S3 step');
+        $this->assertSame(['settings' => false, 'login' => null, 'collation' => null, 's3_files' => null, 'create' => null, 'load' => null],
+            $this->oks($result));
         $this->assertSame([], $this->api->sql);
     }
 

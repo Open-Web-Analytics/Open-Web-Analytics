@@ -9,7 +9,7 @@
 ?>
 <fieldset name="owa-options" class="options" id="redshift.connection" data-ui="redshift:connection">
     <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Connection' ) ); ?></legend>
-    <div class="description"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'To create a Redshift Serverless workgroup, database and S3 bucket for OWA, run %s from OWA\'s directory. It lists the AWS permissions it needs, and fills in this page.' ), '<code>php cli.php cmd=redshift-provision</code>' ); ?></div>
+    <div class="description"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'To set up Redshift for OWA, run %s from OWA\'s directory. It creates a Redshift Serverless workgroup and database, or takes a workgroup or cluster you have; sets up the S3 bucket builds load from; lists the AWS permissions it needs; and fills in this page.' ), '<code>php cli.php cmd=redshift-provision</code>' ); ?></div>
     <div class="setting" id="redshift_type" data-ui="redshift:type">
         <label class="title" for="owa_redshift_type"><?php $view->out( \OWA\Core\CoreAPI::t( 'Redshift type' ) ); ?></label>
         <div class="field">

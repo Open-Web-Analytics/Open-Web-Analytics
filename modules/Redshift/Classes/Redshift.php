@@ -190,15 +190,9 @@ class Redshift {
         return '';
     }
 
-    /** @return string 'copy' or 'insert': how a span is loaded now */
-    public static function loadMethod() {
-
-        return Aws::s3Bucket( RedshiftStore::S3_MODULE ) !== '' ? 'copy' : 'insert';
-    }
-
     /**
-     * The IAM policy the AWS credentials need: the Data API, the logins, and
-     * with a bucket, writing the build's files to owa/redshift/, COPY reading
+     * The IAM policy the AWS credentials need: the Data API, the login, and
+     * writing the build's files to owa/redshift/ in the bucket, COPY reading
      * them, and deleting them.
      * What is known is filled in, the rest as <placeholders>.
      *
@@ -207,11 +201,34 @@ class Redshift {
      */
     public static function dataApiPolicy( $workgroup_arn = '' ) {
 
-        $region    = self::region() ?: '<region>';
-        $account   = self::accountId() ?: '<account-id>';
-        $workgroup = self::setting( 'workgroup' );
-        $cluster   = self::setting( 'cluster' );
-        $database  = self::setting( 'database' ) ?: '<database>';
+        $target = [ 'region' => self::region() ];
+
+        foreach ( [ 'workgroup', 'cluster', 'database', 'secret_arn', 'db_user' ] as $name ) {
+
+            $target[ $name ] = self::setting( $name );
+        }
+
+        return self::policyFor( $target, Aws::s3Bucket( RedshiftStore::S3_MODULE ), $workgroup_arn );
+    }
+
+    /**
+     * dataApiPolicy() for a connection that may not be saved yet.
+     *
+     * @param array{workgroup?: string, cluster?: string, database?: string, region?: string, secret_arn?: string, db_user?: string} $target
+     * @param string $bucket        the bucket COPY loads from; '' for a placeholder
+     * @param string $workgroup_arn the workgroup's ARN, when it is known
+     * @return string JSON
+     */
+    public static function policyFor( array $target, $bucket, $workgroup_arn = '' ) {
+
+        $get       = static fn ( $name ) => trim( (string) ( $target[ $name ] ?? '' ) );
+        $secret    = $get( 'secret_arn' );
+        $user      = $get( 'db_user' );
+        $workgroup = $get( 'workgroup' );
+        $cluster   = $get( 'cluster' );
+        $region    = $get( 'region' ) ?: '<region>';
+        $account   = preg_match( '/^arn:[^:]+:[^:]+:[^:]*:(\d{12}):/', $secret, $m ) ? $m[1] : '<account-id>';
+        $database  = $get( 'database' ) ?: '<database>';
         $where     = $cluster !== ''
             ? sprintf( 'arn:aws:redshift:%s:%s:cluster:%s', $region, $account, $cluster )
             : ( $workgroup_arn !== '' ? (string) $workgroup_arn : sprintf( 'arn:aws:redshift-serverless:%s:%s:workgroup/<workgroup-id>', $region, $account ) );
@@ -224,9 +241,6 @@ class Redshift {
               'Resource' => '*',
               'Condition' => [ 'StringEquals' => [ 'redshift-data:statement-owner-iam-userid' => '${aws:userid}' ] ] ],
         ];
-
-        $secret = self::setting( 'secret_arn' );
-        $user   = self::setting( 'db_user' );
 
         if ( $secret !== '' ) {
 
@@ -247,13 +261,9 @@ class Redshift {
                 'Resource' => $where ];
         }
 
-        $bucket = Aws::s3Bucket( RedshiftStore::S3_MODULE );
-
-        if ( $bucket !== '' ) {
-
-            $statements[] = [ 'Sid' => 'OwaBuildFiles', 'Effect' => 'Allow', 'Action' => [ 's3:PutObject', 's3:GetObject', 's3:DeleteObject' ],
-                'Resource' => sprintf( 'arn:aws:s3:::%s/%s*', $bucket, Aws::s3Key( RedshiftStore::S3_MODULE, '' ) ) ];
-        }
+        $statements[] = [ 'Sid' => 'OwaBuildFiles', 'Effect' => 'Allow', 'Action' => [ 's3:PutObject', 's3:GetObject', 's3:DeleteObject' ],
+            'Resource' => sprintf( 'arn:aws:s3:::%s/%s*', (string) $bucket !== '' ? (string) $bucket : '<bucket>',
+                Aws::s3Key( RedshiftStore::S3_MODULE, '' ) ) ];
 
         return self::json( [ 'Version' => '2012-10-17', 'Statement' => $statements ] );
     }
@@ -277,12 +287,6 @@ class Redshift {
     public static function setting( $name ) {
 
         return trim( (string) CoreAPI::getSetting( self::MODULE, $name ) );
-    }
-
-    /** @return string the account an ARN in the settings names, or '' */
-    private static function accountId() {
-
-        return preg_match( '/^arn:[^:]+:[^:]+:[^:]*:(\d{12}):/', self::setting( 'secret_arn' ), $m ) ? $m[1] : '';
     }
 
     /**

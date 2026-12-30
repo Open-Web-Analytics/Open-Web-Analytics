@@ -7,9 +7,9 @@ use OWA\Core\AwsWorkingArea;
 use OWA\Core\CoreAPI;
 
 /**
- * What cmd=redshift-provision creates, and the checks of each answer.
+ * What cmd=redshift-provision sets up, and the checks of each answer.
  *
- * It creates, in one region, with the AWS credentials OWA runs with:
+ * use=new creates, in one region, with the AWS credentials OWA runs with:
  *
  *   - a namespace, whose admin password Redshift keeps in Secrets Manager;
  *   - a workgroup in three subnets of one VPC, not publicly accessible;
@@ -17,18 +17,30 @@ use OWA\Core\CoreAPI;
  *   - the database, case-insensitive (COLLATE CASE_INSENSITIVE), created
  *     as the admin;
  *
- * then saves the Redshift page's Workgroup, Database and Region, with no
+ * and saves the Redshift page's Workgroup, Database and Region, with no
  * login secret, so reports and builds log in as OWA's own AWS identity.
  *
- * NOTHING IN IAM. The credentials need setupPolicy() while it runs and
- * dataApiPolicy() after; neither grants anything in IAM. An account's first
- * Redshift needs a service-linked role, which only someone allowed to create
- * one can make: the command prints the AWS CLI command for it.
+ * use=workgroup and use=cluster take Redshift that exists: OWA's login runs
+ * a statement in the database, which must compare text without regard to
+ * case, and the page is set to it, with that login. Nothing is created in
+ * Redshift.
+ *
+ * EVERY USE SETS UP THE S3 WORKING AREA COPY loads from: the bucket, created
+ * when it does not exist, with a lifecycle rule for owa/redshift/
+ * (AwsWorkingArea). Builds load only by COPY.
+ *
+ * NOTHING IN IAM. The credentials need policy() while it runs and
+ * Redshift::dataApiPolicy() after; neither grants anything in IAM. An
+ * account's first Redshift needs a service-linked role, which only someone
+ * allowed to create one can make: the command prints the AWS CLI command for it.
  */
 final class Provision {
 
-    /** The steps, in the order they are asked. */
-    const STEPS = [ 'region', 'namespace', 'workgroup', 'database', 'capacity', 'max-capacity', 'subnets', 'security-group', 'limit', 'bucket' ];
+    /** Every step, as the command's usage lists them; steps() gives a use's, in the order they are asked. */
+    const STEPS = [ 'use', 'region', 'namespace', 'workgroup', 'cluster', 'login', 'database', 'capacity', 'max-capacity', 'subnets', 'security-group', 'limit', 'bucket' ];
+
+    /** What use= takes: create a workgroup, or take a workgroup or cluster that exists. */
+    const USES = [ 'new', 'workgroup', 'cluster' ];
 
     /** The namespace's first database and admin user. */
     const FIRST_DATABASE = 'dev';
@@ -67,16 +79,40 @@ final class Provision {
     }
 
     /**
-     * Each step's default, as the command shows it.
+     * A use's steps, in the order they are asked; use first.
      *
+     * @param string $use
+     * @return list<string>
+     */
+    public static function steps( $use ) {
+
+        switch ( $use ) {
+
+            case 'workgroup':
+                return [ 'use', 'region', 'workgroup', 'login', 'database', 'bucket' ];
+
+            case 'cluster':
+                return [ 'use', 'region', 'cluster', 'login', 'database', 'bucket' ];
+        }
+
+        return [ 'use', 'region', 'namespace', 'workgroup', 'database', 'capacity', 'max-capacity', 'subnets', 'security-group', 'limit', 'bucket' ];
+    }
+
+    /**
+     * Each step's default, as the command shows it. A cluster's login has none.
+     *
+     * @param string $use
      * @return array<string, string>
      */
-    public static function defaults() {
+    public static function defaults( $use = 'new' ) {
 
         return [
+            'use'            => 'new',
             'region'         => Redshift::region(),
             'namespace'      => 'owa',
             'workgroup'      => 'owa',
+            'cluster'        => '',
+            'login'          => $use === 'cluster' ? '' : 'iam',
             'database'       => 'owa',
             'capacity'       => '4',
             'max-capacity'   => 'same',
@@ -96,16 +132,19 @@ final class Provision {
     public static function question( $step ) {
 
         $questions = [
+            'use'            => CoreAPI::t( 'Redshift to use: new to create a Serverless workgroup, workgroup for a Serverless workgroup that exists, or cluster for a provisioned cluster that exists' ),
             'region'         => CoreAPI::t( 'Region' ),
             'namespace'      => CoreAPI::t( 'Namespace name' ),
             'workgroup'      => CoreAPI::t( 'Workgroup name' ),
+            'cluster'        => CoreAPI::t( 'Cluster identifier' ),
+            'login'          => CoreAPI::t( 'Login: iam for OWA\'s AWS identity, or a Secrets Manager secret\'s ARN; for a cluster, a secret\'s ARN or a database user' ),
             'database'       => CoreAPI::t( 'Database name' ),
             'capacity'       => CoreAPI::t( 'Base capacity in RPUs (4, or 8 to 1024 in steps of 8)' ),
             'max-capacity'   => CoreAPI::t( 'Maximum capacity in RPUs, or same' ),
             'subnets'        => CoreAPI::t( 'Subnets: three in different availability zones of one VPC, comma-separated, or default for the default VPC\'s' ),
             'security-group' => CoreAPI::t( 'Security group, or default for the VPC\'s default' ),
             'limit'          => CoreAPI::t( 'RPU-hours a day before the workgroup stops running statements, or none' ),
-            'bucket'         => CoreAPI::t( 'S3 working area for loading by COPY: create a bucket, keep the AWS page\'s, a bucket name, or none to load by INSERT' ),
+            'bucket'         => CoreAPI::t( 'S3 working area builds load from by COPY: create a bucket, keep the AWS page\'s, or a bucket name' ),
         ];
 
         return $questions[ $step ] ?? $step;
@@ -122,8 +161,12 @@ final class Provision {
     public static function formProblem( $step, $value, array $answers = [] ) {
 
         $value = trim( (string) $value );
+        $use   = $answers['use'] ?? 'new';
 
         switch ( $step ) {
+
+            case 'use':
+                return in_array( $value, self::USES, true ) ? '' : CoreAPI::t( 'Use is new, workgroup or cluster.' );
 
             case 'region':
                 return preg_match( '/^[a-z]{2}(-gov)?-[a-z]+-\d$/', $value ) ? '' : CoreAPI::t( 'A region is a name such as us-east-1.' );
@@ -133,13 +176,31 @@ final class Provision {
                 return preg_match( '/^[a-z0-9-]{3,64}$/', $value ) ? ''
                     : CoreAPI::t( 'A name is 3 to 64 lower-case letters, digits and hyphens.' );
 
+            case 'cluster':
+                return preg_match( '/^[a-z][a-z0-9-]{0,62}$/', $value ) ? ''
+                    : CoreAPI::t( 'A cluster identifier is a lower-case letter, then up to 62 lower-case letters, digits and hyphens.' );
+
+            case 'login':
+                if ( preg_match( '/^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9\/_+=.@-]+$/', $value ) ) {
+
+                    return '';
+                }
+
+                if ( $use === 'cluster' ) {
+
+                    return $value !== 'iam' && preg_match( '/^[A-Za-z0-9_.@$-]{1,128}$/', $value ) ? ''
+                        : CoreAPI::t( 'A cluster\'s login is a Secrets Manager secret\'s ARN or a database user.' );
+                }
+
+                return $value === 'iam' ? '' : CoreAPI::t( 'A workgroup\'s login is iam or a Secrets Manager secret\'s ARN.' );
+
             case 'database':
                 if ( ! preg_match( '/^[a-z_][a-z0-9_$]{0,126}$/', $value ) ) {
 
                     return CoreAPI::t( 'A database name is lower-case letters, digits, _ and $, not starting with a digit or $.' );
                 }
 
-                return $value === self::FIRST_DATABASE ? sprintf( CoreAPI::t( 'The namespace starts with a database named %s; choose another name.' ), $value ) : '';
+                return $use === 'new' && $value === self::FIRST_DATABASE ? sprintf( CoreAPI::t( 'The namespace starts with a database named %s; choose another name.' ), $value ) : '';
 
             case 'capacity':
                 return self::rpus( $value ) ? '' : CoreAPI::t( 'Base capacity is 4, or 8 to 1024 in steps of 8.' );
@@ -184,14 +245,19 @@ final class Provision {
                     : CoreAPI::t( 'A limit is none or a whole number of RPU-hours a day.' );
 
             case 'bucket':
-                if ( $value === 'create' || $value === 'none' ) {
+                if ( $value === 'none' ) {
+
+                    return CoreAPI::t( 'Builds load only by COPY, from a bucket: create one, keep the AWS page\'s, or give a name.' );
+                }
+
+                if ( $value === 'create' ) {
 
                     return '';
                 }
 
                 if ( $value === 'keep' ) {
 
-                    return Aws::s3Bucket( RedshiftStore::S3_MODULE ) !== '' ? '' : CoreAPI::t( 'The AWS page names no bucket to keep: create one, give a name, or none.' );
+                    return Aws::s3Bucket( RedshiftStore::S3_MODULE ) !== '' ? '' : CoreAPI::t( 'The AWS page names no bucket to keep: create one, or give a name.' );
                 }
 
                 return AwsWorkingArea::nameProblem( $value );
@@ -204,7 +270,8 @@ final class Provision {
      * What AWS says is wrong with an answer, or ''. Its form is right.
      *
      * Subnets and the security group are looked up here, for the plan and
-     * for creating the workgroup.
+     * for creating the workgroup. For Redshift that exists, the database
+     * step runs a statement in it with the login given.
      *
      * @param string               $step
      * @param string               $value
@@ -213,19 +280,35 @@ final class Provision {
      */
     public function awsProblem( $step, $value, array $answers = [] ) {
 
+        $use = $answers['use'] ?? 'new';
+
         try {
 
             switch ( $step ) {
 
                 case 'region':
+                    if ( $use === 'cluster' ) {
+
+                        return in_array( $value, self::regions( 'redshift' ), true ) ? ''
+                            : sprintf( CoreAPI::t( '%s is not a region Redshift runs in.' ), $value );
+                    }
+
                     return in_array( $value, self::regions(), true ) ? ''
                         : sprintf( CoreAPI::t( '%s is not a region Redshift Serverless runs in.' ), $value );
+
+                case 'database':
+                    return $use === 'new' ? '' : $this->findDatabase( $answers + [ 'database' => $value ], $value );
 
                 case 'namespace':
                     return $this->exists( 'getNamespace', [ 'namespaceName' => $value ] )
                         ? sprintf( CoreAPI::t( 'A namespace named %1$s exists in %2$s.' ), $value, $this->region ) : '';
 
                 case 'workgroup':
+                    if ( $use !== 'new' ) {
+
+                        return '';
+                    }
+
                     return $this->exists( 'getWorkgroup', [ 'workgroupName' => $value ] )
                         ? sprintf( CoreAPI::t( 'A workgroup named %1$s exists in %2$s.' ), $value, $this->region ) : '';
 
@@ -245,17 +328,14 @@ final class Provision {
     }
 
     /**
-     * The bucket the run uses, or '' for none (bucket=none).
+     * The bucket the run sets up.
      *
      * @param array<string, string> $answers
      * @return string
      */
     public function bucketName( array $answers ) {
 
-        switch ( $answers['bucket'] ?? 'none' ) {
-
-            case 'none':
-                return '';
+        switch ( $answers['bucket'] ?? 'create' ) {
 
             case 'keep':
                 return Aws::s3Bucket( RedshiftStore::S3_MODULE );
@@ -275,6 +355,27 @@ final class Provision {
      */
     public function plan( array $answers ) {
 
+        $area = sprintf( '  S3 working area %s, created if it does not exist, set on the AWS page, with a lifecycle rule that deletes files left in owa/redshift/ after a day (other rules kept): days are loaded by COPY.',
+            $this->bucketName( $answers ) );
+
+        if ( ( $answers['use'] ?? 'new' ) !== 'new' ) {
+
+            $login = self::login( $answers );
+
+            return [
+                sprintf( 'In %s:', $this->region ),
+                $answers['use'] === 'cluster'
+                    ? sprintf( '  Cluster %s, database %s: it compares text without regard to case. Nothing is created in Redshift.', $answers['cluster'], $answers['database'] )
+                    : sprintf( '  Workgroup %s, database %s: it compares text without regard to case. Nothing is created in Redshift.', $answers['workgroup'], $answers['database'] ),
+                $login['secret_arn'] !== '' ? sprintf( '  Login: the secret %s.', $login['secret_arn'] )
+                    : ( $login['db_user'] !== '' ? sprintf( '  Login: database user %s, with temporary credentials.', $login['db_user'] ) : '  Login: OWA\'s AWS identity.' ),
+                $area,
+                $answers['use'] === 'cluster'
+                    ? 'Then the Redshift page is set to the cluster, database, region and login.'
+                    : 'Then the Redshift page is set to the workgroup, database, region and login.',
+            ];
+        }
+
         $max     = $answers['max-capacity'] === 'same' ? $answers['capacity'] : $answers['max-capacity'];
         $subnets = array_map( static fn ( $s ) => sprintf( '%s (%s)', $s['id'], $s['zone'] ), $this->found['subnets'] ?? [] );
 
@@ -288,17 +389,14 @@ final class Provision {
                 ? '  No usage limit.'
                 : sprintf( '  A usage limit of %d RPU-hours a day, after which the workgroup runs no statement until the next day.', (int) $answers['limit'] ),
             sprintf( '  Database %s, case-insensitive.', $answers['database'] ),
-            $this->bucketName( $answers ) === ''
-                ? '  No S3 working area: days are loaded by INSERT.'
-                : sprintf( '  S3 working area %s, created if it does not exist, set on the AWS page, with a lifecycle rule that deletes files left in owa/redshift/ after a day (other rules kept): days are loaded by COPY.',
-                    $this->bucketName( $answers ) ),
+            $area,
             sprintf( 'Then the Redshift page\'s Workgroup, Database and Region are set, and its login secrets cleared: reports and builds log in as OWA\'s AWS identity.' ),
             sprintf( 'Cost: compute is billed per RPU-second while statements run, with a 60-second minimum: %d RPU-hours for each hour of statements at %d RPUs. An idle workgroup costs only its storage. Prices: https://aws.amazon.com/redshift/pricing/', (int) $answers['capacity'], (int) $answers['capacity'] ),
         ];
     }
 
     /**
-     * Create everything the plan names, saying each step as it is done.
+     * Set up everything the plan names, saying each step as it is done.
      *
      * @param array<string, string> $answers every step, checked
      * @param callable              $say     given each line
@@ -306,29 +404,34 @@ final class Provision {
      */
     public function create( array $answers, callable $say ) {
 
-        $out = [ 'ok' => false, 'error' => '', 'created' => [], 'workgroup_arn' => '' ];
-        $max     = $answers['max-capacity'] === 'same' ? (int) $answers['capacity'] : (int) $answers['max-capacity'];
-        $bucket  = $this->bucketName( $answers );
+        $out    = [ 'ok' => false, 'error' => '', 'created' => [], 'workgroup_arn' => '' ];
+        $bucket = $this->bucketName( $answers );
 
         // First: it is quick, and a refusal here leaves nothing in Redshift to delete.
-        if ( $bucket !== '' ) {
+        $say( sprintf( 'Setting up the S3 working area in %s ...', $bucket ) );
 
-            $say( sprintf( 'Setting up the S3 working area in %s ...', $bucket ) );
+        $area = AwsWorkingArea::setUp( RedshiftStore::S3_MODULE, $this->region, $bucket );
 
-            $area = AwsWorkingArea::setUp( RedshiftStore::S3_MODULE, $this->region, $bucket );
+        if ( ! $area['ok'] ) {
 
-            if ( ! $area['ok'] ) {
+            $out['error'] = 'The S3 working area: ' . $area['error'];
 
-                $out['error'] = 'The S3 working area: ' . $area['error'];
-
-                return $out;
-            }
-
-            if ( $area['created'] ) {
-
-                $out['created'][] = 'bucket';
-            }
+            return $out;
         }
+
+        if ( $area['created'] ) {
+
+            $out['created'][] = 'bucket';
+        }
+
+        if ( ( $answers['use'] ?? 'new' ) !== 'new' ) {
+
+            $out['ok'] = true;
+
+            return $out;
+        }
+
+        $max = $answers['max-capacity'] === 'same' ? (int) $answers['capacity'] : (int) $answers['max-capacity'];
 
         try {
 
@@ -407,8 +510,9 @@ final class Provision {
     }
 
     /**
-     * Save the Redshift page's connection to what was created, with no
-     * login secret or user: the IAM identity logs in.
+     * Save the Redshift page's connection: to what was created, with no
+     * login secret or user, so the IAM identity logs in; or to the Redshift
+     * that exists, with the login given.
      *
      * @param array<string, string> $answers
      * @return void
@@ -417,14 +521,48 @@ final class Provision {
 
         $c = CoreAPI::configSingleton();
 
-        foreach ( [ 'workgroup' => $answers['workgroup'], 'database' => $answers['database'], 'region' => $answers['region'],
-                'cluster' => '', 'secret_arn' => '', 'db_user' => '' ] as $name => $value ) {
+        foreach ( self::target( $answers ) + [ 'workgroup' => '', 'cluster' => '', 'secret_arn' => '', 'db_user' => '' ] as $name => $value ) {
 
             $c->persistSetting( Redshift::MODULE, $name, $value );
         }
 
         $c->save();
         Redshift::forget();
+    }
+
+    /**
+     * The connection the answers name, as the Redshift page's settings: the
+     * workgroup or cluster, database, region and login.
+     *
+     * @param array<string, string> $answers
+     * @return array{workgroup?: string, cluster?: string, database: string, region: string, secret_arn: string, db_user: string}
+     */
+    public static function target( array $answers ) {
+
+        $where = ( $answers['use'] ?? 'new' ) === 'cluster'
+            ? [ 'cluster' => (string) ( $answers['cluster'] ?? '' ) ]
+            : [ 'workgroup' => (string) ( $answers['workgroup'] ?? '' ) ];
+
+        return $where + [ 'database' => (string) ( $answers['database'] ?? '' ), 'region' => (string) ( $answers['region'] ?? '' ) ] + self::login( $answers );
+    }
+
+    /**
+     * The login the answers give: a secret, a cluster's database user, or
+     * neither for OWA's AWS identity. use=new has neither.
+     *
+     * @param array<string, string> $answers
+     * @return array{secret_arn: string, db_user: string}
+     */
+    public static function login( array $answers ) {
+
+        $login = ( $answers['use'] ?? 'new' ) === 'new' ? 'iam' : trim( (string) ( $answers['login'] ?? 'iam' ) );
+
+        if ( strpos( $login, 'arn:' ) === 0 ) {
+
+            return [ 'secret_arn' => $login, 'db_user' => '' ];
+        }
+
+        return [ 'secret_arn' => '', 'db_user' => $login !== 'iam' && ( $answers['use'] ?? '' ) === 'cluster' ? $login : '' ];
     }
 
     /**
@@ -472,13 +610,35 @@ final class Provision {
     const SERVICE_LINKED_ROLE = 'aws iam create-service-linked-role --aws-service-name redshift.amazonaws.com';
 
     /**
-     * The policy the AWS credentials need while the command runs. It grants
+     * The policy the AWS credentials need while the command runs, for the
+     * answers' use. It grants nothing in IAM.
+     *
+     * @param array<string, string> $answers
+     * @param string                $bucket the S3 working area the run sets up
+     * @return string JSON
+     */
+    public static function policy( array $answers, $bucket ) {
+
+        if ( ( $answers['use'] ?? 'new' ) === 'new' ) {
+
+            return self::setupPolicy( (string) ( $answers['region'] ?? '' ) ?: '<region>', (string) ( $answers['namespace'] ?? '' ) ?: '<namespace>', '', $bucket );
+        }
+
+        $policy = (array) json_decode( Redshift::policyFor( self::target( $answers ), $bucket ), true );
+
+        $policy['Statement'] = array_merge( (array) $policy['Statement'], AwsWorkingArea::setupStatements( $bucket ) );
+
+        return (string) json_encode( $policy, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+    }
+
+    /**
+     * The policy the AWS credentials need while use=new runs. It grants
      * nothing in IAM.
      *
      * @param string $region
      * @param string $namespace
      * @param string $account '' for a placeholder
-     * @param string $bucket  the S3 working area the run sets up; '' for none
+     * @param string $bucket  the S3 working area the run sets up
      * @return string JSON
      */
     public static function setupPolicy( $region, $namespace, $account = '', $bucket = '' ) {
@@ -506,7 +666,7 @@ final class Provision {
             [ 'Sid' => 'OwaReadOwnStatements', 'Effect' => 'Allow',
               'Action' => [ 'redshift-data:DescribeStatement', 'redshift-data:GetStatementResult' ], 'Resource' => '*',
               'Condition' => [ 'StringEquals' => [ 'redshift-data:statement-owner-iam-userid' => '${aws:userid}' ] ] ],
-        ], $bucket !== '' ? AwsWorkingArea::setupStatements( $bucket ) : [] ) ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+        ], AwsWorkingArea::setupStatements( $bucket ) ) ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
     }
 
     /**
@@ -528,12 +688,13 @@ final class Provision {
     }
 
     /**
-     * The regions Redshift Serverless runs in, as the SDK's endpoint data
-     * lists them: no call to AWS, and no permission needed.
+     * The regions a service runs in, Redshift Serverless by default, as the
+     * SDK's endpoint data lists them: no call to AWS, and no permission needed.
      *
+     * @param string $service redshift-serverless or redshift
      * @return list<string>
      */
-    public static function regions() {
+    public static function regions( $service = 'redshift-serverless' ) {
 
         $provider = \Aws\Endpoint\PartitionEndpointProvider::defaultProvider();
         $out      = [];
@@ -544,7 +705,7 @@ final class Provision {
 
             if ( $partition ) {
 
-                $out = array_merge( $out, $partition->getAvailableEndpoints( 'redshift-serverless', false ) );
+                $out = array_merge( $out, $partition->getAvailableEndpoints( (string) $service, false ) );
             }
         }
 
@@ -599,6 +760,28 @@ final class Provision {
         }
 
         return true;
+    }
+
+    /**
+     * Run a statement in a database that exists, with the login given: it
+     * must answer, and compare text without regard to case.
+     *
+     * @param array<string, string> $answers
+     * @param string                $database
+     * @return string what is wrong, or ''
+     */
+    private function findDatabase( array $answers, $database ) {
+
+        $db  = new DataApiDb( array_filter( self::target( $answers ), static fn ( $value ) => $value !== '' ), self::$data_handler );
+        $row = $db->get_row( 'SELECT DB_COLLATION() AS collation' );
+
+        if ( ! is_array( $row ) ) {
+
+            return sprintf( CoreAPI::t( 'OWA could not run a statement in database %1$s: %2$s' ), $database, (string) $db->lastQueryError() );
+        }
+
+        return strtolower( (string) ( $row['collation'] ?? '' ) ) === 'case_insensitive' ? ''
+            : sprintf( CoreAPI::t( 'Database %s tells text apart by case. Give a database created with COLLATE CASE_INSENSITIVE, so reports group and filter text as they do from MySQL.' ), $database );
     }
 
     /**
