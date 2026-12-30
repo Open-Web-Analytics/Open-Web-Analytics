@@ -115,7 +115,7 @@ return [
          * set in the list on the Redshift page, overrides it. A Property
          * switched on has its cube created there by the next build, from its
          * first day in raw. Its reports are read from Redshift once Redshift
-         * is the default store on its Details screen.
+         * is the default store on its Reporting Storage screen.
          */
         'cube_active' => [
             'default'  => false,

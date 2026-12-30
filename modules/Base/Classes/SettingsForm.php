@@ -421,15 +421,23 @@ class SettingsForm {
      * constant governs renders as it does on the install screen, read-only and
      * naming the constant, with no switch: no level can override it.
      *
+     * $shown is merged over the setting's declaration for drawing only, for a
+     * screen that knows more than the declaration does, such as the choices
+     * one Property has:
+     *
+     *   echo SettingsForm::scopedField( 'base', 'cube_default_store', 'property', $id, 'stores_', null,
+     *       [ 'type' => 'select', 'options' => [ 'mysql' => 'MySQL', 'redshift' => 'Amazon Redshift' ] ] );
+     *
      * @param  string      $module
      * @param  string      $key
      * @param  string      $scopeType
      * @param  string|null $scopeId
      * @param  string      $ns
      * @param  Posted|null $posted  see scopedFieldSet()
+     * @param  array<string, mixed> $shown
      * @return string
      */
-    public static function scopedField( $module, $key, $scopeType, $scopeId, $ns = '', $posted = null ) {
+    public static function scopedField( $module, $key, $scopeType, $scopeId, $ns = '', $posted = null, array $shown = [] ) {
 
         $c = \OWA\Core\CoreAPI::configSingleton();
 
@@ -450,7 +458,7 @@ class SettingsForm {
             return '';
         }
 
-        $parts = self::scopedParts( $module, $key, $scopeType, $scopeId, $ns, $posted, '' );
+        $parts = self::scopedParts( $module, $key, $scopeType, $scopeId, $ns, $posted, '', $shown );
 
         return $parts === null ? '' : self::settingBlock( $module, $key, $parts['args'], $parts['field'], $parts['notes'], $parts['class'], $parts['id'] );
     }
@@ -501,11 +509,12 @@ class SettingsForm {
      * @param  string      $ns
      * @param  Posted|null $posted
      * @param  string      $label  the setting's own label when ''
+     * @param  array<string, mixed> $shown merged over the declaration (scopedField())
      * @return array{args: Field, id: string, field: string, notes: string, class: string}|null
      */
-    protected static function scopedParts( $module, $key, $scopeType, $scopeId, $ns, $posted, $label ) {
+    protected static function scopedParts( $module, $key, $scopeType, $scopeId, $ns, $posted, $label, array $shown = [] ) {
 
-        $args = (array) \OWA\Core\CoreAPI::configSingleton()->registeredField( $module, $key );
+        $args = array_merge( (array) \OWA\Core\CoreAPI::configSingleton()->registeredField( $module, $key ), $shown );
         $cell = $label !== '';
 
         $state = self::inheritance( $module, $key, $scopeType, $scopeId );

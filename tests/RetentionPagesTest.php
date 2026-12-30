@@ -20,7 +20,7 @@ final class RetentionPagesTest extends TestCase
     const ACTIONS = [
         'base.optionsRetention'        => \OWA\Module\Base\Controller\OptionsRetention::class,
         'base.optionsRetentionUpdate'  => \OWA\Module\Base\Controller\OptionsRetentionUpdate::class,
-        'base.propertyRetention'       => \OWA\Module\Base\Controller\PropertyRetention::class,
+        'base.propertyReportingStorage' => \OWA\Module\Base\Controller\PropertyReportingStorage::class,
         'base.propertyRetentionUpdate' => \OWA\Module\Base\Controller\PropertyRetentionUpdate::class,
     ];
 
@@ -86,9 +86,17 @@ final class RetentionPagesTest extends TestCase
     private function renderPropertyPage(): string
     {
         $template = new \OWA\Core\Template( 'base' );
-        $template->set_template( 'property_retention.php' );
-        $template->set( 'headline', 'Data Retention' );
+        $template->set_template( 'property_reporting_storage.php' );
+        $template->set( 'headline', 'Reporting Storage' );
         $template->set( 'property', [ 'id' => '7781000000000009', 'name' => 'Owner\'s shop' ] );
+        $template->set( 'propertyId', '7781000000000009' );
+        $template->set( 'stores', [] );
+        $template->set( 'store_status', [] );
+        $template->set( 'default_choices', [] );
+        $template->set( 'other_stores', [] );
+        $template->set( 'choose_default', false );
+        $template->set( 'posted_stores', null );
+        $template->set( 'posted_retention', null );
 
         return (string) $template->fetch();
     }
@@ -108,13 +116,14 @@ final class RetentionPagesTest extends TestCase
 
             $this->assertStringContainsString( 'config[base.cube_retention_months]', $html );
             $this->assertStringContainsString( 'placeholder="Same as event data"', $html );
-            $this->assertStringNotContainsString( 'data-owa-override=', $html, 'nothing set above, nothing to override' );
+            $this->assertStringNotContainsString( 'data-owa-override=', strstr( $html, 'data-owa-retention-form' ) ?: '',
+                'nothing set above, nothing to override' );
             $this->assertStringContainsString( 'data-owa-retention-form="property"', $html );
             $this->assertStringContainsString( 'data-owa-retention-property="7781000000000009"', $html );
             $this->assertStringContainsString( 'Owner&#039;s shop', $html, 'named, and escaped' );
 
             \OWA\Core\CoreAPI::setSetting( 'base', 'cube_retention_months', 12 );
-            $this->assertStringContainsString( 'data-owa-override=', $this->renderPropertyPage(),
+            $this->assertStringContainsString( 'data-owa-override=', strstr( $this->renderPropertyPage(), 'data-owa-retention-form' ) ?: '',
                 'it inherits the install\'s window until overridden' );
         } finally {
             \OWA\Core\CoreAPI::setSetting( 'base', 'cube_retention_months', $was );
@@ -150,22 +159,6 @@ final class RetentionPagesTest extends TestCase
             $this->assertLessThanOrEqual( (int) $width[1], strlen( $blank ) * 0.55 + 3,
                 sprintf( '"%s" does not fit a %sem field', $blank, $width[1] ) );
         }
-    }
-
-    /** The Property tier of the settings nav links its Data Retention page, for administrators only. */
-    public function testThePropertyNavLinksThePage(): void
-    {
-        $controller = new \OWA\Module\Base\Controller\PropertyRetention( [] );
-        $nav = new \ReflectionMethod( \OWA\Core\Controller::class, 'getHierarchyNav' );
-
-        $entries = array_filter( (array) ( self::asAdministrator( fn () => $nav->invoke( $controller, '', '7781000000000009' ) )['Property'] ?? [] ),
-            fn ( $e ) => $e['do'] === 'base.propertyRetention' );
-
-        $this->assertCount( 1, $entries );
-        $entry = reset( $entries );
-        $this->assertSame( 'Data retention', $entry['label'] );
-        $this->assertSame( 'edit_settings', $entry['capability'] );
-        $this->assertSame( [ 'propertyId' => '7781000000000009' ], $entry['params'] );
     }
 
     /** A save names a Property that exists, and a window the declaration accepts. */

@@ -115,8 +115,8 @@ class Module extends \OWA\Core\Module {
         if ( $names ) {
 
             $out[] = sprintf( count( $names ) === 1
-                ? \OWA\Core\CoreAPI::t( 'Amazon Redshift is the default store of Property %s. Make another store its default, on its Details screen, first.' )
-                : \OWA\Core\CoreAPI::t( 'Amazon Redshift is the default store of these Properties: %s. Make another store the default of each, on its Details screen, first.' ),
+                ? \OWA\Core\CoreAPI::t( 'Amazon Redshift is the default store of Property %s. Make another store its default, on its Reporting Storage screen, first.' )
+                : \OWA\Core\CoreAPI::t( 'Amazon Redshift is the default store of these Properties: %s. Make another store the default of each, on its Reporting Storage screen, first.' ),
                 implode( ', ', $names ) );
         }
 

@@ -1700,7 +1700,7 @@ class Controller extends \OWA\Core\Base {
                 [ 'do' => 'base.customDimensions', 'label' => \OWA\Core\CoreAPI::t( 'Custom dimensions' ),
                        'params' => [ 'propertyId' => $propertyId ],
                        'capability' => 'edit_settings' ],
-                [ 'do' => 'base.propertyRetention', 'label' => \OWA\Core\CoreAPI::t( 'Data retention' ),
+                [ 'do' => 'base.propertyReportingStorage', 'label' => \OWA\Core\CoreAPI::t( 'Reporting storage' ),
                        'params' => [ 'propertyId' => $propertyId ],
                        'capability' => 'edit_settings' ],
                 /*

@@ -203,7 +203,7 @@ class Status {
     }
 
     /**
-     * Each store a Property is kept in: whether its cube is there and up to
+     * Each of a Property's reporting stores: whether its cube is there and up to
      * date, and the newest day it holds a build of.
      *
      * A store that cannot be reached is red when reports should be read from

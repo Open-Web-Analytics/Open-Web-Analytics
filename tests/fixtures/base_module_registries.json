@@ -138,8 +138,11 @@
         "base.updatesRun": {
             "class_name": "OWA\\Module\\Base\\Controller\\UpdatesRun"
         },
-        "base.propertyRetention": {
-            "class_name": "OWA\\Module\\Base\\Controller\\PropertyRetention"
+        "base.propertyReportingStorage": {
+            "class_name": "OWA\\Module\\Base\\Controller\\PropertyReportingStorage"
+        },
+        "base.propertyReportingStoresUpdate": {
+            "class_name": "OWA\\Module\\Base\\Controller\\PropertyReportingStoresUpdate"
         },
         "base.propertyProfiles": {
             "class_name": "OWA\\Module\\Base\\Controller\\PropertyProfiles"

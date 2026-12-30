@@ -550,31 +550,35 @@ class Cubes {
     protected static $refused_store = [];
 
     /**
-     * The stores a cube can be kept in, by name, MySQL first.
+     * The reporting stores a Property can have, by name, MySQL first.
      *
      * Base gives MySQL. A module adds its own through the `cube_stores`
      * filter, which is given this list and returns it with its entry added:
      *
      *   label   what screens call it
-     *   active  callable( string $property_id ): bool, whether the Property's
-     *           cube is kept there
+     *   active  callable( string $property_id ): bool, whether the Property
+     *           has this reporting store
      *   store   callable( string $property_id ): ?Store, the store, or null
      *           while it cannot be reached (its settings are incomplete)
-     *   page    the action of the screen where its activation is changed, or
-     *           '' for MySQL, whose switch is on the Property's Details screen
+     *   page    the action of the screen where a Property is given this
+     *           store, or '' for MySQL
+     *   setting "module.key" of the boolean, scoped install and property, that
+     *           is its switch, which the Property's Reporting Storage screen
+     *           shows; '' for none, and the screen shows On instead
      *
-     * @return array<string, array{label: string, active: callable, store: callable, page: string}>
+     * @return array<string, array{label: string, active: callable, store: callable, page: string, setting: string}>
      */
     public static function storeTypes() {
 
         $types = [
             self::MYSQL => [
-                'label'  => \OWA\Core\CoreAPI::t( 'MySQL' ),
-                'active' => [ self::class, 'mysqlActive' ],
-                'store'  => function ( $property_id ) {
+                'label'   => \OWA\Core\CoreAPI::t( 'MySQL' ),
+                'active'  => [ self::class, 'mysqlActive' ],
+                'store'   => function ( $property_id ) {
                     return new MysqlStore( $property_id );
                 },
-                'page'   => '',
+                'page'    => '',
+                'setting' => 'base.cube_mysql_active',
             ],
         ];
 
@@ -590,10 +594,11 @@ class Cubes {
             }
 
             $types[ $name ] = [
-                'label'  => (string) ( $type['label'] ?? $name ),
-                'active' => $type['active'],
-                'store'  => $type['store'],
-                'page'   => (string) ( $type['page'] ?? '' ),
+                'label'   => (string) ( $type['label'] ?? $name ),
+                'active'  => $type['active'],
+                'store'   => $type['store'],
+                'page'    => (string) ( $type['page'] ?? '' ),
+                'setting' => (string) ( $type['setting'] ?? '' ),
             ];
         }
 

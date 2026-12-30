@@ -339,88 +339,7 @@ final class RedshiftPagesTest extends TestCase
             . 'Turn their MySQL reporting store on first.'], $errors);
     }
 
-    /**
-     * The Property's Details screen: the stores, MySQL's switch and the
-     * default, refused when the default is a store it does not have.
-     *
-     * @covers-setting base.cube_default_store
-     * @covers-setting base.cube_mysql_active
-     */
-    public function testThePropertyScreenSavesItsStoresAndRefusesADefaultItDoesNotHave(): void
-    {
-        if (!owa_test_db_available()) {
-            $this->markTestSkipped('writes scoped setting rows');
-        }
-
-        $rows = \OWA\Module\Base\Classes\Cube\StoreChoice::rows(self::ALPHA);
-
-        $this->assertSame(['mysql', 'redshift'], array_column($rows, 'name'));
-        $this->assertSame([true, false], array_column($rows, 'active'));
-        $this->assertTrue(\OWA\Module\Base\Classes\Cube\StoreChoice::shown(self::ALPHA));
-
-        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '1', 'cubeDefaultStore' => 'redshift']));
-        $this->assertSame('Reports can only be read from one of the Property\'s reporting stores.', $errors['cubeDefaultStore'] ?? null);
-
-        CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
-
-        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'redshift']));
-        $this->assertArrayNotHasKey('cubeDefaultStore', $errors);
-
-        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'mysql']));
-        $this->assertSame('Reports can only be read from one of the Property\'s reporting stores.', $errors['cubeDefaultStore'] ?? null);
-
-        CoreAPI::clearScopedSetting('property', self::ALPHA, 'redshift', 'cube_active');
-
-        $errors = self::asAdministrator(fn () => $this->propertyErrors(['cubeMysqlActive' => '0', 'cubeDefaultStore' => 'mysql']));
-        $this->assertSame('A Property needs at least one reporting store.', $errors['cubeDefaultStore'] ?? null);
-    }
-
-    public function testThePropertyScreenListsTheStoresWithMysqlsSwitchAndTheDefault(): void
-    {
-        if (!owa_test_db_available()) {
-            $this->markTestSkipped('reads scoped settings');
-        }
-
-        $html = self::asAdministrator(fn () => $this->renderProperty());
-
-        $this->assertStringContainsString('data-ui="property:stores"', $html);
-        $this->assertMatchesRegularExpression('/<select name="cubeMysqlActive"[^>]*>\s*<option value="1" selected>On/', $html);
-        $this->assertMatchesRegularExpression('/name="cubeDefaultStore" value="mysql"[^>]*checked/', $html);
-        $this->assertMatchesRegularExpression('/name="cubeDefaultStore" value="redshift"(?:(?!checked)[^>])*>/', $html);
-        $this->assertStringContainsString('Change on the Amazon Redshift page', $html);
-        $this->assertStringContainsString('do=redshift.optionsRedshift', $html);
-        $this->assertStringNotContainsString(' disabled>', $html);
-        $this->assertMatchesRegularExpression('/data-ui="property:state">Not created yet\. /', $html, 'MySQL: no cube yet');
-        $this->assertMatchesRegularExpression('/data-ui="property:state">Not kept here\.</', $html, 'Redshift');
-
-        $user = CoreAPI::getCurrentUser();
-        $role = $user->getRole();
-
-        try {
-            $user->setRole('viewer');
-            $viewer = $this->renderProperty();
-        } finally {
-            $user->setRole($role);
-        }
-
-        $this->assertMatchesRegularExpression('/<select name="cubeMysqlActive"[^>]* disabled>/', $viewer, 'shown, not changeable');
-        $this->assertStringNotContainsString('Change on the Amazon Redshift page', $viewer);
-    }
-
-    private function renderProperty(): string
-    {
-        $template = new \OWA\Core\Template('base');
-        $template->setTemplateFile('base', 'property_profile.php');
-
-        foreach (['headline' => 'Property Details', 'property' => ['id' => self::ALPHA, 'name' => 'Alpha store fixture',
-                'domain' => owa_test_property_domain(self::ALPHA), 'property_type' => 'web'], 'posted' => null] as $key => $value) {
-            $template->set($key, $value);
-        }
-
-        return (string) $template->fetch();
-    }
-
-    public function testTheCubeScreenListsEachStoreThePropertyIsKeptIn(): void
+    public function testTheCubeScreenListsEachOfThePropertysReportingStores(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('reads scoped settings');
@@ -437,43 +356,6 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringContainsString('data-ui="cube:stores"', $html);
         $this->assertMatchesRegularExpression('/data-ui="cube:store-mysql">.*?MySQL \(default\)/s', $html);
         $this->assertMatchesRegularExpression('/data-ui="cube:store-redshift">.*?Cannot be reached, so nothing is built here\./s', $html);
-    }
-
-    public function testThePropertyScreenStoresOnlyWhatDiffersFromTheInstall(): void
-    {
-        if (!owa_test_db_available()) {
-            $this->markTestSkipped('writes scoped setting rows');
-        }
-
-        $choice = \OWA\Module\Base\Classes\Cube\StoreChoice::class;
-
-        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_default_store', 'redshift', 'mysql'));
-        $this->assertSame('redshift', \OWA\Module\Base\Classes\Cube\Cubes::defaultStore(self::ALPHA));
-
-        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_default_store', 'mysql', 'mysql'));
-        $this->assertNull(CoreAPI::getScopedSettingRow('property', self::ALPHA, 'base', 'cube_default_store'));
-
-        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_mysql_active', false, true));
-        $this->assertFalse(\OWA\Module\Base\Classes\Cube\Cubes::mysqlActive(self::ALPHA));
-
-        $this->assertTrue($choice::save(self::ALPHA, 'base', 'cube_mysql_active', true, 1));
-        $this->assertNull(CoreAPI::getScopedSettingRow('property', self::ALPHA, 'base', 'cube_mysql_active'));
-    }
-
-    public function testOnlySomeoneWhoEditsSettingsChangesAPropertysReportingStores(): void
-    {
-        $user = CoreAPI::getCurrentUser();
-        $role = $user->getRole();
-
-        try {
-            $user->setRole('viewer');
-            $this->assertFalse(\OWA\Module\Base\Classes\Cube\StoreChoice::mayChange());
-
-            $user->setRole('admin');
-            $this->assertTrue(\OWA\Module\Base\Classes\Cube\StoreChoice::mayChange());
-        } finally {
-            $user->setRole($role);
-        }
     }
 
     /**
@@ -500,14 +382,14 @@ final class RedshiftPagesTest extends TestCase
             CoreAPI::setScopedSetting('property', self::ALPHA, 'base', 'cube_default_store', 'redshift');
 
             $this->assertSame('Amazon Redshift is the default store of Property Alpha store fixture (' . self::ALPHA . '). '
-                . 'Make another store its default, on its Details screen, first.', $module->deactivationRefusal());
+                . 'Make another store its default, on its Reporting Storage screen, first.', $module->deactivationRefusal());
 
             CoreAPI::setScopedSetting('property', self::BETA, 'redshift', 'cube_active', true);
             CoreAPI::setScopedSetting('property', self::BETA, 'base', 'cube_mysql_active', false);
             CoreAPI::setScopedSetting('property', self::BETA, 'base', 'cube_default_store', 'redshift');
 
             $this->assertSame('Amazon Redshift is the default store of these Properties: Alpha store fixture (' . self::ALPHA . '), '
-                . 'Beta store fixture (' . self::BETA . '). Make another store the default of each, on its Details screen, first.',
+                . 'Beta store fixture (' . self::BETA . '). Make another store the default of each, on its Reporting Storage screen, first.',
                 $module->deactivationRefusal());
 
             CoreAPI::clearScopedSetting('property', self::ALPHA, 'base', 'cube_default_store');
@@ -599,21 +481,6 @@ final class RedshiftPagesTest extends TestCase
         }
 
         return ['errors' => $errors];
-    }
-
-    /**
-     * The Property screen's validation for ALPHA with these store fields.
-     *
-     * @return array<string, string>
-     */
-    private function propertyErrors(array $params): array
-    {
-        $c = new \OWA\Module\Base\Controller\PropertyEdit($params + ['propertyId' => self::ALPHA, 'name' => 'Alpha store fixture',
-            'domain' => owa_test_property_domain(self::ALPHA)]);
-
-        $errors = $this->errors($c);
-
-        return $errors;
     }
 
     /**

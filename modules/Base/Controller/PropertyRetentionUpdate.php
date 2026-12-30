@@ -2,7 +2,7 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Saves a Property's Data Retention page.
+ * Saves the data retention form of a Property's Reporting Storage page.
  *
  * The shorter window is applied by the next rotate-partitions run; a longer
  * one queues the rebuild of the months it now covers here, at once.
@@ -59,12 +59,12 @@ class PropertyRetentionUpdate extends \OWA\Core\AdminController {
         // A longer window queues the months it now covers.
         \OWA\Module\Base\Classes\SettingChange::followUp( 'property', $propertyId, 'base', [ 'cube_retention_months' ] );
 
-        $this->setRedirectAction( 'base.propertyRetention' );
+        $this->setRedirectAction( 'base.propertyReportingStorage' );
         $this->setStatusCode( 2500 );
     }
 
     /**
-     * The Property's Data Retention screen drawn again with what was posted
+     * The Property's Reporting Storage screen drawn again with what was posted
      * and each refusal beside its field (SettingsForm::redrawRefused()).
      *
      * @return mixed the screen's answer
@@ -72,7 +72,7 @@ class PropertyRetentionUpdate extends \OWA\Core\AdminController {
     public function errorAction() {
 
         return \OWA\Module\Base\Classes\SettingsForm::redrawRefused( $this->params, (array) $this->getValidationErrorMsgs(),
-            PropertyRetention::class );
+            PropertyReportingStorage::class );
     }
 
     /**

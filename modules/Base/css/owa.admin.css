@@ -947,3 +947,39 @@
         transition: none;
     }
 }
+
+/* A Property's Reporting Storage page: headed sections, each with its own form. */
+.owa-reportingStorage {
+    max-width: 960px;
+    min-width: 0;
+}
+
+.owa-reportingStorage__section {
+    margin: 0 0 32px;
+}
+
+.owa-reportingStorage__section > h2 {
+    margin: 0 0 10px;
+    font-size: var(--owa-text-xl, 1.125rem);
+}
+
+.owa-reportingStorage__section p {
+    margin: 0 0 10px;
+    line-height: 1.5;
+}
+
+.owa-reportingStorage table.management {
+    margin: 0 0 16px;
+}
+
+.owa-reportingStorage__stores th:first-child {
+    width: 18%;
+}
+
+.owa-reportingStorage__stores th:nth-child(2) {
+    width: 48%;
+}
+
+.owa-reportingStorage__actions {
+    margin-top: 12px;
+}

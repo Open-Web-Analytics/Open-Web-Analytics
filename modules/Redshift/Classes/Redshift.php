@@ -60,10 +60,11 @@ class Redshift {
         $types = is_array( $types ) ? $types : [];
 
         $types['redshift'] = [
-            'label'  => CoreAPI::t( 'Amazon Redshift' ),
-            'active' => [ self::class, 'activeFor' ],
-            'store'  => [ self::class, 'reachableStore' ],
-            'page'   => 'redshift.optionsRedshift',
+            'label'   => CoreAPI::t( 'Amazon Redshift' ),
+            'active'  => [ self::class, 'activeFor' ],
+            'store'   => [ self::class, 'reachableStore' ],
+            'page'    => 'redshift.optionsRedshift',
+            'setting' => self::MODULE . '.cube_active',
         ];
 
         return $types;

@@ -233,7 +233,7 @@ final class CapabilitiesAndPropertyAccessTest extends TestCase
         foreach ( [
             \OWA\Module\Base\Controller\GoalEventDefinitions::class,
             \OWA\Module\Base\Controller\CustomDimensions::class,
-            \OWA\Module\Base\Controller\PropertyRetention::class,
+            \OWA\Module\Base\Controller\PropertyReportingStorage::class,
         ] as $class ) {
             $this->assertTrue( $this->allows( $class, [ 'propertyId' => self::PROPERTY_A ], $editor ), $class . ' on A' );
             $this->assertFalse( $this->allows( $class, [ 'propertyId' => self::PROPERTY_B ], $editor ), $class . ' on B' );
