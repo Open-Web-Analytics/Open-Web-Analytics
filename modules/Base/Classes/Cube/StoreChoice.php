@@ -28,10 +28,11 @@ class StoreChoice {
 
     /**
      * The stores the screen lists for a Property: MySQL, and each other store
-     * it has.
+     * it has. A store has a switch (`switchable`) when it declares one and is
+     * not the Property's only reporting store, which cannot be switched off.
      *
      * @param string $property_id
-     * @return list<array{name: string, label: string, module: string, key: string, page: string, active: bool, default: bool}>
+     * @return list<array{name: string, label: string, module: string, key: string, page: string, active: bool, default: bool, switchable: bool}>
      */
     public static function rows( $property_id ) {
 
@@ -59,6 +60,13 @@ class StoreChoice {
                 'active'  => $active,
                 'default' => (string) $name === $default,
             ];
+        }
+
+        $only = count( array_filter( array_column( $out, 'active' ) ) ) === 1;
+
+        foreach ( $out as $i => $row ) {
+
+            $out[ $i ]['switchable'] = $row['key'] !== '' && ! ( $only && $row['active'] );
         }
 
         return $out;

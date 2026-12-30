@@ -18,14 +18,14 @@
                 <?php foreach ( $view->stores as $owa_store ):?>
                 <tr data-ui="property:store-<?php $view->out( $owa_store['name'] );?>">
                     <td><?php $view->out( $owa_store['label'] );?>
-                        <input type="hidden" name="stores[]" value="<?php $view->out( $owa_store['name'] );?>"></td>
+                        <?php if ( $owa_store['switchable'] ):?><input type="hidden" name="stores[]" value="<?php $view->out( $owa_store['name'] );?>"><?php endif;?></td>
                     <td>
-                    <?php if ( $owa_store['key'] !== '' ):?>
+                    <?php if ( $owa_store['switchable'] ):?>
                         <?php echo \OWA\Module\Base\Classes\SettingsForm::scopedCell( $owa_store['module'], $owa_store['key'], 'property', $view->propertyId, // trusted: SettingsForm escapes what it prints
                             \OWA\Module\Base\Classes\Cube\StoreChoice::NS, $view->posted_stores,
                             sprintf( \OWA\Core\CoreAPI::t( '%s reporting store' ), $owa_store['label'] ) ); ?>
                     <?php else:?>
-                        <?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) );?>
+                        <?php $view->out( $owa_store['active'] ? \OWA\Core\CoreAPI::t( 'On' ) : \OWA\Core\CoreAPI::t( 'Off' ) );?>
                     <?php endif;?>
                     </td>
                     <td data-ui="property:state"><?php $view->out( isset( $view->store_status[ $owa_store['name'] ] ) ? $view->store_status[ $owa_store['name'] ]['detail'] : \OWA\Core\CoreAPI::t( 'Off: nothing is written to it.' ) );?></td>
@@ -47,7 +47,9 @@
                 [ 'type' => 'select', 'options' => $view->default_choices,
                   'description' => \OWA\Core\CoreAPI::t( 'The reporting store this Property\'s reports are read from.' ) ] ); ?>
             <?php endif;?>
+            <?php if ( $view->choose_default || in_array( true, array_column( $view->stores, 'switchable' ), true ) ):?>
             <div class="owa-reportingStorage__actions"><input class="owa-button" type="submit" value="<?php $view->out( \OWA\Core\CoreAPI::t( 'Save' ) ); ?>"></div>
+            <?php endif;?>
         </form>
     </section>
 

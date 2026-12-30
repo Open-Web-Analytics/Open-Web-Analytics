@@ -96,6 +96,12 @@ final class PropertyReportingStorageTest extends TestCase
         $this->assertStringContainsString('This Property has no Amazon Redshift reporting store. To create one, use the', $html);
         $this->assertStringContainsString('do=redshift.optionsRedshift', $html);
         $this->assertStringNotContainsString('cube_default_store', $html, 'one store: nothing to choose');
+        $this->assertStringNotContainsString('base.cube_mysql_active', $html, 'its only store: no switch to turn it off');
+        $this->assertStringNotContainsString('name="stores[]"', $html, 'nor saved');
+        $this->assertDoesNotMatchRegularExpression('/action="[^"]*base\.propertyReportingStoresUpdate"(?:(?!<\/form>).)*value="Save"/s', $html,
+            'nothing to save');
+        $this->assertMatchesRegularExpression('/data-owa-retention-form="property"(?:(?!<\/form>).)*value="Save"/s', $html, 'retention still saves');
+        $this->assertSame([false], array_column(StoreChoice::rows(self::ALPHA), 'switchable'));
 
         CoreAPI::setScopedSetting('property', self::ALPHA, 'base', 'cube_default_store', 'redshift');
 
@@ -118,6 +124,7 @@ final class PropertyReportingStorageTest extends TestCase
         CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
 
         $this->assertSame(['mysql', 'redshift'], array_column(StoreChoice::rows(self::ALPHA), 'name'));
+        $this->assertSame([true, true], array_column(StoreChoice::rows(self::ALPHA), 'switchable'));
 
         $html = self::asAdministrator(fn () => $this->render());
 
@@ -151,6 +158,22 @@ final class PropertyReportingStorageTest extends TestCase
         // Override off again: the install's value reaches it.
         $this->assertSame([], $this->post(['stores' => ['mysql', 'redshift']]));
         $this->assertTrue(\OWA\Module\Redshift\Classes\Redshift::activeFor(self::ALPHA));
+    }
+
+    /** With MySQL off, Redshift is the only store: it has no switch, and MySQL's switch turns MySQL back on. */
+    public function testTheOnlyStoreHasNoSwitchWhicheverItIs(): void
+    {
+        CoreAPI::setScopedSetting('property', self::ALPHA, 'redshift', 'cube_active', true);
+        CoreAPI::setScopedSetting('property', self::ALPHA, 'base', 'cube_mysql_active', false);
+
+        $rows = array_column(StoreChoice::rows(self::ALPHA), null, 'name');
+        $this->assertTrue($rows['mysql']['switchable']);
+        $this->assertFalse($rows['redshift']['switchable']);
+
+        $html = self::asAdministrator(fn () => $this->render());
+
+        $this->assertStringContainsString('name="stores_override[base.cube_mysql_active]"', $html);
+        $this->assertStringNotContainsString('redshift.cube_active', $html);
     }
 
     /** A store whose row was not sent is left as it is. */
@@ -210,7 +233,6 @@ final class PropertyReportingStorageTest extends TestCase
         $html = self::asAdministrator(fn () => $this->render($page['posted_stores']));
 
         $this->assertStringContainsString('role="alert" data-ui="setting-problem">A Property needs at least one reporting store.</div>', $html);
-        $this->assertMatchesRegularExpression('/name="stores_override\[base\.cube_mysql_active\]"[^>]*checked/', $html);
         $this->assertMatchesRegularExpression('/name="config\[base\.cube_retention_months\]" value="6"/', $html, 'retention as stored');
     }
 
