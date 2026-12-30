@@ -33,7 +33,7 @@ use OWA\Module\Base\Classes\Cube\Store;
  * the old rows or the new ones, never neither. The rows are loaded
  *
  *   - by COPY from S3, when the AWS page names a bucket: the output's files,
- *     uploaded under <prefix>redshift/ and deleted once loaded or refused.
+ *     uploaded under owa/redshift/ and deleted once loaded or refused.
  *     COPY reads them with OWA's own credentials (CopyAccess);
  *   - else by INSERT, into a load table first, so the swap stays one short
  *     transaction however many statements the rows take.
@@ -57,7 +57,7 @@ class RedshiftStore implements Store {
     /** How long one span's load may run, in seconds. */
     const LOAD_SECONDS = 900;
 
-    /** Under the AWS page's prefix: <prefix>redshift/<table>/. */
+    /** In OWA's folder in the bucket: owa/redshift/<table>/. */
     const S3_MODULE = 'redshift';
 
     /** INSERT statements are cut below the Data API's 200 KB, leaving room for the last row. */

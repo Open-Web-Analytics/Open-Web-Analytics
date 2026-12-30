@@ -39,6 +39,6 @@ class AwsCheckCli extends \OWA\Core\Controller\Cli {
         }
 
         $this->write( sprintf( 'S3 access check: files can be written and deleted in s3://%s/%s.',
-            $result['bucket'], $result['prefix'] ), 'notice' );
+            $result['bucket'], $result['folder'] ), 'notice' );
     }
 }

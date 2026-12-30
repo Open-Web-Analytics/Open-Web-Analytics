@@ -65,13 +65,12 @@ final class RedshiftStorePostgresTest extends TestCase
             $this->markTestSkipped($skip);
         }
 
-        foreach (['aws_region', 'aws_s3_bucket', 'aws_s3_prefix'] as $name) {
+        foreach (['aws_region', 'aws_s3_bucket'] as $name) {
             $this->was[$name] = CoreAPI::getSetting('base', $name);
         }
 
         CoreAPI::setSetting('base', 'aws_region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
-        CoreAPI::setSetting('base', 'aws_s3_prefix', 'owa/');
 
         $this->s3      = new S3Memory();
         $this->api->s3 = $this->s3;

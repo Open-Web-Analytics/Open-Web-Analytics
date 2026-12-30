@@ -700,6 +700,75 @@
     }
 }
 
+/*
+ * The AWS page (base.optionsAws): credentials, default region, the modules
+ * that use AWS, and S3, each a section with its own heading.
+ */
+.owa-awsScreen {
+    max-width: 860px;
+    min-width: 0;
+}
+
+.owa-awsScreen code,
+.owa-awsScreen pre {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.owa-awsScreen__section {
+    margin: 0 0 32px;
+}
+
+.owa-awsScreen__section > h2 {
+    margin: 0 0 10px;
+    font-size: var(--owa-text-xl, 1.125rem);
+}
+
+.owa-awsScreen__section > h3 {
+    margin: 20px 0 6px;
+    font-size: var(--owa-text-base, 0.875rem);
+}
+
+.owa-awsScreen__section p {
+    margin: 0 0 10px;
+    line-height: 1.5;
+}
+
+/* One field per section, under the section's heading: no rule under it. */
+.owa_hierarchyContent #panel.owa-awsScreen .setting {
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+/* The section heading names the field; the label stays for screen readers. */
+.owa_hierarchyContent #panel.owa-awsScreen .owa-awsScreen__section--oneField .setting .title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+.owa-awsScreen__actions {
+    margin-top: 12px;
+}
+
+.owa-awsScreen table.management {
+    margin: 0 0 10px;
+}
+
+.owa-awsScreen .owa-pills {
+    margin: 0;
+}
+
+.owa-pill--problem {
+    border-color: #f5c2c7;
+    background: #fdecee;
+    color: #8a1c24;
+}
+
 /* What the saved settings have the tracker record (TrackerBundle::trackedEvents()). */
 .owa-pills {
     display: flex;

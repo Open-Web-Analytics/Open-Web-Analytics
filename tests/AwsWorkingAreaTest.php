@@ -3,7 +3,6 @@
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/bootstrap_owa.php';
-require_once __DIR__ . '/CapturesLog.php';
 
 use Aws\CommandInterface;
 use Aws\Exception\AwsException;
@@ -15,17 +14,17 @@ use OWA\Core\AwsWorkingArea;
 use OWA\Core\CoreAPI;
 
 /**
- * Setting up the S3 working area (Core\AwsWorkingArea) against a scripted S3:
- * the bucket created when none exists, set on the AWS page, and a lifecycle
- * rule per declared folder, with every other rule on the bucket kept.
+ * A module setting up its folder in the S3 working area (Core\AwsWorkingArea)
+ * against a scripted S3: the bucket created when none exists, set on the AWS
+ * page, and the module's lifecycle rule, with every other rule on the bucket
+ * kept; and what each module declares (config/aws.php).
  */
 final class AwsWorkingAreaTest extends TestCase
 {
-    use CapturesLog;
 
-    private const SETTINGS = ['aws_region', 'aws_s3_bucket', 'aws_s3_prefix', 'aws_s3_setup'];
+    private const SETTINGS = ['aws_region', 'aws_s3_bucket', 'aws_s3_setup'];
 
-    /** A folder the test declares, beside Base's. */
+    /** A module folder the test declares. */
     private const PROBE = 'zzworkingarea';
 
     /** @var array<string, mixed> */
@@ -45,7 +44,6 @@ final class AwsWorkingAreaTest extends TestCase
 
         CoreAPI::setSetting('base', 'aws_region', 'eu-west-1');
         CoreAPI::setSetting('base', 'aws_s3_bucket', '');
-        CoreAPI::setSetting('base', 'aws_s3_prefix', 'owa/');
 
         $s = CoreAPI::serviceSingleton();
         $this->folders_was = $s->getMap('s3_folders');
@@ -72,16 +70,56 @@ final class AwsWorkingAreaTest extends TestCase
         }
     }
 
-    public function testEachModuleDeclaresItsFolderAndHowLongItsFilesAreKept(): void
+    public function testEachModuleThatUsesAwsSaysWhatItUses(): void
     {
-        $folders = Aws::s3Folders();
+        $redshift = include __DIR__ . '/../modules/Redshift/config/aws.php';
+        $sqs      = include __DIR__ . '/../modules/Sqs/config/aws.php';
 
-        $this->assertSame(1, $folders['base']['expire_days'] ?? null, 'Base\'s, from modules/Base/config/s3_folder.php');
+        $this->assertContains('S3', $redshift['services']);
+        $this->assertSame(1, $redshift['s3_folder']['expire_days'], 'Redshift\'s load files are kept a day');
+        $this->assertNotSame('', $redshift['s3_folder']['description']);
+        $this->assertSame(['SQS'], $sqs['services']);
+        $this->assertArrayNotHasKey('s3_folder', $sqs, 'Sqs keeps no files in S3');
+        $this->assertArrayNotHasKey('base', Aws::s3Folders(), 'Base keeps none either');
+        $this->assertArrayNotHasKey('base', Aws::modules());
+    }
 
-        $redshift = include __DIR__ . '/../modules/Redshift/config/s3_folder.php';
+    public function testAnActiveModulesDeclarationIsRegistered(): void
+    {
+        $module = new class extends \OWA\Core\Module {
+            public function __construct()
+            {
+            }
 
-        $this->assertSame(1, $redshift['expire_days'], 'Redshift\'s load files are kept a day');
-        $this->assertNotSame('', $redshift['description']);
+            public function registerFrom(string $path, string $name): void
+            {
+                $this->path         = $path;
+                $this->name         = $name;
+                $this->display_name = 'Probe Module';
+                $this->description  = 'Probes things.';
+                $this->registerAws();
+            }
+        };
+
+        $dir = sys_get_temp_dir() . '/owa-aws-decl-' . bin2hex(random_bytes(4)) . '/';
+        mkdir($dir . 'config', 0775, true);
+        file_put_contents($dir . 'config/aws.php', "<?php return ['services' => ['S3'], 's3_folder' => ['expire_days' => 2, 'description' => 'Probe files.']];");
+
+        $s       = CoreAPI::serviceSingleton();
+        $modules = $s->getMap('aws_modules');
+
+        try {
+            $module->registerFrom($dir, 'zzawsdecl');
+
+            $this->assertSame(['display_name' => 'Probe Module', 'description' => 'Probes things.', 'services' => ['S3']], Aws::modules()['zzawsdecl']);
+            $this->assertSame(['expire_days' => 2, 'description' => 'Probe files.'], Aws::s3Folders()['zzawsdecl']);
+        } finally {
+            $s->setMap('aws_modules', is_array($modules) ? $modules : []);
+            $folders = Aws::s3Folders();
+            unset($folders['zzawsdecl']);
+            $s->setMap('s3_folders', $folders);
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
     }
 
     public function testAModuleUsesTheSharedBucketUnlessItNamesItsOwn(): void
@@ -124,12 +162,10 @@ final class AwsWorkingAreaTest extends TestCase
 
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-bucket');
 
-        $merged = AwsWorkingArea::merge([$admin, $old, $other], AwsWorkingArea::rulesFor('owa-bucket'));
+        $merged = AwsWorkingArea::merge([$admin, $old, $other], [AwsWorkingArea::ruleFor(self::PROBE, Aws::s3Folders()[self::PROBE])]);
         $ids    = array_column($merged, 'ID');
 
-        $this->assertSame([$admin, $other], array_slice($merged, 0, 2), 'kept as they were, in their place');
-        $this->assertContains(AwsWorkingArea::ruleId(self::PROBE), $ids);
-        $this->assertContains(AwsWorkingArea::ruleId('base'), $ids);
+        $this->assertSame([$admin, $other], array_slice($merged, 0, 2), 'kept as they were, in their place, another module\'s too');
         $this->assertSame(1, count(array_keys($ids, AwsWorkingArea::ruleId(self::PROBE), true)), 'replaced, not added twice');
 
         $probe = array_values(array_filter($merged, fn ($r) => $r['ID'] === AwsWorkingArea::ruleId(self::PROBE)))[0];
@@ -142,7 +178,7 @@ final class AwsWorkingAreaTest extends TestCase
     /**
      * @covers-setting base.aws_s3_setup
      */
-    public function testANewBucketIsCreatedSetOnTheAwsPageAndGivenTheRules(): void
+    public function testANewBucketIsCreatedSetOnTheAwsPageAndGivenOnlyTheModulesRule(): void
     {
         if (!owa_test_db_available()) {
             $this->markTestSkipped('The bucket and the outcome are saved in the database.');
@@ -155,23 +191,51 @@ final class AwsWorkingAreaTest extends TestCase
             new Result([]),
         ]);
 
-        $result = AwsWorkingArea::setUp('eu-west-1', 'owa-0123456789abcdef');
+        $result = AwsWorkingArea::setUp(self::PROBE, 'eu-west-1', 'owa-0123456789abcdef');
 
         $this->assertTrue($result['ok'], $result['error']);
         $this->assertTrue($result['created']);
+        $this->assertSame(AwsWorkingArea::ruleId(self::PROBE), $result['rule']);
         $this->assertSame(['HeadBucket', 'CreateBucket', 'GetBucketLifecycleConfiguration', 'PutBucketLifecycleConfiguration'], array_column($this->sent, 0));
         $this->assertSame(['LocationConstraint' => 'eu-west-1'], $this->sent[1][1]['CreateBucketConfiguration']);
         $this->assertSame('owa-0123456789abcdef', Aws::s3Bucket(), 'set on the AWS page');
 
         $put = array_column($this->sent[3][1]['LifecycleConfiguration']['Rules'], 'ID');
 
-        $this->assertContains(AwsWorkingArea::ruleId(self::PROBE), $put);
-        $this->assertContains(AwsWorkingArea::ruleId('base'), $put);
+        $this->assertSame([AwsWorkingArea::ruleId(self::PROBE)], $put, 'the module\'s rule only');
 
-        $saved = CoreAPI::getSetting('base', 'aws_s3_setup');
+        $saved = AwsWorkingArea::setUps()[self::PROBE];
 
         $this->assertTrue($saved['ok']);
         $this->assertSame('owa-0123456789abcdef', $saved['bucket']);
+        $this->assertArrayHasKey(self::PROBE, AwsWorkingArea::setUpFolders(), 'listed on the AWS page');
+
+        CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-another-bucket');
+
+        $this->assertArrayNotHasKey(self::PROBE, AwsWorkingArea::setUpFolders(), 'not once the bucket changed');
+    }
+
+    public function testAModuleThatDeclaresNoFolderIsRefusedAndNothingIsAskedOfS3(): void
+    {
+        $this->script([]);
+
+        $result = AwsWorkingArea::setUp('zznofolder', 'eu-west-1', 'owa-0123456789abcdef');
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('Module zznofolder keeps no files in the S3 working area', $result['error']);
+        $this->assertSame([], $this->sent);
+    }
+
+    public function testAFailedSetupIsNotListed(): void
+    {
+        if (!owa_test_db_available()) {
+            $this->markTestSkipped('The outcome is saved in the database.');
+        }
+
+        CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-0123456789abcdef');
+        CoreAPI::setSetting('base', 'aws_s3_setup', [self::PROBE => ['ok' => false, 'bucket' => 'owa-0123456789abcdef', 'error' => 'refused', 'created' => false, 'rule' => '', 'at' => 1]]);
+
+        $this->assertArrayNotHasKey(self::PROBE, AwsWorkingArea::setUpFolders());
     }
 
     public function testInUsEast1ABucketIsCreatedWithNoLocation(): void
@@ -187,7 +251,7 @@ final class AwsWorkingAreaTest extends TestCase
             new Result([]),
         ]);
 
-        $this->assertTrue(AwsWorkingArea::setUp('us-east-1', 'owa-0123456789abcdef')['ok']);
+        $this->assertTrue(AwsWorkingArea::setUp(self::PROBE, 'us-east-1', 'owa-0123456789abcdef')['ok']);
         $this->assertArrayNotHasKey('CreateBucketConfiguration', $this->sent[1][1]);
     }
 
@@ -199,9 +263,9 @@ final class AwsWorkingAreaTest extends TestCase
 
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-existing');
 
-        $this->script([new Result([]), new Result(['Rules' => AwsWorkingArea::rulesFor('owa-existing')])]);
+        $this->script([new Result([]), new Result(['Rules' => [AwsWorkingArea::ruleFor(self::PROBE, Aws::s3Folders()[self::PROBE])]])]);
 
-        $result = AwsWorkingArea::setUp('eu-west-1');
+        $result = AwsWorkingArea::setUp(self::PROBE, 'eu-west-1');
 
         $this->assertTrue($result['ok'], $result['error']);
         $this->assertFalse($result['created']);
@@ -216,13 +280,13 @@ final class AwsWorkingAreaTest extends TestCase
 
         $this->script([fn (CommandInterface $c) => self::refused($c, 'Forbidden', 403)]);
 
-        $result = AwsWorkingArea::setUp('eu-west-1', 'owa-someone-elses');
+        $result = AwsWorkingArea::setUp(self::PROBE, 'eu-west-1', 'owa-someone-elses');
 
         $this->assertFalse($result['ok']);
         $this->assertStringContainsString('Bucket owa-someone-elses may belong to another account', $result['error']);
         $this->assertSame(['HeadBucket'], array_column($this->sent, 0));
         $this->assertSame('', Aws::s3Bucket(), 'not set on the AWS page');
-        $this->assertFalse(CoreAPI::getSetting('base', 'aws_s3_setup')['ok']);
+        $this->assertFalse(AwsWorkingArea::setUps()[self::PROBE]['ok']);
     }
 
     public function testTheSetupPolicyGrantsOnlyWhatSetupDoes(): void
@@ -235,47 +299,7 @@ final class AwsWorkingAreaTest extends TestCase
         $this->assertStringNotContainsString('iam:', AwsWorkingArea::setupPolicy('x'));
     }
 
-    public function testTheCommandsDryRunSaysWhatItWouldDoAndTheSetupPolicy(): void
-    {
-        CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-existing');
-
-        $cli = $this->command(['dry-run' => true]);
-
-        $out = $this->outputDuring(fn () => $cli->action());
-
-        $this->assertStringContainsString('Bucket owa-existing (the AWS page\'s), set on the AWS page.', $out);
-        $this->assertStringContainsString('Rule owa:owa/' . self::PROBE . '/: files under owa/' . self::PROBE . '/ are deleted after 3 days.', $out);
-        $this->assertStringContainsString('Lifecycle rules not named owa: are kept as they are.', $out);
-        $this->assertStringContainsString('s3:PutLifecycleConfiguration', $out);
-        $this->assertSame([], $this->sent, 'nothing asked of S3');
-    }
-
-    public function testTheCommandRefusesABadBucketName(): void
-    {
-        $cli = $this->command(['bucket' => 'Not_A_Bucket']);
-
-        $this->outputDuring(fn () => $cli->action());
-
-        $this->assertSame('failed', $cli->getCliOutcome()['outcome']);
-        $this->assertStringContainsString('bucket=Not_A_Bucket', (string) $cli->getCliOutcome()['message']);
-        $this->assertSame([], $this->sent);
-    }
-
     // ---- helpers ------------------------------------------------------------
-
-    /** The command, built as a CLI request: its constructor refuses any other. */
-    private function command(array $params): \OWA\Module\Base\Controller\AwsSetupStorageCli
-    {
-        $type = CoreAPI::getSetting('base', 'request_type');
-
-        CoreAPI::setSetting('base', 'request_type', 'cli');
-
-        try {
-            return new \OWA\Module\Base\Controller\AwsSetupStorageCli($params);
-        } finally {
-            CoreAPI::setSetting('base', 'request_type', $type);
-        }
-    }
 
     /** @param list<Result|callable> $answers */
     private function script(array $answers): void

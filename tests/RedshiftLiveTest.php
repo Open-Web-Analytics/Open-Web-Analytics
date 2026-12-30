@@ -71,7 +71,7 @@ final class RedshiftLiveTest extends TestCase
             $this->markTestSkipped($skip);
         }
 
-        foreach (['aws_region', 'aws_s3_bucket', 'aws_s3_prefix'] as $name) {
+        foreach (['aws_region', 'aws_s3_bucket'] as $name) {
             $this->was['base'][$name] = CoreAPI::getSetting('base', $name);
         }
 
@@ -81,7 +81,6 @@ final class RedshiftLiveTest extends TestCase
 
         CoreAPI::setSetting('base', 'aws_region', $this->env['REGION']);
         CoreAPI::setSetting('base', 'aws_s3_bucket', $this->env['BUCKET']);
-        CoreAPI::setSetting('base', 'aws_s3_prefix', 'owa/');
         CoreAPI::setSetting('redshift', 'workgroup', $this->env['WORKGROUP']);
         CoreAPI::setSetting('redshift', 'cluster', '');
         CoreAPI::setSetting('redshift', 'database', $this->env['DATABASE']);

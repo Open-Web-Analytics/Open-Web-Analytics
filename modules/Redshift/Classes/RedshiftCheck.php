@@ -12,7 +12,7 @@ use OWA\Core\CoreAPI;
  *   1. The reports login reads the database's collation, which must be
  *      case-insensitive.
  *   2. The build login creates a one-column table and loads a row into it:
- *      by COPY from a file under <prefix>redshift/check/ when there is a
+ *      by COPY from a file under owa/redshift/check/ when there is a
  *      bucket, read with OWA's own credentials (CopyAccess), else by INSERT.
  *   3. The reports login reads the row back: it can read what the build
  *      creates.

@@ -38,6 +38,9 @@ final class RedshiftProvisionTest extends TestCase
     /** @var array<string, mixed> */
     private array $was = [];
 
+    /** @var array<string, mixed>|null */
+    private $folders_was = null;
+
     protected function setUp(): void
     {
         foreach (['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'read_db_user', 'load_secret_arn', 'load_db_user'] as $name) {
@@ -51,6 +54,11 @@ final class RedshiftProvisionTest extends TestCase
         CoreAPI::setSetting('base', 'aws_region', 'us-east-1');
         CoreAPI::setSetting('base', 'aws_s3_bucket', '');
         CoreAPI::setSetting('redshift', 'region', '');
+
+        // Redshift's folder, as it registers when it is active (config/aws.php).
+        $s = CoreAPI::serviceSingleton();
+        $this->folders_was = $s->getMap('s3_folders');
+        $s->setMapValue('s3_folders', 'redshift', (include __DIR__ . '/../modules/Redshift/config/aws.php')['s3_folder']);
 
         $this->aws = [
             'GetNamespace'              => fn () => 'ResourceNotFoundException',
@@ -131,6 +139,8 @@ final class RedshiftProvisionTest extends TestCase
         }
 
         AwsWorkingArea::$handler = null;
+
+        CoreAPI::serviceSingleton()->setMap('s3_folders', is_array($this->folders_was) ? $this->folders_was : []);
 
         Provision::$serverless_handler = null;
         Provision::$ec2_handler        = null;

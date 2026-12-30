@@ -2,22 +2,22 @@
 namespace OWA\Core;
 
 /**
- * Setting up the S3 working area: the shared bucket, and a lifecycle rule
- * for each module's folder that deletes its files after the days the module
- * declares (Module::registerS3Folder()).
+ * Setting up a module's folder in the S3 working area: the shared bucket,
+ * created if there is none, and a lifecycle rule that deletes the folder's
+ * files after the days the module declares (Module::registerAws()).
  *
- * The one place that creates a bucket or writes a lifecycle rule. Modules
- * declare their folder and ask Aws::s3Bucket() where it is; nothing here runs
- * as a side effect of that. It runs when someone sets the working area up:
- * cmd=aws-setup-storage, Set up on the AWS page (which queues that command),
- * or a module's own setup command, such as cmd=redshift-provision.
+ * The one place that creates a bucket or writes a lifecycle rule. A module
+ * calls setUp() for its own folder from its own setup, such as
+ * cmd=redshift-provision; nothing else sets a folder up, and nothing here
+ * runs as a side effect of asking Aws::s3Bucket() where the bucket is. The
+ * AWS page lists the folders a module has set up (setUps()).
  *
  * OWA'S RULES ONLY. A bucket's lifecycle configuration is one document, and
  * writing it replaces every rule in it, so the rules are read first and only
  * those named for a declared folder (ruleId()) are replaced; any other rule,
  * the administrator's or another tool's, is written back as it was.
  *
- * @phpstan-type SetupResult array{ok: bool, error: string, bucket: string, created: bool, rules: list<string>, at: int}
+ * @phpstan-type SetupResult array{ok: bool, error: string, bucket: string, created: bool, rule: string, at: int}
  */
 final class AwsWorkingArea {
 
@@ -72,32 +72,21 @@ final class AwsWorkingArea {
     }
 
     /**
-     * The rule for each declared folder kept in $bucket.
+     * The lifecycle rule for a module's folder.
      *
-     * @param string $bucket
-     * @return list<array<string, mixed>>
+     * @param string                                         $module
+     * @param array{expire_days: int, description?: string} $folder its declaration (Aws::s3Folders())
+     * @return array<string, mixed>
      */
-    public static function rulesFor( $bucket ) {
+    public static function ruleFor( $module, array $folder ) {
 
-        $out = [];
-
-        foreach ( Aws::s3Folders() as $module => $folder ) {
-
-            if ( Aws::s3Bucket( (string) $module ) !== (string) $bucket ) {
-
-                continue;
-            }
-
-            $out[] = [
-                'ID'                             => self::ruleId( (string) $module ),
-                'Status'                         => 'Enabled',
-                'Filter'                         => [ 'Prefix' => Aws::s3Key( (string) $module, '' ) ],
-                'Expiration'                     => [ 'Days' => (int) $folder['expire_days'] ],
-                'AbortIncompleteMultipartUpload' => [ 'DaysAfterInitiation' => 1 ],
-            ];
-        }
-
-        return $out;
+        return [
+            'ID'                             => self::ruleId( (string) $module ),
+            'Status'                         => 'Enabled',
+            'Filter'                         => [ 'Prefix' => Aws::s3Key( (string) $module, '' ) ],
+            'Expiration'                     => [ 'Days' => (int) $folder['expire_days'] ],
+            'AbortIncompleteMultipartUpload' => [ 'DaysAfterInitiation' => 1 ],
+        ];
     }
 
     /**
@@ -125,33 +114,44 @@ final class AwsWorkingArea {
     }
 
     /**
-     * Set the working area up: create the bucket if it does not exist, set it
-     * on the AWS page, and write each declared folder's rule in it.
+     * Set a module's folder up: create the bucket if it does not exist, set
+     * it on the AWS page, and write the folder's rule in it. Called by the
+     * module's own setup.
      *
+     * @param string $module the module whose folder it is, such as redshift
      * @param string $region the bucket's region; the AWS page's when ''
-     * @param string $bucket the bucket to use; the AWS page's when '', and a new name when that is '' too
+     * @param string $bucket the bucket to use; the module's (Aws::s3Bucket()) when '', and a new name when that is '' too
      * @param bool   $create create the bucket when it does not exist
      * @return SetupResult
      */
-    public static function setUp( $region = '', $bucket = '', $create = true ) {
+    public static function setUp( $module, $region = '', $bucket = '', $create = true ) {
 
+        $module = (string) $module;
+        $folder = Aws::s3Folders()[ $module ] ?? null;
         $region = (string) $region !== '' ? (string) $region : (string) Aws::defaultRegion();
-        $bucket = (string) $bucket !== '' ? (string) $bucket : Aws::s3Bucket();
+        $bucket = (string) $bucket !== '' ? (string) $bucket : Aws::s3Bucket( $module );
         $bucket = $bucket !== '' ? $bucket : self::newBucketName();
-        $out    = [ 'ok' => false, 'error' => '', 'bucket' => $bucket, 'created' => false, 'rules' => [], 'at' => time() ];
+        $out    = [ 'ok' => false, 'error' => '', 'bucket' => $bucket, 'created' => false, 'rule' => '', 'at' => time() ];
+
+        if ( $folder === null ) {
+
+            $out['error'] = sprintf( 'Module %s keeps no files in the S3 working area (no s3_folder in its config/aws.php), or is not active.', $module );
+
+            return $out;
+        }
 
         if ( $region === '' ) {
 
             $out['error'] = 'No AWS region is set: give one, or set it on the AWS page.';
 
-            return self::record( $out );
+            return self::record( $module, $out );
         }
 
         if ( ( $problem = self::nameProblem( $bucket ) ) !== '' ) {
 
             $out['error'] = $problem;
 
-            return self::record( $out );
+            return self::record( $module, $out );
         }
 
         try {
@@ -164,7 +164,7 @@ final class AwsWorkingArea {
 
                     $out['error'] = sprintf( 'Bucket %s does not exist.', $bucket );
 
-                    return self::record( $out );
+                    return self::record( $module, $out );
                 }
 
                 $s3->createBucket( [ 'Bucket' => $bucket ] + ( $region === 'us-east-1' ? []
@@ -173,33 +173,62 @@ final class AwsWorkingArea {
                 $out['created'] = true;
             }
 
-            self::saveBucket( $bucket, $region );
+            self::saveBucket( $module, $bucket, $region );
 
-            $ours = self::rulesFor( $bucket );
+            $ours     = [ self::ruleFor( $module, $folder ) ];
+            $existing = self::rules( $s3, $bucket );
+            $merged   = self::merge( $existing, $ours );
 
-            if ( $ours ) {
+            if ( $merged !== $existing ) {
 
-                $existing = self::rules( $s3, $bucket );
-                $merged   = self::merge( $existing, $ours );
-
-                if ( $merged !== $existing ) {
-
-                    $s3->putBucketLifecycleConfiguration( [ 'Bucket' => $bucket, 'LifecycleConfiguration' => [ 'Rules' => $merged ] ] );
-                }
+                $s3->putBucketLifecycleConfiguration( [ 'Bucket' => $bucket, 'LifecycleConfiguration' => [ 'Rules' => $merged ] ] );
             }
 
-            $out['rules'] = array_column( $ours, 'ID' );
+            $out['rule'] = self::ruleId( $module );
 
         } catch ( \Throwable $t ) {
 
             $out['error'] = self::problem( $t, $bucket );
 
-            return self::record( $out );
+            return self::record( $module, $out );
         }
 
         $out['ok'] = true;
 
-        return self::record( $out );
+        return self::record( $module, $out );
+    }
+
+    /**
+     * Each module's last setUp(), by module.
+     *
+     * @return array<string, SetupResult>
+     */
+    public static function setUps() {
+
+        $saved = CoreAPI::getSetting( 'base', 'aws_s3_setup' );
+
+        return is_array( $saved ) ? array_filter( $saved, 'is_array' ) : [];
+    }
+
+    /**
+     * The folders their module has set up in the bucket each uses now.
+     *
+     * @return array<string, SetupResult> by module
+     */
+    public static function setUpFolders() {
+
+        $out = [];
+
+        foreach ( self::setUps() as $module => $setup ) {
+
+            if ( ! empty( $setup['ok'] ) && isset( Aws::s3Folders()[ $module ] )
+                && (string) ( $setup['bucket'] ?? '' ) === Aws::s3Bucket( (string) $module ) ) {
+
+                $out[ (string) $module ] = $setup;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -287,16 +316,19 @@ final class AwsWorkingArea {
 
     /**
      * Set the AWS page to the bucket, and to its region when it names none.
+     * A module with a bucket of its own set (Aws::s3Bucket()) leaves the
+     * shared one as it is.
      *
+     * @param string $module
      * @param string $bucket
      * @param string $region
      * @return void
      */
-    private static function saveBucket( $bucket, $region ) {
+    private static function saveBucket( $module, $bucket, $region ) {
 
         $c = CoreAPI::configSingleton();
 
-        if ( Aws::s3Bucket() !== $bucket ) {
+        if ( Aws::s3Bucket( $module ) === Aws::s3Bucket() && Aws::s3Bucket() !== $bucket ) {
 
             $c->persistSetting( 'base', 'aws_s3_bucket', $bucket );
         }
@@ -310,16 +342,20 @@ final class AwsWorkingArea {
     }
 
     /**
-     * Save the outcome for the AWS page, and return it.
+     * Save a module's outcome for the AWS page, and return it.
      *
+     * @param string      $module
      * @param SetupResult $out
      * @return SetupResult
      */
-    private static function record( array $out ) {
+    private static function record( $module, array $out ) {
 
         try {
 
-            CoreAPI::persistSetting( 'base', 'aws_s3_setup', $out );
+            $all            = self::setUps();
+            $all[ $module ] = $out;
+
+            CoreAPI::persistSetting( 'base', 'aws_s3_setup', $all );
             CoreAPI::configSingleton()->save();
 
         } catch ( \Throwable $t ) {

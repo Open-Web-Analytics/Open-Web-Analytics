@@ -306,9 +306,9 @@ abstract class Module {
         $this->registerUpdateFollowUps();
 
         /**
-         * Register its folder in the S3 working area, if it keeps files there
+         * Register what it uses AWS for, if it uses AWS
          */
-        $this->registerS3Folder();
+        $this->registerAws();
 
         /**
          * Register API Methods
@@ -2646,37 +2646,62 @@ abstract class Module {
     }
 
     /**
-     * The module's folder in the S3 working area, from `config/s3_folder.php`
-     * when it has one: how many days its files are kept, and what they are.
+     * What the module uses AWS for, from `config/aws.php` when it has one:
+     * the AWS services it calls, and its folder in the S3 working area if it
+     * keeps files there (how many days they are kept, and what they are).
      *
-     *   return [ 'expire_days' => 1, 'description' => 'Each day's rows, written for COPY.' ];
+     *   return [
+     *       'services'  => [ 'Redshift Serverless', 'S3' ],
+     *       's3_folder' => [ 'expire_days' => 1, 'description' => 'Each day's rows, written for COPY.' ],
+     *   ];
      *
-     * The folder is <prefix><module>/ in the module's bucket (Aws::s3Bucket()).
-     * The module only declares it: AwsWorkingArea creates the bucket and
-     * writes the lifecycle rule that deletes the files.
+     * The AWS page lists every active module that registers this. The folder
+     * is owa/<module>/ in the module's bucket (Aws::s3Bucket()); the module's
+     * own setup calls AwsWorkingArea::setUp() to create the bucket and write
+     * the lifecycle rule that deletes the files.
      *
      * @return void
      */
-    protected function registerS3Folder() {
+    protected function registerAws() {
 
-        if ( ! is_file( $this->path . 'config' . DIRECTORY_SEPARATOR . 's3_folder.php' ) ) {
+        if ( ! is_file( $this->path . 'config' . DIRECTORY_SEPARATOR . 'aws.php' ) ) {
 
             return;
         }
 
-        $folder = $this->registrationConfig( 's3_folder' );
-        $days   = $folder['expire_days'] ?? null;
+        $aws      = $this->registrationConfig( 'aws' );
+        $services = $aws['services'] ?? null;
+
+        if ( ! is_array( $services ) || ! $services || array_filter( $services, fn ( $s ) => ! is_string( $s ) || $s === '' ) ) {
+
+            \OWA\Core\CoreAPI::warning( sprintf( '%s: config/aws.php needs services, a list of the AWS services it uses; nothing is registered.', $this->name ) );
+
+            return;
+        }
+
+        $this->setServiceMapValue( 'aws_modules', $this->name, [
+            'display_name' => (string) $this->display_name,
+            'description'  => (string) $this->description,
+            'services'     => array_values( $services ),
+        ] );
+
+        if ( ! isset( $aws['s3_folder'] ) ) {
+
+            return;
+        }
+
+        $days = $aws['s3_folder']['expire_days'] ?? null;
 
         if ( ! is_int( $days ) || $days < 1 ) {
 
-            \OWA\Core\CoreAPI::warning( sprintf( '%s: config/s3_folder.php needs expire_days, a whole number of days of at least 1; no folder is registered.', $this->name ) );
+            \OWA\Core\CoreAPI::warning( sprintf( '%s: s3_folder in config/aws.php needs expire_days, a whole number of days of at least 1; no folder is registered.', $this->name ) );
 
             return;
         }
 
         $this->setServiceMapValue( 's3_folders', $this->name, [
             'expire_days' => $days,
-            'description' => (string) ( $folder['description'] ?? '' ),
+            'description' => (string) ( $aws['s3_folder']['description'] ?? '' ),
         ] );
     }
 

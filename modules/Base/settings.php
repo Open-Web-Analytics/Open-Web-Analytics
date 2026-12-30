@@ -206,21 +206,9 @@ return [
             'description' =>
                 \OWA\Core\CoreAPI::t( 'The S3 bucket modules keep their working files in, such as the files a Redshift cube store loads. Each file is deleted once it has been used. Empty: none, and a module that would use one does without.' ),
         ],
-        'aws_s3_prefix' => [
-            'config_constant' => 'OWA_AWS_S3_PREFIX',
-            'default'  => 'owa/',
-            'storable' => true,
-            'scopes'   => [ 'install' ],
-            'type'     => 'text',
-            'pattern'  => '/^$|^[A-Za-z0-9!_.*\'()\/-]{1,200}$/',
-            'pattern_problem' => \OWA\Core\CoreAPI::t( 'S3 Prefix is letters, digits and !_.*\'()/- only, such as owa/.' ),
-            'label'    => \OWA\Core\CoreAPI::t( 'S3 Prefix' ),
-            'description' =>
-                \OWA\Core\CoreAPI::t( 'The folder in the bucket OWA writes under, such as owa/. Each module writes in a folder of its own inside it.' ),
-        ],
         // The last Check access outcome (Classes\AwsStorage::check()), for the AWS page.
         'aws_s3_check' => [ 'default' => [], 'storable' => true, 'internal' => true ],
-        // The last setup of the S3 working area (Core\AwsWorkingArea::setUp()). No screen edits it.
+        // Each module's last setup of its S3 folder, by module (Core\AwsWorkingArea::setUp()). No screen edits it.
         'aws_s3_setup' => [ 'default' => [], 'storable' => true, 'internal' => true ],
         /*
          * edit_reports is authoring a custom report, and edit_own_email is
