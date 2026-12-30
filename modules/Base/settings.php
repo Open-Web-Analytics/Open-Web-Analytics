@@ -298,7 +298,7 @@ return [
             'autoload' => true,
             'scopes'   => [ 'install', 'property' ],
             'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Keep reports in MySQL' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'MySQL reporting store' ),
             'description' => \OWA\Core\CoreAPI::t( 'Whether each build writes the Property\'s reporting data to OWA\'s own database.' ),
         ],
         'cube_default_store' => [

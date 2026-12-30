@@ -93,7 +93,7 @@ final class RedshiftModuleTest extends TestCase
     /**
      * @covers-setting redshift.cube_active
      */
-    public function testAPropertyIsKeptInRedshiftWhenEveryPropertyOrItSaysSo(): void
+    public function testAPropertyHasARedshiftStoreWhenEveryPropertyOrItSaysSo(): void
     {
         $this->assertFalse(Redshift::activeFor(self::PROPERTY));
 
@@ -114,13 +114,13 @@ final class RedshiftModuleTest extends TestCase
         $this->assertSame($store, Redshift::reachableStore(self::PROPERTY), 'its days are read once');
     }
 
-    public function testAnIncompleteConnectionReachesNoStoreAndSaysWhyOnceForAPropertyKeptThere(): void
+    public function testAnIncompleteConnectionReachesNoStoreAndSaysWhyOnceForAPropertyWithARedshiftStore(): void
     {
         $log = $this->logDuring(function () {
             $this->assertNull(Redshift::reachableStore(self::PROPERTY));
         });
 
-        $this->assertSame('', $log, 'not kept there: nothing to say');
+        $this->assertSame('', $log, 'no Redshift reporting store: nothing to say');
 
         CoreAPI::setSetting('redshift', 'cube_active', true);
 
@@ -129,7 +129,7 @@ final class RedshiftModuleTest extends TestCase
             $this->assertNull(Redshift::reachableStore(self::PROPERTY));
         });
 
-        $this->assertSame(1, substr_count($log, 'Property ' . self::PROPERTY . ' is kept in Redshift, but no workgroup or cluster is set'));
+        $this->assertSame(1, substr_count($log, 'Property ' . self::PROPERTY . ' has a Redshift reporting store, but no workgroup or cluster is set'));
     }
 
     /**

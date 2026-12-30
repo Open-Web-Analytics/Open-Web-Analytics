@@ -30,7 +30,7 @@ return [
             'pattern'  => '/^$|^[a-z0-9-]{3,64}$/',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'Workgroup is a Redshift Serverless workgroup name: 3 to 64 lower-case letters, digits and hyphens.' ),
             'label'    => \OWA\Core\CoreAPI::t( 'Workgroup' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The Redshift Serverless workgroup the reporting cubes are kept in. Set this or a cluster.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The Redshift Serverless workgroup the reporting stores are created in. Set this or a cluster.' ),
         ],
         'cluster' => [
             'config_constant' => 'OWA_REDSHIFT_CLUSTER',
@@ -52,7 +52,7 @@ return [
             'pattern'  => '/^$|^[a-z_][a-z0-9_$]{0,126}$/',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'Database is a database name: lower-case letters, digits, _ and $, not starting with a digit.' ),
             'label'    => \OWA\Core\CoreAPI::t( 'Database' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The database the cubes are kept in. Create it with COLLATE CASE_INSENSITIVE, so reports group and filter text as they do from MySQL.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The database the reporting stores are created in. Create it with COLLATE CASE_INSENSITIVE, so reports group and filter text as they do from MySQL.' ),
         ],
         'region' => [
             'config_constant' => 'OWA_REDSHIFT_REGION',
@@ -123,8 +123,8 @@ return [
             'autoload' => true,
             'scopes'   => [ 'install', 'property' ],
             'type'     => 'boolean',
-            'label'    => \OWA\Core\CoreAPI::t( 'Activate Redshift for every Property' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Each build also writes every Property\'s reporting data to Redshift, except a Property set to Off in the Properties list on the Redshift page.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'Redshift reporting store for every Property' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Creates a Redshift reporting store for every Property, and each build writes its reporting data there. Off stops the writes; the store is not deleted. A Property in the list below can override it.' ),
         ],
 
         // The last Check access, for the page (Classes\RedshiftCheck).

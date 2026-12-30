@@ -40,7 +40,7 @@ class StorageReportingUpdateSchemaCli extends \OWA\Core\Controller\Cli {
     public static function usage() {
 
         return [
-            'description' => 'Brings each Property\'s reporting cube, in every store it is kept in, to the cube version this release requires, or rolls one cube step back. With no property= or rollback=, it queues a job for each store that is behind; the scheduler runs it so as update-cube-schema.',
+            'description' => 'Brings each Property\'s reporting cube, in each of its reporting stores, to the cube version this release requires, or rolls one cube step back. With no property= or rollback=, it queues a job for each store that is behind; the scheduler runs it so as update-cube-schema.',
             'arguments'   => [
                 'property' => [
                     'type'        => 'property',
@@ -303,7 +303,7 @@ class StorageReportingUpdateSchemaCli extends \OWA\Core\Controller\Cli {
     }
 
     /**
-     * The stores to act on for a Property: those it is kept in, or store=.
+     * The stores to act on for a Property: its reporting stores, or store=.
      *
      * @param string $property_id
      * @return list<string>

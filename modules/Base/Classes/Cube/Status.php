@@ -146,7 +146,7 @@ class Status {
     }
 
     /**
-     * A check for each store the Property is kept in whose cube version
+     * A check for each of the Property's reporting stores whose cube version
      * differs from the code's (Schema): yellow while its steps are due, red
      * when a newer release put it ahead.
      *

@@ -75,14 +75,101 @@ export function applyOverride( sw ) {
     }
 }
 
+/**
+ * Rows that inherit from a control on the same screen, such as a list of
+ * Properties under the install's own value of the same setting
+ * (SettingsForm::scopedCell()):
+ *
+ *   <td data-owa-inherits-from="owa-setting-redshift-cube_active">...a cell...</td>
+ *
+ * When that control changes, each such cell shows its new value as the one it
+ * inherits: the inherited text, the value its control returns to, and the
+ * value its override note names. A cell that overrides it keeps its own.
+ *
+ * @param {HTMLSelectElement|HTMLInputElement} source
+ */
+export function applyInherited( source ) {
+
+    if ( ! source.id ) {
+        return;
+    }
+
+    var shown = source.options && source.selectedIndex >= 0
+        ? source.options[ source.selectedIndex ].text
+        : source.value;
+
+    document.querySelectorAll( '[data-owa-inherits-from="' + source.id + '"]' ).forEach( function ( cell ) {
+
+        var control = cell.querySelector( '[data-owa-inherited]' );
+        var text = cell.querySelector( '[data-ui="setting-inherited"]' );
+        var code = cell.querySelector( '[data-owa-note-override] code' );
+        var sw = cell.querySelector( 'input[data-owa-override]' );
+
+        if ( control ) {
+            control.setAttribute( 'data-owa-inherited', source.value );
+
+            if ( sw && ! sw.checked ) {
+                control.value = source.value;
+            }
+        }
+
+        if ( text ) {
+            text.textContent = shown;
+        }
+
+        if ( code ) {
+            code.textContent = shown;
+        }
+    } );
+}
+
+/**
+ * A control usable only while another has a value:
+ *
+ *   <select data-owa-enabled-when="owa-setting-redshift-cube_active=1">...</select>
+ *
+ * Disabled otherwise, and set back to its first option, so what the screen
+ * shows is what saving would leave in force.
+ *
+ * @param {HTMLSelectElement|HTMLInputElement} source
+ */
+export function applyEnabledWhen( source ) {
+
+    if ( ! source.id ) {
+        return;
+    }
+
+    document.querySelectorAll( '[data-owa-enabled-when^="' + source.id + '="]' ).forEach( function ( dependent ) {
+
+        var wanted = dependent.getAttribute( 'data-owa-enabled-when' ).slice( source.id.length + 1 );
+        var on = source.value === wanted;
+
+        dependent.disabled = ! on;
+
+        if ( ! on && dependent.options ) {
+            dependent.selectedIndex = 0;
+        }
+    } );
+}
+
 if ( typeof document !== 'undefined' ) {
 
     document.addEventListener( 'change', function ( e ) {
 
         var t = e.target;
 
-        if ( t && t.matches && t.matches( 'input[data-owa-override]' ) ) {
+        if ( ! t || ! t.matches ) {
+            return;
+        }
+
+        if ( t.matches( 'input[data-owa-override]' ) ) {
             applyOverride( t );
+            return;
+        }
+
+        if ( t.id ) {
+            applyInherited( t );
+            applyEnabledWhen( t );
         }
     } );
 }

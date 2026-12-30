@@ -2,7 +2,7 @@
 namespace OWA\Module\Base\Controller;
 
 /**
- * Keep each Property's reporting cube in shape, in every store it is kept in
+ * Keep each Property's reporting cube in shape, in each of its reporting stores
  * (Cube\Store::optimize()).
  *
  *   cmd=storage-reporting-optimize                    every cube, every store
@@ -17,7 +17,7 @@ namespace OWA\Module\Base\Controller;
  * it. A store that keeps itself in shape has nothing to do.
  *
  * Scheduled daily as optimize-reporting. Every store that can be reached,
- * whether or not the Property is still kept there, as the prune does.
+ * whether or not it is still one of the Property's reporting stores, as the prune does.
  *
  * @phpstan-import-type Budget from \OWA\Module\Base\Classes\PartitionUpkeep
  */
@@ -27,7 +27,7 @@ class StorageReportingOptimizeCli extends PartitionsCli {
     public static function usage() {
 
         return [
-            'description' => 'Keeps each Property\'s reporting cube in shape in every store it is kept in: for a cube in MySQL, its partitions ahead of the calendar, a day each through the rebuild window, and old periods merged. Runs on the scheduler daily as optimize-reporting.',
+            'description' => 'Keeps each Property\'s reporting cube in shape in each of its reporting stores: for a cube in MySQL, its partitions ahead of the calendar, a day each through the rebuild window, and old periods merged. Runs on the scheduler daily as optimize-reporting.',
             'arguments'   => [
                 'property' => [
                     'type'        => 'property',

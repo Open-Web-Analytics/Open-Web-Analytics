@@ -75,7 +75,7 @@ class CubeLoadCli extends \OWA\Core\Controller\Cli {
         if ( ! isset( $stores[ $name ] ) ) {
 
             // Final: the store was switched off or cannot be reached; a later build queues it again.
-            return $this->fail( sprintf( 'Property %s is not kept in %s, or it cannot be reached. Nothing was loaded.',
+            return $this->fail( sprintf( 'Property %s has no %s reporting store, or it cannot be reached. Nothing was loaded.',
                 $property_id, $name ), true );
         }
 

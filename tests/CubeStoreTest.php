@@ -357,9 +357,9 @@ final class CubeStoreTest extends TestCase
 
         $this->assertSame('', $choice::problem(['mysql'], 'mysql'));
         $this->assertSame('', $choice::problem(['mysql', 'redshift'], 'redshift'));
-        $this->assertSame('A Property must be kept in at least one store.', $choice::problem([], 'mysql'));
-        $this->assertSame('Reports can only be read from a store the Property is kept in.', $choice::problem(['mysql'], 'redshift'));
-        $this->assertSame('Reports can only be read from a store the Property is kept in.', $choice::problem(['mysql'], ''));
+        $this->assertSame('A Property needs at least one reporting store.', $choice::problem([], 'mysql'));
+        $this->assertSame('Reports can only be read from one of the Property\'s reporting stores.', $choice::problem(['mysql'], 'redshift'));
+        $this->assertSame('Reports can only be read from one of the Property\'s reporting stores.', $choice::problem(['mysql'], ''));
     }
 
     /**

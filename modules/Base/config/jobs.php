@@ -70,7 +70,7 @@ return [
         'command'     => 'storage-reporting-optimize',
         'schedule'    => [ 'spread' => 'daily' ],
         'params'      => [],
-        'description' => 'Keeps each Property\'s reporting cube in shape in every store it is kept in: for a cube in MySQL, '
+        'description' => 'Keeps each Property\'s reporting cube in shape in each of its reporting stores: for a cube in MySQL, '
           . 'its partitions ahead of the calendar and old periods merged.',
     ],
 
