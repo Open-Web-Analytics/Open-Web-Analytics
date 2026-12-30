@@ -8,9 +8,10 @@
  * adds those to every module.
  *
  * No credentials. The Data API is reached with the AWS credentials
- * (Core\Aws); a login to the database is a Secrets Manager secret named by
- * its ARN, a cluster's database user, or, on a workgroup with neither, the
- * IAM identity of those credentials. An ARN names a secret without holding it.
+ * (Core\Aws). OWA has one login to the database, for builds and reports: a
+ * Secrets Manager secret named by its ARN, a cluster's database user, or, on
+ * a workgroup with neither, the IAM identity of those credentials. An ARN
+ * names a secret without holding it.
  *
  * Autoloaded: a report reads cube_active to find its cube
  * (Classes\Redshift::cubeStores()), and the rest the moment that says Redshift.
@@ -30,7 +31,7 @@ return [
             'pattern'  => '/^$|^[a-z0-9-]{3,64}$/',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'Workgroup is a Redshift Serverless workgroup name: 3 to 64 lower-case letters, digits and hyphens.' ),
             'label'    => \OWA\Core\CoreAPI::t( 'Workgroup' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The Redshift Serverless workgroup the reporting stores are created in. Set this or a cluster.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The Redshift Serverless workgroup the reporting stores are created in.' ),
         ],
         'cluster' => [
             'config_constant' => 'OWA_REDSHIFT_CLUSTER',
@@ -41,7 +42,7 @@ return [
             'pattern'  => '/^$|^[a-z][a-z0-9-]{0,62}$/',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'Cluster is a cluster identifier: a lower-case letter, then up to 62 lower-case letters, digits and hyphens.' ),
             'label'    => \OWA\Core\CoreAPI::t( 'Cluster' ),
-            'description' => \OWA\Core\CoreAPI::t( 'A provisioned cluster\'s identifier, in place of a workgroup.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The provisioned cluster\'s identifier.' ),
         ],
         'database' => [
             'config_constant' => 'OWA_REDSHIFT_DATABASE',
@@ -65,49 +66,27 @@ return [
             'label'    => \OWA\Core\CoreAPI::t( 'Region' ),
             'description' => \OWA\Core\CoreAPI::t( 'The region of the workgroup or cluster, such as us-east-1. Empty: the default region on the AWS page.' ),
         ],
-        'read_secret_arn' => [
-            'config_constant' => 'OWA_REDSHIFT_READ_SECRET_ARN',
+        'secret_arn' => [
+            'config_constant' => 'OWA_REDSHIFT_SECRET_ARN',
             'default'  => '',
             'storable' => true,
             'autoload' => true,
             'type'     => 'text',
             'pattern'  => '/^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9\/_+=.@-]+$/',
-            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Reports login secret is the ARN of a Secrets Manager secret.' ),
-            'label'    => \OWA\Core\CoreAPI::t( 'Reports login secret' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The ARN of the Secrets Manager secret reports log in with: a database user that may only read. Empty: on a workgroup, the IAM identity of the AWS credentials; on a cluster, the reports database user.' ),
+            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Login secret is the ARN of a Secrets Manager secret.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'Login secret' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The ARN of the Secrets Manager secret OWA logs in to the database with, for builds and reports. Empty: on a workgroup, the IAM identity of the AWS credentials; on a cluster, the database user.' ),
         ],
-        'read_db_user' => [
-            'config_constant' => 'OWA_REDSHIFT_READ_DB_USER',
+        'db_user' => [
+            'config_constant' => 'OWA_REDSHIFT_DB_USER',
             'default'  => '',
             'storable' => true,
             'autoload' => true,
             'type'     => 'text',
             'pattern'  => '/^$|^[A-Za-z0-9_.@$-]{1,128}$/',
-            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Reports database user is a database user name.' ),
-            'label'    => \OWA\Core\CoreAPI::t( 'Reports database user' ),
-            'description' => \OWA\Core\CoreAPI::t( 'On a cluster without a reports login secret: the database user reports log in as, with temporary credentials.' ),
-        ],
-        'load_secret_arn' => [
-            'config_constant' => 'OWA_REDSHIFT_LOAD_SECRET_ARN',
-            'default'  => '',
-            'storable' => true,
-            'autoload' => true,
-            'type'     => 'text',
-            'pattern'  => '/^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9\/_+=.@-]+$/',
-            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Build login secret is the ARN of a Secrets Manager secret.' ),
-            'label'    => \OWA\Core\CoreAPI::t( 'Build login secret' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The ARN of the secret the cube build logs in with: a database user that may create, load and alter the cubes. Empty, with no build database user either: the reports login.' ),
-        ],
-        'load_db_user' => [
-            'config_constant' => 'OWA_REDSHIFT_LOAD_DB_USER',
-            'default'  => '',
-            'storable' => true,
-            'autoload' => true,
-            'type'     => 'text',
-            'pattern'  => '/^$|^[A-Za-z0-9_.@$-]{1,128}$/',
-            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Build database user is a database user name.' ),
-            'label'    => \OWA\Core\CoreAPI::t( 'Build database user' ),
-            'description' => \OWA\Core\CoreAPI::t( 'On a cluster without a build login secret: the database user the build logs in as.' ),
+            'pattern_problem' => \OWA\Core\CoreAPI::t( 'Database user is a database user name.' ),
+            'label'    => \OWA\Core\CoreAPI::t( 'Database user' ),
+            'description' => \OWA\Core\CoreAPI::t( 'On a cluster without a login secret: the database user OWA logs in as, with temporary credentials.' ),
         ],
 
         /*
@@ -127,7 +106,7 @@ return [
             'description' => \OWA\Core\CoreAPI::t( 'Creates a Redshift reporting store for every Property, and each build writes its reporting data there. Off stops the writes; the store is not deleted. A Property in the list below can override it.' ),
         ],
 
-        // The last Check access, for the page (Classes\RedshiftCheck).
+        // The last access check, for the page (Classes\RedshiftCheck).
         'check' => [ 'default' => [], 'storable' => true, 'internal' => true ],
     ],
 ];

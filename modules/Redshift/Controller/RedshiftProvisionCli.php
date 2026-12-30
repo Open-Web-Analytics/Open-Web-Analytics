@@ -218,7 +218,7 @@ class RedshiftProvisionCli extends \OWA\Core\Controller\Cli {
         $this->write( [
             sprintf( 'Created namespace %s, workgroup %s and database %s in %s, and set the Redshift page to them.',
                 $answers['namespace'], $answers['workgroup'], $answers['database'], $answers['region'] ),
-            $queued ? 'Check access is queued; the Redshift page shows its outcome.' : 'Run cmd=redshift-check to check access.',
+            $queued ? 'The access check is queued; the Redshift page shows its outcome.' : 'Run cmd=redshift-check to check access.',
             '',
             'Reports and builds need this policy on OWA\'s AWS identity. The policy this run needed can be removed:',
             Redshift::dataApiPolicy( $result['workgroup_arn'] ),

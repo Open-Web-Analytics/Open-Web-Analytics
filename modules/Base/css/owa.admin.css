@@ -763,7 +763,8 @@
     margin: 0;
 }
 
-.owa-pill--problem {
+/* Two classes: it must win over .owa-pill, which comes later. */
+.owa-pill.owa-pill--problem {
     border-color: #f5c2c7;
     background: #fdecee;
     color: #8a1c24;
@@ -982,4 +983,33 @@
 
 .owa-reportingStorage__actions {
     margin-top: 12px;
+}
+
+/* A part shown only for one choice (data-owa-shown-when) keeps the rule under its last setting. */
+.owa_hierarchyContent #panel [data-owa-shown-when] > .setting:last-child {
+    border-bottom: 1px solid #ececec;
+    padding-bottom: 14px;
+}
+
+/* The Redshift page: room between the settings' Save and the Access section. */
+.owa_hierarchyContent #panel form[name="owa_redshift_settings"] {
+    margin-bottom: 32px;
+}
+
+/* The Redshift page's access check: what each failed step needs. */
+#redshift_access p {
+    margin: 6px 0 10px;
+}
+
+.owa-redshiftAccess {
+    margin: 0 0 10px 18px;
+    padding: 0;
+}
+
+.owa-redshiftAccess li {
+    margin: 0 0 6px;
+}
+
+#redshift_access .owa-redshiftAccess__note {
+    margin: 8px 0 0;
 }

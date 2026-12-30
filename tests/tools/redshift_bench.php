@@ -147,7 +147,7 @@ function bench_read(string $store, array $query, string $yesterday): array
     // A report answers a failed statement with no rows and no error: the count of
     // refused statements tells it apart from a real empty answer.
     if ($failed) {
-        $said     = $store === 'redshift' ? Redshift::connection('read')->lastQueryError() : $db->lastQueryError();
+        $said     = $store === 'redshift' ? Redshift::connection()->lastQueryError() : $db->lastQueryError();
         $cut      = preg_match('/maximum statement execution time|max_statement_time|Cancelled after/i', $said);
         $errors[] = ($cut ? BENCH_CUT_OFF : 'a statement failed: ') . $said;
     }
@@ -459,8 +459,7 @@ if ($phase === 'redshift') {
     CoreAPI::setSetting('redshift', 'cluster', '');
     CoreAPI::setSetting('redshift', 'database', $env['DATABASE']);
     CoreAPI::setSetting('redshift', 'region', $env['REGION']);
-    CoreAPI::setSetting('redshift', 'read_secret_arn', $env['SECRET']);
-    CoreAPI::setSetting('redshift', 'load_secret_arn', $env['SECRET']);
+    CoreAPI::setSetting('redshift', 'secret_arn', $env['SECRET']);
     CoreAPI::setSetting('redshift', 'cube_active', true);
     CoreAPI::registerFilter('cube_stores', [Redshift::class, 'cubeStores']);
     Redshift::forget();
@@ -472,7 +471,7 @@ if ($phase === 'redshift') {
         bench_fail('the Redshift store is not reachable: ' . Redshift::problem());
     }
 
-    $load = Redshift::connection('load');
+    $load = Redshift::connection();
     $load->query(sprintf('DROP TABLE IF EXISTS %s', $table));
 
     if (!$store->create()) {
@@ -493,7 +492,7 @@ if ($phase === 'redshift') {
     }
 
     // The Data API's own cost: a statement that does nothing, submitted and polled.
-    $reader = Redshift::connection('read');
+    $reader = Redshift::connection();
     $trips  = [];
 
     for ($i = 0; $i < 5; $i++) {

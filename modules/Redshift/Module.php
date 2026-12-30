@@ -7,8 +7,9 @@ namespace OWA\Module\Redshift;
  *
  * Shipped inactive. While active it has:
  *
- *   - its page, Redshift, with the connection, the logins, the Properties
- *     kept in Redshift, the IAM policy and Check access (cmd=redshift-check);
+ *   - its page, Redshift, with the connection, the logins, which Properties
+ *     have a Redshift reporting store, the IAM policy and the access
+ *     check (cmd=redshift-check);
  *   - a listener for Base's cube_stores filter (Classes\Redshift::cubeStores()),
  *     which adds Redshift to the reporting stores a Property can have.
  *
@@ -67,7 +68,7 @@ class Module extends \OWA\Core\Module {
         $this->registerSettingsFieldSet( [
             'id'       => 'redshift.logins',
             'legend'   => \OWA\Core\CoreAPI::t( 'Logins' ),
-            'settings' => [ 'read_secret_arn', 'read_db_user', 'load_secret_arn', 'load_db_user' ],
+            'settings' => [ 'secret_arn', 'db_user' ],
         ] );
 
         $this->registerSettingsFieldSet( [

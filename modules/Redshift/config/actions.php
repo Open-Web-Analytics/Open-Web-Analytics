@@ -7,5 +7,4 @@ return [
     'redshift.checkQueue'            => 'OWA\\Module\\Redshift\\Controller\\RedshiftCheckQueue',
     'redshift.checkCli'              => 'OWA\\Module\\Redshift\\Controller\\RedshiftCheckCli',
     'redshift.provisionCli'          => 'OWA\\Module\\Redshift\\Controller\\RedshiftProvisionCli',
-    'redshift.setupStorageCli'       => 'OWA\\Module\\Redshift\\Controller\\RedshiftSetupStorageCli',
 ];

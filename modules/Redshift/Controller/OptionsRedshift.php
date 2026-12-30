@@ -5,9 +5,9 @@ use OWA\Module\Redshift\Classes\Redshift;
 
 /**
  * The Redshift page: the connection, the logins and the install's choice
- * of store; the policies they need, and the last Check
- * access. Nothing here reaches Redshift: a page load must not wake a
- * Serverless workgroup.
+ * of store; the policy they need, and the last access check
+ * (Classes\RedshiftCheck). Nothing here reaches Redshift: a page load must
+ * not wake a Serverless workgroup.
  */
 class OptionsRedshift extends \OWA\Core\AdminController {
 
@@ -25,11 +25,12 @@ class OptionsRedshift extends \OWA\Core\AdminController {
             'template' => 'options_redshift.php',
             'vars'     => [
                 'settings_fieldsets' => \OWA\Module\Base\Classes\SettingsForm::pageFieldSets( 'redshift.optionsRedshift' ),
+                'redshift_type'      => $this->type(),
                 'problem'            => Redshift::problem(),
                 'credential_source'  => \OWA\Core\Aws::credentialSource(),
                 'data_api_policy'    => Redshift::dataApiPolicy(),
-                'load'               => Redshift::loadMethod(),
                 'check'              => \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'check' ) ?: null,
+                'check_labels'       => \OWA\Module\Redshift\Classes\RedshiftCheck::labels(),
                 'properties'         => $this->withPosted( self::properties() ),
                 'every_property'     => (bool) \OWA\Core\CoreAPI::getSetting( Redshift::MODULE, 'cube_active' ),
                 'default_all'        => \OWA\Core\CoreAPI::getSetting( 'base', 'cube_default_store' ) === 'redshift',
@@ -37,6 +38,24 @@ class OptionsRedshift extends \OWA\Core\AdminController {
             ] ] );
 
         return $this->data;
+    }
+
+    /**
+     * Serverless or a provisioned cluster: as a refused post chose, else
+     * a cluster when one is set.
+     *
+     * @return string serverless|cluster
+     */
+    protected function type() {
+
+        $posted = (string) $this->getParam( 'redshiftType' );
+
+        if ( in_array( $posted, OptionsRedshiftUpdate::TYPES, true ) ) {
+
+            return $posted;
+        }
+
+        return Redshift::setting( 'cluster' ) !== '' ? 'cluster' : 'serverless';
     }
 
     /**

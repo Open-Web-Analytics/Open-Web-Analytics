@@ -18,8 +18,7 @@ final class RedshiftModuleTest extends TestCase
 {
     const PROPERTY = '7797000000000001';
 
-    const NAMES = ['workgroup', 'cluster', 'database', 'region', 'read_secret_arn', 'read_db_user', 'load_secret_arn',
-        'load_db_user', 'cube_active'];
+    const NAMES = ['workgroup', 'cluster', 'database', 'region', 'secret_arn', 'db_user', 'cube_active'];
 
     const SECRET = 'arn:aws:secretsmanager:us-east-1:123456789012:secret:owa-reports-AbCdEf';
 
@@ -65,7 +64,7 @@ final class RedshiftModuleTest extends TestCase
 
         $this->assertSame('redshift', Module::NAME);
         $this->assertNotContains('redshift', CoreAPI::getActiveModules(), 'shipped inactive');
-        $this->assertSame(['redshift-check' => 'redshift.checkCli', 'redshift-provision' => 'redshift.provisionCli', 'redshift-setup-storage' => 'redshift.setupStorageCli'],
+        $this->assertSame(['redshift-check' => 'redshift.checkCli', 'redshift-provision' => 'redshift.provisionCli'],
             (array) (new ReflectionProperty(Module::class, 'cli_commands'))->getValue($module));
         $this->assertTrue(\OWA\Module\Redshift\Controller\RedshiftCheckCli::QUEUEABLE, 'Check access queues it');
 
@@ -160,36 +159,32 @@ final class RedshiftModuleTest extends TestCase
 
         CoreAPI::setSetting('redshift', 'workgroup', '');
         CoreAPI::setSetting('redshift', 'cluster', 'owa-warehouse');
-        $this->assertSame('a cluster needs a reports login secret or database user.', Redshift::problem());
+        $this->assertSame('a cluster needs a login secret or a database user.', Redshift::problem());
 
-        CoreAPI::setSetting('redshift', 'read_db_user', 'owa_reader');
-        $this->assertSame('', Redshift::problem(), 'the build login is the reports login');
+        CoreAPI::setSetting('redshift', 'db_user', 'owa_user');
+        $this->assertSame('', Redshift::problem());
     }
 
     /**
-     * @covers-setting redshift.read_secret_arn
-     * @covers-setting redshift.load_secret_arn
+     * One login, for builds and reports: the secret when one is set.
+     *
+     * @covers-setting redshift.secret_arn
      */
-    public function testTheBuildLoginIsItsOwnWhenSetAndTheReportsLoginOtherwise(): void
+    public function testOneLoginForBuildsAndReports(): void
     {
         $this->complete();
-        CoreAPI::setSetting('redshift', 'read_secret_arn', self::SECRET);
+        $this->assertSame(['database' => 'owa', 'region' => 'eu-west-1', 'workgroup' => 'owa-reports'], Redshift::target());
 
-        $read = ['database' => 'owa', 'region' => 'eu-west-1', 'workgroup' => 'owa-reports', 'secret_arn' => self::SECRET];
-
-        $this->assertSame($read, Redshift::target('read'));
-        $this->assertSame($read, Redshift::target('load'));
-
-        CoreAPI::setSetting('redshift', 'load_secret_arn', str_replace('reports', 'build', self::SECRET));
-
-        $this->assertSame(str_replace('reports', 'build', self::SECRET), Redshift::target('load')['secret_arn']);
-        $this->assertSame(self::SECRET, Redshift::target('read')['secret_arn']);
+        CoreAPI::setSetting('redshift', 'secret_arn', self::SECRET);
+        $this->assertSame(['database' => 'owa', 'region' => 'eu-west-1', 'workgroup' => 'owa-reports', 'secret_arn' => self::SECRET],
+            Redshift::target());
+        $this->assertSame(Redshift::connection(), Redshift::store(self::PROPERTY)->reader(), 'the store reads and writes through it');
     }
 
     public function testTheDataApiPolicyNamesTheWorkgroupTheSecretsAndOwnStatementsOnly(): void
     {
         $this->complete();
-        CoreAPI::setSetting('redshift', 'read_secret_arn', self::SECRET);
+        CoreAPI::setSetting('redshift', 'secret_arn', self::SECRET);
 
         $policy = json_decode(Redshift::dataApiPolicy(), true);
         $by     = array_column($policy['Statement'], null, 'Sid');
@@ -200,11 +195,10 @@ final class RedshiftModuleTest extends TestCase
         $this->assertSame('*', $by['OwaReadOwnStatements']['Resource']);
         $this->assertSame(['StringEquals' => ['redshift-data:statement-owner-iam-userid' => '${aws:userid}']],
             $by['OwaReadOwnStatements']['Condition']);
-        $this->assertSame(self::SECRET, $by['OwaLoginSecrets']['Resource']);
-        $this->assertArrayNotHasKey('OwaWorkgroupLogin', $by, 'both logins are the secret');
+        $this->assertSame(self::SECRET, $by['OwaLoginSecret']['Resource']);
+        $this->assertArrayNotHasKey('OwaWorkgroupLogin', $by, 'the login is the secret');
 
-        CoreAPI::setSetting('redshift', 'load_secret_arn', '');
-        CoreAPI::setSetting('redshift', 'read_secret_arn', '');
+        CoreAPI::setSetting('redshift', 'secret_arn', '');
 
         $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
         $this->assertSame('redshift-serverless:GetCredentials', $by['OwaWorkgroupLogin']['Action']);
@@ -212,40 +206,37 @@ final class RedshiftModuleTest extends TestCase
     }
 
     /**
-     * @covers-setting redshift.read_db_user
-     * @covers-setting redshift.load_db_user
+     * @covers-setting redshift.db_user
      */
-    public function testAClustersPolicyNamesItsDatabaseUsers(): void
+    public function testAClustersPolicyNamesItsDatabaseUser(): void
     {
         $this->complete();
         CoreAPI::setSetting('redshift', 'workgroup', '');
         CoreAPI::setSetting('redshift', 'cluster', 'owa-warehouse');
-        CoreAPI::setSetting('redshift', 'read_db_user', 'owa_reader');
-        CoreAPI::setSetting('redshift', 'load_db_user', 'owa_builder');
+        CoreAPI::setSetting('redshift', 'db_user', 'owa_user');
 
         $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
 
         $this->assertSame('arn:aws:redshift:eu-west-1:<account-id>:cluster:owa-warehouse', $by['OwaRunStatements']['Resource']);
         $this->assertSame([
-            'arn:aws:redshift:eu-west-1:<account-id>:dbuser:owa-warehouse/owa_reader',
-            'arn:aws:redshift:eu-west-1:<account-id>:dbuser:owa-warehouse/owa_builder',
+            'arn:aws:redshift:eu-west-1:<account-id>:dbuser:owa-warehouse/owa_user',
             'arn:aws:redshift:eu-west-1:<account-id>:dbname:owa-warehouse/owa',
         ], $by['OwaClusterLogin']['Resource']);
     }
 
-    /** With a bucket on the AWS page, days are loaded by COPY, and the policy lets the credentials read the build's files. */
+    /** With a bucket, days are loaded by COPY, and the policy lets the credentials write, read and delete the build's files. */
     public function testDaysAreLoadedByCopyWithABucket(): void
     {
         $this->assertSame('insert', Redshift::loadMethod());
-        $this->assertArrayNotHasKey('OwaCopyReadsBuildFiles',
+        $this->assertArrayNotHasKey('OwaBuildFiles',
             array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid'));
 
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
         $this->assertSame('copy', Redshift::loadMethod());
 
         $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
-        $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $by['OwaCopyReadsBuildFiles']['Resource']);
-        $this->assertSame('s3:GetObject', $by['OwaCopyReadsBuildFiles']['Action']);
+        $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $by['OwaBuildFiles']['Resource']);
+        $this->assertSame(['s3:PutObject', 's3:GetObject', 's3:DeleteObject'], $by['OwaBuildFiles']['Action']);
     }
 
     /**

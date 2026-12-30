@@ -645,8 +645,7 @@ final class RedshiftStoreTest extends TestCase
 
     private function store(string $today = '20261225'): RedshiftStore
     {
-        $store = new RedshiftStore(self::PROPERTY, new DataApiDb(self::TARGET, $this->api),
-            new DataApiDb(self::TARGET, $this->api), $this->s3);
+        $store = new RedshiftStore(self::PROPERTY, new DataApiDb(self::TARGET, $this->api), $this->s3);
 
         $store->setToday((int) $today);
 
