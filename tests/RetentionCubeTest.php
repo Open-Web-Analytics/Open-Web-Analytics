@@ -227,7 +227,7 @@ final class RetentionCubeTest extends TestCase
 
             $data = $this->saveRetention('24');
 
-            $this->assertSame('base.propertyRetention', $data['do'] ?? null);
+            $this->assertSame('base.propertyReportingStorage', $data['do'] ?? null);
             $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
             $this->assertSame(24, (int) \OWA\Core\CoreAPI::getSetting('base', Retention::CUBE, 'property', (string) self::PROPERTY, false));
             $this->assertTrue(\OWA\Module\Base\Classes\JobQueue::isQueued('storage-reporting-build', 'cube-backfill:' . self::PROPERTY),

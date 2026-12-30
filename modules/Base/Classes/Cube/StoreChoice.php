@@ -2,22 +2,22 @@
 namespace OWA\Module\Base\Classes\Cube;
 
 /**
- * What the Property's Details screen and a store module's page show and save
- * about where a Property's cube is kept (Cubes::storeTypes()).
+ * What a Property's Reporting Storage screen shows and saves about its
+ * reporting stores (Cubes::storeTypes()).
  *
- * A Property has one or more reporting stores, and its reports are read from one
- * of them, its default. MySQL's switch and the default are on the Property's
- * Details screen; another store's switch is on that store's page.
- *
- * A value equal to what the Property would inherit is not stored for it, so a
- * later change of the install's value still reaches it.
+ * A Property has one or more reporting stores, and its reports are read from
+ * one of them, its default. The screen lists MySQL and each other store the
+ * Property has; a store it does not have is given to it on that store's page.
+ * Each store's switch and the default use the Override pattern
+ * (SettingsForm::scopedCell(), scopedField()).
  */
 class StoreChoice {
 
+    /** The prefix of the stores form's names, so they stay apart from the retention form's on the same screen. */
+    const NS = 'stores_';
+
     /**
-     * The settings the Property's Details screen writes for this, as a
-     * fieldset: its table is drawn by the screen's template, not by
-     * SettingsForm.
+     * The settings the screen saves for MySQL and the default, as a fieldset.
      *
      * @return array{id: string, module: string, settings: list<string>}
      */
@@ -27,10 +27,12 @@ class StoreChoice {
     }
 
     /**
-     * Each store, for a Property's screen.
+     * The stores the screen lists for a Property: MySQL, and each other store
+     * it has. A store has a switch (`switchable`) when it declares one and is
+     * not the Property's only reporting store, which cannot be switched off.
      *
-     * @param string $property_id '' for one not created yet
-     * @return list<array{name: string, label: string, active: bool, page: string, default: bool}>
+     * @param string $property_id
+     * @return list<array{name: string, label: string, module: string, key: string, page: string, active: bool, default: bool, switchable: bool}>
      */
     public static function rows( $property_id ) {
 
@@ -40,20 +42,82 @@ class StoreChoice {
 
         foreach ( Cubes::storeTypes() as $name => $type ) {
 
+            $active = (bool) call_user_func( $type['active'], $id );
+
+            if ( ! $active && (string) $name !== Cubes::MYSQL ) {
+
+                continue;
+            }
+
+            $setting = explode( '.', $type['setting'], 2 );
+
             $out[] = [
                 'name'    => (string) $name,
                 'label'   => $type['label'],
-                'active'  => (bool) call_user_func( $type['active'], $id ),
+                'module'  => count( $setting ) === 2 ? $setting[0] : '',
+                'key'     => count( $setting ) === 2 ? $setting[1] : '',
                 'page'    => $type['page'],
+                'active'  => $active,
                 'default' => (string) $name === $default,
             ];
+        }
+
+        $only = count( array_filter( array_column( $out, 'active' ) ) ) === 1;
+
+        foreach ( $out as $i => $row ) {
+
+            $out[ $i ]['switchable'] = $row['key'] !== '' && ! ( $only && $row['active'] );
         }
 
         return $out;
     }
 
     /**
-     * Whether the current user may change where a Property is kept. The
+     * The stores a Property's reports may be read from, for the screen's
+     * select: those it has, by name.
+     *
+     * @param string $property_id
+     * @return array<string, string> name => label
+     */
+    public static function defaultChoices( $property_id ) {
+
+        $out = [];
+
+        foreach ( self::rows( $property_id ) as $row ) {
+
+            if ( $row['active'] ) {
+
+                $out[ $row['name'] ] = $row['label'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The stores a Property does not have that a page gives it, for the
+     * screen to point to.
+     *
+     * @param string $property_id
+     * @return list<array{label: string, page: string}>
+     */
+    public static function otherStores( $property_id ) {
+
+        $out = [];
+
+        foreach ( Cubes::storeTypes() as $type ) {
+
+            if ( $type['page'] !== '' && ! call_user_func( $type['active'], (string) $property_id ) ) {
+
+                $out[] = [ 'label' => $type['label'], 'page' => $type['page'] ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Whether the current user may change a Property's reporting stores. The
      * choice decides what each build writes, which is an installation's
      * concern, so it asks what the store's own page asks.
      *
@@ -62,18 +126,6 @@ class StoreChoice {
     public static function mayChange() {
 
         return (bool) \OWA\Core\CoreAPI::getCurrentUser()->isCapable( 'edit_settings' );
-    }
-
-    /**
-     * Whether the Property's Details screen shows the choice: when a module
-     * adds a store, or the Property has no MySQL reporting store.
-     *
-     * @param string $property_id
-     * @return bool
-     */
-    public static function shown( $property_id ) {
-
-        return count( Cubes::storeTypes() ) > 1 || ! Cubes::mysqlActive( $property_id );
     }
 
     /**
@@ -110,57 +162,14 @@ class StoreChoice {
 
         $out = [];
 
-        foreach ( self::rows( $property_id ) as $row ) {
+        foreach ( Cubes::storeTypes() as $store => $type ) {
 
-            if ( $row['name'] === $name ? $on : $row['active'] ) {
+            if ( (string) $store === $name ? $on : call_user_func( $type['active'], (string) $property_id ) ) {
 
-                $out[] = $row['name'];
+                $out[] = (string) $store;
             }
         }
 
         return $out;
-    }
-
-    /**
-     * Store a Property's value, or clear it when it is what the Property
-     * would inherit.
-     *
-     * @param string $property_id
-     * @param string $module
-     * @param string $key
-     * @param mixed  $value
-     * @param mixed  $inherited what the level above holds
-     * @return bool
-     */
-    public static function save( $property_id, $module, $key, $value, $inherited ) {
-
-        $inherited = is_bool( $value ) ? (bool) $inherited : (string) $inherited;
-
-        if ( $value === $inherited ) {
-
-            if ( \OWA\Core\CoreAPI::getScopedSettingRow( 'property', (string) $property_id, $module, $key ) === null ) {
-
-                return true;
-            }
-
-            return (bool) \OWA\Core\CoreAPI::clearScopedSetting( 'property', (string) $property_id, $module, $key );
-        }
-
-        return (bool) \OWA\Core\CoreAPI::setScopedSetting( 'property', (string) $property_id, $module, $key, $value );
-    }
-
-    /**
-     * What a Property inherits for a setting: the install's value.
-     *
-     * @param string $module
-     * @param string $key
-     * @param string $property_id
-     * @return mixed
-     */
-    public static function inherited( $module, $key, $property_id ) {
-
-        $state = \OWA\Module\Base\Classes\SettingsForm::inheritance( $module, $key, 'property', (string) $property_id );
-
-        return $state['inherited'];
     }
 }

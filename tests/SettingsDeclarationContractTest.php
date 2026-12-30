@@ -305,9 +305,9 @@ final class SettingsDeclarationContractTest extends TestCase
                 'Tracking tag'         => \OWA\Module\Base\Classes\SettingsForm::groupFieldSets( 'tracking_tag' ),
             ],
             'property' => [
-                'Details'        => $call( \OWA\Module\Base\Controller\PropertyEdit::class, 'scopedFieldSets' ),
-                'Report storage' => [ \OWA\Module\Base\Classes\Cube\StoreChoice::fieldSet() ],
-                'Data retention' => [ $call( \OWA\Module\Base\Controller\PropertyRetentionUpdate::class, 'fieldSet' ) ],
+                'Details'           => $call( \OWA\Module\Base\Controller\PropertyEdit::class, 'scopedFieldSets' ),
+                'Reporting storage' => [ \OWA\Module\Base\Classes\Cube\StoreChoice::fieldSet(),
+                    $call( \OWA\Module\Base\Controller\PropertyRetentionUpdate::class, 'fieldSet' ) ],
             ],
         ];
     }

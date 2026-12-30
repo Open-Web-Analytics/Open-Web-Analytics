@@ -52,7 +52,7 @@ return [
         'settings' => [ 'enableEcommerceReporting', 'currencyISO3' ],
     ],
 
-    // The Property's Data Retention screen (Classes\Retention).
+    // The data retention form of the Property's Reporting Storage screen (Classes\Retention).
     [
         'id'       => 'base.propertyRetention',
         'settings' => [ 'cube_retention_months' ],

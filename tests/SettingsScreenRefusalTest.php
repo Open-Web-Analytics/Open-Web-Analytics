@@ -170,7 +170,7 @@ final class SettingsScreenRefusalTest extends TestCase
 
         $message = 'Keep reporting data (months) is a whole number from 1 to 1200.';
 
-        $this->assertSame('base.propertyRetention', $data['subview'] ?? null);
+        $this->assertSame('base.propertyReportingStorage', $data['subview'] ?? null);
         $this->assertSame($propertyId, (string) $data['propertyId']);
         $this->assertSame($message, $data['posted']['problems']['base.cube_retention_months']);
 
@@ -192,7 +192,7 @@ final class SettingsScreenRefusalTest extends TestCase
             'override'   => $state['own'] ? ['base.cube_retention_months' => '1'] : [],
         ]);
 
-        $this->assertSame('base.propertyRetention', $data['do'] ?? null);
+        $this->assertSame('base.propertyReportingStorage', $data['do'] ?? null);
         $this->assertSame(2500, (int) ($data['status_code'] ?? 0));
     }
 

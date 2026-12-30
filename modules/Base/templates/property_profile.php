@@ -83,55 +83,6 @@
         <BR><BR>
 
         <?php
-            // Where its reports are kept (Cube\StoreChoice).
-            $owa_storeId = (string) ( $view->property['id'] ?? '' );
-
-            if ( \OWA\Module\Base\Classes\Cube\StoreChoice::shown( $owa_storeId ) ):
-                $owa_mayChange = \OWA\Module\Base\Classes\Cube\StoreChoice::mayChange();
-                // How each store's cube stands, for a Property that exists.
-                $owa_states    = $owa_storeId !== ''
-                    ? array_column( \OWA\Module\Base\Classes\Cube\Status::stores( $owa_storeId ), null, 'name' ) : [];
-        ?>
-        <fieldset class="options" id="base.propertyStores" data-ui="property:stores">
-            <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Report storage' ) );?></legend>
-            <div class="description"><?php $view->out( \OWA\Core\CoreAPI::t( 'Each build writes this Property\'s reporting data to every store it is kept in. Its reports are read from the default store.' ) );?></div>
-            <table class="management">
-                <thead><tr>
-                    <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Store' ) );?></th>
-                    <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Kept here' ) );?></th>
-                    <th><?php $view->out( \OWA\Core\CoreAPI::t( 'Default' ) );?></th>
-                    <?php if ( $owa_storeId !== '' ):?><th><?php $view->out( \OWA\Core\CoreAPI::t( 'Status' ) );?></th><?php endif;?>
-                </tr></thead>
-                <tbody>
-                <?php foreach ( \OWA\Module\Base\Classes\Cube\StoreChoice::rows( $owa_storeId ) as $owa_store ):?>
-                <tr data-ui="property:store-<?php $view->out( $owa_store['name'] );?>">
-                    <td id="owa_store_<?php $view->out( $owa_store['name'] );?>"><?php $view->out( $owa_store['label'] );?></td>
-                    <td>
-                    <?php if ( $owa_store['name'] === \OWA\Module\Base\Classes\Cube\Cubes::MYSQL ):?>
-                        <select name="cubeMysqlActive" aria-labelledby="owa_store_mysql"<?php if ( ! $owa_mayChange ):?> disabled<?php endif;?>>
-                            <option value="1"<?php echo $owa_store['active'] ? ' selected' : '';?>><?php $view->out( \OWA\Core\CoreAPI::t( 'On' ) );?></option>
-                            <option value="0"<?php echo $owa_store['active'] ? '' : ' selected';?>><?php $view->out( \OWA\Core\CoreAPI::t( 'Off' ) );?></option>
-                        </select>
-                    <?php else:?>
-                        <?php $view->out( $owa_store['active'] ? \OWA\Core\CoreAPI::t( 'On' ) : \OWA\Core\CoreAPI::t( 'Off' ) );?>
-                        <?php if ( $owa_store['page'] !== '' && $owa_mayChange ):?>
-                        <a href="<?php echo $view->makeLink( [ 'do' => $owa_store['page'] ] );?>"><?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Change on the %s page' ), $owa_store['label'] ) );?></a>
-                        <?php endif;?>
-                    <?php endif;?>
-                    </td>
-                    <td><input type="radio" name="cubeDefaultStore" value="<?php $view->out( $owa_store['name'] );?>"
-                               aria-labelledby="owa_store_<?php $view->out( $owa_store['name'] );?>"<?php echo $owa_store['default'] ? ' checked' : '';?><?php if ( ! $owa_mayChange ):?> disabled<?php endif;?>></td>
-                    <?php if ( $owa_storeId !== '' ):?>
-                    <td data-ui="property:state"><?php $view->out( isset( $owa_states[ $owa_store['name'] ] ) ? $owa_states[ $owa_store['name'] ]['detail'] : \OWA\Core\CoreAPI::t( 'Not kept here.' ) );?></td>
-                    <?php endif;?>
-                </tr>
-                <?php endforeach;?>
-                </tbody>
-            </table>
-        </fieldset>
-        <?php endif;?>
-
-        <?php
             /*
              * Settings this Property may set for itself, each showing what it
              * inherits until its Override switch is on. See

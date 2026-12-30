@@ -288,9 +288,9 @@ return [
                 . 'can never reach further back than this. Leave blank to keep everything.' ),
         ],
         /*
-         * Where a Property's cube is kept (Cube\Cubes::storeTypes()). Set on
-         * the Property's Details screen; the install's value applies to every
-         * Property that sets none.
+         * A Property's reporting stores (Cube\Cubes::storeTypes()). Set on the
+         * Property's Reporting Storage screen; the install's value applies to
+         * every Property that sets none.
          */
         'cube_mysql_active' => [
             'default'  => true,
