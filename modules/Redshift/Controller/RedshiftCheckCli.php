@@ -2,21 +2,21 @@
 namespace OWA\Module\Redshift\Controller;
 
 /**
- * Check the Redshift connection the way a build and a report use it
+ * Check whether Redshift is ready for builds and reports
  * (Classes\RedshiftCheck), and save the outcome for the Redshift page.
  *
  *   cli.php cmd=redshift-check
  */
 class RedshiftCheckCli extends \OWA\Core\Controller\Cli {
 
-    /** May be queued (JobQueue::isQueueable()): the Redshift page's Check access queues it. */
+    /** May be queued (JobQueue::isQueueable()): the Redshift page's Check readiness queues it. */
     const QUEUEABLE = true;
 
     /** See \OWA\Core\Controller\Cli::usage(). */
     public static function usage() {
 
         return [
-            'description' => 'Checks the Redshift connection: the reports login reads, the build login creates and loads a scratch table (by COPY from S3 when the AWS page names a bucket), and the reports login reads it back. Shows the outcome on the Redshift page.',
+            'description' => 'Checks that Redshift is ready for builds and reports: the connection settings, both logins, the database, the S3 working folder, writing a file there and loading it by COPY. Prints what is needed for each step that fails, and shows the outcome on the Redshift page.',
             'arguments'   => [],
         ];
     }
@@ -34,11 +34,20 @@ class RedshiftCheckCli extends \OWA\Core\Controller\Cli {
 
         if ( ! $result['ok'] ) {
 
+            $needs = [];
+
+            foreach ( $result['steps'] as $step ) {
+
+                if ( $step['ok'] === false ) {
+
+                    $needs[] = '  - ' . $step['detail'];
+                }
+            }
+
             // Final: the same until someone changes the settings, the policies or the database.
-            return $this->fail( 'Redshift access check: ' . $result['error'], true );
+            return $this->fail( "Redshift is not ready. What is needed:\n" . implode( "\n", $needs ), true );
         }
 
-        $this->write( sprintf( 'Redshift access check: reports and builds can reach the database; days are loaded by %s.',
-            $result['load'] === 'copy' ? 'COPY from S3' : 'INSERT' ), 'notice' );
+        $this->write( 'Redshift is ready: the logins, the database and the S3 working folder are as builds and reports need them.', 'notice' );
     }
 }

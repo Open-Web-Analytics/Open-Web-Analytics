@@ -372,7 +372,7 @@ final class RedshiftProvisionTest extends TestCase
     public function testEveryStepGivenCreatesWithoutAsking(): void
     {
         if (!owa_test_db_available()) {
-            $this->markTestSkipped('saves settings and queues Check access');
+            $this->markTestSkipped('saves settings and queues the readiness check');
         }
 
         $c = CoreAPI::configSingleton();

@@ -56,56 +56,57 @@ foreach ( $view->settings_fieldsets as $set ) {
 <fieldset name="owa-redshift-access" class="options">
 <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Access' ) ); ?></legend>
 
-    <?php if ( $view->problem !== '' ): ?>
-    <div class="setting" id="redshift_problem" data-ui="redshift:problem">
-        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not ready' ) ); ?></div>
+    <div class="setting" id="redshift_readiness" data-ui="redshift:readiness">
+        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'Readiness' ) ); ?></div>
         <div class="description">
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Nothing is written to or read from Redshift: %s' ), $view->problem ) ); ?>
-        </div>
-    </div>
-    <?php endif; ?>
-
-    <div class="setting" id="redshift_credentials">
-        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'AWS credentials' ) ); ?></div>
-        <div class="description">
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'From %s. They are never stored by OWA. They need this policy for the Data API, the logins and COPY; replace what is in angle brackets:' ), $view->credential_source ) ); ?>
-            <pre data-ui="redshift:data-api-policy"><?php $view->out( $view->data_api_policy ); ?></pre>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'A login secret holds a username and password, and AWS\'s managed policy for the Data API reads only secrets tagged RedshiftDataFullAccess.' ) ); ?>
-        </div>
-    </div>
-
-    <div class="setting" id="redshift_loading">
-        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'How days are loaded' ) ); ?></div>
-        <div class="description" data-ui="redshift:load">
-        <?php if ( $view->load === 'copy' ): ?>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'By COPY, from files in the S3 working area on the AWS page, which Redshift reads with the AWS credentials above.' ) ); ?>
-        <?php else: ?>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'By INSERT, because the AWS page names no bucket. Loading by COPY, which a busy site needs, takes a bucket there.' ) ); ?>
-        <?php endif; ?>
-        </div>
-    </div>
-
-    <div class="setting" id="redshift_check">
-        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'Check access' ) ); ?></div>
-        <div class="description" data-ui="redshift:check">
-        <?php $c = $view->check; if ( ! $c ): ?>
-            <?php $view->out( \OWA\Core\CoreAPI::t( 'Not checked yet.' ) ); ?>
+        <?php $c = $view->check; ?>
+        <?php if ( $view->problem !== '' ): ?>
+            <p data-ui="redshift:problem"><span class="owa-pill owa-pill--problem"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not ready' ) ); ?></span>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Nothing is written to or read from Redshift: %s' ), $view->problem ) ); ?></p>
+        <?php elseif ( ! $c ): ?>
+            <p><?php $view->out( \OWA\Core\CoreAPI::t( 'Not checked yet.' ) ); ?></p>
         <?php elseif ( $c['ok'] ): ?>
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Reports and builds could reach the database at %s UTC, loading by %s.' ),
-                gmdate( 'j M Y H:i', (int) $c['at'] ), $c['load'] === 'copy' ? 'COPY' : 'INSERT' ) ); ?>
+            <p data-ui="redshift:ready"><span class="owa-pill"><?php $view->out( \OWA\Core\CoreAPI::t( 'Ready' ) ); ?></span>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked %s UTC: the logins, the database and the S3 working folder are as builds and reports need them.' ),
+                gmdate( 'j M Y H:i', (int) $c['at'] ) ) ); ?></p>
         <?php else: ?>
-            <strong><?php $view->out( \OWA\Core\CoreAPI::t( 'Failed' ) ); ?></strong> <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( '%s UTC:' ), gmdate( 'j M Y H:i', (int) $c['at'] ) ) ); ?>
-            <?php $view->out( (string) $c['error'] ); ?>
+            <p data-ui="redshift:not-ready"><span class="owa-pill owa-pill--problem"><?php $view->out( \OWA\Core\CoreAPI::t( 'Not ready' ) ); ?></span>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked %s UTC. What is needed:' ), gmdate( 'j M Y H:i', (int) $c['at'] ) ) ); ?></p>
+            <ul class="owa-redshiftReadiness" data-ui="redshift:needs">
+            <?php if ( empty( $c['steps'] ) ): ?>
+                <li><?php $view->out( (string) $c['error'] ); ?></li>
+            <?php else: ?>
+                <?php foreach ( $c['steps'] as $owa_step => $owa_state ): ?>
+                <?php if ( $owa_state['ok'] === false ): ?>
+                <li data-ui="redshift:need-<?php $view->out( $owa_step ); ?>"><strong><?php $view->out( $view->check_labels[ $owa_step ] ?? $owa_step ); ?>:</strong> <?php $view->out( $owa_state['detail'] ); ?></li>
+                <?php endif; ?>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            </ul>
+            <?php $owa_unrun = array_keys( array_filter( (array) ( $c['steps'] ?? [] ), fn ( $owa_state ) => $owa_state['ok'] === null ) ); ?>
+            <?php if ( $owa_unrun ): ?>
+            <p data-ui="redshift:not-run"><?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'Checked once those are fixed: %s.' ),
+                implode( '; ', array_map( fn ( $owa_step ) => $view->check_labels[ $owa_step ] ?? $owa_step, $owa_unrun ) ) ) ); ?></p>
+            <?php endif; ?>
         <?php endif; ?>
         <?php if ( $view->problem === '' ): ?>
             <form method="post" name="owa_redshift_check">
                 <?php echo $view->createNonceFormField( 'redshift.checkQueue' );?>
                 <input type="hidden" name="module" value="redshift">
                 <input type="hidden" name="action" value="redshift.checkQueue">
-                <button class="owa-button" type="submit" data-ui="redshift:check-access"><?php $view->out( \OWA\Core\CoreAPI::t( 'Check access' ) ); ?></button>
-                <?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'The scheduler runs the check within a minute, with the credentials a build uses; reload this page to see the result. It wakes a Serverless workgroup. %s runs it at once.' ), '<code>cmd=redshift-check</code>' ); ?>
+                <button class="owa-button" type="submit" data-ui="redshift:check-access"><?php $view->out( \OWA\Core\CoreAPI::t( 'Check readiness' ) ); ?></button>
+                <p class="owa-redshiftReadiness__note"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'The scheduler runs the check within a minute, with the credentials a build uses; reload this page to see the result. It wakes a Serverless workgroup. %s runs it at once.' ), '<code>cmd=redshift-check</code>' ); ?></p>
             </form>
         <?php endif; ?>
+        </div>
+    </div>
+
+    <div class="setting" id="redshift_credentials">
+        <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'AWS credentials' ) ); ?></div>
+        <div class="description">
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'From %s. They are never stored by OWA. They need this policy for the Data API, the logins and the build\'s files in S3; replace what is in angle brackets:' ), $view->credential_source ) ); ?>
+            <pre data-ui="redshift:data-api-policy"><?php $view->out( $view->data_api_policy ); ?></pre>
+            <?php $view->out( \OWA\Core\CoreAPI::t( 'A login secret holds a username and password, and AWS\'s managed policy for the Data API reads only secrets tagged RedshiftDataFullAccess.' ) ); ?>
         </div>
     </div>
 </fieldset>

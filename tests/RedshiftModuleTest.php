@@ -67,7 +67,7 @@ final class RedshiftModuleTest extends TestCase
         $this->assertNotContains('redshift', CoreAPI::getActiveModules(), 'shipped inactive');
         $this->assertSame(['redshift-check' => 'redshift.checkCli', 'redshift-provision' => 'redshift.provisionCli', 'redshift-setup-storage' => 'redshift.setupStorageCli'],
             (array) (new ReflectionProperty(Module::class, 'cli_commands'))->getValue($module));
-        $this->assertTrue(\OWA\Module\Redshift\Controller\RedshiftCheckCli::QUEUEABLE, 'Check access queues it');
+        $this->assertTrue(\OWA\Module\Redshift\Controller\RedshiftCheckCli::QUEUEABLE, 'Check readiness queues it');
 
         $this->assertSame(['install', 'property'], CoreAPI::configSingleton()->scopesFor('redshift', 'cube_active'));
     }
@@ -233,19 +233,19 @@ final class RedshiftModuleTest extends TestCase
         ], $by['OwaClusterLogin']['Resource']);
     }
 
-    /** With a bucket on the AWS page, days are loaded by COPY, and the policy lets the credentials read the build's files. */
+    /** With a bucket, days are loaded by COPY, and the policy lets the credentials write, read and delete the build's files. */
     public function testDaysAreLoadedByCopyWithABucket(): void
     {
         $this->assertSame('insert', Redshift::loadMethod());
-        $this->assertArrayNotHasKey('OwaCopyReadsBuildFiles',
+        $this->assertArrayNotHasKey('OwaBuildFiles',
             array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid'));
 
         CoreAPI::setSetting('base', 'aws_s3_bucket', 'owa-example-bucket');
         $this->assertSame('copy', Redshift::loadMethod());
 
         $by = array_column(json_decode(Redshift::dataApiPolicy(), true)['Statement'], null, 'Sid');
-        $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $by['OwaCopyReadsBuildFiles']['Resource']);
-        $this->assertSame('s3:GetObject', $by['OwaCopyReadsBuildFiles']['Action']);
+        $this->assertSame('arn:aws:s3:::owa-example-bucket/owa/redshift/*', $by['OwaBuildFiles']['Resource']);
+        $this->assertSame(['s3:PutObject', 's3:GetObject', 's3:DeleteObject'], $by['OwaBuildFiles']['Action']);
     }
 
     /**

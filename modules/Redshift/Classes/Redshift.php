@@ -222,7 +222,8 @@ class Redshift {
 
     /**
      * The IAM policy the AWS credentials need: the Data API, the logins, and
-     * with a bucket on the AWS page, reading the build's files for COPY.
+     * with a bucket, writing the build's files to owa/redshift/, COPY reading
+     * them, and deleting them.
      * What is known is filled in, the rest as <placeholders>.
      *
      * @param string $workgroup_arn the workgroup's ARN, when it is known
@@ -278,7 +279,7 @@ class Redshift {
 
         if ( $bucket !== '' ) {
 
-            $statements[] = [ 'Sid' => 'OwaCopyReadsBuildFiles', 'Effect' => 'Allow', 'Action' => 's3:GetObject',
+            $statements[] = [ 'Sid' => 'OwaBuildFiles', 'Effect' => 'Allow', 'Action' => [ 's3:PutObject', 's3:GetObject', 's3:DeleteObject' ],
                 'Resource' => sprintf( 'arn:aws:s3:::%s/%s*', $bucket, Aws::s3Key( RedshiftStore::S3_MODULE, '' ) ) ];
         }
 

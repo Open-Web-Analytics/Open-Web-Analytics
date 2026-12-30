@@ -93,8 +93,8 @@ final class RedshiftPagesTest extends TestCase
             'problem'             => '',
             'credential_source'   => \OWA\Core\Aws::credentialSource(),
             'data_api_policy'     => '{"Action": ["redshift-data:ExecuteStatement"]}',
-            'load'                => 'copy',
             'check'               => null,
+            'check_labels'        => \OWA\Module\Redshift\Classes\RedshiftCheck::labels(),
             'properties'          => [],
             'every_property'      => false,
             'default_all'         => false,
@@ -123,16 +123,16 @@ final class RedshiftPagesTest extends TestCase
         $this->assertStringContainsString('name="module" value="redshift"', $html);
     }
 
-    public function testItShowsThePolicyAndTheWayDaysAreLoaded(): void
+    public function testItShowsThePolicyAndNotHowDaysAreLoaded(): void
     {
         $html = $this->render();
 
         $this->assertStringContainsString('never stored', $html);
+        $this->assertStringContainsString('the Data API, the logins and the build&#039;s files in S3', $html);
         $this->assertStringContainsString('redshift-data:ExecuteStatement', $html);
-        $this->assertStringContainsString('By COPY, from files in the S3 working area on the AWS page, which Redshift reads with the AWS credentials above.', $html);
+        $this->assertStringNotContainsString('How days are loaded', $html);
+        $this->assertStringNotContainsString('By INSERT', $html);
         $this->assertStringNotContainsString('COPY role', $html);
-
-        $this->assertStringContainsString('By INSERT, because the AWS page names no bucket.', $this->render(['load' => 'insert']));
     }
 
     public function testAnIncompleteConnectionIsNamedAndNotChecked(): void
@@ -140,21 +140,39 @@ final class RedshiftPagesTest extends TestCase
         $html = $this->render(['problem' => 'no database is set on the Redshift page.']);
 
         $this->assertStringContainsString('Nothing is written to or read from Redshift: no database is set on the Redshift page.', $html);
+        $this->assertMatchesRegularExpression('/data-ui="redshift:problem"><span class="owa-pill owa-pill--problem">Not ready</', $html);
         $this->assertStringNotContainsString('redshift.checkQueue', $html);
         $this->assertStringContainsString('value="redshift.checkQueue"', $this->render());
     }
 
+    /** Ready, or Not ready with what each failed step needs and which steps wait on them. */
     public function testItShowsTheLastCheck(): void
     {
         $this->assertStringContainsString('Not checked yet.', $this->render());
+        $this->assertStringContainsString('>Check readiness</button>', $this->render());
 
-        $this->assertStringContainsString('Reports and builds could reach the database at 14 Nov 2023 22:13 UTC, loading by COPY.',
-            $this->render(['check' => ['ok' => true, 'error' => null, 'load' => 'copy', 'at' => 1700000000]]));
+        $steps = array_fill_keys(\OWA\Module\Redshift\Classes\RedshiftCheck::STEPS, ['ok' => true, 'detail' => '']);
 
-        $failed = $this->render(['check' => ['ok' => false, 'error' => 'The database owa tells <text> apart by case.',
-            'load' => 'insert', 'at' => 1700000000]]);
-        $this->assertStringContainsString('Failed', $failed);
-        $this->assertStringContainsString('tells &lt;text&gt; apart', $failed, 'escaped');
+        $ready = $this->render(['check' => ['ok' => true, 'error' => null, 'load' => 'copy', 'at' => 1700000000, 'steps' => $steps]]);
+        $this->assertMatchesRegularExpression('/data-ui="redshift:ready"><span class="owa-pill">Ready<\/span>\s*Checked 14 Nov 2023 22:13 UTC: /', $ready);
+        $this->assertStringNotContainsString('redshift:needs', $ready);
+
+        $steps['collation'] = ['ok' => false, 'detail' => 'The database owa tells <text> apart by case.'];
+        $steps['s3_files']  = ['ok' => false, 'detail' => 'OWA could not write s3://b/owa/redshift/check/x.'];
+        $steps['load']      = ['ok' => null, 'detail' => ''];
+        $steps['read_back'] = ['ok' => null, 'detail' => ''];
+
+        $failed = $this->render(['check' => ['ok' => false, 'error' => 'x', 'load' => 'copy', 'at' => 1700000000, 'steps' => $steps]]);
+        $this->assertStringContainsString('>Not ready</span>', $failed);
+        $this->assertStringContainsString('Checked 14 Nov 2023 22:13 UTC. What is needed:', $failed);
+        $this->assertStringContainsString('<strong>The database compares text without regard to case:</strong> The database owa tells &lt;text&gt; apart by case.', $failed, 'escaped');
+        $this->assertStringContainsString('data-ui="redshift:need-s3_files"', $failed);
+        $this->assertStringNotContainsString('data-ui="redshift:need-build"', $failed, 'passed');
+        $this->assertStringContainsString('Checked once those are fixed: The build login loads a day; The reports login reads what the build creates.', $failed);
+
+        // A check saved before the steps were kept shows its error.
+        $old = $this->render(['check' => ['ok' => false, 'error' => 'The build login could not create a table.', 'load' => 'insert', 'at' => 1700000000]]);
+        $this->assertStringContainsString('<li>The build login could not create a table.</li>', $old);
     }
 
     /**

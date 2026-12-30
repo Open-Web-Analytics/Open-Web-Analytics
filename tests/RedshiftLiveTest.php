@@ -49,6 +49,9 @@ final class RedshiftLiveTest extends TestCase
     /** @var array<string, mixed> */
     private array $was = [];
 
+    /** @var mixed the s3_folders service map before the test */
+    private $folders_was = null;
+
     private static int $exports = 1000;
 
     protected function setUp(): void
@@ -71,7 +74,7 @@ final class RedshiftLiveTest extends TestCase
             $this->markTestSkipped($skip);
         }
 
-        foreach (['aws_region', 'aws_s3_bucket'] as $name) {
+        foreach (['aws_region', 'aws_s3_bucket', 'aws_s3_setup'] as $name) {
             $this->was['base'][$name] = CoreAPI::getSetting('base', $name);
         }
 
@@ -81,6 +84,17 @@ final class RedshiftLiveTest extends TestCase
 
         CoreAPI::setSetting('base', 'aws_region', $this->env['REGION']);
         CoreAPI::setSetting('base', 'aws_s3_bucket', $this->env['BUCKET']);
+
+        /*
+         * The stack's bucket has its own lifecycle rule (ci/redshift/run.sh
+         * provisions with bucket=none), so its folder is recorded as set up
+         * as cmd=redshift-setup-storage would record it.
+         */
+        $services = CoreAPI::serviceSingleton();
+        $this->folders_was = $services->getMap('s3_folders');
+        $services->setMapValue('s3_folders', 'redshift', (include __DIR__ . '/../modules/Redshift/config/aws.php')['s3_folder']);
+        CoreAPI::setSetting('base', 'aws_s3_setup', ['redshift' => ['ok' => true, 'error' => null, 'bucket' => $this->env['BUCKET'],
+            'created' => false, 'rule' => '', 'at' => time()]]);
         CoreAPI::setSetting('redshift', 'workgroup', $this->env['WORKGROUP']);
         CoreAPI::setSetting('redshift', 'cluster', '');
         CoreAPI::setSetting('redshift', 'database', $this->env['DATABASE']);
@@ -110,6 +124,8 @@ final class RedshiftLiveTest extends TestCase
             }
         }
 
+        CoreAPI::serviceSingleton()->setMap('s3_folders', is_array($this->folders_was) ? $this->folders_was : []);
+
         Redshift::forget();
     }
 
@@ -129,6 +145,7 @@ final class RedshiftLiveTest extends TestCase
 
         $this->assertTrue($result['ok'], (string) $result['error']);
         $this->assertSame('copy', $result['load'], 'with the bucket and the COPY role');
+        $this->assertSame(array_fill_keys(RedshiftCheck::STEPS, true), array_map(fn ($step) => $step['ok'], $result['steps']));
     }
 
     public function testAnOutputCopiedFromS3ComesBackValueForValue(): void

@@ -127,7 +127,7 @@ return [
             'description' => \OWA\Core\CoreAPI::t( 'Creates a Redshift reporting store for every Property, and each build writes its reporting data there. Off stops the writes; the store is not deleted. A Property in the list below can override it.' ),
         ],
 
-        // The last Check access, for the page (Classes\RedshiftCheck).
+        // The last readiness check, for the page (Classes\RedshiftCheck).
         'check' => [ 'default' => [], 'storable' => true, 'internal' => true ],
     ],
 ];
