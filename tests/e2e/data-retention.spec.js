@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const { FIXTURE, adminLogin } = require('./fixtures');
 
 /**
- * The Data Retention pages in a real browser: a save that would delete event
+ * The data retention screens in a real browser: a save that would delete event
  * data stops and asks, with what the server says it would do; Cancel stores
  * nothing; a save that deletes nothing goes straight through.
  *
@@ -72,16 +72,17 @@ test('shortening the event-data window asks first, and Cancel stores nothing', a
     }
 });
 
-test('a Property reaches its own Data Retention page from the settings nav', async ({ page }) => {
+test('a Property reaches its data retention on its Reporting Storage page from the settings nav', async ({ page }) => {
     await adminLogin(page);
     await page.goto(`?owa_do=base.sitesProfile&owa_siteId=${FIXTURE.siteId}`, { waitUntil: 'networkidle' });
 
     await Promise.all([
         page.waitForNavigation({ waitUntil: 'networkidle' }),
-        page.locator('a', { hasText: 'Data Retention' }).last().click(),
+        page.getByRole('link', { name: 'Reporting storage', exact: true }).click(),
     ]);
 
-    await expect(page.locator('.panel_headline')).toHaveText('Data Retention');
+    await expect(page.locator('.panel_headline')).toHaveText('Reporting Storage');
+    await expect(page.locator('[data-ui="property:store-mysql"]')).toHaveCount(1);
     await expect(page.locator('form[data-owa-retention-form="property"]')).toHaveCount(1);
     await expect(page.locator('input[name$="config[base.cube_retention_months]"]')).toHaveCount(1);
 });
