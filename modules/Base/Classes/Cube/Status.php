@@ -107,8 +107,8 @@ class Status {
             $out['checks'][] = self::check( 'cube', \OWA\Core\CoreAPI::t( 'Cube' ),
                 $scheduler['level'] === self::RED ? self::RED : self::YELLOW,
                 $earliest
-                    ? sprintf( \OWA\Core\CoreAPI::t( 'Not created yet. Raw holds data from %s; the next scheduled build creates '
-                             . 'the cube and builds from that day.' ), self::day( $earliest ) )
+                    ? sprintf( \OWA\Core\CoreAPI::t( 'Not created yet. Raw holds data from %s; the next scheduled reporting update creates '
+                             . 'the cube and fills it from that day.' ), self::day( $earliest ) )
                     : \OWA\Core\CoreAPI::t( 'Not created yet, and nothing has been collected.' ) );
 
             $out = self::withOtherStores( $out, $property_id, $scheduler['level'] === self::RED );
@@ -247,7 +247,7 @@ class Status {
 
                 $row['state']  = 'missing';
                 $row['level']  = $stuck ? self::RED : self::YELLOW;
-                $row['detail'] = \OWA\Core\CoreAPI::t( 'Not created yet. The next scheduled build creates it and fills it from the first day of data.' );
+                $row['detail'] = \OWA\Core\CoreAPI::t( 'Not created yet. The next scheduled reporting update creates it and fills it from the first day of data.' );
 
             } else {
 
@@ -266,7 +266,7 @@ class Status {
 
                     $row['state']  = 'behind';
                     $row['level']  = $stuck ? self::RED : self::YELLOW;
-                    $row['detail'] = sprintf( \OWA\Core\CoreAPI::t( 'Behind from %s. The next scheduled build rebuilds from there.' ),
+                    $row['detail'] = sprintf( \OWA\Core\CoreAPI::t( 'Behind from %s. The next scheduled reporting update catches up from there.' ),
                         self::day( $row['behind_from'] ) );
                 }
             }
@@ -482,9 +482,9 @@ class Status {
             'state'       => 'waiting',
             'headline'    => \OWA\Core\CoreAPI::t( 'No reporting data yet.' ),
             'message'     => ( $next
-                ? sprintf( \OWA\Core\CoreAPI::t( 'Reports appear after the first scheduled build with data. The next build is due %s.' ),
+                ? sprintf( \OWA\Core\CoreAPI::t( 'Reports appear after the first scheduled reporting update with data. The next one is due %s.' ),
                     \OWA\Module\Base\Classes\JobStatus::readable( $next ) )
-                : \OWA\Core\CoreAPI::t( 'Reports appear after the first scheduled build with data.' ) )
+                : \OWA\Core\CoreAPI::t( 'Reports appear after the first scheduled reporting update with data.' ) )
                 . ' ' . \OWA\Core\CoreAPI::t( 'Each Observation Profile\'s Tracking Tag page shows whether data has arrived.' ),
             'cron'        => '',
             'property_id' => (string) $property_id,
@@ -533,13 +533,13 @@ class Status {
 
         if ( $scheduler_down ) {
 
-            return \OWA\Core\CoreAPI::t( 'the scheduled build is not running' );
+            return \OWA\Core\CoreAPI::t( 'the scheduled reporting update is not running' );
         }
 
         if ( $table !== '' && $last_status === 'failed'
                 && strpos( $last_message, $table . ' stopped at' ) !== false ) {
 
-            return \OWA\Core\CoreAPI::t( 'the last build stopped on this Property\'s cube' );
+            return \OWA\Core\CoreAPI::t( 'the last reporting update stopped on this Property\'s cube' );
         }
 
         return '';
@@ -600,7 +600,7 @@ class Status {
 
         if ( $health ) {
 
-            return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled build' ), self::RED,
+            return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled reporting update' ), self::RED,
                 sprintf( \OWA\Core\CoreAPI::t( '%1$s Cubes are built only by the scheduler, so reports will not '
                     . 'update until it runs. Add this cron entry: %2$s' ),
                     $health['headline'], \OWA\Module\Base\Classes\SchedulerHealth::cronLine() ) );
@@ -608,15 +608,15 @@ class Status {
 
         if ( $job['running'] ) {
 
-            return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled build' ), self::GREEN, \OWA\Core\CoreAPI::t( 'Running now.' ) );
+            return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled reporting update' ), self::GREEN, \OWA\Core\CoreAPI::t( 'Running now.' ) );
         }
 
         if ( $job['reason'] !== null ) {
 
-            return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled build' ), self::RED, $job['reason'] );
+            return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled reporting update' ), self::RED, $job['reason'] );
         }
 
-        return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled build' ), self::GREEN, $job['next']
+        return self::check( 'scheduler', \OWA\Core\CoreAPI::t( 'Scheduled reporting update' ), self::GREEN, $job['next']
             ? sprintf( \OWA\Core\CoreAPI::t( 'On schedule. Next run %s.' ), \OWA\Module\Base\Classes\JobStatus::readable( $job['next'] ) )
             : \OWA\Core\CoreAPI::t( 'On schedule.' ) );
     }
@@ -638,8 +638,8 @@ class Status {
 
         if ( ! $row || empty( $row['last_run_at'] ) ) {
 
-            return self::check( 'last_build', \OWA\Core\CoreAPI::t( 'Last build' ), self::YELLOW,
-                \OWA\Core\CoreAPI::t( 'The scheduled build has never run.' ) );
+            return self::check( 'last_build', \OWA\Core\CoreAPI::t( 'Last update' ), self::YELLOW,
+                \OWA\Core\CoreAPI::t( 'The scheduled reporting update has never run.' ) );
         }
 
         $when    = \OWA\Module\Base\Classes\JobStatus::readable( $row['last_run_at'] );
@@ -650,12 +650,12 @@ class Status {
             $mine = substr( $message, strpos( $message, $table . ' stopped at' ) );
             $mine = strtok( $mine, ';' );
 
-            return self::check( 'last_build', \OWA\Core\CoreAPI::t( 'Last build' ), self::RED, sprintf(
-                \OWA\Core\CoreAPI::t( 'Stopped at %s: %s. The next scheduled build resumes there; it is retried at every run.' ),
+            return self::check( 'last_build', \OWA\Core\CoreAPI::t( 'Last update' ), self::RED, sprintf(
+                \OWA\Core\CoreAPI::t( 'Stopped at %s: %s. The next scheduled reporting update resumes there; it is retried at every run.' ),
                 $when, rtrim( substr( $mine, strlen( $table . ' stopped at ' ) ), '. ' ) ) );
         }
 
-        return self::check( 'last_build', \OWA\Core\CoreAPI::t( 'Last build' ), self::GREEN, sprintf(
+        return self::check( 'last_build', \OWA\Core\CoreAPI::t( 'Last update' ), self::GREEN, sprintf(
             ( $row['last_status'] ?? '' ) === 'failed' ? \OWA\Core\CoreAPI::t( '%s, failed on another cube.' ) : \OWA\Core\CoreAPI::t( '%s, ok.' ),
             $when ) );
     }
@@ -676,8 +676,8 @@ class Status {
         }
 
         return self::check( 'built', \OWA\Core\CoreAPI::t( 'Built through' ), $stuck ? self::RED : self::YELLOW, sprintf( $stuck
-                ? \OWA\Core\CoreAPI::t( 'Behind from %s. The scheduled build is not reaching it -- see above.' )
-                : \OWA\Core\CoreAPI::t( 'Behind from %s. The next scheduled build rebuilds from there.' ),
+                ? \OWA\Core\CoreAPI::t( 'Behind from %s. The scheduled reporting update is not reaching it -- see above.' )
+                : \OWA\Core\CoreAPI::t( 'Behind from %s. The next scheduled reporting update catches up from there.' ),
             self::day( $behind_from ) ) );
     }
 
@@ -694,8 +694,8 @@ class Status {
         if ( $facts['catch_all_rows'] > 0 ) {
 
             return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::RED, sprintf(
-                \OWA\Core\CoreAPI::tn( '%s row is in the catch-all partition %s, which no build can rebuild. The dated '
-              . 'partitions have run out: run cmd=storage-reporting-optimize.', '%s rows are in the catch-all partition %s, which no build can rebuild. The dated '
+                \OWA\Core\CoreAPI::tn( '%s row is in the catch-all partition %s, which no reporting update can rewrite. The dated '
+              . 'partitions have run out: run cmd=storage-reporting-optimize.', '%s rows are in the catch-all partition %s, which no reporting update can rewrite. The dated '
               . 'partitions have run out: run cmd=storage-reporting-optimize.', $facts['catch_all_rows'] ),
                 \OWA\Core\Strings::formatNumber( $facts['catch_all_rows'] ), $facts['catch_all'] ) );
         }
@@ -725,7 +725,7 @@ class Status {
         if ( ! $facts['today_daily'] ) {
 
             return self::check( 'partitions', \OWA\Core\CoreAPI::t( 'Partitions' ), self::YELLOW,
-                \OWA\Core\CoreAPI::t( 'Today is not in a daily partition, so every build of today copies the rest of its period. '
+                \OWA\Core\CoreAPI::t( 'Today is not in a daily partition, so every reporting update of today copies the rest of its period. '
               . 'cmd=storage-reporting-optimize carves the daily front back.' ) );
         }
 
@@ -770,8 +770,8 @@ class Status {
         if ( $pending ) {
 
             return self::check( 'dimensions', \OWA\Core\CoreAPI::t( 'Custom dimensions' ), self::YELLOW, sprintf(
-                \OWA\Core\CoreAPI::tn( '%d waiting for its column, added at the next build or within fifteen minutes.',
-                    '%d waiting for their column, added at the next build or within fifteen minutes.', $pending ), $pending ) );
+                \OWA\Core\CoreAPI::tn( '%d waiting for its column, added at the next reporting update or within fifteen minutes.',
+                    '%d waiting for their column, added at the next reporting update or within fifteen minutes.', $pending ), $pending ) );
         }
 
         return self::check( 'dimensions', \OWA\Core\CoreAPI::t( 'Custom dimensions' ), self::GREEN,

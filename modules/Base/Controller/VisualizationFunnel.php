@@ -514,7 +514,7 @@ class VisualizationFunnel extends \OWA\Core\ReportController implements \OWA\Mod
 
             $this->set( 'funnel_step_error', \OWA\Core\CoreAPI::t(
                 'This Property\'s cube has not been built yet, so there is nothing to '
-                . 'count the funnel against. Run a build and reload.' ) );
+                . 'count the funnel against. Reload after the next scheduled reporting update.' ) );
 
             return null;
         }

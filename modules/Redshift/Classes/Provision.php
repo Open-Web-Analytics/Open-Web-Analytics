@@ -144,7 +144,7 @@ final class Provision {
             'subnets'        => CoreAPI::t( 'Subnets: three in different availability zones of one VPC, comma-separated, or default for the default VPC\'s' ),
             'security-group' => CoreAPI::t( 'Security group, or default for the VPC\'s default' ),
             'limit'          => CoreAPI::t( 'RPU-hours a day before the workgroup stops running statements, or none' ),
-            'bucket'         => CoreAPI::t( 'S3 working area builds load from by COPY: create a bucket, keep the AWS page\'s, or a bucket name' ),
+            'bucket'         => CoreAPI::t( 'S3 working area Redshift loads reporting data from by COPY: create a bucket, keep the AWS page\'s, or a bucket name' ),
         ];
 
         return $questions[ $step ] ?? $step;
@@ -247,7 +247,7 @@ final class Provision {
             case 'bucket':
                 if ( $value === 'none' ) {
 
-                    return CoreAPI::t( 'Builds load only by COPY, from a bucket: create one, keep the AWS page\'s, or give a name.' );
+                    return CoreAPI::t( 'Redshift loads reporting data only by COPY, from a bucket: create one, keep the AWS page\'s, or give a name.' );
                 }
 
                 if ( $value === 'create' ) {

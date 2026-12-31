@@ -83,7 +83,7 @@
                             name="submit_btn" value="<?php $view->out( \OWA\Core\CoreAPI::t( 'Remove' ) ); ?>"
                             data-owa-confirm
                             data-owa-confirm-title="<?php $view->out( \OWA\Core\CoreAPI::t( 'Remove this custom dimension?' ) ); ?>"
-                            data-owa-confirm-body="<?php $view->out( sprintf( \OWA\Core\CoreAPI::t( '“%s” stops being reportable, and its column and the values in it go at the next cube build. The events they were read from are untouched, so registering it again and rebuilding brings them back.' ), $dimension['dimension_key'] ) ); ?>"
+                            data-owa-confirm-body="<?php $view->out( sprintf( \OWA\Core\CoreAPI::t( '“%s” stops being reportable, and its column and the values in it go at the next reporting update. The events they were read from are untouched, so registering it again and rebuilding brings them back.' ), $dimension['dimension_key'] ) ); ?>"
                             data-owa-confirm-proceed="<?php $view->out( \OWA\Core\CoreAPI::t( 'Remove dimension' ) ); ?>">
                     </form>
                 </td>

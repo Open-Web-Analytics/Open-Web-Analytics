@@ -48,7 +48,7 @@ test.describe('reporting cube status', () => {
 
         await expect(page.locator('.panel_headline')).toHaveText('Reporting Cube');
 
-        for (const check of ['Scheduled build', 'Last build', 'Built through', 'Partitions', 'Custom dimensions']) {
+        for (const check of ['Scheduled reporting update', 'Last update', 'Built through', 'Partitions', 'Custom dimensions']) {
             await expect(page.locator('table.management td', { hasText: check }).first()).toBeVisible();
         }
 

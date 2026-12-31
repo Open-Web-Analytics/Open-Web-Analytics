@@ -75,7 +75,7 @@ return [
             'pattern'  => '/^$|^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9\/_+=.@-]+$/',
             'pattern_problem' => \OWA\Core\CoreAPI::t( 'Login secret is the ARN of a Secrets Manager secret.' ),
             'label'    => \OWA\Core\CoreAPI::t( 'Login secret' ),
-            'description' => \OWA\Core\CoreAPI::t( 'The ARN of the Secrets Manager secret OWA logs in to the database with, for builds and reports. Empty: on a workgroup, the IAM identity of the AWS credentials; on a cluster, the database user.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'The ARN of the Secrets Manager secret OWA logs in to the database with, for reporting updates and reports. Empty: on a workgroup, the IAM identity of the AWS credentials; on a cluster, the database user.' ),
         ],
         'db_user' => [
             'config_constant' => 'OWA_REDSHIFT_DB_USER',
@@ -103,7 +103,7 @@ return [
             'scopes'   => [ 'install', 'property' ],
             'type'     => 'boolean',
             'label'    => \OWA\Core\CoreAPI::t( 'Redshift reporting store for every Property' ),
-            'description' => \OWA\Core\CoreAPI::t( 'Creates a Redshift reporting store for every Property, and each build writes its reporting data there. Off stops the writes; the store is not deleted. A Property in the list below can override it.' ),
+            'description' => \OWA\Core\CoreAPI::t( 'Creates a Redshift reporting store for every Property, and each reporting update writes its reporting data there. Off stops the writes; the store is not deleted. A Property in the list below can override it.' ),
         ],
 
         // The last access check, for the page (Classes\RedshiftCheck).

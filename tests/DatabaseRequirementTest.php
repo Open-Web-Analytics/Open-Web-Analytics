@@ -24,8 +24,8 @@ final class DatabaseRequirementTest extends TestCase
         \OWA\Core\Strings::useTranslations([
             'This database server is MariaDB %s. OWA needs MariaDB %s or later -- the oldest '
           . 'MariaDB release still supported -- or MySQL %s or later.' => 'MariaDB %s: zu alt (%s, %s).',
-            'This database server is MySQL %s. OWA needs MySQL %s or later -- its reporting build '
-          . 'uses JSON_VALUE and window functions -- or MariaDB %s or later.' => 'MySQL %s: zu alt (%s, %s).',
+            'This database server is MySQL %s. OWA needs MySQL %s or later -- its reporting updates '
+          . 'use JSON_VALUE and window functions -- or MariaDB %s or later.' => 'MySQL %s: zu alt (%s, %s).',
             'OWA could not read the database server\'s version (%s). It needs MySQL %s '
           . 'or later, or MariaDB %s or later.' => 'Version unlesbar (%s; %s, %s).',
             'nothing was returned' => 'leer',

@@ -133,7 +133,7 @@ final class CustomDimensionApplyCliTest extends CliControllerTestCase
         $this->assertSame(0, \OWA\Core\Controller\Cli::$exit_code, $cli->getCliOutcome()['message']);
         $this->assertSame(['plan'], self::registeredKeys());
         $this->assertSame([], self::cubeColumns());
-        $this->assertStringContainsString('Deferred: the column goes on at the next build', $log);
+        $this->assertStringContainsString('Deferred: the column goes on at the next reporting update', $log);
     }
 
     public function testADryRunRegistersNothing(): void
@@ -175,7 +175,7 @@ final class CustomDimensionApplyCliTest extends CliControllerTestCase
 
         $this->assertSame(0, \OWA\Core\Controller\Cli::$exit_code, $cli->getCliOutcome()['message']);
         $this->assertSame([], self::registeredKeys());
-        $this->assertSame([Dimensions::columnFor('plan')], self::cubeColumns(), 'dropped at the next build');
+        $this->assertSame([Dimensions::columnFor('plan')], self::cubeColumns(), 'dropped at the next reporting update');
     }
 
     public function testDeregisteringAnUnregisteredKeyFailsAndChangesNothing(): void
@@ -216,8 +216,8 @@ final class CustomDimensionApplyCliTest extends CliControllerTestCase
             $build->release();
         }
 
-        $this->assertStringContainsString($table . ' is busy; its build will apply these.', $log);
-        $this->assertStringContainsString('1 cube busy: its build will apply the columns. 0 changed.', $log);
+        $this->assertStringContainsString($table . ' is busy; its next reporting update will apply these.', $log);
+        $this->assertStringContainsString('1 cube busy: its next reporting update will apply the columns. 0 changed.', $log);
         $this->assertStringNotContainsString('already matches its registry', $log);
         $this->assertSame('ok', $apply->getCliOutcome()['outcome']);
         $this->assertSame(0, \OWA\Core\Controller\Cli::$exit_code);

@@ -184,7 +184,7 @@ final class RedshiftProvisionTest extends TestCase
         yield 'iam'                       => ['login', 'iam', ''];
         yield 'a secret'                  => ['login', 'arn:aws:secretsmanager:us-east-1:123456789012:secret:owa-AbCdEf', ''];
         yield 'a user on a workgroup'     => ['login', 'owa_user', 'A workgroup\'s login is iam or a Secrets Manager secret\'s ARN.'];
-        yield 'no bucket'                 => ['bucket', 'none', 'Builds load only by COPY, from a bucket: create one, keep the AWS page\'s, or give a name.'];
+        yield 'no bucket'                 => ['bucket', 'none', 'Redshift loads reporting data only by COPY, from a bucket: create one, keep the AWS page\'s, or give a name.'];
         yield '4 RPUs'                    => ['capacity', '4', ''];
         yield '12 RPUs'                   => ['capacity', '12', 'Base capacity is 4, or 8 to 1024 in steps of 8.'];
         yield 'same'                      => ['max-capacity', 'same', ''];

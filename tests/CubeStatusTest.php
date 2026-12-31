@@ -362,10 +362,10 @@ final class CubeStatusTest extends TestCase
     {
         $html = $this->render('cube_status.php', ['cubes' => [
             ['property_id' => '1', 'name' => 'First site', 'table' => 'owa_event_1', 'level' => 'red',
-             'checks' => [['key' => 'a', 'label' => 'Scheduled build', 'level' => 'green', 'detail' => 'fine'],
+             'checks' => [['key' => 'a', 'label' => 'Scheduled reporting update', 'level' => 'green', 'detail' => 'fine'],
                           ['key' => 'b', 'label' => 'Partitions', 'level' => 'red', 'detail' => 'Rows in the catch-all.']]],
             ['property_id' => '2', 'name' => 'Second site', 'table' => 'owa_event_2', 'level' => 'green',
-             'checks' => [['key' => 'a', 'label' => 'Scheduled build', 'level' => 'green', 'detail' => 'fine']]],
+             'checks' => [['key' => 'a', 'label' => 'Scheduled reporting update', 'level' => 'green', 'detail' => 'fine']]],
         ]]);
 
         $this->assertStringContainsString('owa_cubeStatusRed', $html);

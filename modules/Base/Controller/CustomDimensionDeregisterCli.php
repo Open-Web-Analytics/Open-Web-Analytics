@@ -41,7 +41,7 @@ class CustomDimensionDeregisterCli extends CustomDimensionsCli {
                 ],
                 '--defer' => [
                     'type'        => 'flag',
-                    'description' => 'Remove the registration now and leave the column drop to the next build or apply job.',
+                    'description' => 'Remove the registration now and leave the column drop to the next reporting update or apply job.',
                 ],
             ],
         ];
@@ -70,7 +70,7 @@ class CustomDimensionDeregisterCli extends CustomDimensionsCli {
         if ( $this->param( 'defer' ) ) {
 
             $this->write( sprintf(
-                'Deferred: the column goes at the next build of %s.', $table ) );
+                'Deferred: the column goes at the next reporting update of %s.', $table ) );
 
             return null;
         }

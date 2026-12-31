@@ -92,8 +92,8 @@ class DatabaseRequirement {
         }
 
         return version_compare( $number, $mysql_min, '>=' ) ? null : sprintf(
-            \OWA\Core\CoreAPI::t( 'This database server is MySQL %s. OWA needs MySQL %s or later -- its reporting build '
-          . 'uses JSON_VALUE and window functions -- or MariaDB %s or later.' ),
+            \OWA\Core\CoreAPI::t( 'This database server is MySQL %s. OWA needs MySQL %s or later -- its reporting updates '
+          . 'use JSON_VALUE and window functions -- or MariaDB %s or later.' ),
             $number, $mysql_min, self::shortVersion( $mariadb_min ) );
     }
 
