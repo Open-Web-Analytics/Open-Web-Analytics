@@ -123,7 +123,7 @@ final class RedshiftPagesTest extends TestCase
         $this->assertMatchesRegularExpression('/<div data-owa-shown-when="owa_redshift_type=cluster" hidden>\s*<div class="setting" id="db_user"/', $html);
         $this->assertStringContainsString('config[redshift.secret_arn]', $html, 'one login, for both types');
         $this->assertStringContainsString('<code>php cli.php cmd=redshift-provision</code>', $html);
-        $this->assertStringContainsString('or takes a workgroup or cluster you have; sets up the S3 bucket builds load from', $html);
+        $this->assertStringContainsString('or takes a workgroup or cluster you have; sets up the S3 bucket Redshift loads reporting data from', $html);
 
         $cluster = $this->render(['redshift_type' => 'cluster']);
         $this->assertMatchesRegularExpression('/<div data-owa-shown-when="owa_redshift_type=serverless" hidden>\s*<div class="setting" id="workgroup"/', $cluster);
@@ -189,7 +189,7 @@ final class RedshiftPagesTest extends TestCase
         $html = $this->render();
 
         $this->assertStringContainsString('never stored', $html);
-        $this->assertStringContainsString('the Data API, the logins and the build&#039;s files in S3', $html);
+        $this->assertStringContainsString('the Data API, the logins and the reporting data files in S3', $html);
         $this->assertStringContainsString('redshift-data:ExecuteStatement', $html);
         $this->assertStringNotContainsString('How days are loaded', $html);
         $this->assertStringNotContainsString('By INSERT', $html);

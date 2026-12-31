@@ -95,9 +95,9 @@ $owa_c = (array) $view->cube;
                 : \OWA\Core\CoreAPI::t( 'never' ) ); ?>
                 <?php if ( ! empty( $owa_day['next_build'] ) ): ?>
                     <br><?php $view->out( (int) $owa_day['next_build'] > time() * 1000000
-                        ? sprintf( \OWA\Core\CoreAPI::t( 'Next build due %s' ),
+                        ? sprintf( \OWA\Core\CoreAPI::t( 'Next update due %s' ),
                             \OWA\Module\Base\Classes\JobStatus::readable( intdiv( (int) $owa_day['next_build'], 1000000 ) ) )
-                        : \OWA\Core\CoreAPI::t( 'Next build at the next scheduled run' ) ); ?>
+                        : \OWA\Core\CoreAPI::t( 'Next update at the next scheduled run' ) ); ?>
                 <?php endif; ?>
             </td>
             <td><?php
@@ -132,7 +132,7 @@ $owa_c = (array) $view->cube;
 
 <fieldset>
     <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Commands' ) ); ?></legend>
-    <div class="owa_panelIntro"><?php $view->out( \OWA\Core\CoreAPI::t( 'A build cannot run from this screen; it is longer than any request may take. From the OWA directory:' ) ); ?></div>
+    <div class="owa_panelIntro"><?php $view->out( \OWA\Core\CoreAPI::t( 'A reporting update cannot run from this screen; it is longer than any request may take. From the OWA directory:' ) ); ?></div>
     <pre class="owa_cubeStatusCommands">php cli.php cmd=schedule-status
 php cli.php cmd=storage-reporting-build property=<?php $view->out( $owa_c['property_id'] ); ?>
 

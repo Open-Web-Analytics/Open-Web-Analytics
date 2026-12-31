@@ -72,7 +72,7 @@ class CustomDimensionRegisterCli extends CustomDimensionsCli {
                 ],
                 '--defer' => [
                     'type'        => 'flag',
-                    'description' => 'Record the registration and leave the column to the next build or apply job.',
+                    'description' => 'Record the registration and leave the column to the next reporting update or apply job.',
                 ],
                 '--dry-run' => [
                     'type'        => 'flag',
@@ -128,7 +128,7 @@ class CustomDimensionRegisterCli extends CustomDimensionsCli {
         if ( $this->param( 'defer' ) ) {
 
             $this->write( sprintf(
-                'Deferred: the column goes on at the next build of %s, or sooner with '
+                'Deferred: the column goes on at the next reporting update of %s, or sooner with '
               . 'cmd=custom-dimension-apply property=%s.', $table, $property_id ) );
 
             return null;

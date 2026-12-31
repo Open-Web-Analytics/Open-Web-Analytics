@@ -205,9 +205,9 @@ final class ReportAsOfTest extends TestCase
     {
         $table = 'owa_event_' . self::PROPERTY;
 
-        $this->assertSame('the scheduled build is not running',
+        $this->assertSame('the scheduled reporting update is not running',
             Status::asOfWarningFor(true, 'ok', '', $table));
-        $this->assertSame("the last build stopped on this Property's cube",
+        $this->assertSame("the last reporting update stopped on this Property's cube",
             Status::asOfWarningFor(false, 'failed', "$table stopped at p20260923: EXCHANGE PARTITION failed.", $table));
         $this->assertSame('', Status::asOfWarningFor(false, 'failed', 'owa_event_1 stopped at p20260923: x', $table),
             'another cube stopping is not this one\'s problem');

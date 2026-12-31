@@ -4,7 +4,7 @@
 
     <section class="owa-reportingStorage__section" id="base.propertyStores" data-ui="property:stores">
         <h2><?php $view->out( \OWA\Core\CoreAPI::t( 'Reporting stores' ) );?></h2>
-        <p><?php $view->out( \OWA\Core\CoreAPI::t( 'Each build writes this Property\'s reporting data to each of its reporting stores. Its reports are read from one of them.' ) );?></p>
+        <p><?php $view->out( \OWA\Core\CoreAPI::t( 'Each scheduled reporting update writes this Property\'s reporting data to each of its reporting stores. Its reports are read from one of them.' ) );?></p>
         <form method="POST" action="<?php echo $view->makeLink( [ 'do' => 'base.propertyReportingStoresUpdate' ] );?>">
             <?php echo $view->createNonceFormField( 'base.propertyReportingStoresUpdate' );?>
             <input type="hidden" name="propertyId" value="<?php $view->out( $view->propertyId );?>">

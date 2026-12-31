@@ -37,7 +37,7 @@ class CustomDimensionApplyCli extends CustomDimensionsCli {
             'arguments'   => [
                 'property' => [
                     'type'        => 'property',
-                    'description' => 'Bring only this Property\'s cube into line with its registrations, dropping the columns of removed dimensions as well as adding new ones. Without it, only cubes with a registration pending or failed are changed, so a cube whose only change is a removal waits for its next build.',
+                    'description' => 'Bring only this Property\'s cube into line with its registrations, dropping the columns of removed dimensions as well as adding new ones. Without it, only cubes with a registration pending or failed are changed, so a cube whose only change is a removal waits for its next reporting update.',
                 ],
             ],
         ];
@@ -90,8 +90,8 @@ class CustomDimensionApplyCli extends CustomDimensionsCli {
 
             // A busy cube's build reconciles before it builds, so it is not a failure.
             $this->write( sprintf( \OWA\Core\CoreAPI::tn(
-                '%1$d cube busy: its build will apply the columns. %2$d changed.',
-                '%1$d cubes busy: their builds will apply the columns. %2$d changed.', $busy ), $busy, $changed ), 'info' );
+                '%1$d cube busy: its next reporting update will apply the columns. %2$d changed.',
+                '%1$d cubes busy: their next reporting updates will apply the columns. %2$d changed.', $busy ), $busy, $changed ), 'info' );
 
         } elseif ( ! $changed && ! $failed ) {
 
@@ -171,7 +171,7 @@ class CustomDimensionApplyCli extends CustomDimensionsCli {
              * noticing somebody else is already doing it.
              */
             $this->write( sprintf(
-                '%s is busy; its build will apply these.', $table ), 'info' );
+                '%s is busy; its next reporting update will apply these.', $table ), 'info' );
 
             return [ 'changed' => 0, 'failed' => 0, 'busy' => 1 ];
         }

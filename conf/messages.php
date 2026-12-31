@@ -82,7 +82,7 @@ $_owa_messages = [
     // Custom dimensions. Registering writes a row; the ALTER happens later, under
     // the cube build's lock, so the column is not there yet.
     3210 => ['headline' => \OWA\Core\CoreAPI::t( 'Success' ), 'message' => \OWA\Core\CoreAPI::t( 'Custom dimension registered. Its cube column is added within a few minutes and filled from then on; rebuild the cube to fill past data.' )],
-    3211 => ['headline' => \OWA\Core\CoreAPI::t( 'Success' ), 'message' => \OWA\Core\CoreAPI::t( 'Custom dimension removed. Its cube column is dropped at the next build. The events are kept: registering it again and rebuilding restores it.' )],
+    3211 => ['headline' => \OWA\Core\CoreAPI::t( 'Success' ), 'message' => \OWA\Core\CoreAPI::t( 'Custom dimension removed. Its cube column is dropped at the next reporting update. The events are kept: registering it again and rebuilding restores it.' )],
     3212 => ['headline' => \OWA\Core\CoreAPI::t( 'Success' ), 'message' => \OWA\Core\CoreAPI::t( 'Property added. Add an Observation Profile to start collecting its data.' )],
     3213 => ['headline' => \OWA\Core\CoreAPI::t( 'Success' ), 'message' => \OWA\Core\CoreAPI::t( 'Application password revoked.' )],
     3214 => ['headline' => \OWA\Core\CoreAPI::t( 'Error' ), 'message' => \OWA\Core\CoreAPI::t( 'That application password does not exist.' )],

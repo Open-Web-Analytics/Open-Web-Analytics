@@ -9,7 +9,7 @@
 ?>
 <fieldset name="owa-options" class="options" id="redshift.connection" data-ui="redshift:connection">
     <legend><?php $view->out( \OWA\Core\CoreAPI::t( 'Connection' ) ); ?></legend>
-    <div class="description"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'To set up Redshift for OWA, run %s from OWA\'s directory. It creates a Redshift Serverless workgroup and database, or takes a workgroup or cluster you have; sets up the S3 bucket builds load from; lists the AWS permissions it needs; and fills in this page.' ), '<code>php cli.php cmd=redshift-provision</code>' ); ?></div>
+    <div class="description"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'To set up Redshift for OWA, run %s from OWA\'s directory. It creates a Redshift Serverless workgroup and database, or takes a workgroup or cluster you have; sets up the S3 bucket Redshift loads reporting data from; lists the AWS permissions it needs; and fills in this page.' ), '<code>php cli.php cmd=redshift-provision</code>' ); ?></div>
     <div class="setting" id="redshift_type" data-ui="redshift:type">
         <label class="title" for="owa_redshift_type"><?php $view->out( \OWA\Core\CoreAPI::t( 'Redshift type' ) ); ?></label>
         <div class="field">
@@ -112,7 +112,7 @@
                 <input type="hidden" name="module" value="redshift">
                 <input type="hidden" name="action" value="redshift.checkQueue">
                 <button class="owa-button" type="submit" data-ui="redshift:check-access"><?php $view->out( \OWA\Core\CoreAPI::t( 'Check access' ) ); ?></button>
-                <p class="owa-redshiftAccess__note"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'The scheduler runs the check within a minute, with the credentials a build uses; reload this page to see the result. It wakes a Serverless workgroup. %s runs it at once.' ), '<code>cmd=redshift-check</code>' ); ?></p>
+                <p class="owa-redshiftAccess__note"><?php $view->outMarkup( \OWA\Core\CoreAPI::t( 'The scheduler runs the check within a minute, with the credentials reporting updates use; reload this page to see the result. It wakes a Serverless workgroup. %s runs it at once.' ), '<code>cmd=redshift-check</code>' ); ?></p>
             </form>
         <?php endif; ?>
         </div>
@@ -121,7 +121,7 @@
     <div class="setting" id="redshift_credentials">
         <div class="title"><?php $view->out( \OWA\Core\CoreAPI::t( 'AWS credentials' ) ); ?></div>
         <div class="description">
-            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'From %s. They are never stored by OWA. They need this policy for the Data API, the logins and the build\'s files in S3; replace what is in angle brackets:' ), $view->credential_source ) ); ?>
+            <?php $view->out( sprintf( \OWA\Core\CoreAPI::t( 'From %s. They are never stored by OWA. They need this policy for the Data API, the logins and the reporting data files in S3; replace what is in angle brackets:' ), $view->credential_source ) ); ?>
             <pre data-ui="redshift:data-api-policy"><?php $view->out( $view->data_api_policy ); ?></pre>
             <?php $view->out( \OWA\Core\CoreAPI::t( 'A login secret holds a username and password, and AWS\'s managed policy for the Data API reads only secrets tagged RedshiftDataFullAccess.' ) ); ?>
         </div>
